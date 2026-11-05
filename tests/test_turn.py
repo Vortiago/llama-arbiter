@@ -1105,6 +1105,46 @@ class ATurnThatCannotBeCarriedReadsWhereItGenerates(unittest.TestCase):
         self.assertEqual(cpu["busy"], 0, "it took the cpu")
 
 
+class ATurnWithNoConversationIsCarriedUnderAOnceKey(unittest.TestCase):
+    """A table where no backend both reads and generates had nowhere to read
+    a turn with no conversation, and refused it with a 503. It is read on a
+    reader and carried under a key of its own, which is gone after the reply."""
+
+    BODY = json.dumps({"input": "say hi"}).encode()
+
+    def split(self):
+        pool = make_pool([
+            {"name": "gen", "url": "http://gen", "pref": 0, "prefill": False},
+            {"name": "pre", "url": "http://pre", "pref": 1, "generate": False}])
+        gen, pre = pool.backends
+        gen.update(up=True, n_ctx=150000)
+        pre.update(up=True, n_ctx=150000)
+        return pool, gen, pre
+
+    def test_a_split_table_needs_a_carry_key(self):
+        pool, gen, pre = self.split()
+        self.assertTrue(pool.needs_carry_key("/v1/responses"))
+
+    def test_a_backend_that_reads_and_generates_needs_none(self):
+        self.assertFalse(one_backend().needs_carry_key("/v1/responses"))
+
+    def test_it_is_read_on_the_reader_and_answered_on_the_generator(self):
+        pool, gen, pre = self.split()
+        client = FakeClient()
+        pool.turn(router.Ask("/v1/responses", self.BODY), client)
+        self.assertEqual(client.failed, [])
+        self.assertEqual([name for name, _ in client.relayed], ["gen"])
+        self.assertEqual([call[:2] for call in pool.link.calls
+                          if call[0] in ("read", "restore")],
+                         [("read", "pre"), ("restore", "gen")])
+
+    def test_nothing_is_kept_under_the_key(self):
+        pool, gen, pre = self.split()
+        pool.turn(router.Ask("/v1/responses", self.BODY), FakeClient())
+        self.assertEqual(dict(pool.pins), {})
+        self.assertEqual((gen["busy"], pre["busy"]), (0, 0))
+
+
 class ATurnIsSizedByWhereItCanBeGenerated(unittest.TestCase):
     """A chat turn read on a cpu waits for a generator that can hold it. One
     larger than every generator of its path waited for one that never came.

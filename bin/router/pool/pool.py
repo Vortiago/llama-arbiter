@@ -931,6 +931,21 @@ class Pool:
         pin, so no slot to carry: it is read only where it may generate."""
         return prefills(be, path) and (bool(conv) or generates(be, path))
 
+    def needs_carry_key(self, path=None):
+        """True when no backend may both read and answer this path. A turn
+        with no conversation then needs a key of its own to be carried, or
+        it has nowhere to be read."""
+        return not any(self._reads_for(be, None, path) for be in self.backends)
+
+    def forget(self, conv):
+        """Drop what the router holds for a conversation it keeps nothing of:
+        its record, and the copy that carried it."""
+        with self.cv:
+            record = self.pins.pop(conv, None)
+        if record and record.get("parked"):
+            self.store.drop(record["parked"])
+            self.save_pins()
+
     def _owed(self, be, conv, tokens, path=None):
         """True when reading this turn here would keep another turn from
         generating here. Held under the lock.

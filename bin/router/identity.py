@@ -1,6 +1,6 @@
 """What names a conversation, and what its files are called."""
 
-import hashlib, json
+import hashlib, json, uuid
 from .protocol.body import text_of
 
 def conversation_id(body):
@@ -48,6 +48,12 @@ def conversation_id(body):
 
 # Opening file-name prefixes. A conversation key must not start with one.
 SHELF_MARKS = ("base-", "deep-")
+
+
+def once_key():
+    """A key for one turn that names no conversation, so its read can be
+    carried to a generator. Nothing is kept under it after the reply."""
+    return f"once-{uuid.uuid4().hex}"
 
 
 def copy_is_current(record):

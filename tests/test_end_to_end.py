@@ -1089,20 +1089,24 @@ class ANonTypedTurnNeverGeneratesOnACpu(EndToEnd):
                          "the gpu read the prompt again instead of reusing "
                          "the parked read")
 
-    def test_a_conversation_less_chat_is_not_read_on_the_cpu(self):
-        """No backend here both reads and generates chat, so a turn that
-        cannot be carried has nowhere to go. It is refused before any read,
-        not read on the cpu and then failed."""
+    def test_a_conversation_less_chat_is_carried_to_the_gpu(self):
+        """No backend here both reads and generates chat, so a turn with no
+        conversation is read on the cpu under a once key and answered on the
+        gpu. The cpu does not answer it, and nothing stays under the key."""
         request = urllib.request.Request(
             self.url + "/v1/chat/completions",
             data=json.dumps({"model": "fake-model", "messages": []}).encode(),
             headers={"Content-Type": "application/json"}, method="POST")
-        with self.assertRaises(urllib.error.HTTPError) as raised:
-            urllib.request.urlopen(request, timeout=30).read()
-        self.assertEqual(raised.exception.code, 503)
-        self.assertEqual(self.cpu.probes, [], "the cpu read it anyway")
-        self.assertEqual([c["key"] for c in self.cpu.answers], [],
+        with urllib.request.urlopen(request, timeout=30) as reply:
+            self.assertEqual(reply.status, 200)
+        self.assertEqual(len(self.cpu.probes), 1, "the cpu did not read it")
+        self.assertEqual(self.cpu.answers, [],
                          "the cpu answered a conversation-less chat turn")
+        self.assertEqual(len(self.gpu.answers), 1, "the gpu did not answer it")
+        # The reply reaches the client before the turn's ending forgets it.
+        self.assertTrue(wait_for(lambda: not any(
+            key.startswith("once-") for key in list(self.duo.pins))),
+            "the once key outlived its turn")
 
     def test_a_refused_carry_does_not_answer_chat_on_the_cpu(self):
         """The save the carry needs is refused, so none of the read reaches

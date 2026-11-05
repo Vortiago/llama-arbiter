@@ -20,7 +20,7 @@ answer(payload)        send one whole reply the router composed
 import time
 from dataclasses import dataclass
 
-from ..identity import conversation_id, prompt_key, short_key
+from ..identity import conversation_id, once_key, prompt_key, short_key
 from ..protocol.systemone import SYSTEMONE_UP, answers, systemone_largest
 from ..protocol.body import (hoist_system, prompt_cuts, read_only,
                              wants_stream)
@@ -170,11 +170,16 @@ class Turn:
         work = "typed" if ask.plan else None
         # The backend has never heard of the router's typed path.
         up_path = SYSTEMONE_UP if ask.plan else ask.path
-        short = short_key(conv) if conv else None
         # What came in, not what the router rebuilt from it: a capture of the
         # router's own body is the one thing it cannot be read back for.
+        # Before a once key: captures are kept per key, so one key a turn
+        # would never be trimmed.
         capture(pool.capture_dir, conv, ask.sent or ask.body,
                 pool.tuning.capture_keep)
+        once = not conv and pool.needs_carry_key(ask.path)
+        if once:
+            conv, conv_source = once_key(), "once"
+        short = short_key(conv) if conv else None
         # This model's template refuses a late system message. A typed body is
         # built by the handler, and always in order, so asking would parse the
         # whole state again to learn nothing.
@@ -304,6 +309,11 @@ class Turn:
             try:
                 if serving is not None:
                     pool.note_holds(conv, serving, cuts)
+                # Before the release: ensure_parked skips a record in flight,
+                # so no other turn starts a save of this one.
+                if once:
+                    pool.forget(conv)
+                if serving is not None:
                     pool.release(serving, conv)
                 # After the release: these write the copy that is not behind.
                 # None: hand_off parked the read and gave the slot back, so
