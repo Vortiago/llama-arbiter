@@ -92,7 +92,15 @@
 # on, nothing to generate on, or an instance that does neither.
 #
 # "prefill" can also list the paths an instance reads for. At least one
-# instance must read every path.
+# instance must read every path. "generate" can list paths the same way, and
+# at least one instance must generate every path. A reader set to
+# "generate": ["/v1/systemone"] answers a typed question where it read it,
+# because carrying the state to write one token costs a park and a recall.
+# Chat still moves to a generator. koishi's cpu readers run this way, and so
+# should the readers of any table that splits reading from generating:
+#
+#   pre0 8080 cpu-prefill.sh  ...  "prefill": true,  "generate": ["/v1/systemone"]
+#   gen0 8082 cpu-generate.sh ...  "prefill": false, "generate": true
 # A prompt is read on the free reader with the highest measured prompt rate,
 # after the rule that keeps two reads off one socket. A reader that turns
 # move to reads only what it should finish before the first turn that needs
