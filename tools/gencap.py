@@ -150,6 +150,9 @@ def add_parser(sub):
     p.add_argument("--prefill-nice", type=int)
     p.add_argument("--pid-dir", type=Path, required=True,
                    help="one <label>-<port>.pid for each backend, there while it runs")
+    p.add_argument("--log-dir", type=Path,
+                   help="the backend logs. Default: logs/ beside --pid-dir, so one run keeps"
+                        " its files in one place")
     p.add_argument("--min-free-gib", type=float, default=GIB_PER_PROCESS,
                    help="refuse to start unless MemAvailable, less the model's pages in the"
                         " page cache (fincore), leaves this much for each process."
@@ -275,7 +278,8 @@ class Backend(perf_ab.Server):
 
     def __init__(self, args, name, port, flags, nice=None):
         self.port = port
-        self.log_path = perf_ab.BENCH / "run" / f"{args.label}-{name}-{port}.log"
+        log_dir = args.log_dir or args.pid_dir.parent / "logs"
+        self.log_path = log_dir / f"{args.label}-{name}-{port}.log"
         self.pid_file = args.pid_dir / f"{args.label}-{port}.pid"
         prefix = ["nice", "-n", str(nice)] if nice is not None else []
         self.command = [*prefix, str(args.build / "bin/llama-server"),

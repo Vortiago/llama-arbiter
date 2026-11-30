@@ -179,9 +179,10 @@ class WholeCell(unittest.TestCase):
         self.addCleanup(setattr, gencap, "model_resident_bytes", self.real_resident)
 
     def run_cell(self, *argv):
+        self.port = free_ports(4)
         args = options("--build", str(self.root / "build"), "--state", str(self.root / "depth.bin"),
                        "--pid-dir", str(self.pid_dir), "--tsv", str(self.tsv), "--draft", "none",
-                       "--port", str(free_ports(4)), "--min-free-gib", "0", "--n-predict", "8",
+                       "--port", str(self.port), "--min-free-gib", "0", "--n-predict", "8",
                        "--rounds", "1", "--suffixes", "2", *argv)
         args.func(args)
 
@@ -205,6 +206,11 @@ class WholeCell(unittest.TestCase):
         self.run_cell("--servers", "2", "--streams", "2")
         self.assertEqual(len(self.events("completion")[0]["pids"]), 2)
         self.assertEqual(list(self.pid_dir.iterdir()), [])
+
+    def test_backend_logs_go_beside_the_pid_dir(self):
+        self.run_cell()
+        self.assertEqual([log.name for log in (self.root / "logs").iterdir()],
+                         [f"cell-generate-{self.port}.log"])
 
     def test_an_idle_slot_is_restored_then_erased(self):
         self.run_cell("--slots", "2", "--idle-slots", "1", "--erase-idle")
