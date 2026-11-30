@@ -536,6 +536,14 @@ class TwoRequestsNeverShareASlot(unittest.TestCase):
             slot["busy"] = False
         self.assertNotEqual(self.taking("two"), first)
 
+    def test_a_first_turn_claims_the_slot_it_was_given(self):
+        """A conversation with no pin yet has no record when the slot is
+        picked. Its claim must still be made, or the next turn is handed
+        the slot it is reading in."""
+        _, first = self.pool._take(self.be, "one", tokens=10)
+        _, second = self.pool._take(self.be, "two", tokens=10)
+        self.assertNotEqual(first, second)
+
     def test_a_conversation_keeps_the_slot_its_cache_is_in(self):
         self.pool._take(self.be, "keeper", tokens=10)
         self.pool.pins["keeper"]["slot"] = 1

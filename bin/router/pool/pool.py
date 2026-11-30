@@ -717,9 +717,6 @@ class Pool:
                     # Nor while a carried turn is about to restore over it.
                     and record["slot"] not in be["saving"]
                     and record["slot"] not in be["handed"]):
-                # `taken` below is built from `using`. Without this a
-                # second request could be handed this warm slot.
-                record["using"] = record["slot"]
                 return record["slot"]
             taken = self._turn_slots(be, skip=conv)
             detail = be.get("slots_detail") or []
@@ -733,11 +730,8 @@ class Pool:
             # None rather than ids[0]: a slot a save is still reading must
             # not be handed out, or the copy lands under the wrong
             # conversation's name. acquire treats the backend as full.
-            slot = next((i for i in ids if i not in taken and i not in working),
+            return next((i for i in ids if i not in taken and i not in working),
                         next((i for i in ids if i not in taken), None))
-            if slot is not None and record is not None:
-                record["using"] = slot
-            return slot
 
     def _reading_rank(self, be):
         """Order backends for a prompt that must be read somewhere. A socket
@@ -1067,6 +1061,10 @@ class Pool:
                 tokens=tokens,
                 last=time.time(),
                 inflight=True,
+                # `_turn_slots` is built from `using`. Set here and not in
+                # pick_slot, where a first turn has no record yet, so the
+                # next turn was handed the slot this one reads in.
+                using=slot,
                 turns=record.get("turns", 0) + 1)
             self.pins.move_to_end(conv)
             while len(self.pins) > self.tuning.max_pins:
