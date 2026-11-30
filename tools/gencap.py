@@ -60,6 +60,9 @@ STREAM_SECONDS = 300
 # The KV, the compute buffers and the draft of one process, at the live context.
 GIB_PER_PROCESS = 8
 
+# A repetition read with the model partly evicted measures the disk, not the layout.
+MAX_MODEL_EVICT_GIB = 8
+
 GIB = 1 << 30
 
 
@@ -152,6 +155,10 @@ def add_parser(sub):
                         " page cache (fincore), leaves this much for each process."
                         " MemAvailable counts those pages as free, but evicting them slows"
                         " every backend. Pages of the model not cached yet are not counted.")
+    p.add_argument("--max-model-evict-gib", type=float, default=MAX_MODEL_EVICT_GIB,
+                   help="stop the cell when the model's pages in the page cache fall by more"
+                        " than this after the backends start. Swap and MemFree are not read:"
+                        " on this box swap is zram that other containers use.")
     p.set_defaults(func=run)
 
 
@@ -163,10 +170,11 @@ def run(args):
     signal.signal(signal.SIGTERM, raise_exit)
     with contextlib.ExitStack() as stack:
         backends = start_all(stack, [generate_backend(args, spec) for spec in cell.backends])
+        cached_at_start = model_resident_bytes()
         prepare_idle(backends, cell.idle, args.state.name, args.erase_idle)
         reader = (stack.enter_context(BesideReader(args, len(cell.backends)))
                   if args.beside_prefill else None)
-        aggregates, streams = measure(args, backends, cell, prompt)
+        aggregates, streams = measure(args, backends, cell, prompt, cached_at_start)
         if reader:
             reader.finish()
     print(summary_line(args.label, aggregates, streams), flush=True)
@@ -238,6 +246,13 @@ def refuse_without_memory(meminfo, resident, processes, gib_per_process):
     if spare < needed:
         raise SystemExit(f"expected {needed / GIB:.1f} GiB spare for {processes} processes,"
                          f" found {spare / GIB:.1f} GiB (MemAvailable less the model's resident pages)")
+
+
+def refuse_eviction(cached_at_start, cached_now, limit_gib):
+    evicted = cached_at_start - cached_now
+    if evicted > limit_gib * GIB:
+        raise RuntimeError(f"expected the model's cached pages to fall by at most {limit_gib:.1f} GiB,"
+                           f" found {evicted / GIB:.1f} GiB: the cell evicts the model")
 
 
 def load_prompt(state, prompt=None):
@@ -319,13 +334,14 @@ def repetitions(rounds, suffixes):
         yield from order
 
 
-def measure(args, backends, cell, prompt):
+def measure(args, backends, cell, prompt, cached_at_start):
     aggregates, streams = [], []
     for rep, first in enumerate(repetitions(args.rounds, args.suffixes)):
         for place in cell.streams:
             backends[place.backend].slot_action("restore", args.state.name, place.slot)
         done = run_streams(args, backends, cell.streams, prompt, first)
         refuse_reread(done, args.max_reread)
+        refuse_eviction(cached_at_start, model_resident_bytes(), args.max_model_evict_gib)
         aggregate = aggregate_tok_s(done)
         record_rep(args, rep, done, aggregate)
         aggregates.append(aggregate)

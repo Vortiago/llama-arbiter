@@ -6,6 +6,7 @@ tests/gencap_stub_server.py, started as the build's llama-server.
 """
 import argparse
 import importlib.util
+import itertools
 import json
 import os
 import random
@@ -107,6 +108,15 @@ class Memory(unittest.TestCase):
         gencap.refuse_without_memory({"MemAvailable": 210 * GIB}, 180 * GIB, 2, 8)
 
 
+class Eviction(unittest.TestCase):
+    def test_a_model_evicted_past_the_limit_stops_the_cell(self):
+        with self.assertRaisesRegex(RuntimeError, "at most 8.0 GiB, found 9.0 GiB"):
+            gencap.refuse_eviction(100 * GIB, 91 * GIB, 8)
+
+    def test_a_small_eviction_passes(self):
+        gencap.refuse_eviction(100 * GIB, 93 * GIB, 8)
+
+
 class Summary(unittest.TestCase):
     def test_mean_error_per_stream_and_acceptance(self):
         reps = [stream(1.0, gen_tok_s=10.0), stream(1.0, gen_tok_s=20.0),
@@ -204,6 +214,14 @@ class WholeCell(unittest.TestCase):
         os.environ["STUB_FORGET"] = "1"
         with self.assertRaisesRegex(RuntimeError, "the restore did not work"):
             self.run_cell("--servers", "2", "--streams", "2")
+        self.assertEqual(list(self.pid_dir.iterdir()), [])
+
+    def test_a_cell_that_evicts_the_model_stops(self):
+        # The start check, then the cell's start, then every repetition.
+        cached = itertools.chain([0, 100 * GIB], itertools.repeat(80 * GIB))
+        gencap.model_resident_bytes = lambda: next(cached)
+        with self.assertRaisesRegex(RuntimeError, "evicts the model"):
+            self.run_cell()
         self.assertEqual(list(self.pid_dir.iterdir()), [])
 
     def test_a_reader_beside_records_its_reads(self):
