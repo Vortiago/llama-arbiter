@@ -24,7 +24,7 @@ env=($rest)
 
 # A setting in the environment wins over the table: `env` takes the last
 # assignment of a name. A sweep restarts one backend with one knob moved.
-for name_of in BATCH UBATCH TB SLOTS PRIME CACHE_RAM CPUSET CKPT_STEP CKPT_N PRIO N_CPU_MOE CPU_MOE_DRAFT; do
+for name_of in BATCH UBATCH TB SLOTS PRIME CACHE_RAM CPUSET CKPT_STEP CKPT_N PRIO NICE N_CPU_MOE CPU_MOE_DRAFT; do
   [[ -n ${!name_of:-} ]] && env+=("$name_of=${!name_of}")
 done
 # THREADS_ENV, not THREADS: common.sh fills THREADS with the core count, which

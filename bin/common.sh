@@ -208,7 +208,11 @@ launch() {
   # last statement of a function returns 1 from it.
   if [[ ${PRIME:-1} == 1 ]]; then prime; fi
 
-  exec "${NUMA_PREFIX[@]}" "$SERVER" \
+  # NICE, a row variable, lowers the backend's priority. Unset, it runs at 0.
+  local nice_prefix=()
+  if [[ -n ${NICE:-} ]]; then nice_prefix=(nice -n "$NICE"); fi
+
+  exec "${nice_prefix[@]}" "${NUMA_PREFIX[@]}" "$SERVER" \
     --model "$MODEL" \
     --alias "$ALIAS" \
     --threads "$THREADS" \

@@ -81,6 +81,9 @@
 # gen0 8082 cpu-generate.sh CPUSET=0-31 THREADS=16 SLOTS=2
 # '
 #
+# Any row may set NICE: the backend then starts through `nice -n $NICE`. A
+# reader at NICE=10 leaves the cores to a generator beside it. Unset: nice 0.
+#
 # The JSON has the same names plus what each instance may do: "prefill" and
 # "generate". "pref" orders the instances a turn would rather generate on,
 # lowest first. A turn read on one instance moves to the first instance in
