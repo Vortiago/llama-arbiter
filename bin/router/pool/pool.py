@@ -1822,6 +1822,8 @@ class Pool:
                 if free is not None:
                     break
                 if alive is not None and not alive():
+                    if not released:
+                        self._end_read_claim(conv)
                     return None                # parked, and nobody to answer
                 if generates(source, path):
                     # The generator went away. A slow answer beats none.
@@ -1907,6 +1909,19 @@ class Pool:
             self.flow.note(conv, "generate-queue")
             self.cv.notify_all()
         return True
+
+    def _end_read_claim(self, conv):
+        """End the claim a held read keeps on its slot, for a hand_off that
+        answers None: the caller then releases nothing. `busy` is already
+        lowered. The slot and the copy both still hold the prompt, so the
+        pin keeps naming both."""
+        with self.cv:
+            record = self.pins.get(conv)
+            if record:
+                record.pop("using", None)
+                record["inflight"] = False
+                record["last"] = time.time()
+            self.cv.notify_all()
 
     @staticmethod
     def _let_go_of_read(record):

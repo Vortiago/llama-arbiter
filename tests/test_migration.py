@@ -4995,6 +4995,17 @@ class HandOff(unittest.TestCase):
         self.assertEqual(self.pool.pins["a"]["parked"], "a.park")
         self.assertEqual((self.cpu["busy"], self.gpu["busy"]), (0, 1))
 
+    def test_a_client_that_leaves_the_wait_leaves_no_claim_on_the_reader(self):
+        """hand_off answers None, so the caller releases nothing. A claim
+        left on the pin kept the reader's slot from every other turn until
+        this conversation sent again, and kept the pin from eviction."""
+        self.pool.pins["a"]["using"] = 0
+        self.gpu["busy"] = 1
+        self.assertIsNone(self.go(self.mover(), alive=lambda: False))
+        record = self.pool.pins["a"]
+        self.assertFalse(record["inflight"])
+        self.assertIsNone(record.get("using"))
+
     def test_the_reader_is_handed_back_before_the_wait_not_after(self):
         """The whole point. Three readers sat idle holding finished caches
         while the gpu spent seven minutes on one reply."""
