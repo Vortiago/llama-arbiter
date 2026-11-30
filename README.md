@@ -218,7 +218,7 @@ No path asks whether the instance does that job at all.
 | `prefill` | `generate` | what the instance is |
 |---|---|---|
 | true | true | It reads and answers in the same slot. One instance wants this. |
-| false | true | A **generator**. Turns migrate here after another instance reads the prompt. |
+| false | true | A **generator**. Turns migrate here after another instance reads the prompt. Several generators of one `pref` share the turns that wait for them. |
 | true | false | It reads for the pool. It hands on every turn, and never spends a slot on a reply. |
 | true | `["/v1/systemone"]` | It reads every prompt, but answers only a typed question. A chat turn it reads waits for a generator rather than spending a slot on a slow reply. |
 

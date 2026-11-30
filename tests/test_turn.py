@@ -1316,6 +1316,33 @@ class AWaitForAGeneratorHasADeadline(unittest.TestCase):
         self.assertTrue(pool.pins["c1"]["parked"], "the read was not kept")
 
 
+class TwoGeneratorsAnswerTwoTurnsAtOnce(unittest.TestCase):
+    """gen0 and gen1 have one slot each. A turn carried while gen0 writes a
+    reply is answered on gen1, not queued behind gen0."""
+
+    def test_the_second_turn_is_answered_on_the_free_generator(self):
+        pool = make_pool([
+            {"name": "gen0", "url": "http://gen0", "pref": 0, "prefill": False},
+            {"name": "gen1", "url": "http://gen1", "pref": 0, "prefill": False},
+            {"name": "cpu", "url": "http://cpu", "pref": 1,
+             "generate": [router.SYSTEMONE]}])
+        gen0, gen1, cpu = pool.backends
+        for be in pool.backends:
+            be.update(up=True, n_ctx=150000)
+        gen0["busy"] = 1                       # another reply runs
+        client = FakeClient()
+        turn = threading.Thread(target=pool.turn, daemon=True, args=(
+            router.Ask("/v1/chat/completions", prompt(10), "c1"), client))
+        turn.start()
+        turn.join(5)
+        client._alive = False                  # ends a wait gone wrong
+        with pool.cv:
+            pool.cv.notify_all()
+        turn.join(5)
+        self.assertEqual(client.relayed, [("gen1", "c1")])
+        self.assertEqual((gen0["busy"], gen1["busy"], cpu["busy"]), (1, 0, 0))
+
+
 class AFaultInTheWaitGivesTheReaderBackOnce(unittest.TestCase):
     """A fault nobody planned for, raised while a turn waits for a generator
     with its reader already given back. The turn's ending gave the reader
@@ -1352,7 +1379,7 @@ class AFaultInTheWaitGivesTheReaderBackOnce(unittest.TestCase):
         gpu.update(up=True, n_ctx=150000, draining=True)
         cpu.update(up=True, n_ctx=150000)
         looked = []
-        first_look = pool.generator
+        first_look = pool._generators
 
         def fault_on_the_second_look(*args, **kwargs):
             looked.append(None)
@@ -1360,7 +1387,7 @@ class AFaultInTheWaitGivesTheReaderBackOnce(unittest.TestCase):
                 raise RuntimeError("a fault in the wait")
             return first_look(*args, **kwargs)
 
-        pool.generator = fault_on_the_second_look
+        pool._generators = fault_on_the_second_look
         client = FakeClient()
         pool.turn(router.Ask("/v1/chat/completions", prompt(10), "c1"),
                   client)

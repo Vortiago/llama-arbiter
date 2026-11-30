@@ -3540,8 +3540,15 @@ class WhoIsWaiting(unittest.TestCase):
         started = threading.Event()
 
         def queue_for_it():
+            with self.pool.cv:
+                place = self.pool._join_generate_queue(
+                    500, self.pool.backends[1])
             started.set()
-            self.pool._wait_to_generate(gpu, lambda: not len(seen))
+            try:
+                self.pool._wait_to_generate(place, lambda: not len(seen))
+            finally:
+                with self.pool.cv:
+                    self.pool._leave_generate_queue(place)
 
         hand = threading.Thread(target=queue_for_it, daemon=True)
         hand.start()
@@ -5305,6 +5312,120 @@ class AReaderThatMayNotGenerateIsFreedForTheWait(unittest.TestCase):
         self.assertEqual(self.pool.generate_waits["gpu"], 0)
 
 
+class SeveralGenerators(unittest.TestCase):
+    """Generators of the same pref are peers, each with one slot. A turn
+    read on a reader takes whichever peer is free, and turns that wait for
+    one share one queue, first come, first served. Two one-slot processes
+    wrote 11.72 tok/s at 128k depth where one two-slot process wrote 8.49."""
+
+    def setUp(self):
+        self.pool = make_pool(
+            [{"name": "gen0", "url": "http://gen0", "pref": 0,
+              "prefill": False, "generate": True},
+             {"name": "gen1", "url": "http://gen1", "pref": 0,
+              "prefill": False, "generate": True},
+             {"name": "cpu", "url": "http://cpu", "pref": 1,
+              "prefill": True, "generate": False}],
+            tuning=replace(SANDBOX.tuning, handoff=True), watch=False)
+        self.gen0, self.gen1, self.cpu = self.pool.backends
+        for be in self.pool.backends:
+            be.update(up=True, slots=1, n_ctx=150000)
+        self.cpu["slots"] = 2
+        self.link = linked(self.pool, FakeLink(written=200_000_000))
+        self.gone = set()
+        self.got = {}
+        self.threads = []
+
+    def tearDown(self):
+        self.gone.update(self.got.keys() | {"a", "b"})
+        with self.pool.cv:
+            self.pool.cv.notify_all()
+        for thread in self.threads:
+            thread.join(10)
+
+    def reading(self, conv, slot):
+        """A turn that has read its prompt in this cpu slot."""
+        self.pool.pins[conv] = dict(pin("cpu", slot=slot, inflight=True),
+                                    using=slot)
+        self.pool.turns[conv] = conv
+        self.cpu["busy"] += 1
+
+    def carry(self, conv, slot=0):
+        """hand_off on a thread. Returns once the turn waits to generate,
+        or has its answer."""
+        self.reading(conv, slot)
+
+        def run():
+            try:
+                self.got[conv] = self.pool.hand_off(
+                    conv, self.cpu, 1000,
+                    alive=lambda: conv not in self.gone)
+            except Exception as err:
+                self.got[conv] = err
+        thread = threading.Thread(target=run, daemon=True)
+        self.threads.append(thread)
+        waiting = self.pool.status()["waiting_to_generate"]
+        thread.start()
+        for _ in range(300):
+            if (conv in self.got
+                    or self.pool.status()["waiting_to_generate"] > waiting):
+                return thread
+            time.sleep(0.01)
+        self.fail(f"{conv} never began to wait")
+
+    def free(self, be, tell=True):
+        with self.pool.cv:
+            be["busy"] = 0
+            if tell:
+                self.pool.cv.notify_all()
+
+    def test_a_busy_generator_sends_the_turn_to_its_free_peer(self):
+        self.gen0["busy"] = 1
+        self.assertIs(self.pool.generator(1000, self.cpu), self.gen1)
+
+    def test_the_turn_is_carried_to_the_free_peer(self):
+        self.gen0["busy"] = 1
+        self.carry("a").join(10)
+        self.assertIs(self.got["a"], self.gen1)
+        self.assertEqual(self.pool.pins["a"]["backend"], "gen1")
+
+    def test_a_waiting_turn_takes_the_first_generator_that_frees(self):
+        self.gen0["busy"] = self.gen1["busy"] = 1
+        waiting = self.carry("a")
+        self.free(self.gen1)
+        waiting.join(10)
+        self.assertIs(self.got["a"], self.gen1)
+
+    def test_turns_waiting_on_both_are_counted_once(self):
+        self.gen0["busy"] = self.gen1["busy"] = 1
+        self.carry("a")
+        self.carry("b", slot=1)
+        self.assertEqual(self.pool.status()["waiting_to_generate"], 2)
+
+    def test_a_peer_with_nothing_to_save_comes_first(self):
+        """The read is parked and restored whichever peer takes it, so a
+        move between peers costs nothing more. A peer whose slot holds
+        another conversation's cache with no copy costs a save first."""
+        self.pool.pins["other"] = pin("gen0", slot=0)
+        self.assertIs(self.pool.generator(1000, self.cpu), self.gen1)
+
+    def test_between_equal_peers_the_table_order(self):
+        self.assertIs(self.pool.generator(1000, self.cpu), self.gen0)
+
+    def test_the_queue_keeps_its_order_when_a_generator_drains(self):
+        """A drain or a restart of one peer must not send the turns waiting
+        for it to the back of the queue."""
+        self.gen0["busy"] = self.gen1["busy"] = 1
+        first = self.carry("a")
+        with self.pool.cv:
+            self.gen0["draining"] = True   # and nobody told yet
+        second = self.carry("b", slot=1)
+        self.free(self.gen1)
+        first.join(5)
+        self.assertIs(self.got.get("a"), self.gen1)
+        self.assertNotIn("b", self.got, "the later turn passed the first")
+
+
 class TheFirstTurnToWaitGeneratesFirst(unittest.TestCase):
     """Turns that wait for a generator slot take it in the order they began
     to wait. Polled, every waiter raced for a freed slot, and a turn that
@@ -5332,19 +5453,22 @@ class TheFirstTurnToWaitGeneratesFirst(unittest.TestCase):
             thread.join(10)
 
     def wait_in_the_queue(self, name, patience=5.0):
+        with self.pool.cv:
+            place = self.pool._join_generate_queue(1000, self.cpu)
+
         def wait():
-            self.got[name] = self.pool._wait_to_generate(
-                self.gpu, lambda: name not in self.gone,
-                time.time() + patience)
+            try:
+                got = self.pool._wait_to_generate(
+                    place, lambda: name not in self.gone,
+                    time.time() + patience)
+                self.got[name] = got and got[1]
+            finally:
+                with self.pool.cv:
+                    self.pool._leave_generate_queue(place)
         thread = threading.Thread(target=wait, daemon=True)
         self.threads.append(thread)
-        waiting = self.pool.generate_waits["gpu"]
-        thread.start()
-        for _ in range(300):
-            if self.pool.generate_waits["gpu"] > waiting or name in self.got:
-                return thread
-            time.sleep(0.01)
-        self.fail(f"{name} never began to wait")
+        thread.start()                     # its place is already taken
+        return thread
 
     def test_a_slot_freed_goes_to_the_turn_that_waited_first(self):
         first = self.wait_in_the_queue("first")
@@ -5372,7 +5496,9 @@ class TheFirstTurnToWaitGeneratesFirst(unittest.TestCase):
         first = self.wait_in_the_queue("first")
         with self.pool.cv:
             self.gpu["busy"] = 0           # freed, and nobody told yet
-            claimed = self.pool._take_generator_slot(self.gpu)
+            place = self.pool._join_generate_queue(1000, self.cpu)
+            claimed = self.pool._claim_generator(place)
+            self.pool._leave_generate_queue(place)
         first.join(5)
         self.assertIsNone(claimed)
         self.assertEqual(self.got, {"first": 0})

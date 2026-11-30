@@ -999,6 +999,29 @@ class TheGeneratorIsBusy(EndToEnd):
         self.assertEqual(pool.pins["second"]["backend"], "gpu")
 
 
+class TwoGeneratorsWriteTwoReplies(EndToEnd):
+    """gen0 and gen1 have one slot each. While gen0 writes one reply, the
+    next turn is carried to gen1 rather than queued behind gen0."""
+
+    def test_the_second_turn_generates_on_the_free_generator(self):
+        pool = self.pool([self.stub("gen0", 0, prefill=False),
+                          self.stub("gen1", 0, prefill=False),
+                          self.stub("cpu", 1, busy_ms=READ_MS,
+                                    generate=[router.SYSTEMONE])])
+        url = self.serve(pool)
+
+        self.gen0.hold()              # the first reply holds gen0's one slot
+        self.start_turn(url, "first")
+        self.assertTrue(wait_for(lambda: self.backend(pool, "gen0")["busy"] == 1),
+                        "the first conversation never reached gen0")
+        second = self.start_turn(url, "second")
+        self.assertTrue(wait_for(lambda: "reply" in second or "error" in second,
+                                 patience=30), f"it never finished: {second}")
+        self.assertNotIn("error", second, f"{second.get('error')}")
+        self.assertEqual([c["key"] for c in self.gen1.answers], ["second"])
+        self.gen0.release()
+
+
 class ANonTypedTurnNeverGeneratesOnACpu(EndToEnd):
     """A cpu may read a chat prompt, but it may not answer one.
 

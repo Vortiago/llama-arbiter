@@ -46,9 +46,10 @@ One `llama-server` process. Each one prefills, generates, or does both.
 _Avoid_: instance, server, worker, node
 
 **Generator**:
-The backend a turn moves to after another backend reads its prompt: the
-first in pref order that generates and comes before the reader. It may
-prefill as well.
+The backend a turn moves to after another backend reads its prompt: one of
+the backends of the best pref that generate and come before the reader.
+Generators of one pref are peers, and a turn takes whichever has a free
+slot. It may prefill as well.
 _Avoid_: writer, responder
 
 **Slot**:
