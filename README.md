@@ -270,6 +270,10 @@ lists what those tests found.
 - A read sends nothing for tens of minutes. The router holds the stream open
   with the keep-alive of that protocol: a comment for OpenAI, a `ping` event
   for anthropic.
+- A turn read on a backend that may not answer it waits for a generator. It
+  holds no slot on the reader while it waits, and the turns that wait get a
+  generator slot first come, first served. After 30 minutes the turn gets a
+  529 `overloaded_error`, which Claude Code sends again.
 - The router names a conversation from `x-claude-code-session-id` or
   `prompt_cache_key`. If a request carries neither, it hashes the start of the
   prompt.

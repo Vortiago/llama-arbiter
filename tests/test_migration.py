@@ -5317,7 +5317,7 @@ class TheFirstTurnToWaitGeneratesFirst(unittest.TestCase):
         for thread in self.threads:
             thread.join(10)
 
-    def wait_in_line(self, name, patience=5.0):
+    def wait_in_the_queue(self, name, patience=5.0):
         def wait():
             self.got[name] = self.pool._wait_to_generate(
                 self.gpu, lambda: name not in self.gone,
@@ -5333,17 +5333,17 @@ class TheFirstTurnToWaitGeneratesFirst(unittest.TestCase):
         self.fail(f"{name} never began to wait")
 
     def test_a_slot_freed_goes_to_the_turn_that_waited_first(self):
-        first = self.wait_in_line("first")
+        first = self.wait_in_the_queue("first")
         with self.pool.cv:
             self.gpu["busy"] = 0           # freed, and nobody told yet
-        second = self.wait_in_line("second", patience=0.5)
+        second = self.wait_in_the_queue("second", patience=0.5)
         second.join(5)
         first.join(5)
         self.assertEqual(self.got, {"first": 0, "second": None})
 
     def test_a_turn_whose_client_left_gives_up_its_place(self):
-        first = self.wait_in_line("first")
-        second = self.wait_in_line("second")
+        first = self.wait_in_the_queue("first")
+        second = self.wait_in_the_queue("second")
         self.gone.add("first")
         with self.pool.cv:
             self.gpu["busy"] = 0
@@ -5351,6 +5351,17 @@ class TheFirstTurnToWaitGeneratesFirst(unittest.TestCase):
         first.join(5)
         second.join(5)
         self.assertEqual(self.got, {"first": None, "second": 0})
+
+    def test_a_carry_that_need_not_wait_does_not_pass_the_queue(self):
+        """A carry claims a free generator slot at once only while nobody
+        waits for one. Otherwise it would pass every turn in the queue."""
+        first = self.wait_in_the_queue("first")
+        with self.pool.cv:
+            self.gpu["busy"] = 0           # freed, and nobody told yet
+            claimed = self.pool._take_generator_slot(self.gpu)
+        first.join(5)
+        self.assertIsNone(claimed)
+        self.assertEqual(self.got, {"first": 0})
 
 
 class WhatMustStayResident(unittest.TestCase):

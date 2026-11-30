@@ -119,7 +119,7 @@ class Pool:
         # Backend name -> the turns waiting for one of its slots, first come
         # first. Written only by _wait_to_generate: a place joins when the
         # wait begins and leaves when it ends, whatever way it ends.
-        self.generate_lines = {be["name"]: [] for be in self.backends}
+        self.generate_queues = {be["name"]: [] for be in self.backends}
         self.wait_seq = 0
         self.flow = Flow(self.tuning.flow_log)
         # The last few slot files written or read.
@@ -1714,7 +1714,7 @@ class Pool:
         Between the save and the restore the conversation is parked, so a
         failure leaves it parked, not lost.
 
-        Four ways out, and they say different things about who holds
+        Five ways out, and they say different things about who holds
         `source`:
           `source`  nothing was carried, and the caller still holds it
           None      the cache is parked and `source` is already released
@@ -2007,18 +2007,18 @@ class Pool:
             return None
 
     def _wait_to_generate(self, target, alive, deadline=math.inf):
-        """Wait in line until the generator has a slot. Returns the slot id,
-        or None when the generator cannot serve this turn, the client left,
-        or the deadline passed.
+        """Wait in the queue until the generator has a slot. Returns the slot
+        id, or None when the generator cannot serve this turn, the client
+        left, or the deadline passed.
 
         First come, first served. Polled, every waiter raced for a freed
         slot, and a turn that had waited minutes could lose it to one that
         had just arrived."""
-        line = self.generate_lines[target["name"]]
+        turns_waiting = self.generate_queues[target["name"]]
         place = object()
         with self.cv:
             self.generate_waits[target["name"]] += 1
-            line.append(place)
+            turns_waiting.append(place)
         try:
             while True:
                 with self.cv:
@@ -2037,16 +2037,16 @@ class Pool:
         finally:
             with self.cv:
                 self.generate_waits[target["name"]] -= 1
-                line.remove(place)
-                self.cv.notify_all()       # the next in line may be first now
+                turns_waiting.remove(place)
+                self.cv.notify_all()       # the next in the queue may be first
 
     def _take_generator_slot(self, target, place=None):
         """Claim a free slot on the generator for a carried turn, or None.
-        `place` is the turn's place in line. Only the first in line, or a
+        `place` is the turn's place in the queue. Only the first in it, or a
         turn with no place when nobody waits, takes a slot. Held under the
         lock."""
-        line = self.generate_lines[target["name"]]
-        if line and line[0] is not place:
+        turns_waiting = self.generate_queues[target["name"]]
+        if turns_waiting and turns_waiting[0] is not place:
             return None
         if (not target["up"] or target.get("draining")
                 or target["busy"] >= target["slots"]):
