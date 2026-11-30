@@ -11,7 +11,7 @@ from ..sizing import VISION
 from ..store.backendlog import CacheWatch, read_config, read_vision
 from ..store.events import EventLog
 from ..store.files import adopt_files, opening_key, shelf_of, trim_openings
-from ..transport import Gone, Overloaded, Rejected
+from ..transport import Gone, Overloaded, Rejected, reader_released
 from ..backend.link import Link
 from ..backend.poll import (accepted_positions, counters, read_rate,
                             slot_state, stats)
@@ -1722,9 +1722,9 @@ class Pool:
                     the caller still holds `source`, and its ending is the
                     one that releases it and parks what the read got through
           Rejected  no generator could take it. The caller holds `source`
-                    again
-          Overloaded  none did within generate_patience. The caller
-                    holds `source` again
+                    again, unless the exception's `reader_released` says the
+                    reader was given back for the wait
+          Overloaded  none did within generate_patience. As Rejected
 
         `migrate` false asks for a turn that is not worth carrying: a park and
         a recall of the whole slot, to write one token. A source that may not
@@ -1835,7 +1835,10 @@ class Pool:
                         source["busy"] += 1
                     return source
                 if time.time() > deadline:
-                    return self._out_of_patience(source, True, path)
+                    if not released:
+                        with self.cv:
+                            source["busy"] += 1    # its slot is still claimed
+                    return self._out_of_patience(source, released, path)
                 # `generate: false` is an operator's setting. The turn is parked
                 # on disk, the cheapest place to wait. Wait for a generator.
                 target = self.generator(tokens, source, path)
@@ -1858,10 +1861,14 @@ class Pool:
                 with self.cv:
                     target["busy"] -= 1
                     target["handed"].discard(free)
-                    source["busy"] += 1        # it generates where it read instead
+                    if not released:
+                        source["busy"] += 1    # its slot is still claimed
                     self.cv.notify_all()
-                return self._carry_failed(
-                    source, f"{target['name']} refused the restore", path)
+                why = f"{target['name']} refused the restore"
+                if released:
+                    raise reader_released(Rejected(
+                        f"no generator could take its prompt ({why})"))
+                return self._carry_failed(source, why, path)
 
             with self.cv:
                 target["handed"].discard(free)
@@ -1959,15 +1966,13 @@ class Pool:
         return self._stay(source, why, path)
 
     def _out_of_patience(self, source, released, path=None):
-        """No generator took the turn within generate_patience. A read
-        already released takes its reader back, so the caller's ending
-        releases it once, as on every other way out. A reader that may
-        answer this path answers it, slowly. Otherwise the turn is
-        Overloaded, which the client sends again."""
-        if released:
-            with self.cv:
-                source["busy"] += 1
+        """No generator took the turn within generate_patience. A reader
+        that may answer this path answers it, slowly. Otherwise the turn is
+        Overloaded, which the client sends again. `released` says the reader
+        was given back for the wait, and the exception says so too."""
         why = f"no generator was free within {self.tuning.generate_patience:.0f}s"
+        if released:
+            raise reader_released(Overloaded(why))
         if generates(source, path):
             return self._stay(source, why, path)
         raise Overloaded(why)

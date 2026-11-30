@@ -1282,8 +1282,9 @@ class AWaitForAGeneratorHasADeadline(unittest.TestCase):
         with self.assertRaises(router.Overloaded):
             pool.hand_off("c1", cpu, 10, path="/v1/chat/completions",
                           alive=lambda: True)
-        # The caller holds the reader again, and its ending releases it.
-        self.assertEqual(cpu["busy"], 1)
+        # The reader went back for the wait and stays given back: another
+        # turn may read in its slot by now.
+        self.assertEqual(cpu["busy"], 0)
         self.assertEqual(pool.generate_waits["gpu"], 0,
                          "the wait outlived the handoff")
         self.assertEqual(gpu["handed"], set())

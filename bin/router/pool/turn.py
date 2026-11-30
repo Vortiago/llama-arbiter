@@ -30,7 +30,7 @@ from ..protocol.body import (hoist_system, prompt_cuts, read_only,
                              wants_stream)
 from ..protocol.sse import opening_event
 from ..sizing import request_cost
-from ..transport import Gone, Overloaded
+from ..transport import Gone, Overloaded, holds_reader
 
 
 def capture(directory, conv, body, keep):
@@ -320,9 +320,13 @@ class Turn:
                   f"into {be['name']} ({client.went})", flush=True)
             left = True
         except Overloaded as err:
+            if not holds_reader(err):
+                serving = None                 # nothing left to release
             client.settle()                    # before the stream's last word
             client.fail(529, str(err))
         except Exception as err:
+            if not holds_reader(err):
+                serving = None                 # nothing left to release
             client.settle()                    # before the stream's last word
             client.fail(502, f"{be['name']}: {err}")
         finally:

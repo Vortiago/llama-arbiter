@@ -5270,14 +5270,28 @@ class AReaderThatMayNotGenerateIsFreedForTheWait(unittest.TestCase):
 
     def test_a_refused_restore_fails_the_turn_rather_than_answer_here(self):
         """The slot may hold another prompt by now, and the reader may not
-        answer this path anyway. The caller holds the reader again and its
-        ending releases it."""
+        answer this path anyway. The reader was given back already, so the
+        turn fails holding nothing, and says so to its caller."""
         self.link.fail_on = "restore"
         self.wait_for_the_line()
         self.free_the_gpu()
         self.assertIsInstance(self.got[0], router.Rejected)
-        self.assertEqual(self.cpu["busy"], 1)
+        self.assertTrue(self.got[0].reader_released)
+        self.assertEqual(self.cpu["busy"], 0)
         self.assertEqual(self.gpu["busy"], 0)
+
+    def test_a_give_up_does_not_take_back_a_reader_another_turn_holds(self):
+        """Taken back for the caller's ending to release, the reader counted
+        two turns in its one slot until that ending ran, and refused every
+        other read meanwhile."""
+        self.pool.tuning = replace(self.pool.tuning, generate_patience=0.5)
+        self.wait_for_the_line()
+        with self.pool.cv:
+            self.pool._take(self.cpu, "b", tokens=10)  # the next read
+        self.hand.join(10)
+        self.assertIsInstance(self.got[0], router.Overloaded)
+        self.assertTrue(self.got[0].reader_released)
+        self.assertEqual(self.cpu["busy"], 1, "the reader counts b alone")
 
     def test_a_client_that_leaves_ends_the_wait_holding_nothing(self):
         self.wait_for_the_line()
