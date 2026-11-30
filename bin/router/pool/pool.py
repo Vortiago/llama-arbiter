@@ -2011,20 +2011,6 @@ class Pool:
             return self._stay(source, why, path)
         raise Overloaded(why)
 
-    def generator(self, tokens, source, path=None):
-        """The backend a turn read on `source` moves to now, or None: it
-        stays. One of _generators, ranked as _claim_generator ranks them,
-        with a free slot first. Busy is a queue to join, not a reason to
-        stay."""
-        with self.cv:
-            peers = self._generators(tokens, source, path)
-            ranked = sorted(((be, next(iter(self._free_generator_slots(be)),
-                                       None))
-                             for be in peers),
-                            key=lambda pair: (pair[1] is None,
-                                              self._generator_rank(*pair)))
-            return ranked[0][0] if ranked else None
-
     def _eligible_generators(self, tokens, source, path=None):
         """Every backend a turn read on `source` may move to, up or not, in
         pref order: it generates this path and is big enough. pref is the

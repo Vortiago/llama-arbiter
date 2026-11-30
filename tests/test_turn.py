@@ -959,11 +959,15 @@ class ACpuGeneratesOnlyTypedTurns(unittest.TestCase):
 
     def test_a_chat_turn_is_never_sent_to_the_cpu_to_generate(self):
         pool, gpu, cpu = self.duo()
-        self.assertIs(pool.generator(10, cpu, "/v1/chat/completions"), gpu)
+        with pool.cv:
+            self.assertEqual(pool._generators(10, cpu, "/v1/chat/completions"),
+                             [gpu])
 
     def test_a_draining_gpu_leaves_no_generator_at_all(self):
         pool, gpu, cpu = self.duo(draining=True)
-        self.assertIsNone(pool.generator(10, cpu, "/v1/chat/completions"))
+        with pool.cv:
+            self.assertEqual(pool._generators(10, cpu, "/v1/chat/completions"),
+                             [])
 
     def test_a_chat_handoff_waits_rather_than_stay_on_the_cpu(self):
         pool, gpu, cpu = self.duo(draining=True)

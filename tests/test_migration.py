@@ -1731,8 +1731,8 @@ class ParkBeforeAdmitting(SlotDirCase):
         """A copy from an earlier turn is a prefix, not the slot.
 
         Asking only whether a copy existed froze it at the first park: on a
-        pool where every backend reads - the shipped default, and what
-        generator() returns None for - nothing else writes one, so turn 10
+        pool where every backend reads, the shipped default where no turn
+        moves to a generator, nothing else writes one, so turn 10
         recalled turn 1 and read the nine turns between from cold."""
         self.pool.pins["old"] = pin("cpu", slot=0, last=1.0, turns=4,
                                     parked="old.park", parked_turn=1)
@@ -4353,6 +4353,13 @@ class WhatIsLeftToRead(unittest.TestCase):
         self.assertGreaterEqual(row["prompt"], 0)
 
 
+def generates_on(pool, tokens, source, path=None):
+    """The names of the generators a turn read on `source` may take a slot
+    on now, or [] when it is answered where it was read."""
+    with pool.cv:
+        return [be["name"] for be in pool._generators(tokens, source, path)]
+
+
 class WhereToGenerate(unittest.TestCase):
     """A turn moves to the best place to generate that will take it.
 
@@ -4384,49 +4391,49 @@ class WhereToGenerate(unittest.TestCase):
         be["busy"] = be["slots"]
 
     def test_the_gpu(self):
-        self.assertEqual(self.pool.generator(1000, self.cpu)["name"], "gpu")
+        self.assertEqual(generates_on(self.pool, 1000, self.cpu), ["gpu"])
 
     def test_the_gpu_even_when_every_cpu_is_idle_and_it_is_not(self):
         """Busy is a queue to join, not a reason to go elsewhere."""
         self.fill(self.gpu)
-        self.assertEqual(self.pool.generator(1000, self.cpu)["name"], "gpu")
+        self.assertEqual(generates_on(self.pool, 1000, self.cpu), ["gpu"])
 
     def test_never_a_cpu(self):
         for be in self.pool.backends:
             self.fill(be)
-        self.assertEqual(self.pool.generator(1000, self.cpu2)["name"], "gpu")
+        self.assertEqual(generates_on(self.pool, 1000, self.cpu2), ["gpu"])
 
     def test_nothing_when_the_gpu_is_down(self):
         self.gpu["up"] = False
-        self.assertIsNone(self.pool.generator(1000, self.cpu))
+        self.assertEqual(generates_on(self.pool, 1000, self.cpu), [])
 
     def test_nothing_when_the_gpu_is_draining(self):
         self.gpu["draining"] = True
-        self.assertIsNone(self.pool.generator(1000, self.cpu))
+        self.assertEqual(generates_on(self.pool, 1000, self.cpu), [])
 
     def test_nothing_when_the_prompt_outgrew_the_gpu(self):
         self.gpu["n_ctx"] = 4096
-        self.assertIsNone(self.pool.generator(100000, self.cpu))
+        self.assertEqual(generates_on(self.pool, 100000, self.cpu), [])
 
     def test_a_generator_that_also_reads_is_still_the_place_to_generate(self):
         """The rule that kept chat on a cpu at 5-7 tokens/s: an instance
         that read as well was never a place to carry a turn to."""
         self.gpu["prefill"] = True
-        self.assertEqual(self.pool.generator(1000, self.cpu)["name"], "gpu")
+        self.assertEqual(generates_on(self.pool, 1000, self.cpu), ["gpu"])
 
     def test_a_generator_that_reads_some_paths_is_the_place_for_all(self):
         self.gpu["prefill"] = ["/v1/systemone"]
-        self.assertEqual(self.pool.generator(1000, self.cpu)["name"], "gpu")
+        self.assertEqual(generates_on(self.pool, 1000, self.cpu), ["gpu"])
 
     def test_nothing_when_the_turn_was_read_on_the_gpu(self):
         """It is already in the best place: no carry to make."""
         self.gpu["prefill"] = True
-        self.assertIsNone(self.pool.generator(1000, self.gpu))
+        self.assertEqual(generates_on(self.pool, 1000, self.gpu), [])
 
     def test_the_next_in_order_when_the_gpu_cannot_take_it(self):
         """pref is the order. With the gpu down, the next one in it."""
         self.gpu["up"] = False
-        self.assertEqual(self.pool.generator(1000, self.cpu2)["name"], "cpu")
+        self.assertEqual(generates_on(self.pool, 1000, self.cpu2), ["cpu"])
 
     def test_nothing_from_a_peer_of_the_same_pref(self):
         """Equal pref says neither is a better place to generate, so a carry
@@ -4434,24 +4441,24 @@ class WhereToGenerate(unittest.TestCase):
         self.gpu["up"] = False
         for be in (self.cpu, self.cpu0, self.cpu2):
             be["pref"] = 1
-        self.assertIsNone(self.pool.generator(1000, self.cpu2))
+        self.assertEqual(generates_on(self.pool, 1000, self.cpu2), [])
 
     def test_nothing_after_the_reader_in_the_order(self):
         """A generator the operator ranked below the reader is no better
         place to generate, even one that does nothing else."""
         self.gpu["pref"] = 5
-        self.assertIsNone(self.pool.generator(1000, self.cpu))
+        self.assertEqual(generates_on(self.pool, 1000, self.cpu), [])
 
     def test_any_generator_for_a_reader_that_may_not_generate(self):
         self.cpu["generate"] = False
         self.gpu["pref"] = 5
-        self.assertEqual(self.pool.generator(1000, self.cpu)["name"], "cpu0")
+        self.assertEqual(generates_on(self.pool, 1000, self.cpu), ["cpu0"])
 
     def test_nothing_when_the_candidate_does_not_generate(self):
         """prefill off and generate off is refused at startup, but a backend
         that only prefills is not a place to carry a turn to."""
         self.gpu["generate"] = False
-        self.assertIsNone(self.pool.generator(1000, self.cpu))
+        self.assertEqual(generates_on(self.pool, 1000, self.cpu), [])
 
 
 class AnInstanceThatDoesNotGenerate(unittest.TestCase):
@@ -5373,6 +5380,14 @@ class SeveralGenerators(unittest.TestCase):
             time.sleep(0.01)
         self.fail(f"{conv} never began to wait")
 
+    def first_claim(self):
+        """The generator a carried turn from the cpu claims a slot on."""
+        with self.pool.cv:
+            place = self.pool._join_generate_queue(1000, self.cpu)
+            got = self.pool._claim_generator(place)
+            self.pool._leave_generate_queue(place)
+        return got and got[0]
+
     def free(self, be, tell=True):
         with self.pool.cv:
             be["busy"] = 0
@@ -5381,7 +5396,7 @@ class SeveralGenerators(unittest.TestCase):
 
     def test_a_busy_generator_sends_the_turn_to_its_free_peer(self):
         self.gen0["busy"] = 1
-        self.assertIs(self.pool.generator(1000, self.cpu), self.gen1)
+        self.assertIs(self.first_claim(), self.gen1)
 
     def test_the_turn_is_carried_to_the_free_peer(self):
         self.gen0["busy"] = 1
@@ -5407,10 +5422,10 @@ class SeveralGenerators(unittest.TestCase):
         move between peers costs nothing more. A peer whose slot holds
         another conversation's cache with no copy costs a save first."""
         self.pool.pins["other"] = pin("gen0", slot=0)
-        self.assertIs(self.pool.generator(1000, self.cpu), self.gen1)
+        self.assertIs(self.first_claim(), self.gen1)
 
     def test_between_equal_peers_the_table_order(self):
-        self.assertIs(self.pool.generator(1000, self.cpu), self.gen0)
+        self.assertIs(self.first_claim(), self.gen0)
 
     def restores_while_the_first_hangs(self):
         """Carry a, whose restore hangs in the backend, then b. The
