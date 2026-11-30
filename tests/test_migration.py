@@ -1331,6 +1331,33 @@ class HoistSystem(unittest.TestCase):
         self.assertEqual(router.hoist_system(b"not json"), b"not json")
 
 
+class WhatAClientSaysAboutItself(unittest.TestCase):
+    """The timeout, the retry count and the version a client sends, for the
+    request event. A log of why clients left needs to know which timeout
+    each one ran with. Only bounded values are kept, never header text."""
+
+    CLAUDE = {"User-Agent": "claude-cli/2.1.330 (external, cli)",
+              "X-Stainless-Timeout": "600", "X-Stainless-Retry-Count": "2"}
+
+    def test_reads_the_timeout_the_retry_and_the_version(self):
+        self.assertEqual(router.client_facts(self.CLAUDE),
+                         {"client_timeout": 600, "client_retry": 2,
+                          "client_version": "2.1.330"})
+
+    def test_a_client_that_says_nothing_has_no_facts(self):
+        self.assertEqual(router.client_facts({"User-Agent": "curl/8.0"}), {})
+
+    def test_a_value_that_is_not_a_number_is_dropped(self):
+        facts = router.client_facts({"X-Stainless-Timeout": "soon",
+                                     "X-Stainless-Retry-Count": "-1"})
+        self.assertEqual(facts, {})
+
+    def test_no_text_of_the_header_is_kept(self):
+        facts = router.client_facts(
+            {"User-Agent": "claude-cli/2.1.330x" + "A" * 500})
+        self.assertEqual(facts, {})
+
+
 class SessionKey(unittest.TestCase):
     """Claude Code names its own session in a header, so the router does not
     have to guess a conversation from the text of the prompt."""

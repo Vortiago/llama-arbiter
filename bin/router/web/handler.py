@@ -2,7 +2,7 @@
 
 import hmac, http.client, http.server, json, os, select, socket, threading, time
 from pathlib import Path
-from ..identity import client_kind, session_key, short_key
+from ..identity import client_facts, client_kind, session_key, short_key
 from ..pool.turn import Ask
 from ..protocol.body import request_shape
 from ..protocol.splice import (AnthropicSplice, OaiUsageSplice, read_oai,
@@ -358,6 +358,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.system_fingerprint = None
         self.went = "closed its end"
         self.kind = client_kind(self.headers)
+        self.facts = client_facts(self.headers)
 
         if self.command == "GET" and path in ("/props", "/slots"):
             return self._pool_props(path)
@@ -408,6 +409,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     timings = None                             # the reply's own timings, if any
     system_fingerprint = None                  # what the backend says it is
     kind = None                                # which client program asked
+    facts = {}                                 # what it says about itself
     went = "closed its end"                    # why the client stopped waiting
 
     def alive(self):

@@ -28,7 +28,7 @@ The modules, in the order a turn meets them:
 
 from .backends import (DEFAULT_BACKENDS, by_place, generates, prefills,
                        read_backend_table)
-from .identity import (SHELF_MARKS, client_kind, conversation_id,
+from .identity import (SHELF_MARKS, client_facts, client_kind, conversation_id,
                        copy_is_current, file_safe, last_used, prompt_key,
                        session_key, short_key, worth_keeping)
 from .backend.poll import (RATE_FLOOR, accepted_positions, counters,
@@ -76,7 +76,7 @@ __all__ = ["ANTHROPIC_PING", "AnthropicSplice", "Ask", "CONFIG_FILES",
     "SYSTEMONE_LETTERS", "SYSTEMONE_RUBRIC", "SYSTEMONE_UP", "SYSTEM_ROLES",
     "Server", "Stamped", "Store", "Tuning", "Turn", "VISION", "WEB",
     "accepted_positions", "adopt_files", "answers", "anthropic", "by_place",
-    "cache_event", "capture", "client_config", "client_kind", "closes",
+    "cache_event", "capture", "client_config", "client_facts", "client_kind", "closes",
     "common_prefix", "content_size", "conversation_id", "copy_is_current",
     "counters", "cpu_times", "deepest_shared", "default_provider",
     "disk_summary", "file_safe", "generates", "gpu_query", "hoist_system",

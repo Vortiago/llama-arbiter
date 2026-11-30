@@ -1,6 +1,6 @@
 """What names a conversation, and what its files are called."""
 
-import hashlib, json, uuid
+import hashlib, json, re, uuid
 from .protocol.body import text_of
 
 def conversation_id(body):
@@ -137,6 +137,34 @@ def client_kind(headers):
     if "opencode" in agent:
         return "opencode"
     return agent.split("/")[0][:24] or None
+
+
+CLAUDE_VERSION_RE = re.compile(
+    r"claude-cli/(\d{1,4}\.\d{1,4}\.\d{1,6})(?![\w.])")
+
+
+def client_facts(headers):
+    """What a client says about itself, for the request event: the timeout
+    its SDK runs with in seconds, the retry this is, and the Claude Code
+    version. Only a bounded number or a version pattern is kept, never
+    header text, so nothing a header smuggles in reaches the log."""
+    lower = _lower(headers)
+    facts = {
+        "client_timeout": _count(lower.get("x-stainless-timeout"), 10 ** 7),
+        "client_retry": _count(lower.get("x-stainless-retry-count"), 1000),
+    }
+    version = CLAUDE_VERSION_RE.search(lower.get("user-agent") or "")
+    facts["client_version"] = version.group(1) if version else None
+    return {name: value for name, value in facts.items() if value is not None}
+
+
+def _count(text, most):
+    """A whole number from 0 to `most` out of a header, or None."""
+    try:
+        number = float(text)
+    except (TypeError, ValueError):
+        return None
+    return int(number) if 0 <= number <= most else None
 
 
 def prompt_key(body):

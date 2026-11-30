@@ -42,6 +42,7 @@ class FakeClient:
     """
 
     kind = "test"
+    facts = {}
     went = "closed its end"
 
     def __init__(self, alive=True):
@@ -737,6 +738,12 @@ class ARequestEventCarriesTheNumbers(unittest.TestCase):
         self.assertIsNone(row.get("waited_on"))
         self.assertEqual(row["readers_on_node"], 0)
         self.assertEqual(row["recall_s"], 0.0)
+
+    def test_what_the_client_said_about_itself_is_kept(self):
+        row = self.turn(facts={"client_timeout": 600, "client_retry": 1,
+                               "client_version": "2.1.330"})
+        self.assertEqual((row["client_timeout"], row["client_retry"],
+                          row["client_version"]), (600, 1, "2.1.330"))
 
 
 class TheWaitReasonIsSnapshotted(unittest.TestCase):

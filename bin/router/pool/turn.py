@@ -1,17 +1,19 @@
 """One turn: the steps from a prompt to the reply, and the seam back to
 whoever asked.
 
-A Turn talks to its client through five operations and two values. The
+A Turn talks to its client through six operations and three values. The
 handler is the only real client; a test writes its own, which is what lets a
 whole turn run with no socket.
 
     kind                   which client program asked, for the event log
+    facts                  what it says about itself in its headers: its
+                           timeout, retry and version, for the event log
     went                   why the client stopped waiting, once alive() is False
     alive()                False once the client has gone
     open(opening)          start the stream, with its protocol's opening event
     settle()               stop the keep-alive. Twice is safe
     relay(be, body, conv)  send this backend's reply to the client
-answer(payload)        send one whole reply the router composed
+    answer(payload)        send one whole reply the router composed
     fail(code, message)    say the turn cannot be served. Once a stream has
                            begun there is no status line left, so a client
                            that opened one may only be able to send `message`
@@ -364,7 +366,8 @@ class Turn:
                               est_tokens=tokens, n_cuts=len(cuts),
                               backend=be["name"], started=started,
                               took=round(took, 3), waited=round(waited, 3),
-                              left=left or None, **read, **record)
+                              left=left or None, **read, **record,
+                              **client.facts)
             # Only POST reaches a turn: the handler refuses every other method
             # on an inference path. The reader may not be the generator: a cpu
             # reads a chat prompt and the gpu says the words. Naming both keeps
