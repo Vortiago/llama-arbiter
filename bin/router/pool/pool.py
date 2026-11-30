@@ -48,6 +48,8 @@ class Place:
     path: str | None
     # The generators it counts against in Pool.generate_waits.
     names: list = field(default_factory=list)
+    # True until it has a slot, or its handoff ends.
+    waiting: bool = True
 
 
 class Pool:
@@ -129,7 +131,7 @@ class Pool:
         # The carried turns waiting for a generator slot, first come first,
         # one queue for every generator. Written only by _join_generate_queue
         # and _leave_generate_queue: a place joins when the handoff begins
-        # and leaves when it ends, whatever way it ends.
+        # and leaves when it has its slot, or when the handoff ends.
         self.generate_queue = []
         # Backend name -> the turns in the generate queue it could serve.
         # _owed reads it: a read there would pass them.
@@ -1185,8 +1187,9 @@ class Pool:
             if record:
                 record["slot"] = slot
 
-    def _free_slot(self, be):
-        """A slot id on this backend that is not working, or None.
+    def _free_generator_slots(self, be):
+        """The slots on this generator a carried turn can take now, lowest
+        first, no more than `busy` leaves room for. Held under the lock.
 
         The same three accounts pick_slot reads, for the generate side: a slot
         another turn was handed, a slot a copy is being read out of, and the
@@ -1194,14 +1197,14 @@ class Pool:
         one window were told the same slot and the second restore landed on
         the first turn's cache. `handed` is the fourth: a slot this router
         gave a carry whose restore has not landed yet."""
+        room = be["slots"] - be["busy"]
+        if room <= 0:
+            return []
         taken = self._turn_slots(be) | set(be["saving"]) | be["handed"]
         detail = be.get("slots_detail") or []
-        if not detail:
-            return None if 0 in taken else 0   # nothing reported yet
-        for slot in detail:
-            if not slot["busy"] and slot["id"] not in taken:
-                return slot["id"]
-        return None
+        ids = ([slot["id"] for slot in detail if not slot["busy"]] if detail
+               else range(be["slots"]))      # nothing reported yet
+        return [slot for slot in ids if slot not in taken][:room]
 
     def ensure_parked(self, be, skip_conv, remove=None):
         """Copy every cache on this backend to disk before a request lands. A
@@ -2015,7 +2018,8 @@ class Pool:
         stay."""
         with self.cv:
             peers = self._generators(tokens, source, path)
-            ranked = sorted(((be, self._free_generator_slot(be))
+            ranked = sorted(((be, next(iter(self._free_generator_slots(be)),
+                                       None))
                              for be in peers),
                             key=lambda pair: (pair[1] is None,
                                               self._generator_rank(*pair)))
@@ -2063,9 +2067,14 @@ class Pool:
         return place
 
     def _leave_generate_queue(self, place):
-        """Take a turn out of the generate queue, whatever way its handoff
-        ended. Held under the lock."""
-        self.generate_queue.remove(place)
+        """Take a turn out of the generate queue: once it has its slot, or
+        whatever way its handoff ended. Twice is safe. Held under the
+        lock."""
+        if not place.waiting:
+            return
+        place.waiting = False
+        self.generate_queue = [other for other in self.generate_queue
+                               if other is not place]
         for name in place.names:
             self.generate_waits[name] -= 1
         self.cv.notify_all()               # the next in the queue may be first
@@ -2108,32 +2117,37 @@ class Pool:
         table order. The read is parked and restored whichever peer takes
         it, so a move between peers costs nothing more. A slot that holds
         another conversation's cache with no copy costs a save first."""
-        ahead = set()
+        # Each turn ahead keeps back the free slot it would take, and only
+        # that one: the others are free for the turns behind it.
+        kept = set()
         for other in self.generate_queue:
             if other is place:
                 break
-            ahead.update(be["name"] for be in self._generators(
-                other.tokens, other.source, other.path))
-        free = [(be, self._free_generator_slot(be))
-                for be in self._generators(place.tokens, place.source,
-                                           place.path)
-                if be["name"] not in ahead]
-        free = [(be, slot) for be, slot in free if slot is not None]
-        if not free:
+            open_slots = self._open_slots(other, kept)
+            if open_slots:
+                be, slot = min(open_slots,
+                               key=lambda pair: self._generator_rank(*pair))
+                kept.add((be["name"], slot))
+        open_slots = self._open_slots(place, kept)
+        if not open_slots:
             return None
-        be, slot = min(free, key=lambda pair: self._generator_rank(*pair))
+        be, slot = min(open_slots, key=lambda pair: self._generator_rank(*pair))
         be["busy"] += 1                    # counted like a request
         # Recorded under the same hold, or a second carry inside this window
         # is handed the same slot and its restore lands on the first's cache.
         be["handed"].add(slot)
+        # It has its slot, so it holds back no turn behind it from here.
+        self._leave_generate_queue(place)
         return be, slot
 
-    def _free_generator_slot(self, be):
-        """A slot on this generator a carried turn can take now, or None.
-        Held under the lock."""
-        if be["busy"] >= be["slots"]:
-            return None
-        return self._free_slot(be)
+    def _open_slots(self, place, kept):
+        """The free generator slots this place may take, less those `kept`
+        for turns ahead of it, as (backend, slot). Held under the lock."""
+        return [(be, slot)
+                for be in self._generators(place.tokens, place.source,
+                                           place.path)
+                for slot in self._free_generator_slots(be)
+                if (be["name"], slot) not in kept]
 
     def _generator_rank(self, be, slot):
         """Order free generator slots: one that needs no save first, then

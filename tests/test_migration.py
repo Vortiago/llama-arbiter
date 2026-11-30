@@ -5350,16 +5350,16 @@ class SeveralGenerators(unittest.TestCase):
         self.pool.turns[conv] = conv
         self.cpu["busy"] += 1
 
-    def carry(self, conv, slot=0):
+    def carry(self, conv, slot=0, alive=None):
         """hand_off on a thread. Returns once the turn waits to generate,
         or has its answer."""
         self.reading(conv, slot)
+        alive = alive or (lambda: conv not in self.gone)
 
         def run():
             try:
                 self.got[conv] = self.pool.hand_off(
-                    conv, self.cpu, 1000,
-                    alive=lambda: conv not in self.gone)
+                    conv, self.cpu, 1000, alive=alive)
             except Exception as err:
                 self.got[conv] = err
         thread = threading.Thread(target=run, daemon=True)
@@ -5412,14 +5412,46 @@ class SeveralGenerators(unittest.TestCase):
     def test_between_equal_peers_the_table_order(self):
         self.assertIs(self.pool.generator(1000, self.cpu), self.gen0)
 
+    def restores_while_the_first_hangs(self):
+        """Carry a, whose restore hangs in the backend, then b. The
+        generators b may restore on, while a's restore still hangs."""
+        link = linked(self.pool, RestoreHangs(written=200_000_000))
+        self.addCleanup(link.go.set)
+        self.carry("a")
+        self.assertTrue(link.entered.wait(5), "a never began its restore")
+        self.carry("b", slot=1)
+        for _ in range(200):
+            later = [call[1:3] for call in link.calls
+                     if call[0] == "restore"][1:]
+            if later:
+                return later
+            time.sleep(0.01)
+        return []
+
+    def test_a_turn_restoring_on_one_peer_does_not_hold_back_the_other(self):
+        self.assertEqual(self.restores_while_the_first_hangs(), [("gen1", 0)])
+
+    def test_a_turn_restoring_does_not_hold_back_a_second_slot(self):
+        """One generator with two slots, the layout before gen1 exists."""
+        self.gen0["slots"] = 2
+        self.gen1["up"] = False
+        self.assertEqual(self.restores_while_the_first_hangs(), [("gen0", 1)])
+
     def test_the_queue_keeps_its_order_when_a_generator_drains(self):
         """A drain or a restart of one peer must not send the turns waiting
         for it to the back of the queue."""
         self.gen0["busy"] = self.gen1["busy"] = 1
-        first = self.carry("a")
+
+        def slow_to_notice():
+            if self.gen0.get("draining"):
+                time.sleep(0.5)            # b arrives meanwhile
+            return "a" not in self.gone
+
+        first = self.carry("a", alive=slow_to_notice)
         with self.pool.cv:
             self.gen0["draining"] = True   # and nobody told yet
-        second = self.carry("b", slot=1)
+            self.pool.cv.notify_all()
+        self.carry("b", slot=1)
         self.free(self.gen1)
         first.join(5)
         self.assertIs(self.got.get("a"), self.gen1)
