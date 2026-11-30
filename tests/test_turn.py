@@ -65,10 +65,11 @@ class FakeClient:
     def settle(self):
         self.did.append("settle")
 
-    def relay(self, be, body, conv):
+    def relay(self, be, body, conv, prefilled=None):
         self.relayed.append((be["name"], conv))
         self.did.append("relay")
         self.sent = body               # the body the backend was asked with
+        self.prefilled = prefilled     # what the read pass wrote
 
     def answer(self, payload):
         self.answered = payload
@@ -749,6 +750,15 @@ class ARequestEventCarriesTheNumbers(unittest.TestCase):
             "output_tokens": 0}})
         self.assertEqual((row["read_prompt_n"], row["read_cache_n"]), (12, 4))
         self.assertEqual(row["ctx"], 16)           # the depth of the prompt
+
+    def test_the_reply_is_told_what_the_read_pass_prefilled(self):
+        """The client reports it as the turn's cache write."""
+        client = FakeClient()
+        pool = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0}],
+                         link=TurnLink(reading=self.OAI_READ))
+        pool.backends[0].update(up=True, n_ctx=150000)
+        pool.turn(router.Ask("/v1/messages", prompt(10), "c1"), client)
+        self.assertEqual(client.prefilled, 12)
 
     def test_what_the_client_said_about_itself_is_kept(self):
         row = self.turn(facts={"client_timeout": 600, "client_retry": 1,

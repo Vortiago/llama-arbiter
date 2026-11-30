@@ -717,9 +717,9 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                            "input_tokens": read, "output_tokens": 1}}
         # No `timings` and no `__verbose`: to_json_anthropic emits neither
         # (see patches/anthropic-pass-id-slot.patch). The router's read pass
-        # posts to the client's own path, so on this route it gets no read
-        # counts at all - a real gap, and the stub has to show it rather than
-        # invent numbers the real endpoint does not send.
+        # posts to the client's own path, so on this route it counts the read
+        # from `usage`. The stub must not invent the `timings` the real
+        # endpoint does not send.
         return 200, json.dumps(reply).encode(), JSON
 
     def _messages_stream(self, be, body):

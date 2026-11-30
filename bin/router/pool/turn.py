@@ -12,7 +12,9 @@ whole turn run with no socket.
     alive()                False once the client has gone
     open(opening)          start the stream, with its protocol's opening event
     settle()               stop the keep-alive. Twice is safe
-    relay(be, body, conv)  send this backend's reply to the client
+    relay(be, body, conv, prefilled)
+                           send this backend's reply to the client, with what
+                           the read pass prefilled reported as a cache write
     answer(payload)        send one whole reply the router composed
     fail(code, message)    say the turn cannot be served. Once a stream has
                            begun there is no status line left, so a client
@@ -310,7 +312,8 @@ class Turn:
                                  slot if serving is be else None,
                                  client, start, read_stats)
             else:
-                client.relay(serving, body, conv)
+                client.relay(serving, body, conv,
+                             read_stats.get("read_prompt_n"))
         except Gone as gone:
             # Nobody to answer. What the read got through is parked below.
             print(f"[router] {short} left {gone}, {time.time() - start:.0f}s "

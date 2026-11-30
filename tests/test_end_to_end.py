@@ -1541,6 +1541,60 @@ class AnAnthropicStreamIsAMessageFromTheStart(EndToEnd):
         self.assertEqual(reply.read(len(router.PING)), router.PING)
 
 
+class SaidEvents:
+    """An event log that keeps what it was told, for a case to read."""
+
+    def __init__(self):
+        self.rows = []
+
+    def write(self, event, **fields):
+        self.rows.append(dict(fields, event=event))
+
+    def of(self, event):
+        return [row for row in self.rows if row["event"] == event]
+
+
+class TheReadPassIsReportedAsACacheWrite(EndToEnd):
+    """The reply finds the whole prompt cached, because the read pass wrote
+    it there. The client is told that write as cache_creation_input_tokens,
+    taken out of cache_read_input_tokens, and the log keeps it as
+    cache_write."""
+
+    def ask(self, stream):
+        self.said = SaidEvents()
+        pool = self.pool([self.stub("cpu", 0)], events=self.said)
+        url = self.serve(pool)
+        parts = urllib.parse.urlsplit(url)
+        conn = http.client.HTTPConnection(parts.hostname, parts.port, timeout=30)
+        self.addCleanup(conn.close)
+        conn.request("POST", "/v1/messages", json.dumps(
+            {"model": "q", "stream": stream, "max_tokens": 16,
+             "system": LONG_SYSTEM,
+             "messages": [{"role": "user", "content": "hi"}]}),
+            {"content-type": "application/json",
+             "x-claude-code-session-id": "written"})
+        return conn.getresponse()
+
+    def check(self, usage):
+        self.assertGreater(usage.get("cache_creation_input_tokens", 0), 0,
+                           f"no cache write: {usage}")
+        # Written after the last byte reaches the client.
+        self.assertTrue(wait_for(lambda: self.said.of("usage")),
+                        "no usage event was written")
+        (logged,) = self.said.of("usage")
+        self.assertEqual(logged["cache_write"],
+                         usage["cache_creation_input_tokens"])
+
+    def test_a_stream_says_what_the_read_pass_wrote(self):
+        events = dict(sse_events(self.ask(stream=True)))
+        self.check(events["message_delta"]["usage"])
+
+    def test_a_whole_reply_says_it_too(self):
+        reply = self.ask(stream=False)
+        self.assertEqual(reply.status, 200)
+        self.check(json.load(reply)["usage"])
+
+
 class AnIdleClientIsNotAGoneOne(EndToEnd):
     """A live client that sends nothing must never be judged to have left.
 

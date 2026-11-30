@@ -35,15 +35,50 @@ class Splice:
         return last
 
 
+def as_cache_write(usage, prefilled):
+    """The usage with what the read pass prefilled reported as a cache
+    write. The generator restores the read and finds it in the cache, so its
+    own count calls it a cache read. The tokens move from
+    cache_read_input_tokens, so the three input counts keep their sum:
+    Claude Code sizes its context from that sum, and a larger one can start
+    a compaction early."""
+    moved = min(prefilled or 0, usage.get("cache_read_input_tokens") or 0)
+    if moved <= 0:
+        return usage
+    return dict(usage,
+                cache_read_input_tokens=usage["cache_read_input_tokens"] - moved,
+                cache_creation_input_tokens=(
+                    usage.get("cache_creation_input_tokens") or 0) + moved)
+
+
+def with_cache_write(body, prefilled):
+    """A whole anthropic reply with its usage as_cache_write, or the body
+    as it came when that changes nothing or it is not one."""
+    try:
+        reply = json.loads(body)
+    except ValueError:
+        return body
+    usage = reply.get("usage") if isinstance(reply, dict) else None
+    if not isinstance(usage, dict):
+        return body
+    written = as_cache_write(usage, prefilled)
+    if written is usage:
+        return body
+    reply["usage"] = written
+    return json.dumps(reply).encode()
+
+
 class AnthropicSplice(Splice):
     """Join a backend's stream onto one the router has already opened.
 
     The backend's message_start must come out: two in one stream break every
-    parser. Its prompt token count moves onto the closing message_delta."""
+    parser. Its prompt token count moves onto the closing message_delta,
+    with what the read pass `prefilled` reported as a cache write."""
 
-    def __init__(self):
+    def __init__(self, prefilled=None):
         super().__init__()
         self.usage = None
+        self.prefilled = prefilled
         # What the client ends up seeing.
         self.reported = {}
 
@@ -56,7 +91,8 @@ class AnthropicSplice(Splice):
             return b""
         if name == "message_delta" and self.usage is not None:
             # The backend's own generation figures win.
-            merged = dict(self.usage, **(data.get("usage") or {}))
+            merged = as_cache_write(
+                dict(self.usage, **(data.get("usage") or {})), self.prefilled)
             self.usage = {}
             # Only when there is something to say. An empty `usage` written
             # onto a delta that carried none is not what an anthropic parser

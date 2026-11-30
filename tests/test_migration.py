@@ -5997,6 +5997,42 @@ class TheBackendsMessageStartIsTakenOut(unittest.TestCase):
         splice = router.AnthropicSplice()
         self.assertEqual(self.through(splice, self.END), self.END)
 
+    def usage_after(self, prefilled):
+        splice = router.AnthropicSplice(prefilled)
+        _, data = router.read_event(self.through(splice, self.START + self.END))
+        return data["usage"]
+
+    def test_what_the_read_pass_prefilled_is_a_cache_write(self):
+        """The generator restores the read and finds nearly all of it
+        cached. The read pass is where the prompt was written."""
+        usage = self.usage_after(prefilled=5)
+        self.assertEqual(usage["cache_creation_input_tokens"], 5)
+        self.assertEqual(usage["cache_read_input_tokens"], 3)
+        self.assertEqual(usage["input_tokens"], 40)
+
+    def test_the_three_input_counts_keep_their_sum(self):
+        """Claude Code sizes the context from that sum. A larger one can
+        start a compaction early."""
+        for prefilled in (0, 5, 8, 100):
+            usage = self.usage_after(prefilled)
+            self.assertEqual(usage["input_tokens"]
+                             + usage["cache_read_input_tokens"]
+                             + usage.get("cache_creation_input_tokens", 0),
+                             48, prefilled)
+
+    def test_a_whole_reply_reports_the_cache_write_too(self):
+        body = json.dumps({"type": "message", "usage": {
+            "input_tokens": 4, "cache_read_input_tokens": 900,
+            "output_tokens": 7}}).encode()
+        usage = json.loads(router.with_cache_write(body, 300))["usage"]
+        self.assertEqual((usage["input_tokens"],
+                          usage["cache_read_input_tokens"],
+                          usage["cache_creation_input_tokens"],
+                          usage["output_tokens"]), (4, 600, 300, 7))
+
+    def test_a_whole_reply_that_is_not_json_is_left_alone(self):
+        self.assertEqual(router.with_cache_write(b"not json", 300), b"not json")
+
     def test_whatever_is_left_over_is_still_sent(self):
         """A backend that stops mid-event has still said something."""
         splice = router.AnthropicSplice()

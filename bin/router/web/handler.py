@@ -6,7 +6,7 @@ from ..identity import client_facts, client_kind, session_key, short_key
 from ..pool.turn import Ask
 from ..protocol.body import request_shape
 from ..protocol.splice import (AnthropicSplice, OaiUsageSplice, read_oai,
-                               wants_usage, with_usage)
+                               wants_usage, with_cache_write, with_usage)
 from ..protocol.sse import _say, anthropic, ping_for, sse_event, wants_ping
 from ..protocol.systemone import SYSTEMONE, Refused, systemone_body, systemone_plan
 from ..transport import said_in
@@ -443,8 +443,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.stop_ping()
             self.stop_ping = None
 
-    def relay(self, be, body, conv):
-        self._forward(be, body, conv, opened=self.streaming)
+    def relay(self, be, body, conv, prefilled=None):
+        self._forward(be, body, conv, opened=self.streaming,
+                      prefilled=prefilled)
 
     def fail(self, code, message):
         """Say the turn cannot be served. Once a stream has begun there is no
@@ -530,7 +531,45 @@ class Handler(http.server.BaseHTTPRequestHandler):
         except Exception:
             pass                               # the client left
 
-    def _forward(self, be, body, conv=None, opened=False):
+    def _send_whole_reply(self, be, conv, upstream, prefilled):
+        """Send a whole anthropic reply, with what the read pass prefilled
+        reported as a cache write. The usage changes its length, so it is
+        read whole first: a reply that is not streamed is short."""
+        with upstream:
+            body = with_cache_write(upstream.read(), prefilled)
+            self.send_response(upstream.status)
+            for k, v in upstream.headers.items():
+                if k.lower() not in DROP_HEADERS:
+                    self.send_header(k, v)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            try:
+                self.wfile.write(body)
+                self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError):
+                return                         # the client left
+        try:
+            usage = json.loads(body).get("usage")
+        except (ValueError, AttributeError):
+            return                             # not a reply: nothing to log
+        if isinstance(usage, dict):
+            self._note_usage(be, conv, usage)
+
+    def _note_usage(self, be, conv, usage):
+        """Log the anthropic usage the client was told, under short names."""
+        names = {"input_tokens": "input", "output_tokens": "output",
+                 "cache_read_input_tokens": "cache_read",
+                 "cache_creation_input_tokens": "cache_write"}
+        self.server.pool.events.write(
+            "usage", backend=be["name"],
+            conv=short_key(conv) if conv else None,
+            path=self.path.split("?")[0],
+            **{short: usage[full] for full, short in names.items()
+               if isinstance(usage.get(full), int)})
+
+    def _forward(self, be, body, conv=None, opened=False, prefilled=None):
+        """Send the backend's answer on to the client. `prefilled` is what a
+        read pass wrote, which an anthropic reply reports as a cache write."""
         headers = {k: v for k, v in self.headers.items()
                    if k.lower() not in DROP_HEADERS}
         # llama-server 404s on a trailing slash, which a base url ending in
@@ -568,6 +607,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 with upstream:
                     reason = said_in(upstream.read()) or upstream.reason
                 return self._say_and_end(f"{be['name']}: {reason}")
+
+        if (not opened and path in INFERENCE and anthropic(path)
+                and (upstream.headers.get("Content-Type")
+                     or "").startswith("application/json")):
+            return self._send_whole_reply(be, conv, upstream, prefilled)
 
         with upstream:
             # With `opened` the headers went out long ago.
@@ -619,7 +663,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 pinger.start()
 
             # The stream began with the router's own message_start.
-            splice = (AnthropicSplice()
+            splice = (AnthropicSplice(prefilled)
                       if opened and streamed and anthropic(path) else None)
 
             # A non-streamed openai reply carries its usage and timings in the
@@ -668,15 +712,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     self.timings = timings or self.timings
                     self.system_fingerprint = fingerprint or self.system_fingerprint
                 if splice and splice.reported:
-                    names = {"input_tokens": "input", "output_tokens": "output",
-                             "cache_read_input_tokens": "cache_read",
-                             "cache_creation_input_tokens": "cache_write"}
-                    self.server.pool.events.write("usage", backend=be["name"],
-                                 conv=short_key(conv) if conv else None,
-                                 path=self.path.split("?")[0],
-                                 **{short: splice.reported[full]
-                                    for full, short in names.items()
-                                    if isinstance(splice.reported.get(full), int)})
+                    self._note_usage(be, conv, splice.reported)
                 if oai_tee and oai_tee.usage:
                     details = oai_tee.usage.get("prompt_tokens_details") or {}
                     self.server.pool.events.write("usage", backend=be["name"],
