@@ -3,8 +3,9 @@
 It takes the flags gencap starts a backend with and reads --port alone. A slot
 that was restored reads 3 prompt tokens. Any other slot reads the whole depth,
 as a real backend does when a restore did not work. STUB_FORGET=1 makes every
-restore fail that way. Each event goes as one JSON line to the file STUB_LOG
-names, with the pid files of STUB_PID_DIR as they are at that moment.
+restore fail that way. STUB_READ_SECONDS sets how long a read with no slot
+takes. Each event goes as one JSON line to the file STUB_LOG names, with the
+pid files of STUB_PID_DIR as they are at that moment.
 """
 import http.server
 import json
@@ -48,7 +49,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def completion(self, body):
         slot = body.get("id_slot")
         if slot is None:
-            time.sleep(0.05)
+            time.sleep(float(os.environ.get("STUB_READ_SECONDS", "0.05")))
             return {"timings": {"prompt_n": 2000, "prompt_per_second": 50.0}}
         read = 3 if self.restored.get(slot) else DEPTH_TOKENS
         self.restored[slot] = False

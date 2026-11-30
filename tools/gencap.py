@@ -421,8 +421,9 @@ def summary_line(label, aggregates, streams):
 class BesideReader:
     """One more backend that reads a prompt cold, in a loop, while the streams run.
 
-    Its prompt tok/s covers only the reads that end before finish(). The read in
-    flight then is cut off by the stop, and not recorded.
+    finish() waits for the read in flight and records it, so a cell shorter
+    than one read still records a read. That read ends after the streams, so
+    its tok/s is an upper bound on the read beside them.
     """
 
     def __init__(self, args, index):
@@ -447,6 +448,7 @@ class BesideReader:
 
     def finish(self):
         self.is_done.set()
+        self.thread.join(timeout=perf_ab.REQUEST_SECONDS)
 
     def loop(self):
         rep = 0
@@ -456,8 +458,6 @@ class BesideReader:
                                                  "cache_prompt": False})["timings"]
             except OSError:
                 return  # the stop cut the read in flight
-            if self.is_done.is_set():
-                return
             perf_ab.record(self.args, "gencap", "beside-prefill", rep, "prompt_tok_s",
                            timings["prompt_per_second"], timings["prompt_n"])
             rep += 1

@@ -213,6 +213,16 @@ class WholeCell(unittest.TestCase):
         rows = [line.split("\t") for line in self.tsv.read_text().splitlines()[1:]]
         self.assertTrue(any(row[3] == "beside-prefill" for row in rows))
 
+    def test_a_reader_slower_than_the_streams_records_its_read_in_flight(self):
+        os.environ["STUB_READ_SECONDS"] = "1"
+        self.addCleanup(os.environ.pop, "STUB_READ_SECONDS", None)
+        prompt = self.root / "prompt.txt"
+        prompt.write_text("read me")
+        self.run_cell("--beside-prefill", str(prompt))
+        rows = [line.split("\t") for line in self.tsv.read_text().splitlines()[1:]]
+        # The streams end well inside the first read, which the old reader dropped.
+        self.assertGreaterEqual(len([row for row in rows if row[3] == "beside-prefill"]), 1)
+
 
 if __name__ == "__main__":
     unittest.main()
