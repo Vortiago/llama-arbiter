@@ -349,8 +349,13 @@ def run_streams(args, backends, places, prompt, first):
                                " it is re-reading its depth, so the restore did not work") from error
         return read_stream(place, suffix, answer["timings"], time.monotonic())
 
-    with concurrent.futures.ThreadPoolExecutor(len(places)) as pool:
+    pool = concurrent.futures.ThreadPoolExecutor(len(places))
+    try:
         return list(pool.map(one, range(len(places)), places))
+    finally:
+        # No wait: on an error or SIGTERM the backends stop next, which ends
+        # the requests still in flight.
+        pool.shutdown(wait=False, cancel_futures=True)
 
 
 def stream_body(prompt, n_predict, seed, slot):

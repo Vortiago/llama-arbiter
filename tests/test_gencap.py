@@ -8,6 +8,7 @@ import argparse
 import importlib.util
 import json
 import os
+import random
 import signal
 import socket
 import stat
@@ -120,10 +121,24 @@ class Repetitions(unittest.TestCase):
         self.assertEqual(list(gencap.repetitions(2, 3)), [0, 1, 2, 2, 1, 0])
 
 
-def free_port():
+def is_free(port):
     with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        return probe.getsockname()[1]
+        try:
+            probe.bind(("127.0.0.1", port))
+        except OSError:
+            return False
+        return True
+
+
+def free_ports(count):
+    """The first of `count` free ports in a row. Each backend and the reader takes the next one.
+
+    Below the kernel's ephemeral range, so another test's stub with port 0 never lands there.
+    """
+    for first in random.sample(range(20000, 30000, 8), 200):
+        if all(is_free(first + k) for k in range(count)):
+            return first
+    raise RuntimeError(f"expected {count} free ports in a row, found none")
 
 
 class WholeCell(unittest.TestCase):
@@ -156,7 +171,7 @@ class WholeCell(unittest.TestCase):
     def run_cell(self, *argv):
         args = options("--build", str(self.root / "build"), "--state", str(self.root / "depth.bin"),
                        "--pid-dir", str(self.pid_dir), "--tsv", str(self.tsv), "--draft", "none",
-                       "--port", str(free_port()), "--min-free-gib", "0", "--n-predict", "8",
+                       "--port", str(free_ports(4)), "--min-free-gib", "0", "--n-predict", "8",
                        "--rounds", "1", "--suffixes", "2", *argv)
         args.func(args)
 
