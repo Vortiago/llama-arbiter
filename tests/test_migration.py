@@ -5259,6 +5259,68 @@ class AReaderThatMayNotGenerateIsFreedForTheWait(unittest.TestCase):
         self.assertEqual(self.pool.generate_waits["gpu"], 0)
 
 
+class TheFirstTurnToWaitGeneratesFirst(unittest.TestCase):
+    """Turns that wait for a generator slot take it in the order they began
+    to wait. Polled, every waiter raced for a freed slot, and a turn that
+    had waited minutes could lose it to one that had just arrived."""
+
+    def setUp(self):
+        self.pool = make_pool(
+            [{"name": "gpu", "url": "http://gpu", "pref": 0,
+              "prefill": False, "generate": True},
+             {"name": "cpu", "url": "http://cpu", "pref": 1,
+              "prefill": True, "generate": False}], watch=False)
+        self.gpu, self.cpu = self.pool.backends
+        for be in self.pool.backends:
+            be.update(up=True, slots=1, n_ctx=150000)
+        self.gpu["busy"] = 1               # another reply runs
+        self.got = {}
+        self.gone = set()
+        self.threads = []
+
+    def tearDown(self):
+        self.gone.update(("first", "second"))
+        with self.pool.cv:
+            self.pool.cv.notify_all()
+        for thread in self.threads:
+            thread.join(10)
+
+    def wait_in_line(self, name, patience=5.0):
+        def wait():
+            self.got[name] = self.pool._wait_to_generate(
+                self.gpu, lambda: name not in self.gone,
+                time.time() + patience)
+        thread = threading.Thread(target=wait, daemon=True)
+        self.threads.append(thread)
+        waiting = self.pool.generate_waits["gpu"]
+        thread.start()
+        for _ in range(300):
+            if self.pool.generate_waits["gpu"] > waiting or name in self.got:
+                return thread
+            time.sleep(0.01)
+        self.fail(f"{name} never began to wait")
+
+    def test_a_slot_freed_goes_to_the_turn_that_waited_first(self):
+        first = self.wait_in_line("first")
+        with self.pool.cv:
+            self.gpu["busy"] = 0           # freed, and nobody told yet
+        second = self.wait_in_line("second", patience=0.5)
+        second.join(5)
+        first.join(5)
+        self.assertEqual(self.got, {"first": 0, "second": None})
+
+    def test_a_turn_whose_client_left_gives_up_its_place(self):
+        first = self.wait_in_line("first")
+        second = self.wait_in_line("second")
+        self.gone.add("first")
+        with self.pool.cv:
+            self.gpu["busy"] = 0
+            self.pool.cv.notify_all()
+        first.join(5)
+        second.join(5)
+        self.assertEqual(self.got, {"first": None, "second": 0})
+
+
 class WhatMustStayResident(unittest.TestCase):
     """The backend says what it mapped and what it reads lazily. The
     difference is what the page cache has to hold; the shard sizes on disk
