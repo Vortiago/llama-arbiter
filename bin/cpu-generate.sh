@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # A generate-only backend for a single-node CPU machine. It never reads a
 # prompt, so it is always free to answer one that another instance has read.
-#   PORT=8082 CPUSET=0-31 THREADS=16 SLOTS=2 ./cpu-generate.sh
+#   PORT=8082 CPUSET=0-31 THREADS=16 SLOTS=2 STRICT=0 ./cpu-generate.sh
 #
 # At two slots the KV is unified (kv_args in common.sh says why). That costs
 # nothing on a 32-core EPYC: split 17.88 tok/s against unified 18.12 with both
@@ -30,7 +30,7 @@ ARGS=(
   "${TOOLS_ARGS[@]}"
   --parallel "$SLOTS"
   "${KV_ARGS[@]}"
-  --cpu-range "${CPUSET:-0-31}" --cpu-strict 0
+  --cpu-range "${CPUSET:-0-31}" --cpu-strict "${STRICT:-0}"
   --prio "${PRIO:-1}"
   --batch-size "${BATCH:-512}"
   --ubatch-size "${UBATCH:-512}"

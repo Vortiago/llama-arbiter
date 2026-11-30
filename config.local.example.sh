@@ -83,6 +83,7 @@
 #
 # Any row may set NICE: the backend then starts through `nice -n $NICE`. A
 # reader at NICE=10 leaves the cores to a generator beside it. Unset: nice 0.
+# A cpu-generate.sh row may set STRICT=1 to pin its threads to CPUSET. Default 0.
 #
 # The JSON has the same names plus what each instance may do: "prefill" and
 # "generate". "pref" orders the instances a turn would rather generate on,
