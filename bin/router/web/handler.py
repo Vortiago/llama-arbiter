@@ -44,6 +44,11 @@ PASSED = frozenset({
 })
 
 
+# The anthropic error types a turn can end in, by status, where one is not
+# api_error. Claude Code sends an overloaded turn again after a backoff.
+ERROR_TYPES = {529: "overloaded_error"}
+
+
 DROP_HEADERS = {"connection", "keep-alive", "proxy-authenticate", "te", "trailers",
                 "transfer-encoding", "upgrade", "content-length", "host"}
 
@@ -441,10 +446,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def fail(self, code, message):
         """Say the turn cannot be served. Once a stream has begun there is no
-        status line left to send, so the message goes in the stream."""
+        status line left to send, so the message goes in the stream. A 529
+        says overloaded, in the anthropic shape, which a client sends again."""
+        kind = ERROR_TYPES.get(code, "api_error")
         if self.streaming:
-            return self._say_and_end(message)
-        self._error(code, message)
+            return self._say_and_end(message, kind)
+        if code not in ERROR_TYPES:
+            return self._error(code, message)
+        _say(f"[router] {code} on {self.command} "
+             f"{self.path.split('?')[0]}: {message}")
+        self._send(code, json.dumps({"type": "error", "error": {
+            "type": kind, "message": message}}).encode())
 
     def _open_stream(self, opening=b""):
         """Answer the client now, before the prompt is read: a read sends
@@ -493,17 +505,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
             thread.join(5)
         return done
 
-    def _say_and_end(self, message):
+    def _say_and_end(self, message, kind="api_error"):
         """Put an error into a stream that has already started, and close it.
-        An anthropic stream ends in its error event. Under `sending`: the
-        keep-alive thread may still be running."""
+        An anthropic stream ends in its error event, of the type `kind`.
+        Under `sending`: the keep-alive thread may still be running."""
         # Before the lock: settle() joins the keep-alive thread, and that
         # thread takes `sending` to write.
         self.settle()
         print(f"[router] {message}", flush=True)
         if anthropic(self.path.split("?")[0]):
             event = sse_event("error", {"type": "error",
-                                        "error": {"type": "api_error",
+                                        "error": {"type": kind,
                                                   "message": message}})
         else:
             event = b"data: " + json.dumps(

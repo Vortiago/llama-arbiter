@@ -1594,6 +1594,45 @@ class ARefusalReachesAStreamAsAnEvent(EndToEnd):
         self.assertEqual(names, ["message_start", "error"], names)
 
 
+class AWaitTooLongForAGeneratorIsOverloaded(EndToEnd):
+    """A turn that waits out its patience for a generator is answered as
+    overloaded, which a client sends again after a backoff. A 502 said the
+    router had failed, though only the queue was long."""
+
+    def ask(self, url, stream):
+        parts = urllib.parse.urlsplit(url)
+        conn = http.client.HTTPConnection(parts.hostname, parts.port, timeout=30)
+        self.addCleanup(conn.close)
+        conn.request("POST", "/v1/messages", json.dumps(
+            {"model": "q", "stream": stream, "max_tokens": 16,
+             "messages": [{"role": "user", "content": "hi"}]}),
+            {"content-type": "application/json",
+             "x-claude-code-session-id": "waiting"})
+        return conn.getresponse()
+
+    def busy_generator(self):
+        SANDBOX.tuning = replace(SANDBOX.tuning, generate_patience=0.5)
+        pool = self.pool([self.stub("gpu", 0, prefill=False),
+                          self.stub("cpu", 1, generate=[router.SYSTEMONE])])
+        pool.backends[0]["busy"] = 1       # another reply holds its one slot
+        return self.serve(pool)
+
+    def test_a_stream_ends_in_an_overloaded_error_event(self):
+        reply = self.ask(self.busy_generator(), stream=True)
+        self.assertEqual(reply.status, 200, "the stream had already opened")
+        events = list(sse_events(reply))
+        self.assertEqual([name for name, _ in events],
+                         ["message_start", "error"])
+        self.assertEqual(events[-1][1]["error"]["type"], "overloaded_error")
+
+    def test_a_whole_reply_is_a_529(self):
+        reply = self.ask(self.busy_generator(), stream=False)
+        self.assertEqual(reply.status, 529)
+        said = json.load(reply)
+        self.assertEqual(said["type"], "error")
+        self.assertEqual(said["error"]["type"], "overloaded_error")
+
+
 class ABodyIsBoundedInTimeAndInTotal(EndToEnd):
     """A request body is read into memory, and the read waits for it.
 

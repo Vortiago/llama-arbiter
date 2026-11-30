@@ -96,11 +96,11 @@ class Tuning:
     # needs patches/slot-state-carries-checkpoints.patch. Without the patch a
     # move is followed by a full re-read: turn this off.
     handoff: bool = True
-    generate_patience: float = 600.0  # longest a read turn waits for a
-                                      # generator: one out, full, or too small.
-                                      # A streaming client never leaves, and
-                                      # the wait holds its conversation's
-                                      # next turn too.
+    # Longest a read turn waits for a generator, then it is answered as
+    # overloaded and sent again. Ten minutes ended 38 turns whose clients were
+    # still there. Thirty is the cap Claude Code puts on its byte watchdog,
+    # the longest quiet any of its settings allows.
+    generate_patience: float = 1800.0
 
     # -- what the dashboard is shown
     history_step: float = 10.0        # seconds per history bucket

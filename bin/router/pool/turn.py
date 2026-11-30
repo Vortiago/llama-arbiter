@@ -26,7 +26,7 @@ from ..protocol.body import (hoist_system, prompt_cuts, read_only,
                              wants_stream)
 from ..protocol.sse import opening_event
 from ..sizing import request_cost
-from ..transport import Gone
+from ..transport import Gone, Overloaded
 
 
 def capture(directory, conv, body, keep):
@@ -300,6 +300,9 @@ class Turn:
             print(f"[router] {short} left {gone}, {time.time() - start:.0f}s "
                   f"into {be['name']} ({client.went})", flush=True)
             left = True
+        except Overloaded as err:
+            client.settle()                    # before the stream's last word
+            client.fail(529, str(err))
         except Exception as err:
             client.settle()                    # before the stream's last word
             client.fail(502, f"{be['name']}: {err}")

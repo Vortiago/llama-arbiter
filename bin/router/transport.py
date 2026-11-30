@@ -37,6 +37,11 @@ class Rejected(OSError):
     did not answer raises a plain OSError: it may be back soon."""
 
 
+class Overloaded(Rejected):
+    """No generator took the turn within generate_patience. The router did
+    not fail: the queue was long, and the client may send the turn again."""
+
+
 def http_post_watched(url, path, payload, timeout, alive, every=2.0):
     """POST to a backend. Stop when nobody waits for the answer.
 

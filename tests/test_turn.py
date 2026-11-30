@@ -1228,8 +1228,13 @@ class AWaitForAGeneratorHasADeadline(unittest.TestCase):
     """A chat turn read on a cpu waits for a generator. A streaming client
     keeps it alive, and the claim on its conversation holds back the next
     turn, so a gpu out for good held both for as long as the client stayed.
-    The wait ends after generate_patience and the turn fails cleanly. The
-    read stays parked, so the next turn starts from it."""
+    The wait ends after generate_patience and the turn is answered as
+    overloaded, which the client sends again. The read stays parked, so the
+    next turn starts from it."""
+
+    def test_a_client_that_stays_is_waited_for_thirty_minutes(self):
+        """Ten minutes ended 38 turns whose clients were still there."""
+        self.assertEqual(router.Tuning().generate_patience, 30 * 60)
 
     def duo(self, draining=False):
         pool = make_pool([
@@ -1246,7 +1251,7 @@ class AWaitForAGeneratorHasADeadline(unittest.TestCase):
         return pool, gpu, cpu
 
     def check_it_gave_up(self, pool, gpu, cpu):
-        with self.assertRaises(router.Rejected):
+        with self.assertRaises(router.Overloaded):
             pool.hand_off("c1", cpu, 10, path="/v1/chat/completions",
                           alive=lambda: True)
         # The caller holds the reader again, and its ending releases it.
@@ -1273,7 +1278,7 @@ class AWaitForAGeneratorHasADeadline(unittest.TestCase):
         client = FakeClient()
         pool.turn(router.Ask("/v1/chat/completions", prompt(10), "c1"),
                   client)
-        self.assertEqual([code for code, _ in client.failed], [502])
+        self.assertEqual([code for code, _ in client.failed], [529])
         self.assertEqual(client.relayed, [])
         self.assertEqual(cpu["busy"], 0)
         self.assertEqual(gpu["busy"], 0)

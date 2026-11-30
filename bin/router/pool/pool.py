@@ -11,7 +11,7 @@ from ..sizing import VISION
 from ..store.backendlog import CacheWatch, read_config, read_vision
 from ..store.events import EventLog
 from ..store.files import adopt_files, opening_key, shelf_of, trim_openings
-from ..transport import Gone, Rejected
+from ..transport import Gone, Overloaded, Rejected
 from ..backend.link import Link
 from ..backend.poll import (accepted_positions, counters, read_rate,
                             slot_state, stats)
@@ -1721,8 +1721,10 @@ class Pool:
           Gone      the client left before any of that. Nothing is parked,
                     the caller still holds `source`, and its ending is the
                     one that releases it and parks what the read got through
-          Rejected  no generator could take it, or none did within
-                    generate_patience. The caller holds `source` again
+          Rejected  no generator could take it. The caller holds `source`
+                    again
+          Overloaded  none did within generate_patience. The caller
+                    holds `source` again
 
         `migrate` false asks for a turn that is not worth carrying: a park and
         a recall of the whole slot, to write one token. A source that may not
@@ -1959,13 +1961,16 @@ class Pool:
     def _out_of_patience(self, source, released, path=None):
         """No generator took the turn within generate_patience. A read
         already released takes its reader back, so the caller's ending
-        releases it once, as on every other way out."""
+        releases it once, as on every other way out. A reader that may
+        answer this path answers it, slowly. Otherwise the turn is
+        Overloaded, which the client sends again."""
         if released:
             with self.cv:
                 source["busy"] += 1
-        return self._carry_failed(
-            source, f"none was free within "
-                    f"{self.tuning.generate_patience:.0f}s", path)
+        why = f"no generator was free within {self.tuning.generate_patience:.0f}s"
+        if generates(source, path):
+            return self._stay(source, why, path)
+        raise Overloaded(why)
 
     def generator(self, tokens, source, path=None):
         """The backend a turn read on `source` moves to, or None: it stays.
