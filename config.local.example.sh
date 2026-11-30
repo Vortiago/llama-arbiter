@@ -81,12 +81,26 @@
 # gen0 8082 cpu-generate.sh CPUSET=0-31 THREADS=16 SLOTS=2
 # '
 #
+# Two generations at once write more on two one-slot generators than on one
+# generator with two slots: 11.72 tok/s against 8.49 at 128k depth, for the
+# same memory. CPUSET and THREADS are plain values of each row: give each
+# generator its own cores.
+#
+# BACKENDS='
+# pre0 8080 cpu-prefill.sh  CPUSET=0-31 THREADS=32
+# pre1 8081 cpu-prefill.sh  CPUSET=0-31 THREADS=32
+# gen0 8082 cpu-generate.sh CPUSET=0-15 THREADS=16 SLOTS=1
+# gen1 8083 cpu-generate.sh CPUSET=16-31 THREADS=16 SLOTS=1
+# '
+#
 # The JSON has the same names plus what each instance may do: "prefill" and
 # "generate". "pref" orders the instances a turn would rather generate on,
-# lowest first. A turn read on one instance moves to the first instance in
-# that order that generates and can take it, if that one comes before the
-# reader; otherwise it is answered where it was read. Peers get the same pref:
-# a move between two equal instances costs a copy and buys nothing.
+# lowest first. A turn read on one instance moves to the best pref in that
+# order that generates and can take it, if that one comes before the reader;
+# otherwise it is answered where it was read. Generators of one pref are
+# peers: a turn takes whichever has a free slot, and the turns that wait for
+# one share one queue, first come, first served. A turn read on one peer is
+# not moved to another: the move costs a copy and buys nothing.
 # Prefill off: an instance that only answers. Generate off: read for the pool
 # and hand every turn on. The router refuses a table with nothing to prefill
 # on, nothing to generate on, or an instance that does neither.
@@ -101,6 +115,12 @@
 #
 #   pre0 8080 cpu-prefill.sh  ...  "prefill": true,  "generate": ["/v1/systemone"]
 #   gen0 8082 cpu-generate.sh ...  "prefill": false, "generate": true
+#
+# With two generators, gen1 has the row of gen0 on its own port and the same
+# pref, so the two are peers:
+#
+#   {"name": "gen1", "url": "http://127.0.0.1:8083", "pref": 0,
+#    "prefill": false, "generate": true, "node": 0}
 # A prompt is read on the free reader with the highest measured prompt rate,
 # after the rule that keeps two reads off one socket. A reader that turns
 # move to reads only what it should finish before the first turn that needs
