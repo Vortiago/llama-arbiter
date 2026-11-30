@@ -5008,13 +5008,23 @@ class HandOff(unittest.TestCase):
 
     def test_the_reader_is_handed_back_before_the_wait_not_after(self):
         """The whole point. Three readers sat idle holding finished caches
-        while the gpu spent seven minutes on one reply."""
+        while the gpu spent seven minutes on one reply. A lower `busy` alone
+        is not a slot given back: the pin's claim kept it from every other
+        turn, so the next prompt must be able to take the very slot."""
+        self.cpu.update(generate=False, slots=1,
+                        slots_detail=[{"id": 0, "busy": False,
+                                       "phase": "idle"}])
+        self.pool.pins["a"]["using"] = 0
         self.gpu["busy"] = 1
         freed = threading.Event()
+        seen = {}
 
         def watch():
             for _ in range(200):
                 if self.cpu["busy"] == 0:
+                    with self.pool.cv:
+                        seen["slot"] = self.pool.pick_slot(self.cpu, "b")
+                        seen["inflight"] = self.pool.pins["a"]["inflight"]
                     freed.set()
                     break
                 time.sleep(0.01)
@@ -5028,6 +5038,10 @@ class HandOff(unittest.TestCase):
         hand.join()
         self.assertTrue(freed.is_set(),
                         "the reader was held through the wait for the gpu")
+        self.assertEqual(seen["slot"], 0,
+                         "another conversation could not read in the slot")
+        self.assertFalse(seen["inflight"],
+                         "the waiting pin still claimed the reader")
 
     def test_stays_when_the_gpu_cannot_serve_the_turn_at_all(self):
         """Down, draining or too small. Answering slowly beats not answering."""

@@ -1061,6 +1061,51 @@ class ACpuGeneratesOnlyTypedTurns(unittest.TestCase):
                          "the wait outlived the handoff")
 
 
+class ASecondConversationIsReadWhileTheFirstWaitsToGenerate(unittest.TestCase):
+    """The gpu is busy with another reply, and a chat turn read on the one
+    cpu slot waits for it. The next conversation's prompt is read on that
+    same cpu slot meanwhile, rather than queue behind a slot nobody uses."""
+
+    def test_the_second_read_runs_during_the_first_wait(self):
+        pool = make_pool([
+            {"name": "gpu", "url": "http://gpu", "pref": 0, "prefill": False},
+            {"name": "cpu", "url": "http://cpu", "pref": 1,
+             "generate": [router.SYSTEMONE]}])
+        gpu, cpu = pool.backends
+        gpu.update(up=True, n_ctx=150000, busy=1)   # another reply runs
+        cpu.update(up=True, n_ctx=150000)
+        # Both come back to a copy, as most turns do: a pin from an earlier
+        # turn is what makes the claim on the slot.
+        pool.pins["c1"] = parked_copy("c1.park")
+        pool.pins["c2"] = parked_copy("c2.park")
+        first, second = FakeClient(), FakeClient()
+        turns = [threading.Thread(
+                     target=pool.turn, daemon=True,
+                     args=(router.Ask("/v1/chat/completions", prompt(10), conv),
+                           client))
+                 for conv, client in (("c1", first), ("c2", second))]
+        turns[0].start()
+        for _ in range(500):
+            if pool.generate_waits["gpu"] == 1:
+                break
+            time.sleep(0.01)
+        turns[1].start()
+        for _ in range(300):
+            if pool.generate_waits["gpu"] == 2:
+                break
+            time.sleep(0.01)
+        reads = [call[2] for call in pool.link.calls if call[0] == "read"]
+        with pool.cv:
+            gpu["busy"] = 0                    # the other reply ends
+            pool.cv.notify_all()
+        for turn in turns:
+            turn.join(10)
+        self.assertEqual(len(reads), 2,
+                         "the second prompt was not read during the wait")
+        self.assertEqual(first.relayed, [("gpu", "c1")])
+        self.assertEqual(second.relayed, [("gpu", "c2")])
+
+
 class ATurnThatCannotBeCarriedReadsWhereItGenerates(unittest.TestCase):
     """A turn with no conversation has no pin, so no slot to carry. Read on
     a cpu that may not answer its path, it had nowhere to go and failed. It
