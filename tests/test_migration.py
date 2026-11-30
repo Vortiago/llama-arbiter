@@ -5584,12 +5584,19 @@ class AReadOnTheGeneratorEndsBeforeItIsNeeded(unittest.TestCase):
         self.pool.begin_wait("warm", 100000)
         self.assertEqual(self.reader("new", 10), "gpu")
 
-    def test_its_own_cache_in_the_slot_is_read_there_whatever_waits(self):
+    def test_its_own_cache_in_the_slot_is_read_there_whatever_reads(self):
         """Read elsewhere, it would cost a copy out and a carry back."""
         self.pool.pins["a"] = pin("gpu", slot=0)
         self.reading_on(self.cpu, "x", 10)
-        self.pool.generate_waits["gpu"] = 1
         self.assertEqual(self.reader("a", 100000), "gpu")
+
+    def test_its_own_cache_does_not_pass_a_turn_waiting_to_generate(self):
+        """A turn in the generate queue was read and waits only for this
+        slot. A read here, warm or not, would take the slot ahead of it."""
+        self.pool.pins["a"] = pin("gpu", slot=0)
+        self.pool.generate_waits["gpu"] = 1
+        self.pool.tuning = replace(self.pool.tuning, pin_patience=0.0)
+        self.assertNotEqual(self.reader("a", 100000), "gpu")
 
     def test_a_pin_to_the_gpu_without_its_cache_there_is_held_too(self):
         """A stale copy or a lost slot makes a pinned turn read from

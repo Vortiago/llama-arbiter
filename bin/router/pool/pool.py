@@ -955,15 +955,16 @@ class Pool:
         it: no turn waits to generate here, no turn whose cache is in a slot
         here waits to come back, and the read ends before every read in
         flight whose turn moves here, at the rates each reader has shown. A
-        read onto the conversation's own cache in a slot here is never held:
-        read anywhere else, it costs a copy out and a carry back."""
+        read onto the conversation's own cache in a slot here is held only
+        for a turn in the generate queue, which a read must never pass: read
+        anywhere else, it costs a copy out and a carry back."""
         if not generates(be, path):
-            return False
-        record = self.pins.get(conv) if conv else None
-        if self._holds_here(record, be):
             return False
         if self.generate_waits[be["name"]]:
             return True
+        record = self.pins.get(conv) if conv else None
+        if self._holds_here(record, be):
+            return False
         for w in self.waiters.values():
             other = self.pins.get(w["conv"]) if w["conv"] != conv else None
             # A waiter that cannot fit on `be` must spill elsewhere, so it
