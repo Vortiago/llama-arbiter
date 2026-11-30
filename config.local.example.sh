@@ -83,14 +83,20 @@
 #
 # Two generations at once write more on two one-slot generators than on one
 # generator with two slots: 11.72 tok/s against 8.49 at 128k depth, for the
-# same memory. CPUSET and THREADS are plain values of each row: give each
-# generator its own cores.
+# same memory. Each generator needs its own cores, held strictly. Two
+# generators that share all cores with a 32-thread reader fell to 3.23 tok/s,
+# and to 6.56 with the reader at nice 10. On cpus 0-11 and 12-23, strict, at
+# 12 threads each, with a reader at nice 10 on the other cores, they kept
+# 9.26. Today's layout with a reader beside it writes 5.08.
+#
+# STRICT and NICE are the row variables of a07bb78 and 405fa85 (bench/gencap).
+# The readers' CPUSET and THREADS below are not decided: set them per row.
 #
 # BACKENDS='
-# pre0 8080 cpu-prefill.sh  CPUSET=0-31 THREADS=32
-# pre1 8081 cpu-prefill.sh  CPUSET=0-31 THREADS=32
-# gen0 8082 cpu-generate.sh CPUSET=0-15 THREADS=16 SLOTS=1
-# gen1 8083 cpu-generate.sh CPUSET=16-31 THREADS=16 SLOTS=1
+# pre0 8080 cpu-prefill.sh  CPUSET=24-31 THREADS=8 NICE=10
+# pre1 8081 cpu-prefill.sh  CPUSET=24-31 THREADS=8 NICE=10
+# gen0 8082 cpu-generate.sh CPUSET=0-11  THREADS=12 STRICT=1 SLOTS=1
+# gen1 8083 cpu-generate.sh CPUSET=12-23 THREADS=12 STRICT=1 SLOTS=1
 # '
 #
 # The JSON has the same names plus what each instance may do: "prefill" and
