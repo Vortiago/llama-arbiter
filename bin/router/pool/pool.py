@@ -232,16 +232,17 @@ class Pool:
     def _doomed(self, held, keep=None):
         """Which of `held` a park_budget sweep drops, in _sweep_order order.
         The rule both halves of the sweep read: a copy past the budget goes,
-        except `keep` (the copy just written, which _sweep_order front-loads)
-        and any record with `parking` set, which is the copy being written
-        now and must not have its file pulled out from under it. Held under
-        the lock."""
+        except `keep` (the copy just written, which _sweep_order front-loads),
+        any record with `parking` set, which is the copy being written now
+        and must not have its file pulled out from under it, and the copy of
+        a conversation whose turn is open: a turn waiting for a generator is
+        only in its copy. Held under the lock."""
         doomed, total = set(), 0
         for name in held:
             record = self.pins[name]
             total += record.get("bytes") or 0
             if (total > self.tuning.park_budget and name != keep
-                    and not record.get("parking")):
+                    and not record.get("parking") and name not in self.turns):
                 doomed.add(name)
         return doomed
 
@@ -1747,11 +1748,11 @@ class Pool:
                 with self.cv:
                     self.generate_waits[waiting_on] += 1
             try:
-                while target is None and not generates(source, path):
+                while target is None:
                     if alive is not None and not alive():
                         # The client leaving mid-turn. Past a release the
                         # cache is already parked and the caller's ending
-                        # finishes it - `None` says so. Before one the
+                        # finishes it: `None` says so. Before one the
                         # give-up is the caller's to finish: it still holds
                         # `source` and parks what the read got through.
                         if released:
@@ -1783,11 +1784,22 @@ class Pool:
                 return self._carry_failed(
                     source, "the slot had already changed hands", path)
             with self.cv:
-                name = self.pins[conv]["parked"]
-                written = self.pins[conv].get("bytes") or 0
+                record = self.pins[conv]
+                name = record["parked"]
+                written = record.get("bytes") or 0
+                free = self._take_generator_slot(target)
+                # A reader that may not answer this path has no use for the
+                # slot during the wait, so the next prompt is read there.
+                # Held, it sat idle: 1154 of 1310 long waits on prefill
+                # ended within 3 s of a carry out of the reader holding it.
+                if free is None and not generates(source, path):
+                    self._let_go_of_read(record)
+                    released = True
                 source["busy"] -= 1        # the reader takes the next prompt
                 self.flow.note(conv, "generate-queue")
                 self.cv.notify_all()
+            if released:
+                self.store.settle(name)    # the wait can be long
         else:
             # The read is already parked and the slot it was read in given
             # back, so the copy is what travels from here; there is nothing
@@ -1796,24 +1808,18 @@ class Pool:
                 record = self.pins.get(conv) or {}
                 name = record.get("parked")
                 written = record.get("bytes") or 0
-            if target is None:
-                # The wait ended with `source` generating again and no other
-                # generator to carry to. A slow answer beats none: give its
-                # slot back and let it answer where it read.
-                if generates(source, path):
-                    with self.cv:
-                        source["busy"] += 1
-                    return source
-                return None                # parked, and nobody to answer
+            free = None
         queued = time.time()
 
+        # A read is released only from a reader that may not answer this
+        # path, so a way out below that answers on `source` finds the prompt
+        # still in the slot this turn holds there.
         try:
-            while True:
+            while free is None:
                 # None once the last generator went away.
                 free = (None if target is None
                         else self._wait_to_generate(target, alive, deadline))
                 if free is not None:
-                    waited = time.time() - queued
                     break
                 if alive is not None and not alive():
                     return None                # parked, and nobody to answer
@@ -1830,6 +1836,7 @@ class Pool:
                 if target is None:
                     with self.cv:
                         self.cv.wait(1.0)
+            waited = time.time() - queued
 
             # The restore writes over the slot, as a read landing here would.
             # ensure_parked is inside the try too: a save that throws must
@@ -1895,14 +1902,21 @@ class Pool:
             record = self.pins.get(conv)
             if not record or not copy_is_current(record):
                 return False               # nothing to wait on yet; try again
-            record["slot"] = None          # the slot is held by nothing here
-            record.pop("using", None)
-            record["inflight"] = False
-            record["last"] = time.time()
+            self._let_go_of_read(record)
             source["busy"] -= 1            # the reader takes the next prompt
             self.flow.note(conv, "generate-queue")
             self.cv.notify_all()
         return True
+
+    @staticmethod
+    def _let_go_of_read(record):
+        """Leave a parked read's pin holding no slot, so the next prompt can
+        be read there. The pin then names only the copy. Held under the lock:
+        the caller lowers `busy` in the same hold."""
+        record["slot"] = None
+        record.pop("using", None)
+        record["inflight"] = False
+        record["last"] = time.time()
 
     def _stay(self, source, why, path=None):
         """Generate where the prompt was read, because carrying it failed. Said
@@ -1981,15 +1995,9 @@ class Pool:
                 with self.cv:
                     if not target["up"] or target.get("draining"):
                         return None
-                    if target["busy"] < target["slots"]:
-                        free = self._free_slot(target)
-                        if free is not None:
-                            target["busy"] += 1   # counted like a request
-                            # Recorded under the same hold, or a second carry
-                            # inside this window is handed the same slot and
-                            # its restore lands on the first's cache.
-                            target["handed"].add(free)
-                            return free
+                    free = self._take_generator_slot(target)
+                    if free is not None:
+                        return free
                     if alive is not None and not alive():
                         return None
                     if time.time() > deadline:
@@ -1998,6 +2006,21 @@ class Pool:
         finally:
             with self.cv:
                 self.generate_waits[target["name"]] -= 1
+
+    def _take_generator_slot(self, target):
+        """Claim a free slot on the generator for a carried turn, or None.
+        Held under the lock."""
+        if (not target["up"] or target.get("draining")
+                or target["busy"] >= target["slots"]):
+            return None
+        free = self._free_slot(target)
+        if free is None:
+            return None
+        target["busy"] += 1                # counted like a request
+        # Recorded under the same hold, or a second carry inside this window
+        # is handed the same slot and its restore lands on the first's cache.
+        target["handed"].add(free)
+        return free
 
     def park_later(self, be, conv, ticket, remove=None, path=None):
         """Copy a cache out of a backend that cannot read it, on a worker: the

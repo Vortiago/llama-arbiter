@@ -5106,6 +5106,126 @@ class HandOff(unittest.TestCase):
         self.assertIsNone(self.pool.pins["b"]["slot"])
 
 
+class AReaderThatMayNotGenerateIsFreedForTheWait(unittest.TestCase):
+    """A reader set not to generate a path holds nothing while its turn
+    waits for a busy generator. The read is parked, its slot goes back, and
+    the next prompt is read there. Held through the wait, the slot sat idle:
+    1154 of 1310 long waits on prefill ended within 3 s of a carry out of
+    the reader that held it."""
+
+    def setUp(self):
+        self.pool = make_pool(
+            [{"name": "gpu", "url": "http://gpu", "pref": 0,
+              "prefill": False, "generate": True},
+             {"name": "cpu", "url": "http://cpu", "pref": 1,
+              "prefill": True, "generate": False}],
+            tuning=replace(SANDBOX.tuning, handoff=True), watch=False)
+        self.gpu, self.cpu = self.pool.backends
+        for be in self.pool.backends:
+            be.update(up=True, slots=1, n_ctx=150000)
+        self.pool.pins["a"] = dict(pin("cpu", slot=0, inflight=True), using=0)
+        self.pool.turns["a"] = 1           # the turn is open
+        self.cpu["busy"] = 1               # the read holds it
+        self.gpu["busy"] = 1               # another turn generates
+        self.removed = []
+        self.link = linked(self.pool, FakeLink(written=200_000_000))
+        self.gone = threading.Event()
+        self.got = []
+        self.hand = threading.Thread(target=self.carry, daemon=True)
+
+    def carry(self):
+        try:
+            self.got.append(self.pool.hand_off(
+                "a", self.cpu, 1000, remove=self.removed.append,
+                alive=lambda: not self.gone.is_set()))
+        except Exception as err:
+            self.got.append(err)
+
+    def wait_for_the_line(self):
+        self.hand.start()
+        for _ in range(500):
+            if self.cpu["busy"] == 0 and self.pool.generate_waits["gpu"]:
+                return
+            time.sleep(0.01)
+        self.fail("the turn never gave its reader back to wait")
+
+    def free_the_gpu(self):
+        with self.pool.cv:
+            self.gpu["busy"] = 0
+            self.pool.cv.notify_all()
+        self.hand.join(10)
+
+    def tearDown(self):
+        self.gone.set()
+        with self.pool.cv:
+            self.pool.cv.notify_all()
+        if self.hand.is_alive():
+            self.hand.join(10)
+
+    def test_another_conversation_reads_in_the_slot_during_the_wait(self):
+        self.wait_for_the_line()
+        self.assertEqual(self.pool.pick_slot(self.cpu, "b"), 0)
+
+    def test_the_waiting_pin_claims_no_slot_on_the_reader(self):
+        self.wait_for_the_line()
+        record = self.pool.pins["a"]
+        self.assertFalse(record["inflight"])
+        self.assertIsNone(record.get("using"))
+        self.assertIsNone(record["slot"])
+        self.assertEqual(record["parked"], "a.park",
+                         "the pin does not say where the copy is")
+
+    def test_the_parked_copy_travels_to_the_generator(self):
+        self.wait_for_the_line()
+        self.free_the_gpu()
+        self.assertEqual(self.got, [self.gpu])
+        self.assertEqual(self.link.files(), ["a.park", "a.park"],
+                         "one copy, saved once and restored once")
+        self.assertEqual(self.pool.pins["a"]["backend"], "gpu")
+        self.assertEqual((self.cpu["busy"], self.gpu["busy"]), (0, 1))
+
+    def test_a_free_generator_is_taken_without_a_release(self):
+        """A carry that need not wait has nothing to give back early, and
+        its copy stays in the page cache for the restore that follows."""
+        self.gpu["busy"] = 0
+        self.hand.start()
+        self.hand.join(10)
+        self.assertEqual(self.got, [self.gpu])
+        self.assertEqual(self.link.ops(), ["save", "restore"])
+
+    def test_the_copy_of_a_waiting_turn_outlives_the_budget_sweep(self):
+        """The copy is the only place the read is while the turn waits.
+        Dropped for disk room, the carry has nothing to restore."""
+        self.wait_for_the_line()
+        self.pool.tuning = replace(self.pool.tuning, park_budget=1)
+        self.pool.pins["b"] = pin("cpu", slot=0)
+        self.pool.park_partial("b", self.cpu, 0, remove=self.removed.append)
+        self.assertNotIn("a.park", self.removed)
+        self.assertEqual(self.pool.pins["a"]["parked"], "a.park")
+
+    def test_a_refused_restore_fails_the_turn_rather_than_answer_here(self):
+        """The slot may hold another prompt by now, and the reader may not
+        answer this path anyway. The caller holds the reader again and its
+        ending releases it."""
+        self.link.fail_on = "restore"
+        self.wait_for_the_line()
+        self.free_the_gpu()
+        self.assertIsInstance(self.got[0], router.Rejected)
+        self.assertEqual(self.cpu["busy"], 1)
+        self.assertEqual(self.gpu["busy"], 0)
+
+    def test_a_client_that_leaves_ends_the_wait_holding_nothing(self):
+        self.wait_for_the_line()
+        self.gone.set()
+        with self.pool.cv:
+            self.pool.cv.notify_all()
+        self.hand.join(10)
+        self.assertEqual(self.got, [None])
+        self.assertEqual(self.cpu["busy"], 0)
+        self.assertFalse(self.pool.pins["a"]["inflight"])
+        self.assertEqual(self.pool.generate_waits["gpu"], 0)
+
+
 class WhatMustStayResident(unittest.TestCase):
     """The backend says what it mapped and what it reads lazily. The
     difference is what the page cache has to hold; the shard sizes on disk
