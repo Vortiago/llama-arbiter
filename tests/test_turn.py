@@ -695,16 +695,17 @@ class ARequestEventCarriesTheNumbers(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
         self.log = router.EventLog(directory=self.dir, on=True)
 
-    def turn(self, **on_client):
-        read = {"timings": {"prompt_n": 12, "cache_n": 4, "prompt_ms": 100.0,
+    OAI_READ = {"timings": {"prompt_n": 12, "cache_n": 4, "prompt_ms": 100.0,
                             "predicted_n": 0}}
+
+    def turn(self, path="/v1/chat/completions", read=OAI_READ, **on_client):
         pool = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0,
                            "node": 1}], events=self.log, link=TurnLink(reading=read))
         pool.backends[0].update(up=True, n_ctx=150000)
         client = FakeClient()
         for name, value in on_client.items():
             setattr(client, name, value)
-        pool.turn(router.Ask("/v1/chat/completions", prompt(10), "c1"), client)
+        pool.turn(router.Ask(path, prompt(10), "c1"), client)
         self.log.flush()
         rows = []
         for path in Path(self.dir).glob("cache-events-*.jsonl"):
@@ -738,6 +739,16 @@ class ARequestEventCarriesTheNumbers(unittest.TestCase):
         self.assertIsNone(row.get("waited_on"))
         self.assertEqual(row["readers_on_node"], 0)
         self.assertEqual(row["recall_s"], 0.0)
+
+    def test_an_anthropic_read_is_counted_from_its_usage(self):
+        """The anthropic reply has no `timings`. Its usage says the same:
+        input_tokens is what the read pass prefilled, cache_read what it
+        found in the slot."""
+        row = self.turn(path="/v1/messages", read={"usage": {
+            "input_tokens": 12, "cache_read_input_tokens": 4,
+            "output_tokens": 0}})
+        self.assertEqual((row["read_prompt_n"], row["read_cache_n"]), (12, 4))
+        self.assertEqual(row["ctx"], 16)           # the depth of the prompt
 
     def test_what_the_client_said_about_itself_is_kept(self):
         row = self.turn(facts={"client_timeout": 600, "client_retry": 1,

@@ -91,6 +91,22 @@ def timing_fields(read, reply):
     }
 
 
+def read_timings(answer):
+    """What the read pass's reply says it read, as a `timings` object. The
+    anthropic reply has none, and its usage holds the same two counts:
+    input_tokens is what the pass prefilled, cache_read_input_tokens what
+    it found in the slot. A malformed reply gives an empty object."""
+    answer = answer if isinstance(answer, dict) else {}
+    timing = answer.get("timings")
+    if isinstance(timing, dict):
+        return timing
+    usage = answer.get("usage")
+    if not isinstance(usage, dict):
+        return {}
+    return {"prompt_n": usage.get("input_tokens"),
+            "cache_n": usage.get("cache_read_input_tokens")}
+
+
 def name_conversation(ask):
     """Which conversation this turn belongs to, and how the router knew it.
 
@@ -266,9 +282,7 @@ class Turn:
                 answer = pool.link.work(be, up_path,
                                         dict(asked, id_slot=slot),
                                         client.alive, pool.tuning.read_timeout)
-                timing = (answer or {}).get("timings")
-                if not isinstance(timing, dict):
-                    timing = {}          # a malformed read reply still records
+                timing = read_timings(answer)
                 read_stats = {"read_prompt_n": timing.get("prompt_n"),
                               "read_cache_n": timing.get("cache_n"),
                               # The whole object, so the request record can

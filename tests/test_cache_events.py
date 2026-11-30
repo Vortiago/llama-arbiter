@@ -444,6 +444,25 @@ class TheTurnReportReadsTheLogBack(unittest.TestCase):
                         "backend": "cpu", "build": "b1", "took": 10.0})])
         self.assertIn("build b1", out)
 
+    def test_the_read_and_the_depth_get_percentiles(self):
+        out = self.run_tool([
+            json.dumps({"ts": 1700000000.0, "event": "request",
+                        "backend": "cpu", "read_prompt_n": 1200,
+                        "ctx": 90000})])
+        self.assertIn("read_prompt_n", out)
+        self.assertIn("ctx", out)
+
+    def test_clients_that_left_are_counted_by_version_and_timeout(self):
+        """Which timeout a client that left ran with is the question these
+        fields were added to answer."""
+        left = {"ts": 1700000000.0, "event": "request", "backend": "cpu",
+                "left": True, "waited": 750.0, "client_version": "2.1.330",
+                "client_timeout": 600}
+        out = self.run_tool([json.dumps(left), json.dumps(left),
+                             json.dumps(dict(left, left=None))])
+        self.assertIn("== clients that left ==", out)
+        self.assertRegex(out, r"2\s+2\.1\.330\s+timeout 600")
+
 
 if __name__ == "__main__":
     unittest.main()

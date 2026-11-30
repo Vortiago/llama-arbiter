@@ -22,7 +22,8 @@ a = ap.parse_args()
 # The numbers a request event may carry. `first_token_s` is not written today:
 # it is printed only where a row has it, so a later probe shows up without a
 # change here.
-FIELDS = ("took", "waited", "pre_ms", "tg", "first_token_s", "accept",
+FIELDS = ("took", "waited", "read_prompt_n", "ctx", "pre_ms", "tg",
+          "first_token_s", "accept",
           "recall_s", "handoff_s", "gen_steps", "gen_draft_per_step_ms",
           "gen_decode_per_step_ms", "gen_sync_per_step_ms",
           "gen_spec_per_step_ms", "gen_emit_per_step_ms")
@@ -112,3 +113,12 @@ for (day, build, backend), group in sorted(groups.items()):
         print(f"  {field:<14} p50 {fmt(percentile(values, 0.5)):>9}"
               f"  p90 {fmt(percentile(values, 0.9)):>9}"
               f"  max {fmt(max(values)):>9}  n={len(values)}")
+
+# A client that left before its reply, by the version and the SDK timeout it
+# said it ran with: the watchdog that ended it is the one its settings allow.
+gone = Counter((r.get("client_version") or "?", r.get("client_timeout"))
+               for r in requests if r.get("left"))
+if gone:
+    print("\n== clients that left ==")
+    for (version, timeout), count in gone.most_common():
+        print(f"  {count:>5}  {version:<10} timeout {fmt(timeout)}")
