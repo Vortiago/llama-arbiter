@@ -73,7 +73,7 @@
 # '
 #
 # One socket and no GPU: two readers over every core, and a generator that
-# floats over the same cores at a higher priority.
+# floats over the same cores.
 #
 # BACKENDS='
 # pre0 8080 cpu-prefill.sh  CPUSET=0-31 THREADS=32

@@ -7,9 +7,12 @@
 # nothing on a 32-core EPYC: split 17.88 tok/s against unified 18.12 with both
 # active. It costs 0.82x only at six.
 #
-# Unpinned and --prio 1: the prefill instances own the physical cores, and a
-# reply is seconds of work against their tens of minutes, so it preempts
-# briefly rather than being fenced into too few cores.
+# Unpinned by default (STRICT=0): the prefill instances own the physical
+# cores, and a reply is seconds of work against their tens of minutes, so it
+# takes cores briefly rather than being fenced into too few. No --prio: on this
+# box it fails with "Permission denied", and a real-time priority on threads
+# that spin at a barrier can starve the box. NICE on a reader row leaves the
+# cores to the generator instead.
 set -euo pipefail
 source "$(dirname "$0")/common.sh"
 
@@ -31,7 +34,6 @@ ARGS=(
   --parallel "$SLOTS"
   "${KV_ARGS[@]}"
   --cpu-range "${CPUSET:-0-31}" --cpu-strict "${STRICT:-0}"
-  --prio "${PRIO:-1}"
   --batch-size "${BATCH:-512}"
   --ubatch-size "${UBATCH:-512}"
   --threads-batch "${TB:-$THREADS}"

@@ -65,7 +65,7 @@ ROLE_FLAGS = {
     "prefill": ["--threads", "32", "--threads-batch", "32", "--cpu-range", "0-31",
                 "--cpu-strict", "1", "--batch-size", "512", "--ubatch-size", "512"],
     "generate": ["--threads", "16", "--threads-batch", "16", "--cpu-range", "0-31",
-                 "--cpu-strict", "0", "--prio", "1", "--batch-size", "512",
+                 "--cpu-strict", "0", "--batch-size", "512",
                  "--ubatch-size", "512"],
 }
 
