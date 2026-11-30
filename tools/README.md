@@ -8,6 +8,7 @@ server the rest of this repository is a router for.
 | `get-llama.sh` | Clone llama.cpp at the commit in `patches/llama-ref`, apply `patches/`, `patches/cpu/core/` and the optional CPU sets that `CPU_OPTIONAL` names, build `llama-server`. Safe to re-run. |
 | `export-cpu-patches.sh` | Write `patches/cpu/` again from a llama.cpp branch: core, and one directory for each optional set. |
 | `perf-ab.py` | Measure one llama.cpp build at a time for an A/B, and compare the results. |
+| `gencap.py` | The `gencap` test of `perf-ab.py`: K backends with S slots restore a depth state, and C streams generate at once. One run measures one cell. `perf-ab.py gencap --help` lists the flags. |
 | `setup-nvme.sh` | Partition and format the NVMe disk. Run once, as root. Erases the disk. |
 | `numa-ab.sh`    | Compare NUMA settings. |
 | `qwen.sh`       | The old non-MTP backend. Slower. Kept for reference. |
