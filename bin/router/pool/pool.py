@@ -1769,6 +1769,11 @@ class Pool:
                     with self.cv:
                         self.cv.wait(1.0)
                     target = self.generator(tokens, source, path)
+            except Exception as err:
+                # Before a release the caller still holds the reader.
+                if released:
+                    raise reader_released(err)
+                raise
             finally:
                 if waiting_on is not None:
                     with self.cv:
@@ -1819,32 +1824,38 @@ class Pool:
         # path, so a way out below that answers on `source` finds the prompt
         # still in the slot this turn holds there.
         try:
-            while free is None:
-                # None once the last generator went away.
-                free = (None if target is None
-                        else self._wait_to_generate(target, alive, deadline))
-                if free is not None:
-                    break
-                if alive is not None and not alive():
-                    if not released:
-                        self._end_read_claim(conv)
-                    return None                # parked, and nobody to answer
-                if generates(source, path):
-                    # The generator went away. A slow answer beats none.
-                    with self.cv:
-                        source["busy"] += 1
-                    return source
-                if time.time() > deadline:
-                    if not released:
+            try:
+                while free is None:
+                    # None once the last generator went away.
+                    free = (None if target is None
+                            else self._wait_to_generate(target, alive, deadline))
+                    if free is not None:
+                        break
+                    if alive is not None and not alive():
+                        if not released:
+                            self._end_read_claim(conv)
+                        return None            # parked, and nobody to answer
+                    if generates(source, path):
+                        # The generator went away. A slow answer beats none.
                         with self.cv:
-                            source["busy"] += 1    # its slot is still claimed
-                    return self._out_of_patience(source, released, path)
-                # `generate: false` is an operator's setting. The turn is parked
-                # on disk, the cheapest place to wait. Wait for a generator.
-                target = self.generator(tokens, source, path)
-                if target is None:
+                            source["busy"] += 1
+                        return source
+                    if time.time() > deadline:
+                        break
+                    # `generate: false` is an operator's setting. The turn is
+                    # parked on disk, the cheapest place to wait. Wait for a
+                    # generator.
+                    target = self.generator(tokens, source, path)
+                    if target is None:
+                        with self.cv:
+                            self.cv.wait(1.0)
+            except Exception as err:
+                raise self._hand_back(source, released, err)
+            if free is None:
+                if not released:
                     with self.cv:
-                        self.cv.wait(1.0)
+                        source["busy"] += 1    # its slot is still claimed
+                return self._out_of_patience(source, released, path)
             waited = time.time() - queued
 
             # The restore writes over the slot, as a read landing here would.
@@ -1964,6 +1975,18 @@ class Pool:
         if not generates(source, path):
             raise Rejected(f"no generator could take its prompt ({why})")
         return self._stay(source, why, path)
+
+    def _hand_back(self, source, released, err):
+        """Settle who holds the reader for a fault nobody planned for in the
+        wait to generate, where its `busy` is already lowered. A reader given
+        back stays so, and the exception says it. One whose slot is still
+        claimed is taken back for the caller's ending to release. Returns the
+        exception, for `raise`."""
+        if released:
+            return reader_released(err)
+        with self.cv:
+            source["busy"] += 1
+        return err
 
     def _out_of_patience(self, source, released, path=None):
         """No generator took the turn within generate_patience. A reader

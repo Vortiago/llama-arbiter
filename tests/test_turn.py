@@ -1316,6 +1316,79 @@ class AWaitForAGeneratorHasADeadline(unittest.TestCase):
         self.assertTrue(pool.pins["c1"]["parked"], "the read was not kept")
 
 
+class AFaultInTheWaitGivesTheReaderBackOnce(unittest.TestCase):
+    """A fault nobody planned for, raised while a turn waits for a generator
+    with its reader already given back. The turn's ending gave the reader
+    back a second time, and its count went below zero."""
+
+    def test_the_reader_count_stays_whole(self):
+        pool = make_pool([
+            {"name": "gpu", "url": "http://gpu", "pref": 0, "prefill": False},
+            {"name": "cpu", "url": "http://cpu", "pref": 1,
+             "generate": [router.SYSTEMONE]}])
+        gpu, cpu = pool.backends
+        gpu.update(up=True, n_ctx=150000, busy=1)   # another reply runs
+        cpu.update(up=True, n_ctx=150000)
+
+        def fault(*args, **kwargs):
+            raise RuntimeError("a fault in the wait")
+
+        pool._wait_to_generate = fault
+        client = FakeClient()
+        pool.turn(router.Ask("/v1/chat/completions", prompt(10), "c1"),
+                  client)
+        self.assertEqual([code for code, _ in client.failed], [502])
+        self.assertEqual(cpu["busy"], 0)
+        self.assertEqual(gpu["busy"], 1)
+        self.assertNotIn("c1", pool.turns)
+        self.assertFalse(pool.pins["c1"]["inflight"])
+
+    def test_a_fault_while_no_generator_is_up_is_counted_once(self):
+        pool = make_pool([
+            {"name": "gpu", "url": "http://gpu", "pref": 0, "prefill": False},
+            {"name": "cpu", "url": "http://cpu", "pref": 1,
+             "generate": [router.SYSTEMONE]}])
+        gpu, cpu = pool.backends
+        gpu.update(up=True, n_ctx=150000, draining=True)
+        cpu.update(up=True, n_ctx=150000)
+        looked = []
+        first_look = pool.generator
+
+        def fault_on_the_second_look(*args, **kwargs):
+            looked.append(None)
+            if len(looked) > 1:
+                raise RuntimeError("a fault in the wait")
+            return first_look(*args, **kwargs)
+
+        pool.generator = fault_on_the_second_look
+        client = FakeClient()
+        pool.turn(router.Ask("/v1/chat/completions", prompt(10), "c1"),
+                  client)
+        self.assertEqual([code for code, _ in client.failed], [502])
+        self.assertEqual(cpu["busy"], 0)
+
+    def test_a_reader_that_kept_its_slot_is_released_once(self):
+        """A reader that may answer the path keeps its slot through the
+        wait, so the turn's ending is the one that releases it."""
+        pool = make_pool([
+            {"name": "gpu", "url": "http://gpu", "pref": 0, "prefill": False},
+            {"name": "cpu", "url": "http://cpu", "pref": 1}])
+        gpu, cpu = pool.backends
+        gpu.update(up=True, n_ctx=150000, busy=1)
+        cpu.update(up=True, n_ctx=150000)
+
+        def fault(*args, **kwargs):
+            raise RuntimeError("a fault in the wait")
+
+        pool._wait_to_generate = fault
+        client = FakeClient()
+        pool.turn(router.Ask("/v1/chat/completions", prompt(10), "c1"),
+                  client)
+        self.assertEqual([code for code, _ in client.failed], [502])
+        self.assertEqual(cpu["busy"], 0)
+        self.assertFalse(pool.pins["c1"]["inflight"])
+
+
 class ASlotGivenBackIsNotSavedAgain(unittest.TestCase):
     """A chat turn waiting for a generator has parked its read and given the
     cpu slot back. Another turn may read in that slot now. If the copy is
