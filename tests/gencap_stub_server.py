@@ -1,11 +1,12 @@
-"""A stub llama-server for the gencap tests: health, slot restore and erase, and /completion.
+"""A stub llama-server for the gencap tests: health, slots, and /completion.
 
 It takes the flags gencap starts a backend with and reads --port alone. A slot
 that was restored reads 3 prompt tokens. Any other slot reads the whole depth,
 as a real backend does when a restore did not work. STUB_FORGET=1 makes every
-restore fail that way. STUB_READ_SECONDS sets how long a read with no slot
-takes. Each event goes as one JSON line to the file STUB_LOG names, with the
-pid files of STUB_PID_DIR as they are at that moment.
+restore fail that way. A request with no slot is a reader's: it reads
+READ_TOKENS at READ_TOK_S, and GET /slots reports its progress. Each event goes
+as one JSON line to the file STUB_LOG names, with the pid files of STUB_PID_DIR
+as they are at that moment.
 """
 import http.server
 import json
@@ -16,6 +17,8 @@ import urllib.parse
 
 DEPTH_TOKENS = 100000
 MS_PER_TOKEN = 5
+READ_TOKENS = 2000
+READ_TOK_S = 50.0
 
 
 def port_of(argv):
@@ -25,12 +28,24 @@ def port_of(argv):
 class Handler(http.server.BaseHTTPRequestHandler):
     # Written by slot actions and completions, read by completions.
     restored = {}
+    # Written when a reader's read starts, read by GET /slots.
+    read = {"task": 0, "started": None}
 
     def log_message(self, *args):
         pass
 
     def do_GET(self):
-        self.answer({"status": "ok"})
+        if self.path == "/slots":
+            self.answer([self.slot_view()])
+        else:
+            self.answer({"status": "ok"})
+
+    def slot_view(self):
+        if self.read["started"] is None:
+            return {"id": 0, "is_processing": False}
+        processed = min(READ_TOKENS, int(READ_TOK_S * (time.monotonic() - self.read["started"])))
+        return {"id": 0, "is_processing": True, "id_task": self.read["task"],
+                "n_prompt_tokens_processed": processed}
 
     def do_POST(self):
         url = urllib.parse.urlparse(self.path)
@@ -49,8 +64,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def completion(self, body):
         slot = body.get("id_slot")
         if slot is None:
-            time.sleep(float(os.environ.get("STUB_READ_SECONDS", "0.05")))
-            return {"timings": {"prompt_n": 2000, "prompt_per_second": 50.0}}
+            self.read.update(task=self.read["task"] + 1, started=time.monotonic())
+            time.sleep(READ_TOKENS / READ_TOK_S)
+            return {"timings": {"prompt_n": READ_TOKENS, "prompt_per_second": READ_TOK_S}}
         read = 3 if self.restored.get(slot) else DEPTH_TOKENS
         self.restored[slot] = False
         predicted = body["n_predict"]

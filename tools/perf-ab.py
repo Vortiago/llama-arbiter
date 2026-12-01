@@ -377,6 +377,8 @@ class Server:
         except ProcessLookupError:
             pass  # it has exited already, and wait() has reaped it
         finally:
+            # A second stop must not signal a pid the kernel may have given away.
+            self.process = None
             if self.pid_file:
                 self.pid_file.unlink(missing_ok=True)
 
