@@ -27,7 +27,7 @@ from dataclasses import dataclass
 from ..identity import conversation_id, once_key, prompt_key, short_key
 from ..protocol.systemone import SYSTEMONE_UP, answers, systemone_largest
 from ..protocol.body import (hoist_system, prompt_cuts, read_only,
-                             wants_stream)
+                             wants_stream, with_reasoning_budget)
 from ..protocol.sse import opening_event
 from ..sizing import request_cost
 from ..transport import Gone, Overloaded, holds_reader
@@ -144,6 +144,9 @@ class Ask:
     # is rebuilt from the plan, and what came in is not: a capture of the
     # rebuilt one says nothing about the client. None means `body` is it.
     sent: bytes | None = None
+    # The reasoning budget in tokens the session set for its replies, or
+    # None for the server's own. Only the reply is asked with it.
+    budget: int | None = None
 
 
 class Turn:
@@ -312,8 +315,9 @@ class Turn:
                                  slot if serving is be else None,
                                  client, start, read_stats)
             else:
-                client.relay(serving, body, conv,
-                             read_stats.get("read_prompt_n"))
+                client.relay(serving,
+                             with_reasoning_budget(body, ask.budget, ask.path),
+                             conv, read_stats.get("read_prompt_n"))
         except Gone as gone:
             # Nobody to answer. What the read got through is parked below.
             print(f"[router] {short} left {gone}, {time.time() - start:.0f}s "
@@ -376,7 +380,9 @@ class Turn:
                 recall_s=round(recall_s, 2) if recall_s is not None else None,
                 handoff_s=round(handoff_s, 2) if handoff_s is not None else None,
                 readers_on_node=readers,
-                waited_on=waited_on)
+                waited_on=waited_on,
+                reasoning_budget=ask.budget,
+                arm_changed=pool.note_arm(conv, ask.budget) or None)
             read = {"read_prompt_n": read_stats.get("read_prompt_n"),
                     "read_cache_n": read_stats.get("read_cache_n")}
             pool.note_request(conv, be, ask.path, took, waited, started,

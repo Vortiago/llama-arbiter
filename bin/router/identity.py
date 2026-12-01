@@ -158,6 +158,17 @@ def client_facts(headers):
     return {name: value for name, value in facts.items() if value is not None}
 
 
+def reasoning_budget(headers):
+    """The reasoning budget in tokens that x-reasoning-budget sets for this
+    session's replies, or None. A whole number up to a million, or
+    nothing: the value reaches the server and the log."""
+    text = (_lower(headers).get("x-reasoning-budget") or "").strip()
+    if not text.isdigit() or len(text) > 7:
+        return None
+    budget = int(text)
+    return budget if budget <= 10 ** 6 else None
+
+
 def _count(text, most):
     """A whole number from 0 to `most` out of a header, or None."""
     try:

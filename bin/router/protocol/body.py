@@ -282,6 +282,31 @@ def template_route(path):
             else "/apply-template")
 
 
+def with_reasoning_budget(body, budget, path):
+    """The body with a reasoning budget of `budget` tokens, as the server
+    reads it on this path, or the body as it came when there is none.
+
+    The anthropic route acts only on a `thinking` of type "enabled", and
+    takes its budget_tokens (server-chat.cpp). Every other route reads
+    reasoning_budget_tokens. The server then cuts each thinking block at
+    the budget and forces its end tag: 0 ends it at once, so the reply has
+    no reasoning at all. The prompt does not change, so neither does any
+    cache or opening."""
+    if budget is None:
+        return body
+    try:
+        fields = json.loads(body)
+    except ValueError:
+        return body
+    if not isinstance(fields, dict):
+        return body
+    if "/messages" in (path or ""):
+        fields["thinking"] = {"type": "enabled", "budget_tokens": budget}
+    else:
+        fields["reasoning_budget_tokens"] = budget
+    return json.dumps(fields).encode()
+
+
 def read_only(body):
     """The same request, asking for zero tokens. The read happens on a
     prefiller. The router chooses where to generate after the read."""

@@ -646,6 +646,64 @@ class TheReadNamesTheSlotTheTurnPicked(unittest.TestCase):
         self.assertIs(pool.link.asked()["stream"], False)
 
 
+def anthropic_prompt(chars, **extra):
+    """An anthropic request whose prompt is about this many characters."""
+    return json.dumps({"model": "q", "max_tokens": 64, **extra,
+                       "messages": [{"role": "user",
+                                     "content": "x" * chars}]}).encode()
+
+
+class AReasoningBudgetIsSetPerSession(unittest.TestCase):
+    """Arms of a test run differ only in the reasoning budget, interleaved
+    in one night. The client sets it in x-reasoning-budget, and the router
+    writes it into the reply's request as the server reads it."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="router-events-")
+        self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
+        self.log = router.EventLog(directory=self.dir, on=True)
+        self.pool = one_backend(events=self.log)
+
+    def turn(self, budget, body=None, conv="c1"):
+        client = FakeClient()
+        self.pool.turn(router.Ask("/v1/messages", body or anthropic_prompt(
+            10, thinking={"type": "adaptive"}), conv, budget=budget), client)
+        self.log.flush()
+        rows = [json.loads(line)
+                for path in Path(self.dir).glob("cache-events-*.jsonl")
+                for line in path.read_text().splitlines()]
+        return client, [r for r in rows if r["event"] == "request"][-1]
+
+    def test_the_reply_is_asked_with_the_budget(self):
+        client, _ = self.turn(2048)
+        self.assertEqual(json.loads(client.sent)["thinking"],
+                         {"type": "enabled", "budget_tokens": 2048})
+
+    def test_the_read_pass_is_asked_as_the_client_asked(self):
+        self.turn(2048)
+        self.assertEqual(self.pool.link.asked()["thinking"],
+                         {"type": "adaptive"})
+
+    def test_without_the_header_the_body_goes_through_untouched(self):
+        body = anthropic_prompt(10, thinking={"type": "adaptive"})
+        client, row = self.turn(None, body)
+        self.assertEqual(client.sent, body)
+        self.assertNotIn("reasoning_budget", row)
+
+    def test_the_request_event_names_the_arm(self):
+        _, row = self.turn(2048)
+        self.assertEqual(row["reasoning_budget"], 2048)
+        self.assertNotIn("arm_changed", row)
+
+    def test_a_conversation_that_changes_its_budget_is_marked(self):
+        """It is still served. The report drops it: its turns ran in two
+        arms."""
+        self.turn(2048)
+        client, row = self.turn(512)
+        self.assertEqual(client.relayed, [("cpu", "c1")])
+        self.assertIs(row["arm_changed"], True)
+
+
 class AClaimIsNeverLeftBehind(unittest.TestCase):
     """claim_turn has no deadline, so a claim a turn does not give back stops
     that conversation for good. Every way out of a turn has to reach
