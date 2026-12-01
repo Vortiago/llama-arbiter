@@ -83,7 +83,11 @@
 #
 # Any row may set NICE: the backend then starts through `nice -n $NICE`. A
 # reader at NICE=10 leaves the cores to a generator beside it. Unset: nice 0.
-# A cpu-generate.sh row may set STRICT=1 to pin its threads to CPUSET. Default 0.
+# A cpu-generate.sh row may set STRICT=1 to pin its threads to CPUSET, one
+# thread to a cpu. Default 0. STRICT=1 needs CPUSET. A cpu-prefill.sh row is
+# always strict. PIN_BATCH=1 pins the batch pool the same way: without it only
+# the single-token pool is pinned, and every prefill batch and MTP verify step
+# runs free on every cpu. Default 0.
 #
 # The JSON has the same names plus what each instance may do: "prefill" and
 # "generate". "pref" orders the instances a turn would rather generate on,
