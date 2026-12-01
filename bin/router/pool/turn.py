@@ -1,13 +1,15 @@
 """One turn: the steps from a prompt to the reply, and the seam back to
 whoever asked.
 
-A Turn talks to its client through six operations and three values. The
+A Turn talks to its client through six operations and four values. The
 handler is the only real client; a test writes its own, which is what lets a
 whole turn run with no socket.
 
     kind                   which client program asked, for the event log
     facts                  what it says about itself in its headers: its
                            timeout, retry and version, for the event log
+    reply_facts            what the reply did, once relayed: its tool calls
+                           and why it stopped, or None
     went                   why the client stopped waiting, once alive() is False
     alive()                False once the client has gone
     open(opening)          start the stream, with its protocol's opening event
@@ -27,7 +29,7 @@ from dataclasses import dataclass
 from ..identity import conversation_id, once_key, prompt_key, short_key
 from ..protocol.systemone import SYSTEMONE_UP, answers, systemone_largest
 from ..protocol.body import (hoist_system, prompt_cuts, read_only,
-                             wants_stream, with_reasoning_budget,
+                             tool_errors, wants_stream, with_reasoning_budget,
                              with_reasoning_effort)
 from ..protocol.sse import opening_event
 from ..sizing import request_cost
@@ -219,6 +221,8 @@ class Turn:
         body = (hoisted if ask.plan
                 else with_reasoning_effort(hoisted, ask.effort))
         cuts, messages, system, tools = prompt_cuts(body, pool.tuning)
+        # Read here, from the parse prompt_cuts already made.
+        errors = tool_errors(messages)
         start = time.time()
         asked = read_only(body)
         if asked is not None and wants_stream(body):
@@ -402,7 +406,8 @@ class Turn:
                               backend=be["name"], started=started,
                               took=round(took, 3), waited=round(waited, 3),
                               left=left or None, **read, **record,
-                              **client.facts)
+                              tool_errors=errors, **client.facts,
+                              **(client.reply_facts or {}))
             # Only POST reaches a turn: the handler refuses every other method
             # on an inference path. The reader may not be the generator: a cpu
             # reads a chat prompt and the gpu says the words. Naming both keeps

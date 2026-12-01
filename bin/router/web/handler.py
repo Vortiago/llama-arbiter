@@ -7,7 +7,8 @@ from ..identity import (client_facts, client_kind, reasoning_budget,
 from ..pool.turn import Ask
 from ..protocol.body import request_shape
 from ..protocol.splice import (AnthropicSplice, OaiUsageSplice, read_oai,
-                               wants_usage, with_cache_write, with_usage)
+                               reply_facts, wants_usage, with_cache_write,
+                               with_usage)
 from ..protocol.sse import _say, anthropic, ping_for, sse_event, wants_ping
 from ..protocol.systemone import SYSTEMONE, Refused, systemone_body, systemone_plan
 from ..transport import said_in
@@ -356,6 +357,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.streaming = False
         self.stop_ping = None
         self.timings = None
+        self.reply_facts = None
         self.system_fingerprint = None
         self.went = "closed its end"
         self.kind = client_kind(self.headers)
@@ -410,6 +412,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     streaming = False                          # a stream has already begun
     stop_ping = None                           # how to stop the keep-alive
     timings = None                             # the reply's own timings, if any
+    reply_facts = None                         # its tool calls and stop reason
     system_fingerprint = None                  # what the backend says it is
     kind = None                                # which client program asked
     facts = {}                                 # what it says about itself
@@ -540,6 +543,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         read whole first: a reply that is not streamed is short."""
         with upstream:
             body = with_cache_write(upstream.read(), prefilled)
+            self.reply_facts = reply_facts(body)
             self.send_response(upstream.status)
             for k, v in upstream.headers.items():
                 if k.lower() not in DROP_HEADERS:
@@ -714,6 +718,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     usage, timings, fingerprint = read_oai(bytes(captured))
                     self.timings = timings or self.timings
                     self.system_fingerprint = fingerprint or self.system_fingerprint
+                if splice:
+                    self.reply_facts = splice.facts()
                 if splice and splice.reported:
                     self._note_usage(be, conv, splice.reported)
                 if oai_tee and oai_tee.usage:

@@ -1390,6 +1390,35 @@ class AReasoningEffortHeader(unittest.TestCase):
                 {"x-reasoning-effort": value}), value)
 
 
+class TheToolErrorsATurnReports(unittest.TestCase):
+    """A turn reports the results of the tool calls of the reply before
+    it. Only those count, not every error since the conversation began."""
+
+    def body(self, *messages):
+        return list(messages)
+
+    @staticmethod
+    def result(is_error):
+        return {"type": "tool_result", "tool_use_id": "t",
+                "content": "x", "is_error": is_error}
+
+    def test_counts_the_errors_after_the_last_reply(self):
+        body = self.body(
+            {"role": "user", "content": [self.result(True)]},
+            {"role": "assistant", "content": "ok"},
+            {"role": "user", "content": [self.result(True),
+                                         self.result(False),
+                                         self.result(True)]})
+        self.assertEqual(router.tool_errors(body), 2)
+
+    def test_a_turn_with_no_tool_results_has_none(self):
+        self.assertEqual(router.tool_errors(self.body(
+            {"role": "user", "content": "hello"})), 0)
+
+    def test_a_body_that_is_not_a_chat_has_none(self):
+        self.assertIsNone(router.tool_errors(None))
+
+
 class TheBudgetIsWrittenAsTheServerReadsIt(unittest.TestCase):
     """The anthropic route reads `thinking` and acts only on type
     "enabled". Every other route reads reasoning_budget_tokens."""
@@ -6424,6 +6453,27 @@ class TheBackendsMessageStartIsTakenOut(unittest.TestCase):
                           usage["cache_read_input_tokens"],
                           usage["cache_creation_input_tokens"],
                           usage["output_tokens"]), (4, 600, 300, 7))
+
+    def test_the_tool_calls_and_the_stop_reason_are_counted(self):
+        tool = lambda index: router.sse_event("content_block_start", {
+            "type": "content_block_start", "index": index,
+            "content_block": {"type": "tool_use", "id": f"t{index}",
+                              "name": "Read"}})
+        end = router.sse_event("message_delta", {
+            "type": "message_delta", "delta": {"stop_reason": "tool_use"},
+            "usage": {"output_tokens": 9}})
+        splice = router.AnthropicSplice()
+        self.through(splice, self.START + tool(0) + tool(1) + end)
+        self.assertEqual(splice.facts(),
+                         {"tool_calls": 2, "stop_reason": "tool_use"})
+
+    def test_a_whole_reply_has_its_tool_calls_counted(self):
+        body = json.dumps({"type": "message", "stop_reason": "tool_use",
+                           "content": [{"type": "text", "text": "x"},
+                                       {"type": "tool_use", "id": "t",
+                                        "name": "Bash", "input": {}}]})
+        self.assertEqual(router.reply_facts(body.encode()),
+                         {"tool_calls": 1, "stop_reason": "tool_use"})
 
     def test_a_whole_reply_that_is_not_json_is_left_alone(self):
         self.assertEqual(router.with_cache_write(b"not json", 300), b"not json")

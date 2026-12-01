@@ -328,6 +328,25 @@ def with_reasoning_effort(body, effort):
     return json.dumps(fields).encode()
 
 
+def tool_errors(messages):
+    """How many tool results since the last reply say the tool failed, or
+    None when there are no messages to read. A turn reports the results of
+    the reply before it, so the errors of earlier turns are not counted
+    again."""
+    if not isinstance(messages, list):
+        return None
+    errors = 0
+    for message in reversed(messages):
+        if not isinstance(message, dict) or message.get("role") == "assistant":
+            break
+        content = message.get("content")
+        for block in content if isinstance(content, list) else ():
+            if (isinstance(block, dict) and block.get("type") == "tool_result"
+                    and block.get("is_error") is True):
+                errors += 1
+    return errors
+
+
 def read_only(body):
     """The same request, asking for zero tokens. The read happens on a
     prefiller. The router chooses where to generate after the read."""

@@ -43,6 +43,7 @@ class FakeClient:
 
     kind = "test"
     facts = {}
+    reply_facts = None
     went = "closed its end"
 
     def __init__(self, alive=True):
@@ -705,6 +706,25 @@ class AReasoningBudgetIsSetPerSession(unittest.TestCase):
                 for line in path.read_text().splitlines()]
         row = [r for r in rows if r["event"] == "request"][-1]
         self.assertEqual(row["reasoning_effort"], "medium")
+
+    def test_the_tool_calls_and_tool_errors_are_counted(self):
+        body = json.dumps({"model": "q", "max_tokens": 64, "messages": [
+            {"role": "user", "content": "go"},
+            {"role": "assistant", "content": [
+                {"type": "tool_use", "id": "t", "name": "Bash", "input": {}}]},
+            {"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": "t", "content": "no",
+                 "is_error": True}]}]}).encode()
+        client = FakeClient()
+        client.reply_facts = {"tool_calls": 3, "stop_reason": "tool_use"}
+        self.pool.turn(router.Ask("/v1/messages", body, "c8"), client)
+        self.log.flush()
+        rows = [json.loads(line)
+                for path in Path(self.dir).glob("cache-events-*.jsonl")
+                for line in path.read_text().splitlines()]
+        row = [r for r in rows if r["event"] == "request"][-1]
+        self.assertEqual((row["tool_calls"], row["stop_reason"],
+                          row["tool_errors"]), (3, "tool_use", 1))
 
     def test_a_conversation_that_changes_its_budget_is_marked(self):
         """It is still served. The report drops it: its turns ran in two

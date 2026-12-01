@@ -68,6 +68,22 @@ def with_cache_write(body, prefilled):
     return json.dumps(reply).encode()
 
 
+def reply_facts(body):
+    """What a whole anthropic reply did, as AnthropicSplice.facts says it
+    for a stream, or None when the body is not a reply."""
+    try:
+        reply = json.loads(body)
+    except ValueError:
+        return None
+    if not isinstance(reply, dict):
+        return None
+    content = reply.get("content")
+    return {"tool_calls": sum(
+                1 for block in (content if isinstance(content, list) else ())
+                if isinstance(block, dict) and block.get("type") == "tool_use"),
+            "stop_reason": reply.get("stop_reason")}
+
+
 class AnthropicSplice(Splice):
     """Join a backend's stream onto one the router has already opened.
 
@@ -81,9 +97,24 @@ class AnthropicSplice(Splice):
         self.prefilled = prefilled
         # What the client ends up seeing.
         self.reported = {}
+        self.tool_calls = 0
+        self.stop_reason = None
+
+    def facts(self):
+        """What the reply did, for the request event: the tool calls it
+        made and why it stopped."""
+        return {"tool_calls": self.tool_calls, "stop_reason": self.stop_reason}
 
     def _one(self, raw):
         name, data = read_event(raw)
+        if name == "content_block_start":
+            block = data.get("content_block")
+            if isinstance(block, dict) and block.get("type") == "tool_use":
+                self.tool_calls += 1
+        if name == "message_delta":
+            delta = data.get("delta")
+            if isinstance(delta, dict) and delta.get("stop_reason"):
+                self.stop_reason = delta["stop_reason"]
         if name == "message_start":
             if self.usage is None:
                 self.usage = (data.get("message") or {}).get("usage") or {}

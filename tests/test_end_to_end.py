@@ -1612,6 +1612,15 @@ class TheReadPassIsReportedAsACacheWrite(EndToEnd):
         events = dict(sse_events(self.ask(stream=True)))
         self.check(events["message_delta"]["usage"])
 
+    def test_the_request_event_says_why_the_reply_stopped(self):
+        events = dict(sse_events(self.ask(stream=True)))
+        self.assertIn("message_delta", events)
+        self.assertTrue(wait_for(lambda: self.said.of("request")),
+                        "no request event was written")
+        (request,) = self.said.of("request")
+        self.assertEqual((request["stop_reason"], request["tool_calls"]),
+                         ("end_turn", 0))
+
     def test_a_whole_reply_says_it_too(self):
         reply = self.ask(stream=False)
         self.assertEqual(reply.status, 200)
