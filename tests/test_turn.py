@@ -762,6 +762,19 @@ class AReasoningEffortIsSetPerSession(unittest.TestCase):
         body = anthropic_prompt(10)
         self.assertIs(router.with_reasoning_effort(body, None), body)
 
+    def test_two_turns_of_another_effort_share_no_cut(self):
+        """The effort must be in the body before the turn reads its cuts:
+        set after, both turns name the same cuts and the same opening, for
+        prompts that differ from their first line."""
+        pool = one_backend()
+        for conv, effort in (("c1", "low"), ("c2", "medium")):
+            pool.turn(router.Ask("/v1/chat/completions",
+                                 with_system("r" * 3000), conv,
+                                 effort=effort), FakeClient())
+        low, medium = pool.pins["c1"], pool.pins["c2"]
+        self.assertNotEqual(low["opening"], medium["opening"])
+        self.assertFalse(low["holds"] & medium["holds"])
+
 
 class AClaimIsNeverLeftBehind(unittest.TestCase):
     """claim_turn has no deadline, so a claim a turn does not give back stops
