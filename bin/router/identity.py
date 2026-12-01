@@ -143,11 +143,15 @@ CLAUDE_VERSION_RE = re.compile(
     r"claude-cli/(\d{1,4}\.\d{1,4}\.\d{1,6})(?![\w.])")
 
 
+SESSION_ID_RE = re.compile(r"[0-9A-Za-z-]{8,64}")
+
+
 def client_facts(headers):
     """What a client says about itself, for the request event: the timeout
-    its SDK runs with in seconds, the retry this is, and the Claude Code
-    version. Only a bounded number or a version pattern is kept, never
-    header text, so nothing a header smuggles in reaches the log."""
+    its SDK runs with in seconds, the retry this is, the Claude Code
+    version and the session. Only a bounded number, a version pattern or
+    an id pattern is kept, never header text, so nothing a header smuggles
+    in reaches the log."""
     lower = _lower(headers)
     facts = {
         "client_timeout": _count(lower.get("x-stainless-timeout"), 10 ** 7),
@@ -155,6 +159,10 @@ def client_facts(headers):
     }
     version = CLAUDE_VERSION_RE.search(lower.get("user-agent") or "")
     facts["client_version"] = version.group(1) if version else None
+    # Ties a session's conversations together: its subagents send the
+    # same id, and a runner sets it with `claude --session-id`.
+    session = (lower.get("x-claude-code-session-id") or "").strip()
+    facts["session"] = session if SESSION_ID_RE.fullmatch(session) else None
     return {name: value for name, value in facts.items() if value is not None}
 
 

@@ -1357,6 +1357,17 @@ class WhatAClientSaysAboutItself(unittest.TestCase):
             {"User-Agent": "claude-cli/2.1.330x" + "A" * 500})
         self.assertEqual(facts, {})
 
+    def test_reads_the_session_a_runner_named(self):
+        """claude --session-id names it, and a subagent sends the same
+        one, so a report can tie a session's conversations together."""
+        session = "550e8400-e29b-41d4-a716-446655440000"
+        self.assertEqual(router.client_facts(
+            {"x-claude-code-session-id": session})["session"], session)
+
+    def test_a_session_id_that_is_not_an_id_is_dropped(self):
+        self.assertEqual(router.client_facts(
+            {"x-claude-code-session-id": "<script>" + "x" * 300}), {})
+
 
 class AReasoningBudgetHeader(unittest.TestCase):
     """x-reasoning-budget is a whole number of tokens, or nothing."""
