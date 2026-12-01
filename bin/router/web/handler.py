@@ -7,8 +7,8 @@ from ..identity import (client_facts, client_kind, reasoning_budget,
 from ..pool.turn import Ask
 from ..protocol.body import request_shape
 from ..protocol.splice import (AnthropicSplice, OaiUsageSplice, read_oai,
-                               reply_facts, wants_usage, with_cache_write,
-                               with_usage)
+                               reply_facts, take_timings, wants_usage,
+                               with_cache_write, with_usage)
 from ..protocol.sse import _say, anthropic, ping_for, sse_event, wants_ping
 from ..protocol.systemone import SYSTEMONE, Refused, systemone_body, systemone_plan
 from ..transport import said_in
@@ -542,7 +542,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         reported as a cache write. The usage changes its length, so it is
         read whole first: a reply that is not streamed is short."""
         with upstream:
-            body = with_cache_write(upstream.read(), prefilled)
+            body, timings = take_timings(
+                with_cache_write(upstream.read(), prefilled))
+            self.timings = timings or None
             self.reply_facts = reply_facts(body)
             self.send_response(upstream.status)
             for k, v in upstream.headers.items():
@@ -719,6 +721,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     self.timings = timings or self.timings
                     self.system_fingerprint = fingerprint or self.system_fingerprint
                 if splice:
+                    self.timings = splice.timings or None
                     self.reply_facts = splice.facts()
                 if splice and splice.reported:
                     self._note_usage(be, conv, splice.reported)

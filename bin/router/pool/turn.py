@@ -93,6 +93,8 @@ def timing_fields(read, reply):
         "draft_n": drafted,
         "accept": (round(100.0 * accepted / drafted, 1)
                    if drafted and accepted is not None else None),
+        # True when the server cut the thinking at the session's budget.
+        "budget_hit": reply.get("reasoning_budget_hit"),
     }
 
 

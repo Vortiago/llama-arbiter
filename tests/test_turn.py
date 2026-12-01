@@ -842,6 +842,16 @@ class ARequestEventCarriesTheNumbers(unittest.TestCase):
         self.assertEqual(row["pre_ms"], 100.0)     # the read pass wrote the prompt
         self.assertEqual(row["ctx"], 56)           # 4 cached + 12 read + 40 written
 
+    def test_a_forced_end_of_thinking_is_recorded(self):
+        row = self.turn(timings={"predicted_n": 40,
+                                 "reasoning_budget_hit": True},
+                        reply_facts={"tool_calls": 0, "stop_reason": "end_turn",
+                                     "output_tokens": 40,
+                                     "thinking_tokens": 30})
+        self.assertIs(row["budget_hit"], True)
+        self.assertEqual((row["thinking_tokens"], row["output_tokens"]),
+                         (30, 40))
+
     def test_the_router_side_fields_are_named(self):
         row = self.turn(timings={"predicted_n": 1},
                         system_fingerprint="fp-1")

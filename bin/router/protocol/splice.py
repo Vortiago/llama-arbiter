@@ -78,10 +78,30 @@ def reply_facts(body):
     if not isinstance(reply, dict):
         return None
     content = reply.get("content")
+    usage = reply.get("usage") if isinstance(reply.get("usage"), dict) else {}
+    details = usage.get("output_tokens_details")
+    details = details if isinstance(details, dict) else {}
     return {"tool_calls": sum(
                 1 for block in (content if isinstance(content, list) else ())
                 if isinstance(block, dict) and block.get("type") == "tool_use"),
-            "stop_reason": reply.get("stop_reason")}
+            "stop_reason": reply.get("stop_reason"),
+            "output_tokens": usage.get("output_tokens"),
+            "thinking_tokens": details.get("thinking_tokens")}
+
+
+def take_timings(body):
+    """A whole anthropic reply without the server's `timings`, which is
+    not an anthropic field, and those timings. The body as it came, and an
+    empty object, when it has none."""
+    try:
+        reply = json.loads(body)
+    except ValueError:
+        return body, {}
+    if not isinstance(reply, dict) or "timings" not in reply:
+        return body, {}
+    timings = reply.pop("timings")
+    return (json.dumps(reply).encode(),
+            timings if isinstance(timings, dict) else {})
 
 
 class AnthropicSplice(Splice):
@@ -99,11 +119,19 @@ class AnthropicSplice(Splice):
         self.reported = {}
         self.tool_calls = 0
         self.stop_reason = None
+        # The server's own numbers for the reply, from a server that puts
+        # them on the closing message_delta. Empty from one that does not.
+        self.timings = {}
+        self.output_tokens = None
+        self.thinking_tokens = None
 
     def facts(self):
         """What the reply did, for the request event: the tool calls it
-        made and why it stopped."""
-        return {"tool_calls": self.tool_calls, "stop_reason": self.stop_reason}
+        made, why it stopped, and the tokens it wrote and thought, as far as
+        the server says them."""
+        return {"tool_calls": self.tool_calls, "stop_reason": self.stop_reason,
+                "output_tokens": self.output_tokens,
+                "thinking_tokens": self.thinking_tokens}
 
     def _one(self, raw):
         name, data = read_event(raw)
@@ -111,16 +139,27 @@ class AnthropicSplice(Splice):
             block = data.get("content_block")
             if isinstance(block, dict) and block.get("type") == "tool_use":
                 self.tool_calls += 1
-        if name == "message_delta":
-            delta = data.get("delta")
-            if isinstance(delta, dict) and delta.get("stop_reason"):
-                self.stop_reason = delta["stop_reason"]
         if name == "message_start":
             if self.usage is None:
                 self.usage = (data.get("message") or {}).get("usage") or {}
                 self.reported.update(self.usage)
             return b""
-        if name == "message_delta" and self.usage is not None:
+        if name == "message_delta":
+            return self._closing(raw, data)
+        return raw
+
+    def _closing(self, raw, data):
+        """The message_delta that closes the reply: it says why the reply
+        stopped and what it wrote. `timings` is not an anthropic field, so
+        it is kept here and does not reach the client."""
+        delta = data.get("delta")
+        if isinstance(delta, dict) and delta.get("stop_reason"):
+            self.stop_reason = delta["stop_reason"]
+        timings = data.pop("timings", None)
+        if isinstance(timings, dict):
+            self.timings = timings
+        self._count_output(data.get("usage"))
+        if self.usage is not None:
             # The backend's own generation figures win.
             merged = as_cache_write(
                 dict(self.usage, **(data.get("usage") or {})), self.prefilled)
@@ -131,8 +170,19 @@ class AnthropicSplice(Splice):
             if merged:
                 data["usage"] = merged
                 self.reported.update(merged)
-                return sse_event(name, data)
-        return raw
+                return sse_event("message_delta", data)
+        return raw if timings is None else sse_event("message_delta", data)
+
+    def _count_output(self, usage):
+        """The tokens the reply wrote, and those of them it thought."""
+        if not isinstance(usage, dict):
+            return
+        if isinstance(usage.get("output_tokens"), int):
+            self.output_tokens = usage["output_tokens"]
+        details = usage.get("output_tokens_details")
+        if isinstance(details, dict) and isinstance(
+                details.get("thinking_tokens"), int):
+            self.thinking_tokens = details["thinking_tokens"]
 
 
 def wants_usage(body):

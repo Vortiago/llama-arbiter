@@ -49,8 +49,8 @@ from .protocol.body import (IGNORED_KEYS, SYSTEM_ROLES, closes,
                             request_shape, template_route, text_of,
                             wants_stream, without_ignored)
 from .protocol.splice import (AnthropicSplice, OaiUsageSplice, read_oai,
-                              reply_facts, wants_usage, with_cache_write,
-                              with_usage)
+                              reply_facts, take_timings, wants_usage,
+                              with_cache_write, with_usage)
 from .protocol.systemone import (SYSTEMONE, SYSTEMONE_LETTERS,
                                  SYSTEMONE_RUBRIC, SYSTEMONE_UP,
                                  Refused, answers, noul_criteria,
@@ -93,6 +93,7 @@ __all__ = ["ANTHROPIC_PING", "AnthropicSplice", "Ask", "CONFIG_FILES",
     "read_event", "read_nodes", "read_oai", "read_only", "read_vision",
     "reasoning_budget", "reasoning_effort", "with_reasoning_budget",
     "with_reasoning_effort", "tool_errors", "reply_facts",
+    "take_timings",
     "request_cost", "request_shape", "resident_bytes", "said", "said_in",
     "session_key", "shelf_of", "short_key", "slot_state", "sse_event",
     "stats", "systemone_body", "systemone_options", "systemone_plan",

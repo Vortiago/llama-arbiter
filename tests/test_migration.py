@@ -6465,7 +6465,8 @@ class TheBackendsMessageStartIsTakenOut(unittest.TestCase):
         splice = router.AnthropicSplice()
         self.through(splice, self.START + tool(0) + tool(1) + end)
         self.assertEqual(splice.facts(),
-                         {"tool_calls": 2, "stop_reason": "tool_use"})
+                         {"tool_calls": 2, "stop_reason": "tool_use",
+                          "output_tokens": 9, "thinking_tokens": None})
 
     def test_a_whole_reply_has_its_tool_calls_counted(self):
         body = json.dumps({"type": "message", "stop_reason": "tool_use",
@@ -6473,7 +6474,54 @@ class TheBackendsMessageStartIsTakenOut(unittest.TestCase):
                                        {"type": "tool_use", "id": "t",
                                         "name": "Bash", "input": {}}]})
         self.assertEqual(router.reply_facts(body.encode()),
-                         {"tool_calls": 1, "stop_reason": "tool_use"})
+                         {"tool_calls": 1, "stop_reason": "tool_use",
+                          "output_tokens": None, "thinking_tokens": None})
+
+    TIMINGS = {"predicted_n": 40, "predicted_ms": 2000.0,
+               "predicted_per_second": 20.0, "draft_n": 50,
+               "draft_n_accepted": 25, "reasoning_budget_hit": True}
+    PATCHED_END = router.sse_event("message_delta", {
+        "type": "message_delta", "delta": {"stop_reason": "end_turn"},
+        "usage": {"output_tokens": 40,
+                  "output_tokens_details": {"thinking_tokens": 30}},
+        "timings": TIMINGS})
+
+    def test_the_timings_are_kept_and_not_sent_on(self):
+        """A patched server puts `timings` on the closing message_delta.
+        The client is told only anthropic fields."""
+        splice = router.AnthropicSplice()
+        out = self.through(splice, self.START + self.PATCHED_END)
+        _, data = router.read_event(out)
+        self.assertNotIn("timings", data)
+        self.assertEqual(data["usage"]["output_tokens_details"],
+                         {"thinking_tokens": 30})
+        self.assertEqual(splice.timings, self.TIMINGS)
+
+    def test_the_reply_says_its_thinking_and_output_tokens(self):
+        splice = router.AnthropicSplice()
+        self.through(splice, self.START + self.PATCHED_END)
+        self.assertEqual(splice.facts(),
+                         {"tool_calls": 0, "stop_reason": "end_turn",
+                          "output_tokens": 40, "thinking_tokens": 30})
+
+    def test_an_unpatched_stream_reports_what_it_has(self):
+        splice = router.AnthropicSplice()
+        self.through(splice, self.START + self.END)
+        self.assertEqual(splice.timings, {})
+        self.assertEqual(splice.facts()["output_tokens"], 3)
+        self.assertIsNone(splice.facts()["thinking_tokens"])
+
+    def test_a_whole_reply_keeps_its_timings_from_the_client(self):
+        body = json.dumps({"type": "message", "content": [],
+                           "usage": {"output_tokens": 40},
+                           "timings": self.TIMINGS}).encode()
+        sent, timings = router.take_timings(body)
+        self.assertNotIn("timings", json.loads(sent))
+        self.assertEqual(timings, self.TIMINGS)
+
+    def test_a_whole_reply_without_timings_goes_through_as_it_came(self):
+        body = b'{"type": "message", "content": []}'
+        self.assertEqual(router.take_timings(body), (body, {}))
 
     def test_a_whole_reply_that_is_not_json_is_left_alone(self):
         self.assertEqual(router.with_cache_write(b"not json", 300), b"not json")
