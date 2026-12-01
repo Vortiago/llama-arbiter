@@ -171,7 +171,8 @@ def reasoning_budget(headers):
     session's replies, or None. A whole number up to a million, or
     nothing: the value reaches the server and the log."""
     text = (_lower(headers).get("x-reasoning-budget") or "").strip()
-    if not text.isdigit() or len(text) > 7:
+    # ASCII too: isdigit() takes "²", which int() refuses.
+    if not (text.isascii() and text.isdigit()) or len(text) > 7:
         return None
     budget = int(text)
     return budget if budget <= 10 ** 6 else None

@@ -1385,6 +1385,13 @@ class AReasoningBudgetHeader(unittest.TestCase):
             self.assertIsNone(router.reasoning_budget(
                 {"x-reasoning-budget": value}), value)
 
+    def test_a_digit_that_is_not_ascii_is_no_budget(self):
+        """str.isdigit() takes "²", and int() then raised inside do_POST:
+        the client got a closed connection and no reply."""
+        for value in ("²", "1³", "٣"):
+            self.assertIsNone(router.reasoning_budget(
+                {"x-reasoning-budget": value}), value)
+
 
 class AReasoningEffortHeader(unittest.TestCase):
     """The template knows low, medium and xhigh, its default. A session
