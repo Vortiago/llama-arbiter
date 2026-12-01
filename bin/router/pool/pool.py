@@ -1875,7 +1875,7 @@ class Pool:
                     if not released:
                         with self.cv:
                             source["busy"] += 1    # its slot is still claimed
-                            gone = not self._generators(tokens, source, path)
+                            gone = not self._untried_generators(place)
                         if gone and generates(source, path):
                             return source      # a slow answer beats none
                     return self._out_of_patience(source, released, path)
@@ -2118,9 +2118,7 @@ class Pool:
         target["busy"] -= 1
         target["handed"].discard(slot)
         place.refused.add(target["name"])
-        untried = [be for be in self._generators(
-                       place.tokens, place.source, place.path)
-                   if be["name"] not in place.refused]
+        untried = self._untried_generators(place)
         if untried:
             # It will not take `target` again, so it keeps no read off it.
             place.names = [name for name in place.names
@@ -2130,11 +2128,18 @@ class Pool:
         self.cv.notify_all()
         return bool(untried)
 
+    def _untried_generators(self, place):
+        """The generators this place's turn may still take a slot on: up,
+        and none that refused its restore. Held under the lock."""
+        return [be for be in self._generators(place.tokens, place.source,
+                                              place.path)
+                if be["name"] not in place.refused]
+
     def _wait_to_generate(self, place, alive, deadline=math.inf):
         """Wait in the queue until a generator has a slot for this place.
         Returns (backend, slot id), or None when the client left, the
-        deadline passed, or no generator is up and the reader may answer
-        this path itself.
+        deadline passed, or no generator it may still try is up and the
+        reader may answer this path itself.
 
         First come, first served. Polled, every waiter raced for a freed
         slot, and a turn that had waited minutes could lose it to one that
@@ -2152,8 +2157,7 @@ class Pool:
                 if got is not None:
                     return got
                 if (generates(source, path)
-                        and not self._generators(place.tokens, source,
-                                                 path)):
+                        and not self._untried_generators(place)):
                     return None
                 if time.time() > deadline:
                     return None

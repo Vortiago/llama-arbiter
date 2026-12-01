@@ -5568,6 +5568,20 @@ class SeveralGenerators(unittest.TestCase):
         self.assertFalse(self.pool._refused_lately(self.gen0))
         self.assertIs(self.first_claim(), self.gen0)
 
+    def test_a_reader_that_may_answer_stops_waiting_on_refusers_only(self):
+        """gen0 refused the turn and gen1 went down during the wait. gen0
+        is up but will not be tried again, so the reader answers."""
+        self.cpu["generate"] = True
+        link = self.refusing("gen0")
+        self.gen1["busy"] = 1              # another reply runs
+        waiting = self.carry("a")
+        self.wait_for_refusals(link, 1)
+        with self.pool.cv:
+            self.gen1["up"] = False
+            self.pool.cv.notify_all()
+        waiting.join(5)
+        self.assertIs(self.got.get("a"), self.cpu)
+
     def test_a_lone_generator_that_refuses_still_fails_the_turn(self):
         self.gen1["up"] = False
         self.refusing("gen0")
