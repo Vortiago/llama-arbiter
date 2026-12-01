@@ -114,6 +114,36 @@ Two things to know before sending a large state:
 - The turn queues like any other. It is not allowed to skip ahead, because how
   long it will take is not knowable before its state is read.
 
+## Reasoning arms
+
+A session can set its own reasoning budget, so that sessions with
+different budgets run side by side on one router, with no restart. Two
+headers set it. Claude Code sends the headers of `ANTHROPIC_CUSTOM_HEADERS`
+on every request, its subagents' included:
+
+    ANTHROPIC_CUSTOM_HEADERS='x-reasoning-budget: 2048' \
+      claude --session-id "$(uuidgen)" -p "the task"
+
+- `x-reasoning-budget: N` caps each thinking block of a reply at N tokens.
+  The model thinks until the cap, the server then writes the end tag of the
+  thought, and the model writes its answer from there. `0` ends the thought
+  at once, so the reply has no reasoning at all. Only the reply is asked
+  with the cap. The prompt does not change, so the caches stay valid.
+- `x-reasoning-effort: low` or `medium` sets the template's
+  `reasoning_effort` (its default is `xhigh`). It changes the first system
+  line, so a session of another effort shares no opening and no copy.
+
+Each request event names the arm in `reasoning_budget` and
+`reasoning_effort`, and the session in `session`. A conversation whose
+later turn names another arm is still served, and its event says
+`arm_changed`. `tools/arm-report.py` compares the arms. It takes an
+optional file of `<session id> <outcome>` lines, with the id the runner
+gave `--session-id`.
+
+A known limit, inferred and not measured: without
+`--reasoning-budget-message` on the server, a cut thought may cost the next
+turn a read of up to one checkpoint step again.
+
 ## What it needs
 
 ### A patched llama.cpp
