@@ -131,7 +131,9 @@ on every request, its subagents' included:
   with the cap. The prompt does not change, so the caches stay valid.
 - `x-reasoning-effort: low` or `medium` sets the template's
   `reasoning_effort` (its default is `xhigh`). It changes the first system
-  line, so a session of another effort shares no opening and no copy.
+  line, so a session of another effort shares no opening and no copy. A
+  top-level `reasoning_effort` in the client's request body wins over the
+  header on the server, and the router then logs the header's effort.
 
 Each request event names the arm in `reasoning_budget` and
 `reasoning_effort`, and the session in `session`. A conversation whose
