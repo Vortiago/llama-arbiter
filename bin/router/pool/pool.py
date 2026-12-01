@@ -1775,8 +1775,11 @@ class Pool:
         out are hand_off's."""
         tokens, path = place.tokens, place.path
         released = False
+        # Only for a reader that may not answer the path: one that may keeps
+        # its slot, and answers itself when every generator is gone.
         with self.cv:
-            nothing_up = not self._generators(tokens, source, path)
+            nothing_up = (not generates(source, path)
+                          and not self._generators(tokens, source, path))
         if nothing_up:
             # Nothing generates this path yet and the instance holding it
             # does not. Park the read and give its slot back, then wait

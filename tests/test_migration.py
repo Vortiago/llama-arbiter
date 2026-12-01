@@ -5049,6 +5049,22 @@ class HandOff(unittest.TestCase):
         self.assertEqual(self.pool.pins["a"]["parked"], "a.park")
         self.assertEqual((self.cpu["busy"], self.gpu["busy"]), (0, 1))
 
+    def test_a_generator_that_goes_down_as_the_carry_starts_leaves_it_here(self):
+        """The reader may answer this path, so a generator that goes away
+        between the two looks leaves the turn where it was read. Taken for a
+        reader that may not, the read was parked, the reader given back, and
+        the turn ended Overloaded after its whole patience."""
+        self.pool.tuning = replace(self.pool.tuning, generate_patience=0.5)
+        carry = self.pool._carry
+
+        def generator_goes_down(*args, **kwargs):
+            self.gpu["up"] = False
+            return carry(*args, **kwargs)
+
+        self.pool._carry = generator_goes_down
+        self.assertIs(self.go(self.mover()), self.cpu)
+        self.assertEqual(self.cpu["busy"], 1, "the caller holds its reader")
+
     def test_a_client_that_leaves_the_wait_leaves_no_claim_on_the_reader(self):
         """hand_off answers None, so the caller releases nothing. A claim
         left on the pin kept the reader's slot from every other turn until
