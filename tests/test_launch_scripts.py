@@ -14,6 +14,11 @@ BIN = Path(__file__).resolve().parent.parent / "bin"
 FAKE_SERVER = '#!/bin/sh\necho "nice=$(nice) $*"\n'
 
 
+def niceness_after(increment):
+    """What `nice -n increment` gives under this test's own niceness: the suite may run under nice."""
+    return f"nice={min(os.nice(0) + increment, 19)} "
+
+
 def launch(script, **row):
     """Run a launch script with a row's variables. Return the exit code, stdout and stderr."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -36,7 +41,7 @@ class Generator(unittest.TestCase):
     def test_a_row_without_the_new_variables_pins_nothing_new(self):
         code, out, _ = launch("cpu-generate.sh", CPUSET="0-31", SLOTS="2")
         self.assertEqual(code, 0)
-        self.assertTrue(out.startswith("nice=0 "))
+        self.assertTrue(out.startswith(niceness_after(0)))
         self.assertIn("--cpu-range 0-31 --cpu-strict 0 --batch-size", out)
         self.assertNotIn("--cpu-range-batch", out)
         self.assertNotIn("--prio", out)
@@ -45,7 +50,7 @@ class Generator(unittest.TestCase):
         code, out, _ = launch("cpu-generate.sh", CPUSET="0-11", STRICT="1", NICE="10",
                               PIN_BATCH="1", SLOTS="1")
         self.assertEqual(code, 0)
-        self.assertTrue(out.startswith("nice=10 "))
+        self.assertTrue(out.startswith(niceness_after(10)))
         self.assertIn("--cpu-range 0-11 --cpu-strict 1 --cpu-range-batch 0-11"
                       " --cpu-strict-batch 1", out)
 
@@ -71,7 +76,7 @@ class Reader(unittest.TestCase):
         code, out, _ = launch("cpu-prefill.sh", CPUSET="24-31", THREADS="8", NICE="10",
                               PIN_BATCH="1")
         self.assertEqual(code, 0)
-        self.assertTrue(out.startswith("nice=10 "))
+        self.assertTrue(out.startswith(niceness_after(10)))
         self.assertIn("--cpu-range 24-31 --cpu-strict 1 --cpu-range-batch 24-31"
                       " --cpu-strict-batch 1", out)
 
