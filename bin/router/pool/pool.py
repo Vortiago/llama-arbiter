@@ -2121,6 +2121,9 @@ class Pool:
                        place.tokens, place.source, place.path)
                    if be["name"] not in place.refused]
         if untried:
+            # It will not take `target` again, so it keeps no read off it.
+            place.names = [name for name in place.names
+                           if name != target["name"]]
             place.holding = False
             self._count_waits(place, +1)
         self.cv.notify_all()

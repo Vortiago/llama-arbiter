@@ -5536,6 +5536,15 @@ class SeveralGenerators(unittest.TestCase):
         self.assertEqual(self.pool.pick_slot(self.cpu, "x"), 0,
                          "another turn cannot read in the reader's slot")
 
+    def test_a_refused_turn_no_longer_counts_against_the_refuser(self):
+        """It will not take gen0 again, so it must not keep reads off it."""
+        link = self.refusing("gen0")
+        self.gen1["busy"] = 1              # another reply runs
+        self.carry("a")
+        self.wait_for_refusals(link, 1)
+        self.assertEqual((self.pool.generate_waits["gen0"],
+                          self.pool.generate_waits["gen1"]), (0, 1))
+
     def test_a_lone_generator_that_refuses_still_fails_the_turn(self):
         self.gen1["up"] = False
         self.refusing("gen0")
