@@ -2055,9 +2055,11 @@ class Pool:
         return [be for be in ready if ready and be["pref"] == ready[0]["pref"]]
 
     def _waited_for(self, tokens, source, path=None):
-        """The generators a turn in the generate queue counts against, up or
-        not: the eligible ones of the best pref. `_owed` keeps a read off
-        them, and a turn waits on all of them. Held under the lock."""
+        """The generators a turn in the generate queue counts against: the
+        eligible ones of the best pref, up or down, fixed when it joins.
+        `_owed` keeps a read off them. A generator never seen since the
+        router started has `n_ctx` 0, so it is not eligible and not counted,
+        even once it comes up during the wait. Held under the lock."""
         eligible = self._eligible_generators(tokens, source, path)
         return [be for be in eligible
                 if eligible and be["pref"] == eligible[0]["pref"]]
