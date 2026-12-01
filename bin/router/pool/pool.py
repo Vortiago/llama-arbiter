@@ -1836,13 +1836,8 @@ class Pool:
                 name = record["parked"]
                 written = record.get("bytes") or 0
                 got = self._claim_generator(place)
-                # A reader that may not answer this path has no use for the
-                # slot during the wait, so the next prompt is read there.
-                # Held, it sat idle: 1154 of 1310 long waits on prefill
-                # ended within 3 s of a carry out of the reader holding it.
-                if got is None and not generates(source, path):
-                    self._let_go_of_read(record)
-                    released = True
+                if got is None:
+                    released = self._let_go_for_the_wait(record, source, path)
                 source["busy"] -= 1        # the reader takes the next prompt
                 self.flow.note(conv, "generate-queue")
                 self.cv.notify_all()
@@ -1886,10 +1881,16 @@ class Pool:
                     break
                 got = None
                 with self.cv:
-                    if self._refused(place, target, free):
-                        continue               # a peer it has not tried
-                    if not released:
+                    retry = self._refused(place, target, free)
+                    if retry and not released:
+                        released = self._let_go_for_the_wait(
+                            self.pins.get(conv) or {}, source, path)
+                        if released:
+                            self.store.settle(name)    # the wait can be long
+                    elif not retry and not released:
                         source["busy"] += 1    # its slot is still claimed
+                if retry:
+                    continue                   # a peer it has not tried
                 why = f"{target['name']} refused the restore"
                 if released:
                     raise reader_released(Rejected(
@@ -1976,6 +1977,19 @@ class Pool:
                 record["inflight"] = False
                 record["last"] = time.time()
             self.cv.notify_all()
+
+    def _let_go_for_the_wait(self, record, source, path):
+        """Let go of the reader's slot for a wait to generate, when the
+        reader may not answer this path. True when it let go. Held under
+        the lock; `busy` is the caller's.
+
+        Such a reader has no use for the slot during the wait, so the next
+        prompt is read there. Held, it sat idle: 1154 of 1310 long waits on
+        prefill ended within 3 s of a carry out of the reader holding it."""
+        if generates(source, path):
+            return False
+        self._let_go_of_read(record)
+        return True
 
     @staticmethod
     def _let_go_of_read(record):

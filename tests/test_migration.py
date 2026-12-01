@@ -5501,28 +5501,40 @@ class SeveralGenerators(unittest.TestCase):
         self.assertEqual([call[1] for call in link.calls
                           if call[0] == "restore"], ["gen0", "gen1", "gen1"])
 
+    def wait_for_refusals(self, link, times):
+        """Until `times` restores were refused and as many turns wait
+        again."""
+        for _ in range(500):
+            restores = [call for call in link.calls if call[0] == "restore"]
+            if (len(restores) >= times and self.pool.status()[
+                    "waiting_to_generate"] == times):
+                return
+            time.sleep(0.01)
+        self.fail("the restores were never refused")
+
     def test_a_refused_turn_waits_from_its_place_in_the_queue(self):
         link = self.refusing("gen0")
         self.gen1["busy"] = 1              # another reply runs
-
-        def refused(times):
-            for _ in range(500):
-                restores = [call for call in link.calls
-                            if call[0] == "restore"]
-                if (len(restores) >= times and self.pool.status()[
-                        "waiting_to_generate"] == times):
-                    return
-                time.sleep(0.01)
-            self.fail("the restores on gen0 were never refused")
-
         first = self.carry("a")
-        refused(1)
+        self.wait_for_refusals(link, 1)
         self.carry("b", slot=1)
-        refused(2)
+        self.wait_for_refusals(link, 2)
         self.free(self.gen1)
         first.join(5)
         self.assertIs(self.got.get("a"), self.gen1)
         self.assertNotIn("b", self.got, "the later turn passed the first")
+
+    def test_a_refused_turn_waits_again_holding_no_reader_slot(self):
+        """gen0 was free right after the save, so the reader kept its slot
+        for the restore. gen0 refused it and gen1 is busy: the wait again
+        can run to generate_patience, and the reader may not answer."""
+        link = self.refusing("gen0")
+        self.gen1["busy"] = 1              # another reply runs
+        self.carry("a")
+        self.wait_for_refusals(link, 1)
+        self.assertFalse(self.pool.pins["a"]["inflight"])
+        self.assertEqual(self.pool.pick_slot(self.cpu, "x"), 0,
+                         "another turn cannot read in the reader's slot")
 
     def test_a_lone_generator_that_refuses_still_fails_the_turn(self):
         self.gen1["up"] = False
