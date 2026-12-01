@@ -5468,6 +5468,68 @@ class SeveralGenerators(unittest.TestCase):
         self.gen1["up"] = False
         self.assertEqual(self.restores_while_the_first_hangs(), [("gen0", 1)])
 
+    def refusing(self, name):
+        """A link whose restores fail on the backend named. A crashed
+        generator stays up until two polls miss it."""
+        link = linked(self.pool, FakeLink(written=200_000_000))
+        restore = link.restore
+
+        def refuse_there(be, slot, file, timeout=None):
+            if be["name"] == name:
+                link.calls.append(("restore", be["name"], slot, file))
+                raise OSError("backend said no")
+            return restore(be, slot, file, timeout)
+
+        link.restore = refuse_there
+        return link
+
+    def test_a_restore_refused_on_one_peer_is_carried_to_the_other(self):
+        self.refusing("gen0")
+        self.carry("a").join(10)
+        self.assertIs(self.got["a"], self.gen1)
+        self.assertEqual(self.pool.pins["a"]["backend"], "gen1")
+        self.assertEqual((self.gen0["busy"], self.gen0["handed"]), (0, set()))
+
+    def test_a_peer_that_refused_a_restore_is_tried_last(self):
+        """Tried first, it would cost every carried turn a failed restore
+        until a poll found it down."""
+        link = self.refusing("gen0")
+        self.carry("a").join(10)
+        self.pool.release(self.gen1, "a")  # a's reply is written
+        self.carry("b", slot=1).join(10)
+        self.assertIs(self.got["b"], self.gen1)
+        self.assertEqual([call[1] for call in link.calls
+                          if call[0] == "restore"], ["gen0", "gen1", "gen1"])
+
+    def test_a_refused_turn_waits_from_its_place_in_the_queue(self):
+        link = self.refusing("gen0")
+        self.gen1["busy"] = 1              # another reply runs
+
+        def refused(times):
+            for _ in range(500):
+                restores = [call for call in link.calls
+                            if call[0] == "restore"]
+                if (len(restores) >= times and self.pool.status()[
+                        "waiting_to_generate"] == times):
+                    return
+                time.sleep(0.01)
+            self.fail("the restores on gen0 were never refused")
+
+        first = self.carry("a")
+        refused(1)
+        self.carry("b", slot=1)
+        refused(2)
+        self.free(self.gen1)
+        first.join(5)
+        self.assertIs(self.got.get("a"), self.gen1)
+        self.assertNotIn("b", self.got, "the later turn passed the first")
+
+    def test_a_lone_generator_that_refuses_still_fails_the_turn(self):
+        self.gen1["up"] = False
+        self.refusing("gen0")
+        self.carry("a").join(10)
+        self.assertIsInstance(self.got["a"], router.Rejected)
+
     def test_the_queue_keeps_its_order_when_a_generator_drains(self):
         """A drain or a restart of one peer must not send the turns waiting
         for it to the back of the queue."""

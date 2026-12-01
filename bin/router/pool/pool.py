@@ -48,8 +48,14 @@ class Place:
     path: str | None
     # The generators it counts against in Pool.generate_waits.
     names: list = field(default_factory=list)
-    # True until it has a slot, or its handoff ends.
+    # True until its handoff ends.
     waiting: bool = True
+    # True while it holds a generator slot and restores into it. It then
+    # keeps back no slot for itself, and keeps its place in case the
+    # restore is refused.
+    holding: bool = False
+    # The generators that refused its restore. It does not take them again.
+    refused: set = field(default_factory=set)
 
 
 class Pool:
@@ -92,7 +98,11 @@ class Pool:
                               # Bumped on every restart. A save queued before
                               # one cannot write a slot the fresh backend now
                               # holds, even though its record kept the claim.
-                              generation=0)
+                              generation=0,
+                              # It refused a restore, so a carried turn tries
+                              # it after its peers, until it takes one or
+                              # restarts.
+                              refused_restore=False)
                          for b in backends]
         # Each backend reports prompt cache evictions only in its own log.
         self.cache_watch = {be["name"]: CacheWatch(
@@ -1133,6 +1143,7 @@ class Pool:
         for be in self.backends:
             if be["name"] == name:
                 be["generation"] += 1
+                be["refused_restore"] = False
         for record in self.pins.values():
             if (record.get("backend") == name
                     and not record.get("inflight")
@@ -1852,50 +1863,42 @@ class Pool:
         # path, so a way out below that answers on `source` finds the prompt
         # still in the slot this turn holds there.
         try:
-            if got is None:
-                try:
-                    got = self._wait_to_generate(place, alive, deadline)
-                except Exception as err:
-                    raise self._hand_back(source, released, err)
-            if got is None:
-                if alive is not None and not alive():
+            while True:
+                if got is None:
+                    try:
+                        got = self._wait_to_generate(place, alive, deadline)
+                    except Exception as err:
+                        raise self._hand_back(source, released, err)
+                if got is None:
+                    if alive is not None and not alive():
+                        if not released:
+                            self._end_read_claim(conv)
+                        return None            # parked, and nobody to answer
                     if not released:
-                        self._end_read_claim(conv)
-                    return None                # parked, and nobody to answer
-                if not released:
-                    with self.cv:
-                        source["busy"] += 1    # its slot is still claimed
-                        gone = not self._generators(tokens, source, path)
-                    if gone and generates(source, path):
-                        return source          # a slow answer beats none
-                return self._out_of_patience(source, released, path)
-            target, free = got
-            waited = time.time() - queued
-
-            # The restore writes over the slot, as a read landing here would.
-            # ensure_parked is inside the try too: a save that throws must
-            # still give back the slot and the busy count the carry took, or
-            # the generator keeps a slot no turn holds. "A slow answer beats
-            # none."
-            try:
-                self.ensure_parked(target, conv, remove)
-                self.link.restore(target, free, name)
-            except Exception as err:
-                print(f"[router] {short_key(conv)} could not be carried to "
-                      f"{target['name']}: {err}", flush=True)
+                        with self.cv:
+                            source["busy"] += 1    # its slot is still claimed
+                            gone = not self._generators(tokens, source, path)
+                        if gone and generates(source, path):
+                            return source      # a slow answer beats none
+                    return self._out_of_patience(source, released, path)
+                target, free = got
+                if self._restore(conv, target, free, name, remove):
+                    break
+                got = None
                 with self.cv:
-                    target["busy"] -= 1
-                    target["handed"].discard(free)
+                    if self._refused(place, target, free):
+                        continue               # a peer it has not tried
                     if not released:
                         source["busy"] += 1    # its slot is still claimed
-                    self.cv.notify_all()
                 why = f"{target['name']} refused the restore"
                 if released:
                     raise reader_released(Rejected(
                         f"no generator could take its prompt ({why})"))
                 return self._carry_failed(source, why, path)
+            waited = time.time() - queued
 
             with self.cv:
+                target["refused_restore"] = False
                 target["handed"].discard(free)
                 record = self.pins.get(conv)
                 if record:
@@ -1919,6 +1922,21 @@ class Pool:
             return target
         finally:
             self.store.settle(name)        # read by the target, or by nobody
+
+    def _restore(self, conv, target, slot, name, remove):
+        """Put the carried copy into the generator slot. False when the
+        generator refused it. The restore writes over the slot, as a read
+        landing here would, so the cache in it is parked first. A save that
+        throws is a refusal too: the slot and the busy count the carry took
+        must still go back, or the generator keeps a slot no turn holds."""
+        try:
+            self.ensure_parked(target, conv, remove)
+            self.link.restore(target, slot, name)
+        except Exception as err:
+            print(f"[router] {short_key(conv)} could not be carried to "
+                  f"{target['name']}: {err}", flush=True)
+            return False
+        return True
 
     def _park_and_release(self, conv, source, remove=None):
         """Park the read a waiting turn made and give its slot back, so the
@@ -2056,17 +2074,41 @@ class Pool:
         return place
 
     def _leave_generate_queue(self, place):
-        """Take a turn out of the generate queue: once it has its slot, or
-        whatever way its handoff ended. Twice is safe. Held under the
-        lock."""
+        """Take a turn out of the generate queue, whatever way its handoff
+        ended. Twice is safe. Held under the lock."""
         if not place.waiting:
             return
         place.waiting = False
         self.generate_queue = [other for other in self.generate_queue
                                if other is not place]
-        for name in place.names:
-            self.generate_waits[name] -= 1
+        if not place.holding:
+            self._count_waits(place, -1)
         self.cv.notify_all()               # the next in the queue may be first
+
+    def _count_waits(self, place, step):
+        """Count a place in generate_waits, or stop counting it. Held under
+        the lock."""
+        for name in place.names:
+            self.generate_waits[name] += step
+
+    def _refused(self, place, target, slot):
+        """The restore of this place's turn failed on `target`. Give the slot
+        back and rank `target` after its peers. True when a peer the turn
+        has not tried may still take it: the place then waits again from
+        where it stood in the queue, not from the back. Held under the
+        lock."""
+        target["busy"] -= 1
+        target["handed"].discard(slot)
+        target["refused_restore"] = True
+        place.refused.add(target["name"])
+        untried = [be for be in self._generators(
+                       place.tokens, place.source, place.path)
+                   if be["name"] not in place.refused]
+        if untried:
+            place.holding = False
+            self._count_waits(place, +1)
+        self.cv.notify_all()
+        return bool(untried)
 
     def _wait_to_generate(self, place, alive, deadline=math.inf):
         """Wait in the queue until a generator has a slot for this place.
@@ -2112,6 +2154,8 @@ class Pool:
         for other in self.generate_queue:
             if other is place:
                 break
+            if other.holding:
+                continue
             open_slots = self._open_slots(other, kept)
             if open_slots:
                 be, slot = min(open_slots,
@@ -2126,7 +2170,9 @@ class Pool:
         # is handed the same slot and its restore lands on the first's cache.
         be["handed"].add(slot)
         # It has its slot, so it holds back no turn behind it from here.
-        self._leave_generate_queue(place)
+        place.holding = True
+        self._count_waits(place, -1)
+        self.cv.notify_all()
         return be, slot
 
     def _open_slots(self, place, kept):
@@ -2135,12 +2181,14 @@ class Pool:
         return [(be, slot)
                 for be in self._generators(place.tokens, place.source,
                                            place.path)
+                if be["name"] not in place.refused
                 for slot in self._free_generator_slots(be)
                 if (be["name"], slot) not in kept]
 
     def _generator_rank(self, be, slot):
-        """Order free generator slots: one that needs no save first, then
-        the table order. Held under the lock."""
+        """Order free generator slots: one on a generator that refused no
+        restore first, then one that needs no save, then the table order.
+        Held under the lock."""
         needs_save = slot is not None and any(
             p.get("backend") == be["name"] and p.get("slot") == slot
             and not p.get("inflight") and not p.get("parking")
@@ -2148,7 +2196,7 @@ class Pool:
             for p in self.pins.values())
         order = next(i for i, other in enumerate(self.backends)
                      if other is be)
-        return needs_save, order
+        return be["refused_restore"], needs_save, order
 
     def park_later(self, be, conv, ticket, remove=None, path=None):
         """Copy a cache out of a backend that cannot read it, on a worker: the
@@ -2513,7 +2561,9 @@ class Pool:
                                       for c in reversed(self.choices)],
                     "machine": machine,
                     "waiting": len(self.waiters),
-                    "waiting_to_generate": len(self.generate_queue),
+                    "waiting_to_generate": sum(
+                        1 for place in self.generate_queue
+                        if not place.holding),
                     "waiting_detail": self._waiting_detail(now),
                     "pinned_conversations": len(self.pins),
                     "saved_prompts": len(self.openings),
