@@ -422,7 +422,7 @@ def record(args, test, case, rep, metric, value, tokens):
     with open(args.tsv, "a") as out:
         if new:
             out.write("\t".join(COLUMNS) + "\n")
-        load, others = conditions(test, case, rep)
+        load, others = conditions(args.label, test, case, rep)
         row = [time.strftime("%Y-%m-%dT%H:%M:%S"), args.label, test, case, str(rep),
                metric, format_value(value), str(tokens), build_id(args.build), args.extra,
                load, f"{others:.0f}"]
@@ -432,8 +432,12 @@ def record(args, test, case, rep, metric, value, tokens):
 
 
 @functools.cache
-def conditions(test, case, rep):
-    """Sample the load once for each rep, so every row of that rep shares it."""
+def conditions(label, test, case, rep):
+    """Sample the load once for each rep of a label, so every row of that rep shares it.
+
+    The label is in the key: gencap-list runs many cells in one process, and
+    without it every cell took the load of the first cell's rep.
+    """
     return load_average(), others_cpu()
 
 

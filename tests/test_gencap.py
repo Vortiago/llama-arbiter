@@ -244,6 +244,25 @@ class Eviction(unittest.TestCase):
         gencap_memory.refuse_eviction(100 * GIB, 93 * GIB, 8)
 
 
+class LoadSample(unittest.TestCase):
+    """gencap-list runs many cells in one process, so the load is sampled per cell."""
+
+    def test_two_cells_with_the_same_rep_each_sample_the_load(self):
+        perf_ab = gencap_cell.perf_ab
+        samples = itertools.count()
+        real = perf_ab.load_average, perf_ab.others_cpu
+        perf_ab.load_average = lambda: str(next(samples))
+        perf_ab.others_cpu = lambda: 0.0
+        perf_ab.conditions.cache_clear()
+        try:
+            first = perf_ab.conditions("cell-a", "gencap", "c2", 0)
+            second = perf_ab.conditions("cell-b", "gencap", "c2", 0)
+        finally:
+            perf_ab.load_average, perf_ab.others_cpu = real
+            perf_ab.conditions.cache_clear()
+        self.assertNotEqual(first, second)
+
+
 class Summary(unittest.TestCase):
     def test_mean_error_per_stream_and_acceptance(self):
         reps = [stream(1.0, gen_tok_s=10.0), stream(1.0, gen_tok_s=20.0),
