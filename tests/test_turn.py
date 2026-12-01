@@ -695,6 +695,17 @@ class AReasoningBudgetIsSetPerSession(unittest.TestCase):
         self.assertEqual(row["reasoning_budget"], 2048)
         self.assertNotIn("arm_changed", row)
 
+    def test_the_request_event_names_the_effort(self):
+        client = FakeClient()
+        self.pool.turn(router.Ask("/v1/messages", anthropic_prompt(10), "c9",
+                                  effort="medium"), client)
+        self.log.flush()
+        rows = [json.loads(line)
+                for path in Path(self.dir).glob("cache-events-*.jsonl")
+                for line in path.read_text().splitlines()]
+        row = [r for r in rows if r["event"] == "request"][-1]
+        self.assertEqual(row["reasoning_effort"], "medium")
+
     def test_a_conversation_that_changes_its_budget_is_marked(self):
         """It is still served. The report drops it: its turns ran in two
         arms."""
@@ -702,6 +713,34 @@ class AReasoningBudgetIsSetPerSession(unittest.TestCase):
         client, row = self.turn(512)
         self.assertEqual(client.relayed, [("cpu", "c1")])
         self.assertIs(row["arm_changed"], True)
+
+
+class AReasoningEffortIsSetPerSession(unittest.TestCase):
+    """x-reasoning-effort: low or medium reaches the template as its
+    reasoning_effort. It changes the top of the prompt, so the read pass
+    and the reply both carry it, and its cuts are not another effort's."""
+
+    def test_the_read_and_the_reply_carry_it(self):
+        pool = one_backend()
+        client = FakeClient()
+        pool.turn(router.Ask("/v1/messages", anthropic_prompt(10), "c1",
+                             effort="low"), client)
+        self.assertEqual(pool.link.asked()["chat_template_kwargs"],
+                         {"reasoning_effort": "low"})
+        self.assertEqual(json.loads(client.sent)["chat_template_kwargs"],
+                         {"reasoning_effort": "low"})
+
+    def test_another_effort_shares_no_cut(self):
+        low = router.prompt_cuts(router.with_reasoning_effort(
+            with_system("r" * 3000), "low"))[0]
+        medium = router.prompt_cuts(router.with_reasoning_effort(
+            with_system("r" * 3000), "medium"))[0]
+        self.assertTrue(low and medium)
+        self.assertNotEqual(low[0][1], medium[0][1])
+
+    def test_without_the_header_the_body_goes_through_untouched(self):
+        body = anthropic_prompt(10)
+        self.assertIs(router.with_reasoning_effort(body, None), body)
 
 
 class AClaimIsNeverLeftBehind(unittest.TestCase):

@@ -169,6 +169,17 @@ def reasoning_budget(headers):
     return budget if budget <= 10 ** 6 else None
 
 
+# The template's reasoning efforts other than its default, xhigh.
+REASONING_EFFORTS = ("low", "medium")
+
+
+def reasoning_effort(headers):
+    """The template's reasoning_effort that x-reasoning-effort sets for this
+    session, or None: low or medium, nothing else."""
+    text = (_lower(headers).get("x-reasoning-effort") or "").strip()
+    return text if text in REASONING_EFFORTS else None
+
+
 def _count(text, most):
     """A whole number from 0 to `most` out of a header, or None."""
     try:

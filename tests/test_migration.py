@@ -1375,6 +1375,21 @@ class AReasoningBudgetHeader(unittest.TestCase):
                 {"x-reasoning-budget": value}), value)
 
 
+class AReasoningEffortHeader(unittest.TestCase):
+    """The template knows low, medium and xhigh, its default. A session
+    asks for one of the two that are not the default."""
+
+    def test_reads_low_and_medium(self):
+        for effort in ("low", "medium"):
+            self.assertEqual(router.reasoning_effort(
+                {"X-Reasoning-Effort": effort}), effort)
+
+    def test_anything_else_is_no_effort(self):
+        for value in ("", "high", "xhigh", "LOW!", "low medium"):
+            self.assertIsNone(router.reasoning_effort(
+                {"x-reasoning-effort": value}), value)
+
+
 class TheBudgetIsWrittenAsTheServerReadsIt(unittest.TestCase):
     """The anthropic route reads `thinking` and acts only on type
     "enabled". Every other route reads reasoning_budget_tokens."""

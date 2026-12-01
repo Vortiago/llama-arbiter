@@ -27,7 +27,8 @@ from dataclasses import dataclass
 from ..identity import conversation_id, once_key, prompt_key, short_key
 from ..protocol.systemone import SYSTEMONE_UP, answers, systemone_largest
 from ..protocol.body import (hoist_system, prompt_cuts, read_only,
-                             wants_stream, with_reasoning_budget)
+                             wants_stream, with_reasoning_budget,
+                             with_reasoning_effort)
 from ..protocol.sse import opening_event
 from ..sizing import request_cost
 from ..transport import Gone, Overloaded, holds_reader
@@ -147,6 +148,9 @@ class Ask:
     # The reasoning budget in tokens the session set for its replies, or
     # None for the server's own. Only the reply is asked with it.
     budget: int | None = None
+    # The template's reasoning_effort the session set, or None for its
+    # default. It changes the prompt, so the read pass carries it too.
+    effort: str | None = None
 
 
 class Turn:
@@ -206,12 +210,14 @@ class Turn:
         # This model's template refuses a late system message. A typed body is
         # built by the handler, and always in order, so asking would parse the
         # whole state again to learn nothing.
-        body = ask.body if ask.plan else hoist_system(ask.body)
-        if body is not ask.body:
+        hoisted = ask.body if ask.plan else hoist_system(ask.body)
+        if hoisted is not ask.body:
             print(f"[router] a late system message became a user message "
                   f"for {ask.path}", flush=True)
             pool.events.write("start_over", conv=short, reason="late_system",
                               client=client.kind, path=ask.path)
+        body = (hoisted if ask.plan
+                else with_reasoning_effort(hoisted, ask.effort))
         cuts, messages, system, tools = prompt_cuts(body, pool.tuning)
         start = time.time()
         asked = read_only(body)
@@ -382,7 +388,9 @@ class Turn:
                 readers_on_node=readers,
                 waited_on=waited_on,
                 reasoning_budget=ask.budget,
-                arm_changed=pool.note_arm(conv, ask.budget) or None)
+                reasoning_effort=ask.effort,
+                arm_changed=pool.note_arm(
+                    conv, (ask.budget, ask.effort)) or None)
             read = {"read_prompt_n": read_stats.get("read_prompt_n"),
                     "read_cache_n": read_stats.get("read_cache_n")}
             pool.note_request(conv, be, ask.path, took, waited, started,

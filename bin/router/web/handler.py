@@ -3,7 +3,7 @@
 import hmac, http.client, http.server, json, os, select, socket, threading, time
 from pathlib import Path
 from ..identity import (client_facts, client_kind, reasoning_budget,
-                        session_key, short_key)
+                        reasoning_effort, session_key, short_key)
 from ..pool.turn import Ask
 from ..protocol.body import request_shape
 from ..protocol.splice import (AnthropicSplice, OaiUsageSplice, read_oai,
@@ -396,7 +396,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self._error(400, str(err))
         self.server.pool.turn(
             Ask(path, body, session_key(self.headers), plan, sent,
-                budget=reasoning_budget(self.headers)), self)
+                budget=reasoning_budget(self.headers),
+                effort=reasoning_effort(self.headers)), self)
 
     # -- the client a turn answers. See pool/turn.py for what each one owes.
 

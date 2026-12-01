@@ -307,6 +307,27 @@ def with_reasoning_budget(body, budget, path):
     return json.dumps(fields).encode()
 
 
+def with_reasoning_effort(body, effort):
+    """The body with the template's reasoning_effort set to `effort`, or the
+    body as it came when there is none. The template writes it into the
+    first system line, so it changes the prompt from the start. It is set
+    before anything reads the prompt: prompt_cuts keys every cut on the
+    template's options, so another effort shares no opening and no copy."""
+    if effort is None:
+        return body
+    try:
+        fields = json.loads(body)
+    except ValueError:
+        return body
+    if not isinstance(fields, dict):
+        return body
+    template = fields.get("chat_template_kwargs")
+    template = dict(template) if isinstance(template, dict) else {}
+    template["reasoning_effort"] = effort
+    fields["chat_template_kwargs"] = template
+    return json.dumps(fields).encode()
+
+
 def read_only(body):
     """The same request, asking for zero tokens. The read happens on a
     prefiller. The router chooses where to generate after the read."""
