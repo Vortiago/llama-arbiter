@@ -72,6 +72,14 @@ class Reader(unittest.TestCase):
         self.assertIn("--cpu-range 0-31 --cpu-strict 1 --batch-size", out)
         self.assertNotIn("--cpu-range-batch", out)
 
+    def test_a_reader_on_its_cores_and_every_sibling_takes_one_range(self):
+        code, out, _ = launch("cpu-prefill.sh", CPUSET="24-63", THREADS="32", NICE="10",
+                              PIN_BATCH="1")
+        self.assertEqual(code, 0)
+        self.assertIn("--threads 32 ", out)
+        self.assertIn("--cpu-range 24-63 --cpu-strict 1 --cpu-range-batch 24-63"
+                      " --cpu-strict-batch 1", out)
+
     def test_pin_batch_pins_the_batch_pool_strictly(self):
         code, out, _ = launch("cpu-prefill.sh", CPUSET="24-31", THREADS="8", NICE="10",
                               PIN_BATCH="1")

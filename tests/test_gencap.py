@@ -81,6 +81,10 @@ class CellPlan(unittest.TestCase):
         self.assertEqual(cell.readers, (gencap_cell.ReaderSpec(8282, "24-31", 8, 10),
                                         gencap_cell.ReaderSpec(8283, "28-31", 4, None)))
 
+    def test_a_reader_of_32_threads_fits_on_40_cpus(self):
+        cell = gencap_cell.plan_cell(options("--reader", "32:24-63:10"))
+        self.assertEqual(cell.readers[0].cpus, "24-63")
+
     def test_a_live_port_is_refused(self):
         with self.assertRaises(SystemExit):
             gencap_cell.plan_cell(options("--servers", "2", "--port", "8189"))
