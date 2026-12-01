@@ -13,7 +13,7 @@ from ..store.backendlog import CacheWatch, read_config, read_vision
 from ..store.events import EventLog
 from ..store.files import adopt_files, opening_key, shelf_of, trim_openings
 from ..transport import Gone, Overloaded, Rejected, reader_released
-from ..backend.link import Link
+from ..backend.link import LOOK_TIMEOUT, Link
 from ..backend.poll import (accepted_positions, counters, read_rate,
                             slot_state, stats)
 from .turn import Turn
@@ -36,6 +36,10 @@ def disk_summary(pins, openings, opening_bytes, tuning):
                          "budget": tuning.block_budget},
             "bases": {"count": kinds.count("base")},
             "deeps": {"count": kinds.count("deep")}}
+
+
+# Polls a refused restore ranks a generator last for: see _refusal_lapse.
+REFUSAL_POLLS = 3
 
 
 @dataclass(eq=False)
@@ -99,10 +103,9 @@ class Pool:
                               # one cannot write a slot the fresh backend now
                               # holds, even though its record kept the claim.
                               generation=0,
-                              # It refused a restore, so a carried turn tries
-                              # it after its peers, until it takes one or
-                              # restarts.
-                              refused_restore=False)
+                              # When it last refused a restore that a peer
+                              # then took, or None. See _refused_lately.
+                              refused_at=None)
                          for b in backends]
         # Each backend reports prompt cache evictions only in its own log.
         self.cache_watch = {be["name"]: CacheWatch(
@@ -1143,7 +1146,7 @@ class Pool:
         for be in self.backends:
             if be["name"] == name:
                 be["generation"] += 1
-                be["refused_restore"] = False
+                be["refused_at"] = None
         for record in self.pins.values():
             if (record.get("backend") == name
                     and not record.get("inflight")
@@ -1899,7 +1902,7 @@ class Pool:
             waited = time.time() - queued
 
             with self.cv:
-                target["refused_restore"] = False
+                self._note_refusals(place, target)
                 target["handed"].discard(free)
                 record = self.pins.get(conv)
                 if record:
@@ -2109,13 +2112,11 @@ class Pool:
 
     def _refused(self, place, target, slot):
         """The restore of this place's turn failed on `target`. Give the slot
-        back and rank `target` after its peers. True when a peer the turn
-        has not tried may still take it: the place then waits again from
-        where it stood in the queue, not from the back. Held under the
-        lock."""
+        back. True when a peer the turn has not tried may still take it:
+        the place then waits again from where it stood in the queue, not
+        from the back. Held under the lock."""
         target["busy"] -= 1
         target["handed"].discard(slot)
-        target["refused_restore"] = True
         place.refused.add(target["name"])
         untried = [be for be in self._generators(
                        place.tokens, place.source, place.path)
@@ -2205,8 +2206,8 @@ class Pool:
                 if (be["name"], slot) not in kept]
 
     def _generator_rank(self, be, slot):
-        """Order free generator slots: one on a generator that refused no
-        restore first, then one that needs no save, then the table order.
+        """Order free generator slots: one on a generator not refused
+        lately first, then one that needs no save, then the table order.
         Held under the lock."""
         needs_save = slot is not None and any(
             p.get("backend") == be["name"] and p.get("slot") == slot
@@ -2215,7 +2216,31 @@ class Pool:
             for p in self.pins.values())
         order = next(i for i, other in enumerate(self.backends)
                      if other is be)
-        return be["refused_restore"], needs_save, order
+        return self._refused_lately(be), needs_save, order
+
+    def _note_refusals(self, place, target):
+        """The turn at this place was restored on `target`. The generators
+        that refused it before are at fault, not its copy, so they rank after
+        their peers for a while. A copy that every peer refuses marks none.
+        `target` took a restore, so it is clear. Held under the lock."""
+        now = time.time()
+        for be in self.backends:
+            if be["name"] in place.refused:
+                be["refused_at"] = now
+        target["refused_at"] = None
+
+    def _refusal_lapse(self):
+        """How long a refusal ranks a generator after its peers. Its only job
+        is to cover a crashed generator until the polls see it down: two
+        polls must miss, each up to LOOK_TIMEOUT late. Three polls cover
+        those two and the one under way."""
+        return REFUSAL_POLLS * (self.tuning.poll + LOOK_TIMEOUT)
+
+    def _refused_lately(self, be):
+        """True while a refusal ranks this generator after its peers."""
+        refused_at = be.get("refused_at")
+        return (refused_at is not None
+                and time.time() - refused_at < self._refusal_lapse())
 
     def park_later(self, be, conv, ticket, remove=None, path=None):
         """Copy a cache out of a backend that cannot read it, on a worker: the

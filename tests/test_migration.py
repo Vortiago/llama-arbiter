@@ -5468,14 +5468,14 @@ class SeveralGenerators(unittest.TestCase):
         self.gen1["up"] = False
         self.assertEqual(self.restores_while_the_first_hangs(), [("gen0", 1)])
 
-    def refusing(self, name):
-        """A link whose restores fail on the backend named. A crashed
+    def refusing(self, *names):
+        """A link whose restores fail on the backends named. A crashed
         generator stays up until two polls miss it."""
         link = linked(self.pool, FakeLink(written=200_000_000))
         restore = link.restore
 
         def refuse_there(be, slot, file, timeout=None):
-            if be["name"] == name:
+            if be["name"] in names:
                 link.calls.append(("restore", be["name"], slot, file))
                 raise OSError("backend said no")
             return restore(be, slot, file, timeout)
@@ -5544,6 +5544,29 @@ class SeveralGenerators(unittest.TestCase):
         self.wait_for_refusals(link, 1)
         self.assertEqual((self.pool.generate_waits["gen0"],
                           self.pool.generate_waits["gen1"]), (0, 1))
+
+    def test_a_copy_every_peer_refuses_marks_none_of_them(self):
+        """The fault is in the copy, not in the generators."""
+        self.refusing("gen0", "gen1")
+        self.carry("a").join(10)
+        self.assertIsInstance(self.got["a"], router.Rejected)
+        self.assertFalse(self.pool._refused_lately(self.gen0))
+        self.assertFalse(self.pool._refused_lately(self.gen1))
+
+    def test_a_refusal_the_peer_then_takes_marks_the_refuser(self):
+        self.refusing("gen0")
+        self.carry("a").join(10)
+        self.assertIs(self.got["a"], self.gen1)
+        self.assertTrue(self.pool._refused_lately(self.gen0))
+        self.assertFalse(self.pool._refused_lately(self.gen1))
+
+    def test_the_mark_lapses_once_the_polls_could_see_a_crash(self):
+        self.refusing("gen0")
+        self.carry("a").join(10)
+        self.pool.release(self.gen1, "a")  # a's reply is written
+        self.gen0["refused_at"] -= self.pool._refusal_lapse() + 1
+        self.assertFalse(self.pool._refused_lately(self.gen0))
+        self.assertIs(self.first_claim(), self.gen0)
 
     def test_a_lone_generator_that_refuses_still_fails_the_turn(self):
         self.gen1["up"] = False
