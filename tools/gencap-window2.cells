@@ -1,28 +1,44 @@
 # The cells of the second gencap window: the reader layout beside two
-# generators, 128k depth, two streams. Run them interleaved, round 1 of every
-# cell and then round 2 in the reverse order:
+# generators, 128k depth, two streams. One line is a label and the layout
+# flags of gencap. A reader is THREADS:CPUS[:NICE], strict on its cpus. A cpu
+# set joins ranges with +. cpus 0-31 are cores, and 32-63 their SMT siblings:
+# cpu n and n+32 share a core. --pin-batch pins the batch pool too, which runs
+# every prefill batch and every MTP verify step. A -part cell pins only the
+# single-token pool, as the live stack and every cell of the first window did.
 #
-#   perf-ab.py gencap-list --cells tools/gencap-window2.cells --rounds 2 \
-#       --build DIR --state .../gc-depth128k.bin --tsv FILE --pid-dir DIR
+# Step 1, the smoke cell, about 5 minutes. The /slots sampling, several
+# --cpu-range flags, --cpu-range-batch and the CPU time check have never run
+# against a real server. Check that the summary has a reader_tok_s for each
+# reader, and that the TSV has cpu_s_inside and cpu_s_free rows:
 #
-# One line is a label and the layout flags of gencap. A reader is
-# THREADS:CPUS[:NICE], strict on its cpus. A cpu set joins ranges with +.
-# cpus 0-31 are cores, and 32-63 their SMT siblings: cpu n and n+32 share a
-# core. --pin-batch pins the batch pool too, which runs every prefill batch
-# and every MTP verify step. A -part cell pins only the single-token pool, as
-# the live stack and every cell of the first window did.
+#   W=/home/atle/llama-arbiter-bench/gencap-window2
+#   python3 tools/perf-ab.py gencap --label smoke-32k \
+#       --build /home/atle/llama-arbiter-service/llama.cpp-mtp/build \
+#       --state /home/atle/llama-arbiter-bench/slots/gc-depth32k.bin \
+#       --tsv $W/gencap.tsv --pid-dir $W/pids --rounds 1 --suffixes 2 \
+#       --servers 2 --slots 1 --streams 2 --threads 12 --cpus 0-11,12-23 --strict \
+#       --pin-batch --reader 4:24-27+56-59:10 --reader 4:28-31+60-63:10
+#
+# Step 2, these cells interleaved, round 1 of every cell and then round 2 in
+# the reverse order. 8 cells at 2 rounds and 3 suffixes take about 85
+# minutes: the control at about 9 minutes a round, with its streams at
+# about 1.6 tok/s beside a reader at nice 0, and each other cell at about 5.
+#
+#   python3 tools/perf-ab.py gencap-list --cells tools/gencap-window2.cells \
+#       --rounds 2 --build /home/atle/llama-arbiter-service/llama.cpp-mtp/build \
+#       --state /home/atle/llama-arbiter-bench/slots/gc-depth128k.bin \
+#       --tsv $W/gencap.tsv --pid-dir $W/pids
 
 # Today's layout: one two-slot generator floating over every core, and one
-# 32-thread reader on the same cores at nice 0.
+# 32-thread reader on the same cores at nice 0. It and g2x12-r8-part link to
+# the first window. Against g2x12-r8-pin they show what the batch flags change.
 control-part --servers 1 --slots 2 --streams 2 --threads 16 --cpus 0-31 --reader 32:0-31
-control-pin --servers 1 --slots 2 --streams 2 --threads 16 --cpus 0-31 --reader 32:0-31 --pin-batch
 
 control2-pin --servers 1 --slots 2 --streams 2 --threads 24 --cpus 0-23 --strict --reader 8:24-31:10 --pin-batch
 
 g2x12-r8-part --servers 2 --slots 1 --streams 2 --threads 12 --cpus 0-11,12-23 --strict --reader 8:24-31:10
 g2x12-r8-pin --servers 2 --slots 1 --streams 2 --threads 12 --cpus 0-11,12-23 --strict --reader 8:24-31:10 --pin-batch
 g2x12-r16smt-pin --servers 2 --slots 1 --streams 2 --threads 12 --cpus 0-11,12-23 --strict --reader 16:24-31+56-63:10 --pin-batch
-g2x12-r32smt-part --servers 2 --slots 1 --streams 2 --threads 12 --cpus 0-11,12-23 --strict --reader 32:24-31+32-63:10
 g2x12-r32smt-pin --servers 2 --slots 1 --streams 2 --threads 12 --cpus 0-11,12-23 --strict --reader 32:24-31+32-63:10 --pin-batch
 g2x8-r16-pin --servers 2 --slots 1 --streams 2 --threads 8 --cpus 0-7,8-15 --strict --reader 16:16-31:10 --pin-batch
 g2x10-r12-pin --servers 2 --slots 1 --streams 2 --threads 10 --cpus 0-9,10-19 --strict --reader 12:20-31:10 --pin-batch

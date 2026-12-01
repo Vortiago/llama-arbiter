@@ -4,7 +4,9 @@ It takes the flags gencap starts a backend with and reads --port alone. A slot
 that was restored reads 3 prompt tokens. Any other slot reads the whole depth,
 as a real backend does when a restore did not work. STUB_FORGET=1 makes every
 restore fail that way. A request with no slot is a reader's: it reads
-READ_TOKENS at READ_TOK_S, and GET /slots reports its progress. Each event goes
+READ_TOKENS at READ_TOK_S, and GET /slots reports its progress. With
+STUB_BATCH_SECONDS set, GET /slots answers only at the end of a batch of
+that length, as a real server answers between two batches. Each event goes
 as one JSON line to the file STUB_LOG names, with the pid files of STUB_PID_DIR
 as they are at that moment.
 """
@@ -43,7 +45,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def slot_view(self):
         if self.read["started"] is None:
             return {"id": 0, "is_processing": False}
-        processed = min(READ_TOKENS, int(READ_TOK_S * (time.monotonic() - self.read["started"])))
+        batch = float(os.environ.get("STUB_BATCH_SECONDS", "0"))
+        elapsed = time.monotonic() - self.read["started"]
+        if batch:
+            elapsed = batch * (int(elapsed / batch) + 1)
+            time.sleep(max(0.0, self.read["started"] + elapsed - time.monotonic()))
+        processed = min(READ_TOKENS, int(READ_TOK_S * elapsed))
         return {"id": 0, "is_processing": True, "id_task": self.read["task"],
                 "n_prompt_tokens_processed": processed}
 

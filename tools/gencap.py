@@ -18,6 +18,7 @@ import math
 import shlex
 import signal
 import statistics
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -41,10 +42,10 @@ class CellResult:
     """Every repetition of one cell, over the rounds measured so far."""
     aggregates: list = field(default_factory=list)
     streams: list = field(default_factory=list)
-    # One list for each reader, with nothing where a repetition had too few samples.
+    # One list of Rate for each reader, with nothing where no interval lay half inside.
     reader_rates: list = field(default_factory=list)
-    # The backends that had fewer threads inside their cpus than their pool has.
-    short_pinned: list = field(default_factory=list)
+    # (name, free share) of each strict backend with more CPU time free than MAX_FREE_SHARE.
+    loose: list = field(default_factory=list)
 
     def extend(self, other):
         self.aggregates += other.aggregates
@@ -52,7 +53,7 @@ class CellResult:
         self.reader_rates = [mine + theirs for mine, theirs in
                              zip(self.reader_rates or [[] for _ in other.reader_rates],
                                  other.reader_rates)]
-        self.short_pinned += [name for name in other.short_pinned if name not in self.short_pinned]
+        self.loose += other.loose
 
 
 def add_parser(sub):
@@ -200,14 +201,14 @@ def measure_cell(args, rounds):
         cached_at_start = model_resident_bytes()
         gencap_cell.prepare_idle(generators, cell.idle, args.state.name, args.erase_idle)
         readers = [start_reader(stack, backend, reader_prompt) for backend in reader_backends]
+        named = pinned_backends(cell, generators, reader_backends)
+        threads_at_start = gencap_cell.read_pinning(named)
         for round_ in rounds:
             result.extend(CellResult(*gencap_cell.measure_round(
                 args, round_, generators, readers, cell, prompt, cached_at_start)))
         record_pin_batch(args, rounds[0])
-        short = gencap_cell.check_pinning(
-            args, rounds[0] * args.suffixes, pinned_backends(cell, generators, reader_backends))
-        # Only a cell that pins both pools claims that its threads stay inside.
-        result.short_pinned = short if args.pin_batch else []
+        result.loose = gencap_cell.split_pinning(args, rounds[0] * args.suffixes, named,
+                                                 threads_at_start)
     return result
 
 
@@ -216,9 +217,11 @@ def model_resident_bytes():
 
 
 def start_reader(stack, backend, prompt):
+    """Start a reader, and return once it has read: a span before its first sample has no rate."""
     reader = Reader(backend, prompt)
     stack.callback(reader.stop)
     reader.start()
+    reader.wait_for_sample_after(time.monotonic())
     return reader
 
 
@@ -228,10 +231,10 @@ def record_pin_batch(args, round_):
 
 
 def pinned_backends(cell, generators, reader_backends):
-    """Name, backend, pool threads and cpus of each backend whose pool is pinned."""
-    named = [(f"gen{k}", backend, spec.threads, spec.cpus)
+    """Name, backend and cpus of each strict backend: every strict generator, and every reader."""
+    named = [(f"gen{k}", backend, spec.cpus)
              for k, (spec, backend) in enumerate(zip(cell.backends, generators)) if spec.is_strict]
-    named += [(f"reader{j}", backend, spec.threads, spec.cpus)
+    named += [(f"reader{j}", backend, spec.cpus)
               for j, (spec, backend) in enumerate(zip(cell.readers, reader_backends))]
     return named
 
@@ -249,12 +252,12 @@ def summary_line(label, result):
     line = (f"{label} streams={count} agg_tok_s={mean_and_error(result.aggregates)}"
             f" per_stream_tok_s={','.join(f'{v:.2f}' for v in per_stream)}"
             f" acceptance={accepted:.3f}")
-    rates = [[rate for rate in found if rate is not None] for found in result.reader_rates]
+    rates = [[rate.tok_s for rate in found if rate is not None] for found in result.reader_rates]
     if rates:
         line += " reader_tok_s=" + ",".join(mean_and_error(found) if found else "none (n=0)"
                                             for found in rates)
-    if result.short_pinned:
-        line += f" PIN_SHORT={','.join(result.short_pinned)}"
+    if result.loose:
+        line += " FREE_CPU=" + ",".join(f"{name}:{share:.0%}" for name, share in result.loose)
     return line
 
 

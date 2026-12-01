@@ -8,6 +8,7 @@ streams at once. tools/gencap.py runs the rounds and prints the summary.
 import concurrent.futures
 import importlib.util
 import json
+import os
 import shlex
 import threading
 import time
@@ -15,7 +16,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import gencap_memory
-from gencap_pinning import batch_pin_flags, cpu_set, count_pinned, read_thread_masks
+import gencap_pinning
+from gencap_pinning import batch_pin_flags, cpu_set
 
 
 def load_perf_ab():
@@ -214,21 +216,30 @@ def reader_backend(args, spec):
     return Backend(args, "reader", spec.port, flags, spec.nice)
 
 
-def check_pinning(args, rep, named_backends):
-    """Record, for each backend, the threads held inside its cpus and the threads free.
+def read_pinning(named_backends):
+    """Each named backend's threads now, for split_pinning to take a difference from."""
+    return {name: gencap_pinning.read_threads(backend.process.pid)
+            for name, backend, _ in named_backends}
 
-    Return the names of the backends with fewer threads inside than their pool
-    has. Under OpenMP a pool sets its mask at its first step, so this runs after
-    the streams. The HTTP and helper threads stay free in every layout.
+
+def split_pinning(args, rep, named_backends, before):
+    """Record each backend's threads and CPU seconds inside its cpus and free since `before`.
+
+    Return the names and free shares of the backends over MAX_FREE_SHARE.
     """
-    short = []
-    for name, backend, threads, cpus in named_backends:
-        inside, free = count_pinned(read_thread_masks(backend.process.pid), cpu_set(cpus))
-        perf_ab.record(args, "gencap", f"pin-{name}", rep, "threads_inside", inside, threads)
-        perf_ab.record(args, "gencap", f"pin-{name}", rep, "threads_free", free, threads)
-        if inside < threads:
-            short.append(name)
-    return short
+    ticks_per_second = os.sysconf("SC_CLK_TCK")
+    loose = []
+    for name, backend, cpus in named_backends:
+        after = gencap_pinning.read_threads(backend.process.pid)
+        split = gencap_pinning.split_threads(before[name], after, cpu_set(cpus), ticks_per_second)
+        case = f"pin-{name}"
+        perf_ab.record(args, "gencap", case, rep, "threads_inside", split.threads_inside, 0)
+        perf_ab.record(args, "gencap", case, rep, "threads_free", split.threads_free, 0)
+        perf_ab.record(args, "gencap", case, rep, "cpu_s_inside", split.cpu_s_inside, 0)
+        perf_ab.record(args, "gencap", case, rep, "cpu_s_free", split.cpu_s_free, 0)
+        if split.free_share > gencap_pinning.MAX_FREE_SHARE:
+            loose.append((name, split.free_share))
+    return loose
 
 
 def kv_flags(slots):
@@ -262,7 +273,7 @@ def round_suffixes(round_, suffixes):
 
 def measure_round(args, round_, backends, readers, cell, prompt, cached_at_start):
     """Run one round of repetitions. Return the aggregates, the streams, and each reader's rates."""
-    aggregates, streams, reader_rates = [], [], [[] for _ in readers]
+    aggregates, streams, spans = [], [], []
     for position, first in enumerate(round_suffixes(round_, args.suffixes)):
         rep = round_ * args.suffixes + position
         for place in cell.streams:
@@ -272,13 +283,25 @@ def measure_round(args, round_, backends, readers, cell, prompt, cached_at_start
         cached_now = gencap_memory.model_resident_bytes(perf_ab.MODEL, perf_ab.DRAFT)
         gencap_memory.refuse_eviction(cached_at_start, cached_now, args.max_model_evict_gib)
         aggregate = aggregate_tok_s(done)
-        rates = [reader.tok_s(*generating_span(done)) for reader in readers]
-        record_rep(args, rep, done, aggregate, rates)
+        record_rep(args, rep, done, aggregate)
         aggregates.append(aggregate)
         streams.extend(done)
-        for found, rate in zip(reader_rates, rates):
-            found.append(rate)
-    return aggregates, streams, reader_rates
+        spans.append((rep, generating_span(done)))
+    return aggregates, streams, [reader_rates(args, j, reader, spans) for j, reader in enumerate(readers)]
+
+
+def reader_rates(args, j, reader, spans):
+    """A reader's rate in each span. A reader goes on reading, so only the last span waits."""
+    reader.wait_for_sample_after(spans[-1][1][1])
+    rates = []
+    for rep, (start, end) in spans:
+        rate = reader.tok_s(start, end)
+        # Nothing, not zero, when no interval of the reader lay half inside the span.
+        if rate is not None:
+            perf_ab.record(args, "gencap", f"reader{j}", rep, "reader_tok_s", rate.tok_s, 0)
+            perf_ab.record(args, "gencap", f"reader{j}", rep, "reader_inside", rate.inside, 0)
+        rates.append(rate)
+    return rates
 
 
 def run_streams(args, backends, places, prompt, first):
@@ -343,7 +366,7 @@ def aggregate_tok_s(streams):
     return sum(s.predicted_n for s in streams) / (ended - started)
 
 
-def record_rep(args, rep, streams, aggregate, reader_rates):
+def record_rep(args, rep, streams, aggregate):
     tokens = sum(s.predicted_n for s in streams)
     perf_ab.record(args, "gencap", f"c{len(streams)}", rep, "agg_tok_s", aggregate, tokens)
     for i, stream in enumerate(streams):
@@ -356,7 +379,3 @@ def record_rep(args, rep, streams, aggregate, reader_rates):
         for name, value in stream.timings.items():
             if name.startswith("gen_"):
                 perf_ab.record(args, "gencap", case, rep, name, value, stream.predicted_n)
-    for j, rate in enumerate(reader_rates):
-        # Nothing, not zero, when the reader gave fewer than two samples in the span.
-        if rate is not None:
-            perf_ab.record(args, "gencap", f"reader{j}", rep, "reader_tok_s", rate, 0)

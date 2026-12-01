@@ -128,9 +128,20 @@ class Pinning(unittest.TestCase):
         status = "Name:\tllama-server\nCpus_allowed_list:\t0-3,8\n"
         self.assertEqual(gencap_pinning.parse_allowed(status), {0, 1, 2, 3, 8})
 
-    def test_threads_inside_and_free_are_counted(self):
-        masks = [{1}, {2}, set(range(64)), {30, 31}]
-        self.assertEqual(gencap_pinning.count_pinned(masks, gencap_pinning.cpu_set("0-3")), (2, 2))
+    def test_threads_and_cpu_time_inside_and_free_are_split(self):
+        every = set(range(64))
+        before = {"1": ({0}, 100), "2": (every, 10)}
+        after = {"1": ({0}, 300), "2": (every, 20), "3": ({1}, 50)}
+        split = gencap_pinning.split_threads(before, after, {0, 1}, 100)
+        self.assertEqual(split, gencap_pinning.Split(2, 1, 2.5, 0.1))
+        self.assertAlmostEqual(split.free_share, 0.1 / 2.6)
+
+    def test_a_split_with_no_cpu_time_has_no_free_share(self):
+        self.assertEqual(gencap_pinning.Split(1, 1, 0.0, 0.0).free_share, 0.0)
+
+    def test_a_task_stat_gives_its_cpu_ticks(self):
+        stat = "42 (llama-server) S " + " ".join(["0"] * 10) + " 7 5 0 0"
+        self.assertEqual(gencap_pinning.parse_ticks(stat), 12)
 
     def test_the_batch_pool_takes_every_range_and_the_strictness(self):
         self.assertEqual(gencap_pinning.batch_pin_flags("24-31+56-63", True),
@@ -159,19 +170,37 @@ class Aggregate(unittest.TestCase):
 
 
 class ReaderRate(unittest.TestCase):
-    def test_tokens_over_seconds_between_samples_inside_the_span(self):
+    def test_an_interval_at_least_half_inside_the_span_counts(self):
+        # 0-2 is half inside 1-10, 2-6 all of it, 6-12 two thirds: 900 tokens in 12 s.
         samples = [Sample(0.0, 1, 0), Sample(2.0, 1, 100), Sample(6.0, 1, 300),
                    Sample(12.0, 1, 900)]
-        self.assertAlmostEqual(gencap_readers.reader_tok_s(samples, 1.0, 10.0), 50.0)
+        rate = gencap_readers.reader_tok_s(samples, 1.0, 10.0)
+        self.assertAlmostEqual(rate.tok_s, 75.0)
+        self.assertAlmostEqual(rate.inside, 0.75)
+
+    def test_an_interval_less_than_half_inside_is_left_out(self):
+        samples = [Sample(0.0, 1, 0), Sample(8.0, 1, 400), Sample(20.0, 1, 1000)]
+        rate = gencap_readers.reader_tok_s(samples, 1.0, 10.0)
+        self.assertAlmostEqual(rate.tok_s, 50.0)
+        self.assertAlmostEqual(rate.inside, 7 / 8)
 
     def test_a_new_read_starts_a_new_count(self):
         samples = [Sample(1.0, 1, 100), Sample(3.0, 1, 200), Sample(4.0, 2, 10),
                    Sample(6.0, 2, 110)]
-        self.assertAlmostEqual(gencap_readers.reader_tok_s(samples, 0.0, 10.0), 50.0)
+        self.assertAlmostEqual(gencap_readers.reader_tok_s(samples, 0.0, 10.0).tok_s, 50.0)
 
-    def test_fewer_than_two_samples_in_the_span_is_nothing(self):
-        samples = [Sample(0.0, 1, 0), Sample(5.0, 1, 250), Sample(20.0, 1, 1000)]
+    def test_no_interval_half_inside_is_nothing(self):
+        samples = [Sample(0.0, 1, 0), Sample(20.0, 1, 1000)]
         self.assertIsNone(gencap_readers.reader_tok_s(samples, 1.0, 10.0))
+
+    def test_a_batch_is_the_longest_interval_of_a_read(self):
+        samples = [Sample(0.0, 1, 0), Sample(28.0, 1, 512), Sample(30.0, 2, 0),
+                   Sample(57.0, 2, 512)]
+        self.assertAlmostEqual(gencap_readers.batch_seconds(samples), 28.0)
+
+    def test_a_batch_before_two_samples_is_the_default(self):
+        self.assertEqual(gencap_readers.batch_seconds([Sample(0.0, 1, 0)]),
+                         gencap_readers.BATCH_SECONDS)
 
     def test_a_sample_is_read_from_slot_0(self):
         slots = [{"id": 0, "id_task": 7, "n_prompt_tokens_processed": 1536}]
@@ -224,8 +253,14 @@ class Summary(unittest.TestCase):
                          "cell streams=2 agg_tok_s=32.00±2.00 (n=2)"
                          " per_stream_tok_s=11.00,21.00 acceptance=0.500")
 
+    def test_a_strict_backend_with_cpu_time_on_free_threads_is_marked(self):
+        result = gencap.CellResult([30.0], [stream(1.0)], [], [("gen0", 0.12), ("reader0", 0.31)])
+        self.assertTrue(gencap.summary_line("cell", result).endswith(" FREE_CPU=gen0:12%,reader0:31%"))
+
     def test_each_reader_has_its_mean_and_error(self):
-        result = gencap.CellResult([30.0], [stream(1.0)], [[50.0, 54.0, None], [20.0]])
+        Rate = gencap_readers.Rate
+        result = gencap.CellResult([30.0], [stream(1.0)],
+                                   [[Rate(50.0, 1.0), Rate(54.0, 0.9), None], [Rate(20.0, 1.0)]])
         self.assertTrue(gencap.summary_line("cell", result).endswith(
             " reader_tok_s=52.00±2.00 (n=2),20.00±0.00 (n=1)"))
 
@@ -250,6 +285,12 @@ class CellList(unittest.TestCase):
     def test_a_layout_flag_outside_the_list_is_refused(self):
         with self.assertRaises(SystemExit):
             gencap.cell_args(list_options(), "x", ["--rounds", "3"])
+
+    def test_window_2_holds_the_chosen_cells(self):
+        cells = gencap.parse_cell_list((TOOLS / "gencap-window2.cells").read_text())
+        self.assertEqual([label for label, _ in cells],
+                         ["control-part", "control2-pin", "g2x12-r8-part", "g2x12-r8-pin",
+                          "g2x12-r16smt-pin", "g2x12-r32smt-pin", "g2x8-r16-pin", "g2x10-r12-pin"])
 
     def test_every_cell_of_window_2_plans(self):
         args = list_options()
@@ -393,22 +434,31 @@ class Readers(StubCase):
         for rate in rates:
             self.assertAlmostEqual(rate, 50.0, delta=10.0)
 
+    def test_a_reader_slower_than_the_span_still_gives_a_rate(self):
+        # A sample only every 1.2 s, against a generating span of 1 s.
+        os.environ["STUB_BATCH_SECONDS"] = "1.2"
+        self.addCleanup(os.environ.pop, "STUB_BATCH_SECONDS", None)
+        self.run_cell("--reader", "4:0-3:10")
+        rates = self.reader_rates("reader0")
+        self.assertEqual(len(rates), 2)
+        for rate in rates:
+            self.assertAlmostEqual(rate, 50.0, delta=10.0)
+        inside = [float(row[6]) for row in self.rows() if row[5] == "reader_inside"]
+        self.assertEqual(len(inside), 2)
+        self.assertTrue(all(0.5 <= share <= 1.0 for share in inside))
+
     def test_the_cell_does_not_wait_for_the_read_in_flight(self):
         started = time.monotonic()
         self.run_cell("--reader", "4:0-3")
         self.assertLess(time.monotonic() - started, 20.0)
 
-    def test_the_pinning_of_each_backend_is_recorded(self):
+    def test_the_pinning_of_each_strict_backend_is_recorded(self):
         self.run_cell("--strict", "--cpus", "0-15", "--reader", "4:0-3")
-        cases = {row[3] for row in self.rows() if row[5] in ("threads_inside", "threads_free")}
-        self.assertEqual(cases, {"pin-gen0", "pin-reader0"})
+        metrics = ("threads_inside", "threads_free", "cpu_s_inside", "cpu_s_free")
+        found = {(row[3], row[5]) for row in self.rows() if row[5] in metrics}
+        self.assertEqual(found, {(case, metric) for case in ("pin-gen0", "pin-reader0")
+                                 for metric in metrics})
         self.assertEqual([row[6] for row in self.rows() if row[5] == "pin_batch"], ["0"])
-
-    def test_a_cell_that_claims_full_pinning_and_runs_free_is_marked(self):
-        output = io.StringIO()
-        with contextlib.redirect_stdout(output):
-            self.run_cell("--strict", "--cpus", "0-15", "--pin-batch", "--reader", "4:0-3")
-        self.assertIn(" PIN_SHORT=gen0,reader0", output.getvalue())
 
     def test_two_readers_each_record_their_rate(self):
         self.run_cell("--reader", "4:0-3:10", "--reader", "4:4-7:10")

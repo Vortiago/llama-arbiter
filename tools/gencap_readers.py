@@ -3,8 +3,8 @@
 A reader reads its prompt cold, in a loop. A second thread polls the reader's
 GET /slots, and each answer gives slot 0's n_prompt_tokens_processed at that
 moment. A real server answers between two batches, so each sample sits on a
-batch boundary. The reader's rate in a span is the tokens over the seconds
-between the samples inside that span.
+batch boundary. The reader's rate in a span is the tokens over the seconds of
+the intervals between samples that lie at least half inside that span.
 """
 
 import http.client
@@ -18,6 +18,10 @@ from dataclasses import dataclass
 # keeps an idle reader from being polled in a busy loop.
 POLL_SECONDS = 0.25
 
+# The longest wait for the sample that closes a span, before a read has shown
+# its batch time. 512 tokens at the slowest reader's 18 tok/s take about 28 s.
+BATCH_SECONDS = 60
+
 
 @dataclass(frozen=True)
 class Sample:
@@ -27,17 +31,38 @@ class Sample:
     processed: int
 
 
-def reader_tok_s(samples, start, end):
-    """Tokens over seconds between consecutive samples of one read, inside [start, end].
+@dataclass(frozen=True)
+class Rate:
+    """A reader's tok/s in a span, and the share of the counted seconds inside the span."""
+    tok_s: float
+    inside: float
 
-    Nothing, not zero, when fewer than two samples of one read fall in the span.
+
+def reader_tok_s(samples, start, end):
+    """Tokens over seconds of the intervals of one read that lie at least half inside [start, end].
+
+    An interval is two consecutive samples of the same read. A batch of a slow
+    reader is longer than the span, so a rule of whole intervals would count
+    none. Nothing, not zero, when no interval counts.
     """
-    inside = [s for s in samples if start <= s.at <= end]
-    pairs = [(a, b) for a, b in zip(inside, inside[1:]) if a.task == b.task]
-    seconds = sum(b.at - a.at for a, b in pairs)
+    counted = [(a, b, overlap(a.at, b.at, start, end)) for a, b in zip(samples, samples[1:])
+               if a.task == b.task and b.at > a.at]
+    counted = [(a, b, inside) for a, b, inside in counted if 2 * inside >= b.at - a.at]
+    seconds = sum(b.at - a.at for a, b, _ in counted)
     if not seconds:
         return None
-    return sum(b.processed - a.processed for a, b in pairs) / seconds
+    tokens = sum(b.processed - a.processed for a, b, _ in counted)
+    return Rate(tokens / seconds, sum(inside for _, _, inside in counted) / seconds)
+
+
+def overlap(low, high, start, end):
+    return max(0.0, min(high, end) - max(low, start))
+
+
+def batch_seconds(samples):
+    """The longest interval of one read so far: the time one batch takes."""
+    intervals = [b.at - a.at for a, b in zip(samples, samples[1:]) if a.task == b.task]
+    return max(intervals) if intervals else BATCH_SECONDS
 
 
 def parse_slot_sample(slots, at):
@@ -73,6 +98,14 @@ class Reader:
 
     def tok_s(self, start, end):
         return reader_tok_s(list(self.samples), start, end)
+
+    def wait_for_sample_after(self, at):
+        """Wait for the sample that closes the interval over `at`, for one batch time at most."""
+        deadline = time.monotonic() + batch_seconds(list(self.samples))
+        while time.monotonic() < deadline and not self.is_done.is_set():
+            if self.samples and self.samples[-1].at > at:
+                return
+            time.sleep(POLL_SECONDS)
 
     def read(self):
         while not self.is_done.is_set():
