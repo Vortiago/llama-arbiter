@@ -9,6 +9,7 @@ its measurement and stops it, so that two builds never share the CPU. The
     perf-ab.py pair     --label B-main --build DIR
     perf-ab.py generate --label B-main --build DIR [--prompts FILE]
     perf-ab.py depth    --label B-main --build DIR [--depth N]
+    perf-ab.py gencap   --label CELL --build DIR --state FILE --pid-dir DIR [see --help]
     perf-ab.py kernel   --label B-main --build DIR
     perf-ab.py quality  --label B-main --build DIR [--base]
     perf-ab.py report   --ref B-main
@@ -64,7 +65,7 @@ ROLE_FLAGS = {
     "prefill": ["--threads", "32", "--threads-batch", "32", "--cpu-range", "0-31",
                 "--cpu-strict", "1", "--batch-size", "512", "--ubatch-size", "512"],
     "generate": ["--threads", "16", "--threads-batch", "16", "--cpu-range", "0-31",
-                 "--cpu-strict", "0", "--prio", "1", "--batch-size", "512",
+                 "--cpu-strict", "0", "--batch-size", "512",
                  "--ubatch-size", "512"],
 }
 
@@ -137,6 +138,10 @@ def parse_args():
             p.add_argument("--chunks", type=int, default=20)
             p.add_argument("--ctx", type=int, default=512,
                            help="tokens per chunk; each context size has its own base logits")
+
+    # Imported here: gencap loads this file for its helpers.
+    import gencap
+    gencap.add_parser(sub)
 
     p = sub.add_parser("report")
     p.add_argument("--ref", required=True)
@@ -331,24 +336,51 @@ class Server:
                         *ROLE_FLAGS[role], *slots, *shlex.split(args.extra),
                         "--host", "127.0.0.1", "--port", str(port)]
         self.process = None
+        # An external guard stops bench servers by these files, so one exists
+        # for exactly as long as its server runs.
+        self.pid_file = None
 
     def __enter__(self):
+        self.start()
+        try:
+            self.wait_healthy()
+        except BaseException:
+            self.stop()
+            raise
+        return self
+
+    def __exit__(self, *exc):
+        self.stop()
+
+    def start(self):
         refuse_if_taken(self.port)
         self.log_path.parent.mkdir(parents=True, exist_ok=True)
         env = {**os.environ, "OMP_WAIT_POLICY": "PASSIVE", "GOMP_SPINCOUNT": "0"}
         with open(self.log_path, "w") as log:
             self.process = subprocess.Popen(self.command, stdout=log, stderr=log,
                                             env=env, start_new_session=True)
-        self.wait_healthy()
-        return self
+        if self.pid_file:
+            self.pid_file.parent.mkdir(parents=True, exist_ok=True)
+            self.pid_file.write_text(f"{self.process.pid}\n")
 
-    def __exit__(self, *exc):
-        os.killpg(self.process.pid, signal.SIGTERM)
+    def stop(self):
+        """Stop the process group. A server never started has nothing to stop."""
+        if self.process is None:
+            return
         try:
-            self.process.wait(timeout=60)
-        except subprocess.TimeoutExpired:
-            os.killpg(self.process.pid, signal.SIGKILL)
-            self.process.wait()
+            os.killpg(self.process.pid, signal.SIGTERM)
+            try:
+                self.process.wait(timeout=60)
+            except subprocess.TimeoutExpired:
+                os.killpg(self.process.pid, signal.SIGKILL)
+                self.process.wait()
+        except ProcessLookupError:
+            pass  # it has exited already, and wait() has reaped it
+        finally:
+            # A second stop must not signal a pid the kernel may have given away.
+            self.process = None
+            if self.pid_file:
+                self.pid_file.unlink(missing_ok=True)
 
     def wait_healthy(self):
         deadline = time.monotonic() + STARTUP_SECONDS
@@ -366,9 +398,10 @@ class Server:
     def complete(self, body, timeout=REQUEST_SECONDS):
         return self.post("/completion", body, timeout)
 
-    def slot_action(self, action, filename):
-        """Save slot 0 to, or restore it from, a file in the slot directory."""
-        return self.post(f"/slots/0?action={action}", {"filename": filename})
+    def slot_action(self, action, filename=None, slot=0):
+        """Save a slot to, or restore it from, a file in the slot directory, or erase it."""
+        body = {"filename": filename} if filename else {}
+        return self.post(f"/slots/{slot}?action={action}", body)
 
     def post(self, path, body, timeout=REQUEST_SECONDS):
         request = urllib.request.Request(
@@ -389,7 +422,7 @@ def record(args, test, case, rep, metric, value, tokens):
     with open(args.tsv, "a") as out:
         if new:
             out.write("\t".join(COLUMNS) + "\n")
-        load, others = conditions(test, case, rep)
+        load, others = conditions(args.label, test, case, rep)
         row = [time.strftime("%Y-%m-%dT%H:%M:%S"), args.label, test, case, str(rep),
                metric, format_value(value), str(tokens), build_id(args.build), args.extra,
                load, f"{others:.0f}"]
@@ -399,8 +432,12 @@ def record(args, test, case, rep, metric, value, tokens):
 
 
 @functools.cache
-def conditions(test, case, rep):
-    """Sample the load once for each rep, so every row of that rep shares it."""
+def conditions(label, test, case, rep):
+    """Sample the load once for each rep of a label, so every row of that rep shares it.
+
+    The label is in the key: gencap-list runs many cells in one process, and
+    without it every cell took the load of the first cell's rep.
+    """
     return load_average(), others_cpu()
 
 

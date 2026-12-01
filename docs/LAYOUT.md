@@ -121,6 +121,22 @@ against 247.
 large SATA disk, with the saved openings moved to NVMe. Set either one too low
 and the cost is a full re-read.
 
+**One 32-core socket: two one-slot generators on their own cores.** The
+second gencap window measured, at 128k depth, two streams and a read beside
+them (n = 6):
+
+| layout | generate tok/s | read tok/s |
+|---|---|---|
+| one two-slot generator, 16 threads, floating; one reader of 32 threads on 0-31 | 5.58 | 52.9 |
+| two generators of 12 threads on 0-11 and 12-23; one reader of 32 threads on 24-63 | 7.97 | 46.6 |
+| the same generators; one reader of 8 threads on 24-31, batch pool pinned | 10.31 | 25.6 |
+
+The second row is the layout in `config.local.example.sh`: `STRICT=1` and
+`PIN_BATCH=1` on the generators, `NICE=10` and `PIN_BATCH=1` on the readers.
+It keeps the read within 12% of today and generates 43% more. Without
+`PIN_BATCH=1` a reader's batch pool ran on free threads in one cell and on
+pinned ones in another, so the flag is set on every row.
+
 ## Typed questions, on this machine
 
 `/v1/systemone` asks one question with one generated token. What that costs is
