@@ -25,7 +25,11 @@ def launch(script, **row):
         server = Path(tmp) / "llama-server"
         server.write_text(FAKE_SERVER)
         server.chmod(0o755)
-        env = {"PATH": os.environ["PATH"], "HOME": tmp, "RUN": tmp, "SERVER_MTP": str(server),
+        # An empty config, so the machine's config.local.sh cannot override the row.
+        config = Path(tmp) / "config.local.sh"
+        config.write_text("")
+        env = {"PATH": os.environ["PATH"], "HOME": tmp, "RUN": tmp, "CONFIG_LOCAL": str(config),
+               "SERVER_MTP": str(server),
                "MODEL_Q8": str(server), "DRAFT": "draft.gguf", "NUMA_MODE": "off", "PRIME": "0",
                "VISION": "0", "PORT": "8282", "THREADS": "12", **row}
         done = subprocess.run(["bash", str(BIN / script)], env=env, capture_output=True,

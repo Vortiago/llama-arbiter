@@ -6,7 +6,9 @@
 ROOT=${ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}
 
 # Per-machine settings. Not tracked. See config.local.example.sh.
-[[ -f $ROOT/config.local.sh ]] && source "$ROOT/config.local.sh"
+# CONFIG_LOCAL names another file; the tests use it to read no machine config.
+CONFIG_LOCAL=${CONFIG_LOCAL:-$ROOT/config.local.sh}
+[[ -f $CONFIG_LOCAL ]] && source "$CONFIG_LOCAL"
 
 # Everything a run writes: logs, pids, saved slots, cache events. The router
 # reads RUN too, so config.local.sh must export it.

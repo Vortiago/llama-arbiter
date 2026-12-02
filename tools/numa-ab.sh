@@ -4,7 +4,8 @@
 set -uo pipefail
 
 ROOT=${ROOT:-$(cd "$(dirname "$0")/.." && pwd)}
-[[ -f $ROOT/config.local.sh ]] && source "$ROOT/config.local.sh"
+CONFIG_LOCAL=${CONFIG_LOCAL:-$ROOT/config.local.sh}
+[[ -f $CONFIG_LOCAL ]] && source "$CONFIG_LOCAL"
 
 MODEL=${MODEL:-${MODELS:-$ROOT/models}/Q8_0/Qwen3.8-Flash-Next-Q8_0-00001-of-00006.gguf}
 SERVER=${SERVER:-$ROOT/llama.cpp-mtp/build/bin/llama-server}
