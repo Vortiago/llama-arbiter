@@ -1369,45 +1369,6 @@ class WhatAClientSaysAboutItself(unittest.TestCase):
             {"x-claude-code-session-id": "<script>" + "x" * 300}), {})
 
 
-class AReasoningBudgetHeader(unittest.TestCase):
-    """x-reasoning-budget is a whole number of tokens, or nothing."""
-
-    def test_reads_a_whole_number(self):
-        self.assertEqual(router.reasoning_budget(
-            {"X-Reasoning-Budget": "4096"}), 4096)
-
-    def test_zero_is_a_budget(self):
-        self.assertEqual(router.reasoning_budget(
-            {"x-reasoning-budget": "0"}), 0)
-
-    def test_anything_else_is_no_budget(self):
-        for value in ("", "-1", "1.5", "lots", "99999999999"):
-            self.assertIsNone(router.reasoning_budget(
-                {"x-reasoning-budget": value}), value)
-
-    def test_a_digit_that_is_not_ascii_is_no_budget(self):
-        """str.isdigit() takes "²", and int() then raised inside do_POST:
-        the client got a closed connection and no reply."""
-        for value in ("²", "1³", "٣"):
-            self.assertIsNone(router.reasoning_budget(
-                {"x-reasoning-budget": value}), value)
-
-
-class AReasoningEffortHeader(unittest.TestCase):
-    """The template knows low, medium and xhigh, its default. A session
-    asks for one of the two that are not the default."""
-
-    def test_reads_low_and_medium(self):
-        for effort in ("low", "medium"):
-            self.assertEqual(router.reasoning_effort(
-                {"X-Reasoning-Effort": effort}), effort)
-
-    def test_anything_else_is_no_effort(self):
-        for value in ("", "high", "xhigh", "LOW!", "low medium"):
-            self.assertIsNone(router.reasoning_effort(
-                {"x-reasoning-effort": value}), value)
-
-
 class TheToolErrorsATurnReports(unittest.TestCase):
     """A turn reports the results of the tool calls of the reply before
     it. Only those count, not every error since the conversation began."""
@@ -1435,28 +1396,6 @@ class TheToolErrorsATurnReports(unittest.TestCase):
 
     def test_a_body_that_is_not_a_chat_has_none(self):
         self.assertIsNone(router.tool_errors(None))
-
-
-class TheBudgetIsWrittenAsTheServerReadsIt(unittest.TestCase):
-    """The anthropic route reads `thinking` and acts only on type
-    "enabled". Every other route reads reasoning_budget_tokens."""
-
-    def test_an_anthropic_body_gets_enabled_thinking(self):
-        body = json.dumps({"thinking": {"type": "adaptive"}}).encode()
-        fields = json.loads(router.with_reasoning_budget(
-            body, 1024, "/v1/messages"))
-        self.assertEqual(fields["thinking"],
-                         {"type": "enabled", "budget_tokens": 1024})
-
-    def test_an_openai_body_gets_the_budget_field(self):
-        fields = json.loads(router.with_reasoning_budget(
-            b"{}", 1024, "/v1/chat/completions"))
-        self.assertEqual(fields["reasoning_budget_tokens"], 1024)
-
-    def test_no_budget_leaves_the_body_as_it_came(self):
-        body = b'{"thinking": {"type": "adaptive"}}'
-        self.assertIs(router.with_reasoning_budget(body, None, "/v1/messages"),
-                      body)
 
 
 class SessionKey(unittest.TestCase):

@@ -166,29 +166,6 @@ def client_facts(headers):
     return {name: value for name, value in facts.items() if value is not None}
 
 
-def reasoning_budget(headers):
-    """The reasoning budget in tokens that x-reasoning-budget sets for this
-    session's replies, or None. A whole number up to a million, or
-    nothing: the value reaches the server and the log."""
-    text = (_lower(headers).get("x-reasoning-budget") or "").strip()
-    # ASCII too: isdigit() takes "²", which int() refuses.
-    if not (text.isascii() and text.isdigit()) or len(text) > 7:
-        return None
-    budget = int(text)
-    return budget if budget <= 10 ** 6 else None
-
-
-# The template's reasoning efforts other than its default, xhigh.
-REASONING_EFFORTS = ("low", "medium")
-
-
-def reasoning_effort(headers):
-    """The template's reasoning_effort that x-reasoning-effort sets for this
-    session, or None: low or medium, nothing else."""
-    text = (_lower(headers).get("x-reasoning-effort") or "").strip()
-    return text if text in REASONING_EFFORTS else None
-
-
 def _count(text, most):
     """A whole number from 0 to `most` out of a header, or None."""
     try:

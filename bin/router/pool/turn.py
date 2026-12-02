@@ -29,8 +29,7 @@ from dataclasses import dataclass
 from ..identity import conversation_id, once_key, prompt_key, short_key
 from ..protocol.systemone import SYSTEMONE_UP, answers, systemone_largest
 from ..protocol.body import (hoist_system, prompt_cuts, read_only,
-                             tool_errors, wants_stream, with_reasoning_budget,
-                             with_reasoning_effort)
+                             tool_errors, wants_stream)
 from ..protocol.sse import opening_event
 from ..sizing import request_cost
 from ..transport import Gone, Overloaded, holds_reader
@@ -149,12 +148,6 @@ class Ask:
     # is rebuilt from the plan, and what came in is not: a capture of the
     # rebuilt one says nothing about the client. None means `body` is it.
     sent: bytes | None = None
-    # The reasoning budget in tokens the session set for its replies, or
-    # None for the server's own. Only the reply is asked with it.
-    budget: int | None = None
-    # The template's reasoning_effort the session set, or None for its
-    # default. It changes the prompt, so the read pass carries it too.
-    effort: str | None = None
 
 
 class Turn:
@@ -214,14 +207,12 @@ class Turn:
         # This model's template refuses a late system message. A typed body is
         # built by the handler, and always in order, so asking would parse the
         # whole state again to learn nothing.
-        hoisted = ask.body if ask.plan else hoist_system(ask.body)
-        if hoisted is not ask.body:
+        body = ask.body if ask.plan else hoist_system(ask.body)
+        if body is not ask.body:
             print(f"[router] a late system message became a user message "
                   f"for {ask.path}", flush=True)
             pool.events.write("start_over", conv=short, reason="late_system",
                               client=client.kind, path=ask.path)
-        body = (hoisted if ask.plan
-                else with_reasoning_effort(hoisted, ask.effort))
         cuts, messages, system, tools = prompt_cuts(body, pool.tuning)
         # Read here, from the parse prompt_cuts already made.
         errors = tool_errors(messages)
@@ -327,9 +318,8 @@ class Turn:
                                  slot if serving is be else None,
                                  client, start, read_stats)
             else:
-                client.relay(serving,
-                             with_reasoning_budget(body, ask.budget, ask.path),
-                             conv, read_stats.get("read_prompt_n"))
+                client.relay(serving, body, conv,
+                             read_stats.get("read_prompt_n"))
         except Gone as gone:
             # Nobody to answer. What the read got through is parked below.
             print(f"[router] {short} left {gone}, {time.time() - start:.0f}s "
@@ -392,11 +382,7 @@ class Turn:
                 recall_s=round(recall_s, 2) if recall_s is not None else None,
                 handoff_s=round(handoff_s, 2) if handoff_s is not None else None,
                 readers_on_node=readers,
-                waited_on=waited_on,
-                reasoning_budget=ask.budget,
-                reasoning_effort=ask.effort,
-                arm_changed=pool.note_arm(
-                    conv, (ask.budget, ask.effort)) or None)
+                waited_on=waited_on)
             read = {"read_prompt_n": read_stats.get("read_prompt_n"),
                     "read_cache_n": read_stats.get("read_cache_n")}
             pool.note_request(conv, be, ask.path, took, waited, started,

@@ -282,52 +282,6 @@ def template_route(path):
             else "/apply-template")
 
 
-def with_reasoning_budget(body, budget, path):
-    """The body with a reasoning budget of `budget` tokens, as the server
-    reads it on this path, or the body as it came when there is none.
-
-    The anthropic route acts only on a `thinking` of type "enabled", and
-    takes its budget_tokens (server-chat.cpp). Every other route reads
-    reasoning_budget_tokens. The server then cuts each thinking block at
-    the budget and forces its end tag: 0 ends it at once, so the reply has
-    no reasoning at all. The prompt does not change, so neither does any
-    cache or opening."""
-    if budget is None:
-        return body
-    try:
-        fields = json.loads(body)
-    except ValueError:
-        return body
-    if not isinstance(fields, dict):
-        return body
-    if "/messages" in (path or ""):
-        fields["thinking"] = {"type": "enabled", "budget_tokens": budget}
-    else:
-        fields["reasoning_budget_tokens"] = budget
-    return json.dumps(fields).encode()
-
-
-def with_reasoning_effort(body, effort):
-    """The body with the template's reasoning_effort set to `effort`, or the
-    body as it came when there is none. The template writes it into the
-    first system line, so it changes the prompt from the start. It is set
-    before anything reads the prompt: prompt_cuts keys every cut on the
-    template's options, so another effort shares no opening and no copy."""
-    if effort is None:
-        return body
-    try:
-        fields = json.loads(body)
-    except ValueError:
-        return body
-    if not isinstance(fields, dict):
-        return body
-    template = fields.get("chat_template_kwargs")
-    template = dict(template) if isinstance(template, dict) else {}
-    template["reasoning_effort"] = effort
-    fields["chat_template_kwargs"] = template
-    return json.dumps(fields).encode()
-
-
 def tool_errors(messages):
     """How many tool results since the last reply say the tool failed, or
     None when there are no messages to read. A turn reports the results of
