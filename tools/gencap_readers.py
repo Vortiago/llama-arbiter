@@ -19,7 +19,7 @@ from dataclasses import dataclass
 POLL_SECONDS = 0.25
 
 # The longest wait for the sample that closes a span, before a read has shown
-# its batch time. 512 tokens at the slowest reader's 18 tok/s take about 28 s.
+# its batch time. A batch of 512 tokens on a slow reader takes tens of seconds.
 BATCH_SECONDS = 60
 
 

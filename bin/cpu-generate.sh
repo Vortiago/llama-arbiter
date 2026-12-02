@@ -8,9 +8,9 @@
 # active. It costs 0.82x only at six.
 #
 # Unpinned by default (STRICT=0): a reply is seconds of work against the
-# readers' tens of minutes, so it takes their cores briefly. No --prio: here it
-# fails with "Permission denied", and a real-time priority on threads that spin
-# at a barrier can starve the box. NICE on a reader row is the way to rank.
+# readers' tens of minutes, so it takes their cores briefly. No --prio: it can
+# fail with "Permission denied", and a real-time priority on threads that spin
+# at a barrier can starve the machine. NICE on a reader row is the way to rank.
 set -euo pipefail
 source "$(dirname "$0")/common.sh"
 

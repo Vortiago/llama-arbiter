@@ -1,6 +1,7 @@
 """The memory guard of gencap: a cell must not evict the model from the page cache.
 
-Swap and MemFree are not read: on this box swap is zram that other containers use.
+Swap and MemFree are not read: swap may be zram that other work uses, and
+says nothing about the bench.
 """
 
 import subprocess

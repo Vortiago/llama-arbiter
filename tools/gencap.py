@@ -4,7 +4,7 @@
 restored into every slot that generates, C requests sent at once, and R
 readers beside them. `gencap-list` measures a list of cells interleaved: round
 1 of every cell, then round 2 in the reverse order, so that a change in the
-load of other containers falls on every cell alike.
+load of other work falls on every cell alike.
 
     perf-ab.py gencap --label 2p-8t --build DIR --state FILE --pid-dir DIR \\
         --servers 2 --slots 1 --streams 2 --threads 8 --cpus 0-7,8-15 --strict
@@ -119,7 +119,7 @@ def add_shared_arguments(p):
     p.add_argument("--max-model-evict-gib", type=float, default=gencap_memory.MAX_MODEL_EVICT_GIB,
                    help="stop the cell when the model's pages in the page cache fall by more"
                         " than this after the backends start. Swap and MemFree are not read:"
-                        " on this box swap is zram that other containers use.")
+                        " swap may be zram that other work uses.")
 
 
 def add_layout_arguments(p):

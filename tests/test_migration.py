@@ -5466,8 +5466,8 @@ class AReaderThatMayNotGenerateIsFreedForTheWait(unittest.TestCase):
 class SeveralGenerators(unittest.TestCase):
     """Generators of the same pref are peers, each with one slot. A turn
     read on a reader takes whichever peer is free, and turns that wait for
-    one share one queue, first come, first served. Two one-slot processes
-    wrote 11.72 tok/s at 128k depth where one two-slot process wrote 8.49."""
+    one share one queue, first come, first served. On a cpu-only machine two
+    one-slot processes write more at once than one process with two slots."""
 
     def setUp(self):
         self.pool = make_pool(

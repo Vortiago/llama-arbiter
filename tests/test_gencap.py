@@ -380,7 +380,7 @@ class StubCase(unittest.TestCase):
         self.addCleanup(os.environ.pop, "STUB_FORGET", None)
         self.addCleanup(signal.signal, signal.SIGTERM, signal.getsignal(signal.SIGTERM))
         self.patch(gencap_cell.perf_ab, "conditions", lambda *key: ("0.00", 0.0))
-        # fincore would read the real model's pages on this box.
+        # fincore would read the pages of a real model, if one is there.
         self.patch(gencap_memory, "model_resident_bytes", lambda *paths: 0)
         self.port = free_ports(8)
 
