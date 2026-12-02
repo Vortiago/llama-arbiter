@@ -85,13 +85,23 @@ class CellPlan(unittest.TestCase):
         cell = gencap_cell.plan_cell(options("--reader", "32:24-63:10"))
         self.assertEqual(cell.readers[0].cpus, "24-63")
 
-    def test_a_live_port_is_refused(self):
+    def test_the_default_ports_of_a_service_are_refused(self):
         with self.assertRaises(SystemExit):
-            gencap_cell.plan_cell(options("--servers", "2", "--port", "8189"))
+            gencap_cell.plan_cell(options("--servers", "2", "--port", "8089"))
 
-    def test_a_reader_on_a_live_port_is_refused(self):
+    def test_a_reader_on_a_port_to_avoid_is_refused(self):
         with self.assertRaises(SystemExit):
-            gencap_cell.plan_cell(options("--port", "8189", "--reader", "8:24-31"))
+            gencap_cell.plan_cell(options("--port", "8189", "--reader", "8:24-31",
+                                          "--avoid-ports", "8190"))
+
+    def test_ports_to_avoid_take_ranges(self):
+        cell = gencap_cell.plan_cell(options("--servers", "2", "--port", "8189",
+                                             "--avoid-ports", "8080-8083"))
+        self.assertEqual([b.port for b in cell.backends], [8189, 8190])
+
+    def test_the_default_cpus_are_every_cpu_of_the_machine(self):
+        cell = gencap_cell.plan_cell(options())
+        self.assertEqual(cell.backends[0].cpus, f"0-{os.cpu_count() - 1}")
 
     def test_a_malformed_reader_is_refused(self):
         with self.assertRaises(SystemExit):
@@ -309,19 +319,19 @@ class CellList(unittest.TestCase):
         with self.assertRaises(SystemExit):
             gencap.cell_args(list_options(), "x", ["--rounds", "3"])
 
-    def test_window_2_holds_the_chosen_cells(self):
-        cells = gencap.parse_cell_list((TOOLS / "gencap-window2.cells").read_text())
-        self.assertEqual([label for label, _ in cells],
-                         ["control-part", "control2-pin", "g2x12-r8-part", "g2x12-r8-pin",
-                          "g2x12-r16smt-pin", "g2x12-r32smt-pin", "g2x8-r16-pin", "g2x10-r12-pin"])
-
-    def test_every_cell_of_window_2_plans(self):
+    def test_every_cell_of_the_example_list_plans(self):
         args = list_options()
-        for label, layout in gencap.parse_cell_list((TOOLS / "gencap-window2.cells").read_text()):
+        cells = gencap.parse_cell_list((TOOLS / "gencap-example.cells").read_text())
+        self.assertTrue(cells)
+        for label, layout in cells:
             with self.subTest(label):
-                cell = gencap_cell.plan_cell(gencap.cell_args(args, label, layout))
-                self.assertEqual(len(cell.streams), 2)
-                self.assertEqual(len(cell.readers), 1)
+                gencap_cell.plan_cell(gencap.cell_args(args, label, layout))
+
+
+class ReaderPrompt(unittest.TestCase):
+    def test_a_reader_without_a_prompt_is_refused_before_any_start(self):
+        with self.assertRaisesRegex(SystemExit, "--reader-prompt"):
+            gencap.measure_cell(options("--reader", "4:0-3"), [0])
 
 
 def list_options(*argv):

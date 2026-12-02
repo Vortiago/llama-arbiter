@@ -34,11 +34,16 @@ class Split:
 
 def cpu_set(text):
     """The cpus of a set like 24-31+56-63, or of a kernel list like 0-3,8."""
-    cpus = set()
-    for part in text.replace("+", ",").split(","):
+    return number_ranges(text.replace("+", ","))
+
+
+def number_ranges(text):
+    """The numbers of ranges joined by commas, like 8080-8083,8090."""
+    numbers = set()
+    for part in text.split(","):
         low, _, high = part.partition("-")
-        cpus.update(range(int(low), int(high or low) + 1))
-    return cpus
+        numbers.update(range(int(low), int(high or low) + 1))
+    return numbers
 
 
 def batch_pin_flags(cpus, is_strict):

@@ -8,13 +8,14 @@ load of other containers falls on every cell alike.
 
     perf-ab.py gencap --label 2p-8t --build DIR --state FILE --pid-dir DIR \\
         --servers 2 --slots 1 --streams 2 --threads 8 --cpus 0-7,8-15 --strict
-    perf-ab.py gencap-list --cells tools/gencap-window2.cells --build DIR \\
+    perf-ab.py gencap-list --cells tools/gencap-example.cells --build DIR \\
         --state FILE --pid-dir DIR
 """
 
 import argparse
 import contextlib
 import math
+import os
 import shlex
 import signal
 import statistics
@@ -28,13 +29,10 @@ from gencap_cell import perf_ab
 from gencap_readers import Reader
 
 # The layout of a cell: what a line of a cell list may set.
-LAYOUT_DEFAULTS = {"servers": 1, "slots": 1, "streams": 1, "threads": 16, "cpus": "0-31",
+LAYOUT_DEFAULTS = {"servers": 1, "slots": 1, "streams": 1, "threads": 16,
+                   "cpus": f"0-{os.cpu_count() - 1}",
                    "strict": False, "nice": None, "reader": None, "pin_batch": False,
                    "idle_slots": 0, "erase_idle": False, "extra": ""}
-
-# About 32k tokens: a reader at 52 tok/s takes 10 minutes to read it, longer
-# than one round of a cell, so its rate never falls on the end of a read.
-READER_PROMPT = perf_ab.BENCH / "slots" / "gc-depth32k.txt"
 
 
 @dataclass
@@ -90,11 +88,14 @@ def add_shared_arguments(p):
     p.add_argument("--prompt", type=Path,
                    help="the prompt that made the state: token ids as a JSON list, or text."
                         " Default: <state>.tokens.json beside the state, else <state>.txt")
-    p.add_argument("--reader-prompt", type=Path, default=READER_PROMPT,
-                   help="the text each reader reads cold, in a loop. Long enough that a read"
-                        " does not end inside a round")
+    p.add_argument("--reader-prompt", type=Path,
+                   help="the text each reader reads cold, in a loop. Needed with --reader."
+                        " Make it long enough that a read does not end inside a round")
     p.add_argument("--port", type=int, default=gencap_cell.FIRST_PORT,
                    help="the first port; backend k takes port+k, and the readers the next ones")
+    p.add_argument("--avoid-ports", default=gencap_cell.AVOID_PORTS,
+                   help="ports no bench server takes, as ranges joined by commas. Default: the"
+                        " repository's default ports of the backends and the router")
     p.add_argument("--suffixes", type=int, default=3,
                    choices=range(1, len(gencap_cell.SUFFIXES) + 1),
                    help="repetitions in a round, each with its own suffix")
@@ -187,6 +188,8 @@ def cell_order(cells, round_):
 def measure_cell(args, rounds):
     """Start a cell's backends and readers, measure the given rounds, and stop them."""
     cell = gencap_cell.plan_cell(args)
+    if cell.readers and not args.reader_prompt:
+        raise SystemExit("expected --reader-prompt with --reader, got none")
     processes = len(cell.backends) + len(cell.readers)
     gencap_memory.refuse_without_memory(gencap_memory.read_meminfo(), model_resident_bytes(),
                                         processes, args.min_free_gib)

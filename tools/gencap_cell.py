@@ -31,8 +31,10 @@ def load_perf_ab():
 
 perf_ab = load_perf_ab()
 
-# The live backends' ports, and the router's. A bench server never takes one.
-LIVE_PORTS = frozenset({8080, 8081, 8082, 8190})
+# The default ports of the backends and of the router (bin/run-lib.sh). A bench
+# server never takes one, so that a service stopped for a benchmark can start
+# again. --avoid-ports names the ports of a service that uses others.
+AVOID_PORTS = "8080-8083,8090"
 FIRST_PORT = 8280
 
 # Short and different, so each stream reads a few tokens past the state and
@@ -108,9 +110,10 @@ def plan_cell(args):
     cpus = backend_cpus(args.cpus, count)
     readers = [parse_reader(text) for text in args.reader or ()]
     ports = [args.port + k for k in range(count + len(readers))]
-    taken = LIVE_PORTS.intersection(ports)
+    avoid = gencap_pinning.number_ranges(args.avoid_ports)
+    taken = avoid.intersection(ports)
     if taken:
-        raise SystemExit(f"expected ports outside {sorted(LIVE_PORTS)}, got {sorted(taken)}")
+        raise SystemExit(f"expected ports outside {args.avoid_ports}, got {sorted(taken)}")
     backends = tuple(BackendSpec(ports[k], cpus[k], args.threads, args.strict, args.slots)
                      for k in range(count))
     readers = tuple(ReaderSpec(ports[count + j], cpus, threads, nice)
