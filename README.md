@@ -114,6 +114,32 @@ Two things to know before sending a large state:
 - The turn queues like any other. It is not allowed to skip ahead, because how
   long it will take is not knowable before its state is read.
 
+## Reasoning effort
+
+The router honours the effort field of the API it serves. On
+`/v1/messages` that is `output_config.effort`. In Claude Code it is
+`CLAUDE_CODE_EFFORT_LEVEL` or `/effort`. With no setting, Claude Code sends
+`high`. On the openai routes it is the top-level `reasoning_effort`.
+
+The router writes the level into the model template's `reasoning_effort`:
+
+| level asked | template |
+|---|---|
+| `low` | `low` |
+| `medium` | `medium` |
+| `high`, `xhigh`, `max`, or no level | its default, the highest level |
+| `none` (openai routes) | thinking off |
+
+A `reasoning_effort` that the client sets in `chat_template_kwargs` wins on
+`/v1/messages`. The template writes the effort into the first system line,
+so sessions of a different effort share no opening and no copy. The
+request event records the effort in effect as `reasoning_effort`, and
+`tools/effort-report.py` compares sessions by it.
+
+A client that wants a hard cap on its thinking sends the API's own
+`thinking: {"type": "enabled", "budget_tokens": N}`, which the router
+passes on untouched.
+
 ## What it needs
 
 ### A patched llama.cpp
