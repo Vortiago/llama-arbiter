@@ -1,0 +1,89 @@
+From 3bb0a64c275f87bbebd7e733335b28080552baa4 Mon Sep 17 00:00:00 2001
+From: Vortiago <atle@havso.net>
+Date: Wed, 7 Oct 2026 13:02:35 +0200
+Subject: [PATCH] ggml-backend: queue split input copies from a backend into
+ host memory
+
+A CPU split read each input from the card with a stream synchronize plus
+a blocking copy on another stream. In the gpu backend's layout a 4-token
+verify step crosses card and host 96 times, so these waits sit on the
+critical path every layer.
+
+Now a copy from a backend's own buffer into host memory is queued on
+that backend's stream, behind the work that computes the input. The
+copies of one split share one synchronize per backend before the split
+computes.
+
+Upstream's fast_async_host_input (#30685) already queues the copies from
+host memory to the card, and the prefetch of #30966 covers inputs that
+earlier splits computed. This copy covers the inputs the split right
+before computes, such as the router output that the CPU expert split
+reads.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ ggml/src/ggml-backend.cpp | 24 +++++++++++++++++++++---
+ 1 file changed, 21 insertions(+), 3 deletions(-)
+
+diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
+index 9a12391bb..7b1d1b19a 100644
+--- a/ggml/src/ggml-backend.cpp
++++ b/ggml/src/ggml-backend.cpp
+@@ -2157,7 +2157,8 @@ static bool ggml_backend_sched_is_host_weight(const struct ggml_tensor * t) {
+ }
+ 
+ // returns true if the copy is reading asynchronously from host memory, to safely write to the memory a synchronization on the split backend is then needed
+-static bool ggml_backend_sched_copy_input(ggml_backend_sched_t sched, struct ggml_backend_sched_split * split, struct ggml_tensor * input) {
++// sets writes_host[b] if the copy writes host memory in a queued copy on backend b, which the caller must synchronize before the split computes
++static bool ggml_backend_sched_copy_input(ggml_backend_sched_t sched, struct ggml_backend_sched_split * split, struct ggml_tensor * input, bool * writes_host) {
+     const int split_backend_id = split->backend_id;
+     ggml_backend_t split_backend = sched->backends[split_backend_id];
+     ggml_backend_t input_backend = ggml_backend_sched_get_tensor_backend(sched, input);
+@@ -2205,6 +2206,14 @@ static bool ggml_backend_sched_copy_input(ggml_backend_sched_t sched, struct ggm
+         return false;
+     }
+ 
++    // the input backend's own buffer to host memory: queue the copy behind the work that computes the input
++    if (ggml_backend_buffer_is_host(input_cpy->buffer) && input_backend->iface.get_tensor_async &&
++            input->buffer->buft == ggml_backend_get_default_buffer_type(input_backend)) {
++        ggml_backend_tensor_get_async(input_backend, input, input_cpy->data, 0, ggml_nbytes(input));
++        writes_host[ggml_backend_sched_backend_id(sched, input_backend)] = true;
++        return false;
++    }
++
+     // try async copy, but if not possible, we can still use a sync copy without synchronizing the dst backend, since we handle the synchronization here with multiple copies and events
+     // TODO: add public function to facilitate this, since applications do not have direct access to the backend interface
+     if (!split_backend->iface.cpy_tensor_async || !split_backend->iface.cpy_tensor_async(input_backend, split_backend, input, input_cpy)) {
+@@ -2301,13 +2310,16 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
+             }
+         }
+ 
++        // backends with queued copies into host memory that this split reads
++        bool writes_host[GGML_SCHED_MAX_BACKENDS] = { false };
++
+         // copy the input tensors to the split backend
+         // the weights in host memory are copied last, so that the copy callback can read the other inputs of the split
+         bool host_read_pending = false;
+         for (int input_id = 0; input_id < split->n_inputs; input_id++) {
+             struct ggml_tensor * input = split->inputs[input_id];
+             if (!ggml_backend_sched_is_host_weight(input) && sched->hv_tensor_requires_copy[hash_id(input)]) {
+-                host_read_pending |= ggml_backend_sched_copy_input(sched, split, input);
++                host_read_pending |= ggml_backend_sched_copy_input(sched, split, input, writes_host);
+             }
+         }
+         // the host data of async copies can be overwritten by later splits or by the user after this function returns
+@@ -2320,7 +2332,13 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
+         for (int input_id = 0; input_id < split->n_inputs; input_id++) {
+             struct ggml_tensor * input = split->inputs[input_id];
+             if (ggml_backend_sched_is_host_weight(input) && sched->hv_tensor_requires_copy[hash_id(input)]) {
+-                ggml_backend_sched_copy_input(sched, split, input);
++                ggml_backend_sched_copy_input(sched, split, input, writes_host);
++            }
++        }
++
++        for (int b = 0; b < sched->n_backends; b++) {
++            if (writes_host[b]) {
++                ggml_backend_synchronize(sched->backends[b]);
+             }
+         }
+ 

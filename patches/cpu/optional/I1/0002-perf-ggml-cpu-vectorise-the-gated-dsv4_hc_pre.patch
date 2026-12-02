@@ -1,4 +1,4 @@
-From fa326748af8633c661bb16de2f9d6ef89c0001ee Mon Sep 17 00:00:00 2001
+From 91963775244687f7403e3f9dca595d0abcaf0a4f Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Mon, 5 Oct 2026 13:41:22 +0200
 Subject: [PATCH] perf(ggml-cpu): vectorise the gated dsv4_hc_pre
@@ -36,10 +36,10 @@ Claude-Session: https://claude.ai/code/session_01PSPFwkoM7cKXVVQWfzQpjs
  3 files changed, 85 insertions(+)
 
 diff --git a/ggml/src/ggml-cpu/ops.cpp b/ggml/src/ggml-cpu/ops.cpp
-index de19fd19f..8d7605b79 100644
+index f42c703fe..427ed3f77 100644
 --- a/ggml/src/ggml-cpu/ops.cpp
 +++ b/ggml/src/ggml-cpu/ops.cpp
-@@ -12079,6 +12079,37 @@ void ggml_compute_forward_dsv4_hc_comb(
+@@ -12309,6 +12309,37 @@ void ggml_compute_forward_dsv4_hc_comb(
  
  // ggml_compute_forward_dsv4_hc_pre
  
@@ -77,7 +77,7 @@ index de19fd19f..8d7605b79 100644
  static void ggml_compute_forward_dsv4_hc_pre_f32(
          const ggml_compute_params * params,
          ggml_tensor * dst) {
-@@ -12119,6 +12150,13 @@ static void ggml_compute_forward_dsv4_hc_pre_f32(
+@@ -12349,6 +12380,13 @@ static void ggml_compute_forward_dsv4_hc_pre_f32(
      const int64_t ir0 = dr * ith;
      const int64_t ir1 = MIN(ir0 + dr, nr);
  
@@ -92,10 +92,10 @@ index de19fd19f..8d7605b79 100644
          const int64_t i0 = ir % n_embd;
          const int64_t it = ir / n_embd;
 diff --git a/ggml/src/ggml-cpu/vec.cpp b/ggml/src/ggml-cpu/vec.cpp
-index 7be3f83ef..1e0c3557a 100644
+index 023c156ca..2c7277704 100644
 --- a/ggml/src/ggml-cpu/vec.cpp
 +++ b/ggml/src/ggml-cpu/vec.cpp
-@@ -489,6 +489,50 @@ void ggml_vec_swiglu_f32(const int n, float * y, const float * x, const float *
+@@ -534,6 +534,50 @@ void ggml_vec_sigmoid_f32(const int n, float * y, const float * x) {
      }
  }
  
@@ -128,7 +128,7 @@ index 7be3f83ef..1e0c3557a 100644
 +        const float32x4_t xg = vmulq_f32(vld1q_f32(x + i), ggml_v_sigmoid(vld1q_f32(g + i)));
 +        vst1q_f32(y + i, vaddq_f32(vld1q_f32(y + i), xg));
 +    }
-+#elif defined(__riscv_v_intrinsic)
++#elif defined(__riscv_v)
 +    for (int vl; i < n; i += vl) {
 +        vl = __riscv_vsetvl_e32m2(n - i);
 +        vfloat32m2_t vx = __riscv_vle32_v_f32m2(&x[i], vl);
@@ -143,14 +143,14 @@ index 7be3f83ef..1e0c3557a 100644
 +    }
 +}
 +
- ggml_float ggml_vec_cvar_f32(const int n, float * y, const float * x, const float mean) {
+ void ggml_vec_swiglu_f32(const int n, float * y, const float * x, const float * g) {
      int i = 0;
-     ggml_float sum = 0;
+ #if defined(__AVX512F__) && defined(__AVX512DQ__)
 diff --git a/ggml/src/ggml-cpu/vec.h b/ggml/src/ggml-cpu/vec.h
-index ae24c42a6..32eb13c2b 100644
+index 6129e4d19..721aee633 100644
 --- a/ggml/src/ggml-cpu/vec.h
 +++ b/ggml/src/ggml-cpu/vec.h
-@@ -1656,6 +1656,9 @@ inline static void ggml_vec_geglu_bf16(const int n, ggml_bf16_t * y, const ggml_
+@@ -1768,6 +1768,9 @@ inline static void ggml_vec_geglu_bf16(const int n, ggml_bf16_t * y, const ggml_
  
  void ggml_vec_swiglu_f32(const int n, float * y, const float * x, const float * g);
  

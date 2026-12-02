@@ -8,11 +8,11 @@ n_tokens] f32) crossed to it each layer. They now run on the backend the
 scheduler gives the experts' matmul, and one row per token crosses.
 
 diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
-index 1112ad885..0ee6d9ecf 100644
+index e14fd2a86..845c2973a 100644
 --- a/src/llama-graph.cpp
 +++ b/src/llama-graph.cpp
-@@ -1997,6 +1997,41 @@ ggml_tensor * llm_graph_context::build_ffn(
-     return cur;
+@@ -2406,6 +2406,41 @@ ggml_tensor * llm_graph_context::build_moe_ffn(
+     );
  }
  
 +// The backend the scheduler gives op, an op on the weight w (pass 1 of ggml_backend_sched_split_graph):
@@ -53,14 +53,16 @@ index 1112ad885..0ee6d9ecf 100644
  ggml_tensor * llm_graph_context::build_moe_ffn(
           ggml_tensor * cur,
           ggml_tensor * gate_inp,
-@@ -2368,9 +2403,15 @@ ggml_tensor * llm_graph_context::build_moe_ffn(
-         cb(experts, "ffn_moe_down_biased", il);
+@@ -2784,9 +2819,17 @@ ggml_tensor * llm_graph_context::build_moe_ffn(
+         cb(experts, "ffn_moe_post_exp_norm", il);
      }
  
 +    // The scheduler gives the weighting and the sum no backend of their own, and can pull them onto
 +    // the next backend; then all n_expert_used rows per token cross over, where one row would do.
-+    // So they run where the experts run.
-+    ggml_backend_t backend_exps = weight_op_backend(sched, cparams.op_offload, down_exps, experts);
++    // So they run where the experts run. With the MoE cache the experts run in two places, so the
++    // scheduler keeps the choice.
++    ggml_backend_t backend_exps = cache.slots == nullptr ?
++        weight_op_backend(sched, cparams.op_offload, down_exps, experts) : nullptr;
 +
      if (!weight_before_ffn) {
          experts = ggml_mul(ctx0, experts, weights);
@@ -69,7 +71,7 @@ index 1112ad885..0ee6d9ecf 100644
      }
  
      ggml_build_forward_expand(gf, experts);
-@@ -2395,6 +2436,7 @@ ggml_tensor * llm_graph_context::build_moe_ffn(
+@@ -2811,6 +2854,7 @@ ggml_tensor * llm_graph_context::build_moe_ffn(
  
      for (uint32_t i = 1; i < n_expert_used_il; ++i) {
          moe_out = ggml_add(ctx0, moe_out, cur_experts[i]);
@@ -77,7 +79,7 @@ index 1112ad885..0ee6d9ecf 100644
  
          ggml_build_forward_expand(gf, moe_out);
      }
-@@ -2402,6 +2444,7 @@ ggml_tensor * llm_graph_context::build_moe_ffn(
+@@ -2818,6 +2862,7 @@ ggml_tensor * llm_graph_context::build_moe_ffn(
      if (n_expert_used_il == 1) {
          // avoid returning a non-contiguous tensor
          moe_out = ggml_cont(ctx0, moe_out);
