@@ -687,6 +687,50 @@ class ATurnWritesWhatTheReplyDid(unittest.TestCase):
                           row["tool_errors"]), (3, "tool_use", 1))
 
 
+class TheEffortFieldSetsTheTemplate(unittest.TestCase):
+    """The API's effort field reaches the template before anything reads
+    the prompt, so the read pass and the reply carry it, and the cuts of
+    one effort are not another's."""
+
+    def test_the_read_and_the_reply_carry_it(self):
+        pool = one_backend()
+        client = FakeClient()
+        pool.turn(router.Ask("/v1/messages", anthropic_prompt(
+            10, output_config={"effort": "low"}), "c1"), client)
+        self.assertEqual(pool.link.asked()["chat_template_kwargs"],
+                         {"reasoning_effort": "low"})
+        self.assertEqual(json.loads(client.sent)["chat_template_kwargs"],
+                         {"reasoning_effort": "low"})
+
+    def test_the_request_event_names_the_effort_in_effect(self):
+        where = tempfile.mkdtemp(prefix="router-events-")
+        self.addCleanup(shutil.rmtree, where, ignore_errors=True)
+        log = router.EventLog(directory=where, on=True)
+        pool = one_backend(events=log)
+        pool.turn(router.Ask("/v1/messages", anthropic_prompt(
+            10, output_config={"effort": "medium"}), "c1"), FakeClient())
+        log.flush()
+        rows = [json.loads(line)
+                for path in Path(where).glob("cache-events-*.jsonl")
+                for line in path.read_text().splitlines()]
+        row = [r for r in rows if r["event"] == "request"][-1]
+        self.assertEqual(row["reasoning_effort"], "medium")
+
+    def test_two_turns_of_another_effort_share_no_cut(self):
+        """The effort must be in the body before the turn reads its cuts:
+        set after, both turns name the same cuts and the same opening, for
+        prompts that differ from their first line."""
+        pool = one_backend()
+        for conv, level in (("c1", "low"), ("c2", "medium")):
+            body = json.loads(with_system("r" * 3000))
+            body["output_config"] = {"effort": level}
+            pool.turn(router.Ask("/v1/messages", json.dumps(body).encode(),
+                                 conv), FakeClient())
+        low, medium = pool.pins["c1"], pool.pins["c2"]
+        self.assertNotEqual(low["opening"], medium["opening"])
+        self.assertFalse(low["holds"] & medium["holds"])
+
+
 class AClientsOwnThinkingBudgetGoesThrough(unittest.TestCase):
     """A client that wants a hard cap on its thinking sends the API's own
     `thinking` of type "enabled". The server honours it, so the router

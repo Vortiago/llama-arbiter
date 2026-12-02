@@ -282,6 +282,48 @@ def template_route(path):
             else "/apply-template")
 
 
+# The levels the template knows besides its default, its highest level.
+TEMPLATE_EFFORTS = ("low", "medium")
+
+
+def with_template_effort(body, path):
+    """The body with the API's effort field set as the template's
+    reasoning_effort, and the effort in effect: "low", "medium", or None
+    for the template's default.
+
+    On /v1/messages the field is output_config.effort, which the server
+    does not read: the router writes it into chat_template_kwargs, which
+    it does. low and medium map to themselves, and every higher level to
+    the default, which needs no setting. A reasoning_effort the client set
+    in chat_template_kwargs wins. The template writes the effort into the
+    first system line, so this runs before anything reads the prompt:
+    prompt_cuts keys every cut on chat_template_kwargs."""
+    try:
+        fields = json.loads(body)
+    except ValueError:
+        return body, None
+    if not isinstance(fields, dict):
+        return body, None
+    template = fields.get("chat_template_kwargs")
+    template = dict(template) if isinstance(template, dict) else {}
+    if "reasoning_effort" in template or "/messages" not in (path or ""):
+        return body, in_effect(template.get("reasoning_effort"))
+    output = fields.get("output_config")
+    level = in_effect(output.get("effort") if isinstance(output, dict)
+                      else None)
+    if level is None:
+        return body, None
+    template["reasoning_effort"] = level
+    fields["chat_template_kwargs"] = template
+    return json.dumps(fields).encode(), level
+
+
+def in_effect(level):
+    """The template's effort a requested level comes to: low or medium, or
+    None for the default."""
+    return level if level in TEMPLATE_EFFORTS else None
+
+
 def tool_errors(messages):
     """How many tool results since the last reply say the tool failed, or
     None when there are no messages to read. A turn reports the results of

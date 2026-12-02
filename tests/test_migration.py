@@ -1369,6 +1369,45 @@ class WhatAClientSaysAboutItself(unittest.TestCase):
             {"x-claude-code-session-id": "<script>" + "x" * 300}), {})
 
 
+class TheAnthropicEffortSetsTheTemplate(unittest.TestCase):
+    """On /v1/messages the API's output_config.effort sets the template's
+    reasoning_effort. The template knows low and medium, and its default
+    is its highest level, so every higher level means no setting."""
+
+    PATH = "/v1/messages"
+
+    def effort(self, fields):
+        body = json.dumps(fields).encode()
+        sent, effort = router.with_template_effort(body, self.PATH)
+        return body, sent, effort
+
+    def test_low_and_medium_reach_the_template(self):
+        for level in ("low", "medium"):
+            _, sent, effort = self.effort({"output_config": {"effort": level}})
+            self.assertEqual(json.loads(sent)["chat_template_kwargs"],
+                             {"reasoning_effort": level})
+            self.assertEqual(effort, level)
+
+    def test_a_higher_level_is_the_templates_default(self):
+        for level in ("high", "xhigh", "max"):
+            body, sent, effort = self.effort(
+                {"output_config": {"effort": level}})
+            self.assertIs(sent, body, level)
+            self.assertIsNone(effort, level)
+
+    def test_no_effort_leaves_the_body_as_it_came(self):
+        body, sent, effort = self.effort({"messages": []})
+        self.assertIs(sent, body)
+        self.assertIsNone(effort)
+
+    def test_the_clients_own_template_setting_wins(self):
+        body, sent, effort = self.effort(
+            {"output_config": {"effort": "low"},
+             "chat_template_kwargs": {"reasoning_effort": "medium"}})
+        self.assertIs(sent, body)
+        self.assertEqual(effort, "medium")
+
+
 class TheToolErrorsATurnReports(unittest.TestCase):
     """A turn reports the results of the tool calls of the reply before
     it. Only those count, not every error since the conversation began."""

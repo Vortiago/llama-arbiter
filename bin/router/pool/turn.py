@@ -29,7 +29,7 @@ from dataclasses import dataclass
 from ..identity import conversation_id, once_key, prompt_key, short_key
 from ..protocol.systemone import SYSTEMONE_UP, answers, systemone_largest
 from ..protocol.body import (hoist_system, prompt_cuts, read_only,
-                             tool_errors, wants_stream)
+                             tool_errors, wants_stream, with_template_effort)
 from ..protocol.sse import opening_event
 from ..sizing import request_cost
 from ..transport import Gone, Overloaded, holds_reader
@@ -213,6 +213,10 @@ class Turn:
                   f"for {ask.path}", flush=True)
             pool.events.write("start_over", conv=short, reason="late_system",
                               client=client.kind, path=ask.path)
+        # Before anything reads the prompt: the effort changes its first
+        # line, so the cuts and the read pass must see it.
+        body, effort = ((body, None) if ask.plan
+                        else with_template_effort(body, ask.path))
         cuts, messages, system, tools = prompt_cuts(body, pool.tuning)
         # Read here, from the parse prompt_cuts already made.
         errors = tool_errors(messages)
@@ -382,7 +386,8 @@ class Turn:
                 recall_s=round(recall_s, 2) if recall_s is not None else None,
                 handoff_s=round(handoff_s, 2) if handoff_s is not None else None,
                 readers_on_node=readers,
-                waited_on=waited_on)
+                waited_on=waited_on,
+                reasoning_effort=effort)
             read = {"read_prompt_n": read_stats.get("read_prompt_n"),
                     "read_cache_n": read_stats.get("read_cache_n")}
             pool.note_request(conv, be, ask.path, took, waited, started,
