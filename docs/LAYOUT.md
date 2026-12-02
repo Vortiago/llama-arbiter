@@ -97,6 +97,38 @@ awk '/file/ && /N[01]=/ { for (i=1;i<=NF;i++) {
            n0*4/1048576, 100*n0/t, n1*4/1048576, 100*n1/t }' /proc/$P/numa_maps
 ```
 
+## Several generators on one machine
+
+These hold on a cpu-only machine that runs readers and generators side by
+side. Measure the values for your own machine.
+
+- **One slot per process scales better than two slots in one process.** Two
+  one-slot generators write more at once than one generator with two slots,
+  for about the same memory.
+- **Give each generator its own cores, and pin both thread pools.** Set
+  `STRICT=1` and `PIN_BATCH=1` on its row. Without `PIN_BATCH=1`, the batch
+  pool runs every prefill batch and every MTP verify step, and it is not held
+  to `CPUSET`.
+- **A reader on the same cores costs generation.** `NICE=10` on the reader
+  lowers the cost, but cores of its own lower it more.
+- **Readers can take the remaining cores and their SMT siblings.** A reader
+  with more threads reads faster and takes more from the generators beside it.
+  That is the trade-off to measure.
+
+`tools/perf-ab.py gencap` measures one layout, and `gencap-list` measures a
+list of layouts interleaved (`tools/gencap-example.cells` shows the syntax).
+Each cell restores a saved depth state into every generator slot and sends
+all streams at once, with readers reading beside them. Its summary line has
+these columns:
+
+| column | meaning |
+|---|---|
+| `agg_tok_s` | all streams' generated tokens over the span from the first token of any stream to the last of any, mean and standard error |
+| `per_stream_tok_s` | each stream's own tok/s |
+| `acceptance` | the share of the MTP draft tokens accepted |
+| `reader_tok_s` | each reader's tok/s inside that span, from its `GET /slots` |
+| `FREE_CPU` | present when a strict backend spent more than 5% of its CPU time on threads outside its cpus |
+
 ## Sized to one machine, so yours will differ
 
 **`CTX=150000`** fits 16376 MiB of VRAM at f16 KV. That model costs about 36.5
@@ -120,22 +152,6 @@ against 247.
 **`PARK_BUDGET_GB` is 256 and `BLOCK_BUDGET_GB` is 64.** Both are sized to a
 large SATA disk, with the saved openings moved to NVMe. Set either one too low
 and the cost is a full re-read.
-
-**One 32-core socket: two one-slot generators on their own cores.** The
-second gencap window measured, at 128k depth, two streams and a read beside
-them (n = 6):
-
-| layout | generate tok/s | read tok/s |
-|---|---|---|
-| one two-slot generator, 16 threads, floating; one reader of 32 threads on 0-31 | 5.58 | 52.9 |
-| two generators of 12 threads on 0-11 and 12-23; one reader of 32 threads on 24-63 | 7.97 | 46.6 |
-| the same generators; one reader of 8 threads on 24-31, batch pool pinned | 10.31 | 25.6 |
-
-The second row is the layout in `config.local.example.sh`: `STRICT=1` and
-`PIN_BATCH=1` on the generators, `NICE=10` and `PIN_BATCH=1` on the readers.
-It keeps the read within 12% of today and generates 43% more. Without
-`PIN_BATCH=1` a reader's batch pool ran on free threads in one cell and on
-pinned ones in another, so the flag is set on every row.
 
 ## Typed questions, on this machine
 

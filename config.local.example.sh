@@ -91,19 +91,14 @@
 #              single-token pool is pinned, and where the batch pool runs
 #              depends on what the server ran first. Default 0.
 #
-# The measured choice for one 32-core socket: two one-slot generators on their
-# own cores, and two readers on the rest and on every SMT sibling. At 128k
-# depth with two streams and a read beside them (gencap, n = 6), today's
-# layout generates 5.58 tok/s and reads 52.9. Two generators of 12 threads on
-# 0-11 and 12-23 with a 32-thread reader on 24-31 and 32-63 generate 7.97 and
-# read 46.6. With an 8-thread reader on 24-31 they generate 10.31 but read
-# only 25.6. Alone, the two generators write 10.85.
+# Several generators, each on its own cpus, and a reader on the others. The
+# numbers only show the syntax. The right values depend on the machine:
+# docs/LAYOUT.md says how to measure them.
 #
 # BACKENDS='
-# pre0 8080 cpu-prefill.sh  CPUSET=24-63 THREADS=32 NICE=10 PIN_BATCH=1
-# pre1 8081 cpu-prefill.sh  CPUSET=24-63 THREADS=32 NICE=10 PIN_BATCH=1
-# gen0 8082 cpu-generate.sh CPUSET=0-11  THREADS=12 STRICT=1 PIN_BATCH=1 SLOTS=1
-# gen1 8083 cpu-generate.sh CPUSET=12-23 THREADS=12 STRICT=1 PIN_BATCH=1 SLOTS=1
+# pre0 8080 cpu-prefill.sh  CPUSET=8-15 THREADS=8 NICE=10 PIN_BATCH=1
+# gen0 8082 cpu-generate.sh CPUSET=0-3  THREADS=4 STRICT=1 PIN_BATCH=1 SLOTS=1
+# gen1 8083 cpu-generate.sh CPUSET=4-7  THREADS=4 STRICT=1 PIN_BATCH=1 SLOTS=1
 # '
 #
 # The JSON has the same names plus what each instance may do: "prefill" and
