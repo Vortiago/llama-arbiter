@@ -1,20 +1,19 @@
 #!/usr/bin/env python3
-"""Compare the arms of a reasoning test, read from the router's event log.
+"""Compare sessions by reasoning effort, read from the router's event log.
 
-An arm is the reasoning budget and the reasoning effort a session set in
-x-reasoning-budget and x-reasoning-effort. For each arm this prints the
-sessions, conversations and turns, the thinking and answer tokens of a
-turn, the generate and wall time, the tool calls and tool errors, and the
-share of turns whose thinking the server cut at the budget.
+The effort is the one in effect for a turn, as the request event records
+it: low, medium, none, or the template's default. For each effort this
+prints the sessions, conversations and turns, the thinking and answer
+tokens of a turn, the generate and wall time, the tool calls and tool
+errors, and the share of turns whose thinking the server cut at a budget.
 
-    python3 tools/arm-report.py [--dir run] [--outcomes outcomes.txt]
+    python3 tools/effort-report.py [--dir run] [--outcomes outcomes.txt]
 
-A conversation that changed its arm between turns (`arm_changed`) is left
-out: its turns ran in two arms. The router does not know whether a task
-passed. --outcomes names a file of lines "<session id> <outcome>", where the
-session id is the one the runner gave `claude --session-id`. Claude Code
-sends it as x-claude-code-session-id on every request, its subagents'
-included, and the request event keeps it as `session`.
+The router does not know whether a task passed. --outcomes names a file of
+lines "<session id> <outcome>", where the session id is the one the runner
+gave `claude --session-id`. Claude Code sends it as
+x-claude-code-session-id on every request, its subagents' included, and the
+request event keeps it as `session`.
 
 No dependencies: it reads the JSON lines the router writes.
 """
@@ -22,13 +21,9 @@ import argparse, json, os, pathlib, sys
 from collections import Counter, defaultdict
 
 
-def arm_of(row):
-    """The arm a request event names, as a label."""
-    budget, effort = row.get("reasoning_budget"), row.get("reasoning_effort")
-    if budget is None and effort is None:
-        return "server default"
-    return (f"budget {budget if budget is not None else '-'}"
-            f"  effort {effort or '-'}")
+def effort_of(row):
+    """The effort a request event names, as a label."""
+    return f"effort {row.get('reasoning_effort') or 'default'}"
 
 
 def read_requests(where):
@@ -69,7 +64,7 @@ def fmt(value, digits=1):
 
 
 def summarise(turns, outcomes):
-    """The lines of one arm."""
+    """The lines of one effort."""
     sessions = {t.get("session") for t in turns if t.get("session")}
     conversations = {t.get("conv") for t in turns}
     thinking = numbers(turns, "thinking_tokens")
@@ -111,16 +106,12 @@ def main():
     if not requests:
         print(f"no request events in {a.dir}")
         return 0
-    mixed = {r.get("conv") for r in requests if r.get("arm_changed")}
     outcomes = read_outcomes(a.outcomes) if a.outcomes else {}
-    arms = defaultdict(list)
+    efforts = defaultdict(list)
     for row in requests:
-        if row.get("conv") not in mixed:
-            arms[arm_of(row)].append(row)
-    if mixed:
-        print(f"left out {len(mixed)} conversation(s) that changed their arm")
-    for arm, turns in sorted(arms.items()):
-        print(f"\n== {arm} ==")
+        efforts[effort_of(row)].append(row)
+    for effort, turns in sorted(efforts.items()):
+        print(f"\n== {effort} ==")
         for line in summarise(turns, outcomes):
             print(line)
     return 0

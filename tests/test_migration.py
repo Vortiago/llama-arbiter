@@ -1369,43 +1369,92 @@ class WhatAClientSaysAboutItself(unittest.TestCase):
             {"x-claude-code-session-id": "<script>" + "x" * 300}), {})
 
 
-class AReasoningBudgetHeader(unittest.TestCase):
-    """x-reasoning-budget is a whole number of tokens, or nothing."""
+class TheAnthropicEffortSetsTheTemplate(unittest.TestCase):
+    """On /v1/messages the API's output_config.effort sets the template's
+    reasoning_effort. The template knows low and medium, and its default
+    is its highest level, so every higher level means no setting."""
 
-    def test_reads_a_whole_number(self):
-        self.assertEqual(router.reasoning_budget(
-            {"X-Reasoning-Budget": "4096"}), 4096)
+    PATH = "/v1/messages"
 
-    def test_zero_is_a_budget(self):
-        self.assertEqual(router.reasoning_budget(
-            {"x-reasoning-budget": "0"}), 0)
+    def effort(self, fields):
+        body = json.dumps(fields).encode()
+        sent, effort = router.with_template_effort(body, self.PATH)
+        return body, sent, effort
 
-    def test_anything_else_is_no_budget(self):
-        for value in ("", "-1", "1.5", "lots", "99999999999"):
-            self.assertIsNone(router.reasoning_budget(
-                {"x-reasoning-budget": value}), value)
+    def test_low_and_medium_reach_the_template(self):
+        for level in ("low", "medium"):
+            _, sent, effort = self.effort({"output_config": {"effort": level}})
+            self.assertEqual(json.loads(sent)["chat_template_kwargs"],
+                             {"reasoning_effort": level})
+            self.assertEqual(effort, level)
 
-    def test_a_digit_that_is_not_ascii_is_no_budget(self):
-        """str.isdigit() takes "²", and int() then raised inside do_POST:
-        the client got a closed connection and no reply."""
-        for value in ("²", "1³", "٣"):
-            self.assertIsNone(router.reasoning_budget(
-                {"x-reasoning-budget": value}), value)
+    def test_a_higher_level_is_the_templates_default(self):
+        for level in ("high", "xhigh", "max"):
+            body, sent, effort = self.effort(
+                {"output_config": {"effort": level}})
+            self.assertIs(sent, body, level)
+            self.assertIsNone(effort, level)
+
+    def test_no_effort_leaves_the_body_as_it_came(self):
+        body, sent, effort = self.effort({"messages": []})
+        self.assertIs(sent, body)
+        self.assertIsNone(effort)
+
+    def test_the_clients_own_template_setting_wins(self):
+        body, sent, effort = self.effort(
+            {"output_config": {"effort": "low"},
+             "chat_template_kwargs": {"reasoning_effort": "medium"}})
+        self.assertIs(sent, body)
+        self.assertEqual(effort, "medium")
 
 
-class AReasoningEffortHeader(unittest.TestCase):
-    """The template knows low, medium and xhigh, its default. A session
-    asks for one of the two that are not the default."""
+class TheOpenaiEffortAgreesWithTheServer(unittest.TestCase):
+    """On the other routes the server reads a top-level reasoning_effort
+    and sets the template's from it, over any chat_template_kwargs
+    (server-common.cpp). The router keys its cuts on chat_template_kwargs,
+    so it writes the level there first, as the server will use it."""
 
-    def test_reads_low_and_medium(self):
-        for effort in ("low", "medium"):
-            self.assertEqual(router.reasoning_effort(
-                {"X-Reasoning-Effort": effort}), effort)
+    PATH = "/v1/chat/completions"
 
-    def test_anything_else_is_no_effort(self):
-        for value in ("", "high", "xhigh", "LOW!", "low medium"):
-            self.assertIsNone(router.reasoning_effort(
-                {"x-reasoning-effort": value}), value)
+    def effort(self, fields):
+        sent, effort = router.with_template_effort(
+            json.dumps(fields).encode(), self.PATH)
+        return json.loads(sent), effort
+
+    def test_low_moves_into_the_template_setting(self):
+        fields, effort = self.effort({"reasoning_effort": "low"})
+        self.assertNotIn("reasoning_effort", fields)
+        self.assertEqual(fields["chat_template_kwargs"],
+                         {"reasoning_effort": "low"})
+        self.assertEqual(effort, "low")
+
+    def test_a_higher_level_wins_over_the_template_setting(self):
+        """The server takes the top-level field, and the template reads
+        high as its default."""
+        fields, effort = self.effort(
+            {"reasoning_effort": "high",
+             "chat_template_kwargs": {"reasoning_effort": "low"}})
+        self.assertNotIn("reasoning_effort", fields)
+        self.assertNotIn("reasoning_effort",
+                         fields.get("chat_template_kwargs") or {})
+        self.assertIsNone(effort)
+
+    def test_none_turns_the_thinking_off(self):
+        fields, effort = self.effort({"reasoning_effort": "none"})
+        self.assertEqual(fields["chat_template_kwargs"],
+                         {"enable_thinking": False})
+        self.assertEqual(effort, "none")
+
+    def test_the_two_forms_name_the_same_cuts(self):
+        system = [{"role": "system", "content": "r" * 3000},
+                  {"role": "user", "content": "hi"}]
+        top = router.with_template_effort(json.dumps(
+            {"messages": system, "reasoning_effort": "medium"}).encode(),
+            self.PATH)[0]
+        kwarg = json.dumps({"messages": system, "chat_template_kwargs": {
+            "reasoning_effort": "medium"}}).encode()
+        self.assertEqual(router.prompt_cuts(top)[0],
+                         router.prompt_cuts(kwarg)[0])
 
 
 class TheToolErrorsATurnReports(unittest.TestCase):
@@ -1435,28 +1484,6 @@ class TheToolErrorsATurnReports(unittest.TestCase):
 
     def test_a_body_that_is_not_a_chat_has_none(self):
         self.assertIsNone(router.tool_errors(None))
-
-
-class TheBudgetIsWrittenAsTheServerReadsIt(unittest.TestCase):
-    """The anthropic route reads `thinking` and acts only on type
-    "enabled". Every other route reads reasoning_budget_tokens."""
-
-    def test_an_anthropic_body_gets_enabled_thinking(self):
-        body = json.dumps({"thinking": {"type": "adaptive"}}).encode()
-        fields = json.loads(router.with_reasoning_budget(
-            body, 1024, "/v1/messages"))
-        self.assertEqual(fields["thinking"],
-                         {"type": "enabled", "budget_tokens": 1024})
-
-    def test_an_openai_body_gets_the_budget_field(self):
-        fields = json.loads(router.with_reasoning_budget(
-            b"{}", 1024, "/v1/chat/completions"))
-        self.assertEqual(fields["reasoning_budget_tokens"], 1024)
-
-    def test_no_budget_leaves_the_body_as_it_came(self):
-        body = b'{"thinking": {"type": "adaptive"}}'
-        self.assertIs(router.with_reasoning_budget(body, None, "/v1/messages"),
-                      body)
 
 
 class SessionKey(unittest.TestCase):

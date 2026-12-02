@@ -654,10 +654,9 @@ def anthropic_prompt(chars, **extra):
                                      "content": "x" * chars}]}).encode()
 
 
-class AReasoningBudgetIsSetPerSession(unittest.TestCase):
-    """Arms of a test run differ only in the reasoning budget, interleaved
-    in one night. The client sets it in x-reasoning-budget, and the router
-    writes it into the reply's request as the server reads it."""
+class ATurnWritesWhatTheReplyDid(unittest.TestCase):
+    """The request event counts the tool calls of the reply and the tool
+    errors the turn reports."""
 
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix="router-events-")
@@ -665,47 +664,12 @@ class AReasoningBudgetIsSetPerSession(unittest.TestCase):
         self.log = router.EventLog(directory=self.dir, on=True)
         self.pool = one_backend(events=self.log)
 
-    def turn(self, budget, body=None, conv="c1"):
-        client = FakeClient()
-        self.pool.turn(router.Ask("/v1/messages", body or anthropic_prompt(
-            10, thinking={"type": "adaptive"}), conv, budget=budget), client)
+    def request_event(self):
         self.log.flush()
         rows = [json.loads(line)
                 for path in Path(self.dir).glob("cache-events-*.jsonl")
                 for line in path.read_text().splitlines()]
-        return client, [r for r in rows if r["event"] == "request"][-1]
-
-    def test_the_reply_is_asked_with_the_budget(self):
-        client, _ = self.turn(2048)
-        self.assertEqual(json.loads(client.sent)["thinking"],
-                         {"type": "enabled", "budget_tokens": 2048})
-
-    def test_the_read_pass_is_asked_as_the_client_asked(self):
-        self.turn(2048)
-        self.assertEqual(self.pool.link.asked()["thinking"],
-                         {"type": "adaptive"})
-
-    def test_without_the_header_the_body_goes_through_untouched(self):
-        body = anthropic_prompt(10, thinking={"type": "adaptive"})
-        client, row = self.turn(None, body)
-        self.assertEqual(client.sent, body)
-        self.assertNotIn("reasoning_budget", row)
-
-    def test_the_request_event_names_the_arm(self):
-        _, row = self.turn(2048)
-        self.assertEqual(row["reasoning_budget"], 2048)
-        self.assertNotIn("arm_changed", row)
-
-    def test_the_request_event_names_the_effort(self):
-        client = FakeClient()
-        self.pool.turn(router.Ask("/v1/messages", anthropic_prompt(10), "c9",
-                                  effort="medium"), client)
-        self.log.flush()
-        rows = [json.loads(line)
-                for path in Path(self.dir).glob("cache-events-*.jsonl")
-                for line in path.read_text().splitlines()]
-        row = [r for r in rows if r["event"] == "request"][-1]
-        self.assertEqual(row["reasoning_effort"], "medium")
+        return [r for r in rows if r["event"] == "request"][-1]
 
     def test_the_tool_calls_and_tool_errors_are_counted(self):
         body = json.dumps({"model": "q", "max_tokens": 64, "messages": [
@@ -718,62 +682,68 @@ class AReasoningBudgetIsSetPerSession(unittest.TestCase):
         client = FakeClient()
         client.reply_facts = {"tool_calls": 3, "stop_reason": "tool_use"}
         self.pool.turn(router.Ask("/v1/messages", body, "c8"), client)
-        self.log.flush()
-        rows = [json.loads(line)
-                for path in Path(self.dir).glob("cache-events-*.jsonl")
-                for line in path.read_text().splitlines()]
-        row = [r for r in rows if r["event"] == "request"][-1]
+        row = self.request_event()
         self.assertEqual((row["tool_calls"], row["stop_reason"],
                           row["tool_errors"]), (3, "tool_use", 1))
 
-    def test_a_conversation_that_changes_its_budget_is_marked(self):
-        """It is still served. The report drops it: its turns ran in two
-        arms."""
-        self.turn(2048)
-        client, row = self.turn(512)
-        self.assertEqual(client.relayed, [("cpu", "c1")])
-        self.assertIs(row["arm_changed"], True)
 
-
-class AReasoningEffortIsSetPerSession(unittest.TestCase):
-    """x-reasoning-effort: low or medium reaches the template as its
-    reasoning_effort. It changes the top of the prompt, so the read pass
-    and the reply both carry it, and its cuts are not another effort's."""
+class TheEffortFieldSetsTheTemplate(unittest.TestCase):
+    """The API's effort field reaches the template before anything reads
+    the prompt, so the read pass and the reply carry it, and the cuts of
+    one effort are not another's."""
 
     def test_the_read_and_the_reply_carry_it(self):
         pool = one_backend()
         client = FakeClient()
-        pool.turn(router.Ask("/v1/messages", anthropic_prompt(10), "c1",
-                             effort="low"), client)
+        pool.turn(router.Ask("/v1/messages", anthropic_prompt(
+            10, output_config={"effort": "low"}), "c1"), client)
         self.assertEqual(pool.link.asked()["chat_template_kwargs"],
                          {"reasoning_effort": "low"})
         self.assertEqual(json.loads(client.sent)["chat_template_kwargs"],
                          {"reasoning_effort": "low"})
 
-    def test_another_effort_shares_no_cut(self):
-        low = router.prompt_cuts(router.with_reasoning_effort(
-            with_system("r" * 3000), "low"))[0]
-        medium = router.prompt_cuts(router.with_reasoning_effort(
-            with_system("r" * 3000), "medium"))[0]
-        self.assertTrue(low and medium)
-        self.assertNotEqual(low[0][1], medium[0][1])
-
-    def test_without_the_header_the_body_goes_through_untouched(self):
-        body = anthropic_prompt(10)
-        self.assertIs(router.with_reasoning_effort(body, None), body)
+    def test_the_request_event_names_the_effort_in_effect(self):
+        where = tempfile.mkdtemp(prefix="router-events-")
+        self.addCleanup(shutil.rmtree, where, ignore_errors=True)
+        log = router.EventLog(directory=where, on=True)
+        pool = one_backend(events=log)
+        pool.turn(router.Ask("/v1/messages", anthropic_prompt(
+            10, output_config={"effort": "medium"}), "c1"), FakeClient())
+        log.flush()
+        rows = [json.loads(line)
+                for path in Path(where).glob("cache-events-*.jsonl")
+                for line in path.read_text().splitlines()]
+        row = [r for r in rows if r["event"] == "request"][-1]
+        self.assertEqual(row["reasoning_effort"], "medium")
 
     def test_two_turns_of_another_effort_share_no_cut(self):
         """The effort must be in the body before the turn reads its cuts:
         set after, both turns name the same cuts and the same opening, for
         prompts that differ from their first line."""
         pool = one_backend()
-        for conv, effort in (("c1", "low"), ("c2", "medium")):
-            pool.turn(router.Ask("/v1/chat/completions",
-                                 with_system("r" * 3000), conv,
-                                 effort=effort), FakeClient())
+        for conv, level in (("c1", "low"), ("c2", "medium")):
+            body = json.loads(with_system("r" * 3000))
+            body["output_config"] = {"effort": level}
+            pool.turn(router.Ask("/v1/messages", json.dumps(body).encode(),
+                                 conv), FakeClient())
         low, medium = pool.pins["c1"], pool.pins["c2"]
         self.assertNotEqual(low["opening"], medium["opening"])
         self.assertFalse(low["holds"] & medium["holds"])
+
+
+class AClientsOwnThinkingBudgetGoesThrough(unittest.TestCase):
+    """A client that wants a hard cap on its thinking sends the API's own
+    `thinking` of type "enabled". The server honours it, so the router
+    passes it on as it came."""
+
+    def test_the_read_and_the_reply_are_asked_with_it(self):
+        pool = one_backend()
+        client = FakeClient()
+        thinking = {"type": "enabled", "budget_tokens": 2048}
+        body = anthropic_prompt(10, thinking=thinking)
+        pool.turn(router.Ask("/v1/messages", body, "c1"), client)
+        self.assertEqual(client.sent, body)
+        self.assertEqual(pool.link.asked()["thinking"], thinking)
 
 
 class AClaimIsNeverLeftBehind(unittest.TestCase):

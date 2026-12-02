@@ -965,17 +965,6 @@ class Pool:
         it has nowhere to be read."""
         return not any(self._reads_for(be, None, path) for be in self.backends)
 
-    def note_arm(self, conv, arm):
-        """Keep the arm of a test run this conversation's first turn named,
-        such as its reasoning budget. True when this turn names another:
-        its turns ran in two arms, and a report drops it."""
-        with self.cv:
-            record = self.pins.get(conv) if conv else None
-            if record is None:
-                return False
-            first = record.setdefault("arm", arm)
-            return first != arm
-
     def forget(self, conv):
         """Drop what the router holds for a conversation it keeps nothing of:
         its record, and the copy that carried it."""

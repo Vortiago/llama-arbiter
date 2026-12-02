@@ -464,9 +464,9 @@ class TheTurnReportReadsTheLogBack(unittest.TestCase):
         self.assertRegex(out, r"2\s+2\.1\.330\s+timeout 600")
 
 
-class TheArmReportComparesArms(unittest.TestCase):
-    """tools/arm-report.py groups turns by the reasoning budget and effort
-    their session set, and leaves out a conversation that changed arm."""
+class TheEffortReportComparesEfforts(unittest.TestCase):
+    """tools/effort-report.py groups turns by the reasoning effort in
+    effect, and counts outcomes by session."""
 
     def run_tool(self, rows, outcomes=None):
         where = tempfile.mkdtemp()
@@ -474,7 +474,7 @@ class TheArmReportComparesArms(unittest.TestCase):
         (Path(where) / "cache-events-20261201.jsonl").write_text(
             "\n".join(json.dumps(row) for row in rows) + "\n")
         args = [sys.executable, str(Path(__file__).resolve().parent.parent
-                                    / "tools" / "arm-report.py"),
+                                    / "tools" / "effort-report.py"),
                 "--dir", where]
         if outcomes is not None:
             (Path(where) / "outcomes.txt").write_text(outcomes)
@@ -483,39 +483,33 @@ class TheArmReportComparesArms(unittest.TestCase):
                               check=True).stdout
 
     @staticmethod
-    def turn(conv, session, budget, **numbers):
-        return dict({"ts": 1764547200.0, "event": "request", "conv": conv,
-                     "session": session, "reasoning_budget": budget,
-                     "took": 10.0}, **numbers)
+    def turn(conv, session, effort, **numbers):
+        row = {"ts": 1764547200.0, "event": "request", "conv": conv,
+               "session": session, "took": 10.0}
+        if effort is not None:
+            row["reasoning_effort"] = effort
+        return dict(row, **numbers)
 
-    def test_each_arm_gets_its_numbers(self):
+    def test_each_effort_gets_its_numbers(self):
         out = self.run_tool([
-            self.turn("a", "s1", 512, gen_ms=4000.0, output_tokens=600,
+            self.turn("a", "s1", "low", gen_ms=4000.0, output_tokens=600,
                       thinking_tokens=512, budget_hit=True, tool_calls=2,
                       tool_errors=1),
-            self.turn("a", "s1", 512, gen_ms=2000.0, output_tokens=200,
+            self.turn("a", "s1", "low", gen_ms=2000.0, output_tokens=200,
                       thinking_tokens=100, budget_hit=False, tool_calls=1),
             self.turn("b", "s2", None, gen_ms=9000.0, tool_calls=4)])
-        self.assertIn("== budget 512  effort - ==", out)
-        self.assertIn("== server default ==", out)
+        self.assertIn("== effort low ==", out)
+        self.assertIn("== effort default ==", out)
         self.assertIn("thinking tokens a turn 306.0", out)
         self.assertIn("answer tokens a turn 94.0", out)
         self.assertIn("generate s 6.0", out)
         self.assertIn("tool calls 3  tool errors 1", out)
         self.assertIn("turns cut at the budget 50.0% of 2", out)
 
-    def test_a_conversation_that_changed_arm_is_left_out(self):
-        out = self.run_tool([
-            self.turn("a", "s1", 512),
-            self.turn("a", "s1", 1024, arm_changed=True),
-            self.turn("b", "s2", 512)])
-        self.assertIn("left out 1 conversation(s)", out)
-        self.assertIn("conversations 1  turns 1", out)
-
     def test_outcomes_are_counted_by_session(self):
-        out = self.run_tool([self.turn("a", "s1", 512),
-                             self.turn("a/sub", "s1", 512),
-                             self.turn("b", "s2", 512)],
+        out = self.run_tool([self.turn("a", "s1", "medium"),
+                             self.turn("a/sub", "s1", "medium"),
+                             self.turn("b", "s2", "medium")],
                             outcomes="s1 passed\ns2 failed\n")
         self.assertIn("sessions 2  conversations 3", out)
         self.assertIn("outcomes failed 1, passed 1", out)
