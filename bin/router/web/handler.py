@@ -2,10 +2,12 @@
 
 import hmac, http.client, http.server, json, os, select, socket, threading, time
 from pathlib import Path
-from ..identity import client_kind, session_key, short_key
+from ..identity import client_facts, client_kind, session_key, short_key
 from ..pool.turn import Ask
 from ..protocol.body import request_shape
-from ..protocol.splice import AnthropicSplice, OaiUsageSplice, wants_usage, with_usage
+from ..protocol.splice import (AnthropicSplice, OaiUsageSplice, read_oai,
+                               reply_facts, take_timings, wants_usage,
+                               with_cache_write, with_usage)
 from ..protocol.sse import _say, anthropic, ping_for, sse_event, wants_ping
 from ..protocol.systemone import SYSTEMONE, Refused, systemone_body, systemone_plan
 from ..transport import said_in
@@ -41,6 +43,11 @@ PASSED = frozenset({
     "/tokenize", "/detokenize", "/apply-template",
     "/v1/messages/count_tokens", "/v1/messages/apply-template",
 })
+
+
+# The anthropic error types a turn can end in, by status, where one is not
+# api_error. Claude Code sends an overloaded turn again after a backoff.
+ERROR_TYPES = {529: "overloaded_error"}
 
 
 DROP_HEADERS = {"connection", "keep-alive", "proxy-authenticate", "te", "trailers",
@@ -348,8 +355,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.sending = threading.Lock()        # one writer at a time
         self.streaming = False
         self.stop_ping = None
+        self.timings = None
+        self.reply_facts = None
+        self.system_fingerprint = None
         self.went = "closed its end"
         self.kind = client_kind(self.headers)
+        self.facts = client_facts(self.headers)
 
         if self.command == "GET" and path in ("/props", "/slots"):
             return self._pool_props(path)
@@ -397,7 +408,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
     sending = None                             # set per request in _route
     streaming = False                          # a stream has already begun
     stop_ping = None                           # how to stop the keep-alive
+    timings = None                             # the reply's own timings, if any
+    reply_facts = None                         # its tool calls and stop reason
+    system_fingerprint = None                  # what the backend says it is
     kind = None                                # which client program asked
+    facts = {}                                 # what it says about itself
     went = "closed its end"                    # why the client stopped waiting
 
     def alive(self):
@@ -431,15 +446,23 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.stop_ping()
             self.stop_ping = None
 
-    def relay(self, be, body, conv):
-        self._forward(be, body, conv, opened=self.streaming)
+    def relay(self, be, body, conv, prefilled=None):
+        self._forward(be, body, conv, opened=self.streaming,
+                      prefilled=prefilled)
 
     def fail(self, code, message):
         """Say the turn cannot be served. Once a stream has begun there is no
-        status line left to send, so the message goes in the stream."""
+        status line left to send, so the message goes in the stream. A 529
+        says overloaded, in the anthropic shape, which a client sends again."""
+        kind = ERROR_TYPES.get(code, "api_error")
         if self.streaming:
-            return self._say_and_end(message)
-        self._error(code, message)
+            return self._say_and_end(message, kind)
+        if code not in ERROR_TYPES:
+            return self._error(code, message)
+        _say(f"[router] {code} on {self.command} "
+             f"{self.path.split('?')[0]}: {message}")
+        self._send(code, json.dumps({"type": "error", "error": {
+            "type": kind, "message": message}}).encode())
 
     def _open_stream(self, opening=b""):
         """Answer the client now, before the prompt is read: a read sends
@@ -488,17 +511,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
             thread.join(5)
         return done
 
-    def _say_and_end(self, message):
+    def _say_and_end(self, message, kind="api_error"):
         """Put an error into a stream that has already started, and close it.
-        An anthropic stream ends in its error event. Under `sending`: the
-        keep-alive thread may still be running."""
+        An anthropic stream ends in its error event, of the type `kind`.
+        Under `sending`: the keep-alive thread may still be running."""
         # Before the lock: settle() joins the keep-alive thread, and that
         # thread takes `sending` to write.
         self.settle()
         print(f"[router] {message}", flush=True)
         if anthropic(self.path.split("?")[0]):
             event = sse_event("error", {"type": "error",
-                                        "error": {"type": "api_error",
+                                        "error": {"type": kind,
                                                   "message": message}})
         else:
             event = b"data: " + json.dumps(
@@ -511,7 +534,48 @@ class Handler(http.server.BaseHTTPRequestHandler):
         except Exception:
             pass                               # the client left
 
-    def _forward(self, be, body, conv=None, opened=False):
+    def _send_whole_reply(self, be, conv, upstream, prefilled):
+        """Send a whole anthropic reply, with what the read pass prefilled
+        reported as a cache write. The usage changes its length, so it is
+        read whole first: a reply that is not streamed is short."""
+        with upstream:
+            body, timings = take_timings(
+                with_cache_write(upstream.read(), prefilled))
+            self.timings = timings or None
+            self.reply_facts = reply_facts(body)
+            self.send_response(upstream.status)
+            for k, v in upstream.headers.items():
+                if k.lower() not in DROP_HEADERS:
+                    self.send_header(k, v)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            try:
+                self.wfile.write(body)
+                self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError):
+                return                         # the client left
+        try:
+            usage = json.loads(body).get("usage")
+        except (ValueError, AttributeError):
+            return                             # not a reply: nothing to log
+        if isinstance(usage, dict):
+            self._note_usage(be, conv, usage)
+
+    def _note_usage(self, be, conv, usage):
+        """Log the anthropic usage the client was told, under short names."""
+        names = {"input_tokens": "input", "output_tokens": "output",
+                 "cache_read_input_tokens": "cache_read",
+                 "cache_creation_input_tokens": "cache_write"}
+        self.server.pool.events.write(
+            "usage", backend=be["name"],
+            conv=short_key(conv) if conv else None,
+            path=self.path.split("?")[0],
+            **{short: usage[full] for full, short in names.items()
+               if isinstance(usage.get(full), int)})
+
+    def _forward(self, be, body, conv=None, opened=False, prefilled=None):
+        """Send the backend's answer on to the client. `prefilled` is what a
+        read pass wrote, which an anthropic reply reports as a cache write."""
         headers = {k: v for k, v in self.headers.items()
                    if k.lower() not in DROP_HEADERS}
         # llama-server 404s on a trailing slash, which a base url ending in
@@ -549,6 +613,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 with upstream:
                     reason = said_in(upstream.read()) or upstream.reason
                 return self._say_and_end(f"{be['name']}: {reason}")
+
+        if (not opened and path in INFERENCE and anthropic(path)
+                and (upstream.headers.get("Content-Type")
+                     or "").startswith("application/json")):
+            return self._send_whole_reply(be, conv, upstream, prefilled)
 
         with upstream:
             # With `opened` the headers went out long ago.
@@ -600,8 +669,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 pinger.start()
 
             # The stream began with the router's own message_start.
-            splice = (AnthropicSplice()
+            splice = (AnthropicSplice(prefilled)
                       if opened and streamed and anthropic(path) else None)
+
+            # A non-streamed openai reply carries its usage and timings in the
+            # body, where a streamed one carries them in the last chunk. Keep
+            # the body only where it is small and known: an inference reply.
+            capture = (not opened and path in INFERENCE and not anthropic(path)
+                       and (upstream.headers.get("Content-Type")
+                            or "").startswith("application/json"))
+            captured = bytearray() if capture else None
 
             try:
                 while True:
@@ -623,6 +700,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         chunk = oai_tee.feed(chunk)
                         if not chunk:
                             continue           # the chunk the router asked for
+                    if captured is not None:
+                        captured += chunk
                     with sending:
                         put(chunk)
                 left = (splice.tail() if splice
@@ -630,16 +709,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if left:
                     with sending:
                         put(left)
+                if oai_tee:
+                    # The reply's own per-request numbers, for the turn record.
+                    self.timings = oai_tee.timings or None
+                    self.system_fingerprint = oai_tee.system_fingerprint
+                if captured is not None:
+                    usage, timings, fingerprint = read_oai(bytes(captured))
+                    self.timings = timings or self.timings
+                    self.system_fingerprint = fingerprint or self.system_fingerprint
+                if splice:
+                    self.timings = splice.timings or None
+                    self.reply_facts = splice.facts()
                 if splice and splice.reported:
-                    names = {"input_tokens": "input", "output_tokens": "output",
-                             "cache_read_input_tokens": "cache_read",
-                             "cache_creation_input_tokens": "cache_write"}
-                    self.server.pool.events.write("usage", backend=be["name"],
-                                 conv=short_key(conv) if conv else None,
-                                 path=self.path.split("?")[0],
-                                 **{short: splice.reported[full]
-                                    for full, short in names.items()
-                                    if isinstance(splice.reported.get(full), int)})
+                    self._note_usage(be, conv, splice.reported)
                 if oai_tee and oai_tee.usage:
                     details = oai_tee.usage.get("prompt_tokens_details") or {}
                     self.server.pool.events.write("usage", backend=be["name"],

@@ -32,11 +32,15 @@ the rest on the card). The tool is `tools/op-profile.cpp`: a warm read of a
 | `--cpu-moe-draft` (needed to fit ctx 150000) | gpu backend at ctx 130000, generate, 3 prompts x 2 rounds | 15.0-15.2 / 19.7-20.0 / 17.5-18.0 tok/s | 14.4-14.5 / 18.9-19.1 / 16.8-17.1 | generate -4 to -5% |
 | `--backend-sampling` | gpu backend, temperature 1.0, 3 prompts x 2 rounds | 13.2-13.6 / 18.0-18.1 / 16.5-16.7 tok/s | 13.5-14.6 / 18.7-19.4 / 16.9-17.1 | generate +2 to +5% |
 | `core/0018`: chunk work when the process is on one node | CPU run, node 0 idle, 2 rounds | verify 322.1, 316.5 ms; prompt 19.56, 19.18 ms/token | verify 304.0, 304.5 ms; prompt 19.21, 19.39 | generate +5%, prompt the same. PPL identical |
+| the cpu readers at 17 threads, not 18 (`THREADS=17` on their rows) | live rel5 build, gpu0_0 generating 192 greedy tokens (code, prose) while both readers read a 14.7k-token prompt; 2 rounds a setting, router quiet at each start | 18: 16.2-16.9 / 13.6-14.9 tok/s, decode 175-189 ms a step; readers 43.9-44.0 tok/s | 17: 29.8 / 26.8 tok/s, decode 93 ms; readers 42.5 (16: 31.5 / 27.7, readers 40.7; 12: 32.1 / 28.4, readers 31.3). gpu0_0 alone: 31.1 / 27.5 | chat generate +76-80% while systemone reads, readers -3.4%. At 18 the two processes fill all 36 logical CPUs of a node and the spin barriers stall on any thread the OS deschedules. Draft, sampling and the server loop did not change (8.5, 0.03, under 1 ms a step) |
 
 ### Measured, not deployed
 
 | change | conditions | baseline | with it | verdict |
 |---|---|---|---|---|
+| a fixed set of hot experts on the card, `exp/expertstats` + `tools/expert-cache-sim.py` | gpu0_0, routing counter on; 24 prompts of 450 tokens (code, prose, Norwegian, maths, tool-call JSON), set A trains the set, the disjoint set B scores it. A day of live traffic was all /v1/systemone (1 token out; its 4-token prompt tail repeats the same experts), so it does not count | a verify step reads 1240 experts, 6474 MB, 68.9 ms of CPU | hits / ms saved a step (oracle on set B itself): 0.5 GB 2.5% / 1.4 (1.6); 1 GB 4.2% / 2.4 (2.8); 1.7 GB 6.0% / 3.4 (4.2); 2.7 GB 8.2% / 4.9 (6.1); 4 GB 10.8% / 6.6 (8.3); 6 GB 14.3% / 9.0 (11.4). Train and score sets overlap 44% | parked: routing is flat and depends on the prompt. Above the 1 GiB fit floor about 0.7 GB is free, which is worth about 1.5 ms of a ~100 ms step. Each further 1 GB costs about 30k tokens of context for about +1.5% |
+| fewer experts with reference-mass weights (arXiv 2609.04575), `exp/refmass` | CPU run, node 0, op-profile 3 rounds; llama-perplexity -b 8 -ub 8, 20 chunks, KLD against base at the same batch | verify 259.6 ms, PPL 11.617 | k8: 244.2 ms, KLD 0.140, same top 83.1%; k7: 236.3, 0.200, 78.9%; k6: 228.2, 0.260, 77.1%; plain renormalisation at k8: 243.0, 0.179, 80.2% | rejected: k8 is 3x the 0.047 calibration line for +6%. Reference mass beats plain renormalisation, as the paper says |
+| tail skip (Strata ROUTE_TAIL_SKIP), `exp/tailskip` | CPU run, node 0, op-profile 4 rounds; llama-perplexity -ub 4, 10 chunks, KLD against base -ub 4 | verify 257.2 ms; noise floor (base -ub 512) KLD 0.040, same top 89.2% | R8 245.0 ms, KLD 0.112, 84.3%; R7 238.9, 0.158, 81.7%; R6 232.2, 0.215, 77.3% | rejected: R8 loses 2.8x the noise floor for +5%. Strata skips only experts outside VRAM; here every expert is in RAM |
 | optional I1 + Q1, together | CPU run, node 0 quiet, 3 rounds (main session) | prompt 19.51 / 19.56 / 19.62 ms/token; verify 317.0 / 317.2 / 318.5 ms | prompt 18.10 / 18.35 / 18.52; verify 302.8 / 301.8 / 301.9 | conflicts with the row below: unresolved |
 | optional I1 alone, Q1 alone | CPU run, node 0 quiet, 3 rounds B / I1 / Q1 (agent optsets) | prompt 19.79 / 19.84 / 19.56; verify 323.2 / 314.8 / 310.8 | I1: prompt 22.01 / 18.58 / 18.02, verify 316.1 / 307.5 / 312.1. Q1: prompt 19.14 / 18.93 / 20.07, verify 310.8 / 309.1 / 305.1 | no end-to-end gain beyond the baseline's spread (verify 12.4 ms). Q1 was faster at verify in every round, by 6 to 12 ms |
 | quality of I1 and Q1 | 20 chunks of 512, KLD against the deployed build, which is deterministic (base against base: KLD 0, 100% same top) | PPL 11.5921 | I1: KLD 0.0449, same top 89.3%, PPL 11.7051 (the SIMD sigmoid alone: KLD 0.0451). Q1: KLD 0.0017, same top 99.3%, PPL 11.5974, identical for 3 chunks | I1: KLD at the level of any change of summation order here (a CPU-only run is 0.047 from a GPU run), so quality does not rule it out; its end-to-end speed gain is unproven. Q1 not bit-exact (router ties, unverified), small |
@@ -65,6 +69,7 @@ the rest on the card). The tool is `tools/op-profile.cpp`: a warm read of a
 | `--spec-draft-p-min 0.5` (H3) | gpu backend, temperature 1.0, 2 rounds | see `--backend-sampling` baseline | 12.9-13.4 / 17.3-17.6 / 15.3-16.3 tok/s | rejected: -2 to -5% |
 | threads 14 / 16 / 17 / 18 (`-t` = `-tb`) | CPU run and GPU run, node 0 quiet, two passes in reversed order | 18: GPU prompt 8.41, 8.37 ms/token; CPU prompt 20.27, 19.61 | GPU prompt 17: 8.69, 8.72; 16: 9.16, 9.02. CPU prompt 17: 20.25, 20.40; 14: 24.09, 23.51 | keep 18. Verify: no count beats the spread (up to 21 ms CPU, 4 ms GPU). A 4-token verify runs on the `-tb` pool, so `-t` alone changes nothing there |
 | 36 threads (hyperthreads) for the experts | test-backend-ops, model shapes, box busy | 4-token matmul 0.83-0.86 ms | 10.9-12.1 ms | rejected |
+| 72 threads (hyperthreads, both sockets) on the gpu backend, moved with `THREADS=` through bin/restart-backend.sh | direct /completion on gpu0_0, 2000-token prompt, cache off, 256 greedy tokens, 3 reps, split warmed first | prefill 223.5 tok/s, generate 38.8 | prefill 190.4, generate 15.8 | rejected: generate -59%, prefill -15%; keep 36 (18 a socket). A first A/B passed `THREADS_ENV=`, which common.sh clobbers (`THREADS_ENV=${THREADS:-}`), so it was a false null; `TB` is also dead on gpu0_0 (its script passes no `--threads-batch`) |
 
 ### Where the time goes (op-profile, GPU run, ctx 150000, idle)
 
@@ -93,7 +98,30 @@ the large weights, near the A4000's 448 GB/s; the small-K hyper-connection
 GET_ROWS 2.0%, the indexer 0.3%. The kernels Strata tuned are a small share
 here at short context.
 
-### The release in service (llama.cpp-rel4, 8 October 15:15)
+### The release in service (llama.cpp-rel7, 14 October)
+
+rel/7 is rel/6 + core/0053: two Q8_0 expert rows per 512-bit register in the
+multi-column dot. On gpu0_0, 4 alternating rounds, greedy 192 tokens: code
+30.93-31.15 to 33.60-34.02 tok/s, prose 27.46-27.69 to 29.88-30.11 (+8.7%);
+prompt reads unchanged. Each socket of the gpu backend sees about half the
+union of a verify step, where the old kernel was compute-bound; the CPU-only
+verify step (union 28 on one socket) did not change. Where a step's expert
+time goes (exp/bwgap, CPU-only): the fused MoE op reads 94.2 GB/s in a real
+step, the same as the kernel bench; the 84 GB/s figure came from
+OP_PROFILE_OPS, which runs the ops unfused with a sync per node.
+
+### A release before (llama.cpp-rel6, 14 October 04:50)
+
+rel/6 is pin 8e1642198 + patches/ + core/0001-0052: rel5 with core/0048
+(GGML_OP_STATS), 0049 (generate step timings in `timings`), 0050 (no custom op
+behind a host gate: the MoE split could hang there), 0051 (the fused CPU MoE
+FFN skips a -1 id) and 0052 (comments). All three backends run it; the cpu
+readers at 17 threads. Against rel5 + 0048 + 0049 on gpu0_0, 3 alternating
+rounds: read 3.5k tokens 233.6-234.1 against 228.1-234.3 tok/s, 12k tokens
+227.1-227.8 against 223.3-228.4, generate code 31.06-31.49 against
+31.02-31.22, prose 27.59-27.85 against 27.72-27.81. No cost from 0050.
+
+### A release before (llama.cpp-rel4, 8 October 15:15)
 
 Patches through core/0039: rel3 plus the Gumbel-coupled drafts (0034-0035),
 re-reserve only when the backend sampling graph changes (0036-0038) and each

@@ -536,6 +536,14 @@ class TwoRequestsNeverShareASlot(unittest.TestCase):
             slot["busy"] = False
         self.assertNotEqual(self.taking("two"), first)
 
+    def test_a_first_turn_claims_the_slot_it_was_given(self):
+        """A conversation with no pin yet has no record when the slot is
+        picked. Its claim must still be made, or the next turn is handed
+        the slot it is reading in."""
+        _, first = self.pool._take(self.be, "one", tokens=10)
+        _, second = self.pool._take(self.be, "two", tokens=10)
+        self.assertNotEqual(first, second)
+
     def test_a_conversation_keeps_the_slot_its_cache_is_in(self):
         self.pool._take(self.be, "keeper", tokens=10)
         self.pool.pins["keeper"]["slot"] = 1
@@ -1323,6 +1331,161 @@ class HoistSystem(unittest.TestCase):
         self.assertEqual(router.hoist_system(b"not json"), b"not json")
 
 
+class WhatAClientSaysAboutItself(unittest.TestCase):
+    """The timeout, the retry count and the version a client sends, for the
+    request event. A log of why clients left needs to know which timeout
+    each one ran with. Only bounded values are kept, never header text."""
+
+    CLAUDE = {"User-Agent": "claude-cli/2.1.330 (external, cli)",
+              "X-Stainless-Timeout": "600", "X-Stainless-Retry-Count": "2"}
+
+    def test_reads_the_timeout_the_retry_and_the_version(self):
+        self.assertEqual(router.client_facts(self.CLAUDE),
+                         {"client_timeout": 600, "client_retry": 2,
+                          "client_version": "2.1.330"})
+
+    def test_a_client_that_says_nothing_has_no_facts(self):
+        self.assertEqual(router.client_facts({"User-Agent": "curl/8.0"}), {})
+
+    def test_a_value_that_is_not_a_number_is_dropped(self):
+        facts = router.client_facts({"X-Stainless-Timeout": "soon",
+                                     "X-Stainless-Retry-Count": "-1"})
+        self.assertEqual(facts, {})
+
+    def test_no_text_of_the_header_is_kept(self):
+        facts = router.client_facts(
+            {"User-Agent": "claude-cli/2.1.330x" + "A" * 500})
+        self.assertEqual(facts, {})
+
+    def test_reads_the_session_a_runner_named(self):
+        """claude --session-id names it, and a subagent sends the same
+        one, so a report can tie a session's conversations together."""
+        session = "550e8400-e29b-41d4-a716-446655440000"
+        self.assertEqual(router.client_facts(
+            {"x-claude-code-session-id": session})["session"], session)
+
+    def test_a_session_id_that_is_not_an_id_is_dropped(self):
+        self.assertEqual(router.client_facts(
+            {"x-claude-code-session-id": "<script>" + "x" * 300}), {})
+
+
+class TheAnthropicEffortSetsTheTemplate(unittest.TestCase):
+    """On /v1/messages the API's output_config.effort sets the template's
+    reasoning_effort. The template knows low and medium, and its default
+    is its highest level, so every higher level means no setting."""
+
+    PATH = "/v1/messages"
+
+    def effort(self, fields):
+        body = json.dumps(fields).encode()
+        sent, effort = router.with_template_effort(body, self.PATH)
+        return body, sent, effort
+
+    def test_low_and_medium_reach_the_template(self):
+        for level in ("low", "medium"):
+            _, sent, effort = self.effort({"output_config": {"effort": level}})
+            self.assertEqual(json.loads(sent)["chat_template_kwargs"],
+                             {"reasoning_effort": level})
+            self.assertEqual(effort, level)
+
+    def test_a_higher_level_is_the_templates_default(self):
+        for level in ("high", "xhigh", "max"):
+            body, sent, effort = self.effort(
+                {"output_config": {"effort": level}})
+            self.assertIs(sent, body, level)
+            self.assertIsNone(effort, level)
+
+    def test_no_effort_leaves_the_body_as_it_came(self):
+        body, sent, effort = self.effort({"messages": []})
+        self.assertIs(sent, body)
+        self.assertIsNone(effort)
+
+    def test_the_clients_own_template_setting_wins(self):
+        body, sent, effort = self.effort(
+            {"output_config": {"effort": "low"},
+             "chat_template_kwargs": {"reasoning_effort": "medium"}})
+        self.assertIs(sent, body)
+        self.assertEqual(effort, "medium")
+
+
+class TheOpenaiEffortAgreesWithTheServer(unittest.TestCase):
+    """On the other routes the server reads a top-level reasoning_effort
+    and sets the template's from it, over any chat_template_kwargs
+    (server-common.cpp). The router keys its cuts on chat_template_kwargs,
+    so it writes the level there first, as the server will use it."""
+
+    PATH = "/v1/chat/completions"
+
+    def effort(self, fields):
+        sent, effort = router.with_template_effort(
+            json.dumps(fields).encode(), self.PATH)
+        return json.loads(sent), effort
+
+    def test_low_moves_into_the_template_setting(self):
+        fields, effort = self.effort({"reasoning_effort": "low"})
+        self.assertNotIn("reasoning_effort", fields)
+        self.assertEqual(fields["chat_template_kwargs"],
+                         {"reasoning_effort": "low"})
+        self.assertEqual(effort, "low")
+
+    def test_a_higher_level_wins_over_the_template_setting(self):
+        """The server takes the top-level field, and the template reads
+        high as its default."""
+        fields, effort = self.effort(
+            {"reasoning_effort": "high",
+             "chat_template_kwargs": {"reasoning_effort": "low"}})
+        self.assertNotIn("reasoning_effort", fields)
+        self.assertNotIn("reasoning_effort",
+                         fields.get("chat_template_kwargs") or {})
+        self.assertIsNone(effort)
+
+    def test_none_turns_the_thinking_off(self):
+        fields, effort = self.effort({"reasoning_effort": "none"})
+        self.assertEqual(fields["chat_template_kwargs"],
+                         {"enable_thinking": False})
+        self.assertEqual(effort, "none")
+
+    def test_the_two_forms_name_the_same_cuts(self):
+        system = [{"role": "system", "content": "r" * 3000},
+                  {"role": "user", "content": "hi"}]
+        top = router.with_template_effort(json.dumps(
+            {"messages": system, "reasoning_effort": "medium"}).encode(),
+            self.PATH)[0]
+        kwarg = json.dumps({"messages": system, "chat_template_kwargs": {
+            "reasoning_effort": "medium"}}).encode()
+        self.assertEqual(router.prompt_cuts(top)[0],
+                         router.prompt_cuts(kwarg)[0])
+
+
+class TheToolErrorsATurnReports(unittest.TestCase):
+    """A turn reports the results of the tool calls of the reply before
+    it. Only those count, not every error since the conversation began."""
+
+    def body(self, *messages):
+        return list(messages)
+
+    @staticmethod
+    def result(is_error):
+        return {"type": "tool_result", "tool_use_id": "t",
+                "content": "x", "is_error": is_error}
+
+    def test_counts_the_errors_after_the_last_reply(self):
+        body = self.body(
+            {"role": "user", "content": [self.result(True)]},
+            {"role": "assistant", "content": "ok"},
+            {"role": "user", "content": [self.result(True),
+                                         self.result(False),
+                                         self.result(True)]})
+        self.assertEqual(router.tool_errors(body), 2)
+
+    def test_a_turn_with_no_tool_results_has_none(self):
+        self.assertEqual(router.tool_errors(self.body(
+            {"role": "user", "content": "hello"})), 0)
+
+    def test_a_body_that_is_not_a_chat_has_none(self):
+        self.assertIsNone(router.tool_errors(None))
+
+
 class SessionKey(unittest.TestCase):
     """Claude Code names its own session in a header, so the router does not
     have to guess a conversation from the text of the prompt."""
@@ -1363,6 +1526,11 @@ class ClaudeGatewaySettings(unittest.TestCase):
 
     def test_does_not_send_pre_release_body_fields(self):
         self.assertEqual(self.env()["CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS"], "1")
+
+    def test_a_stream_of_only_pings_is_not_ended_by_the_event_watchdog(self):
+        """A turn that waits for a generator streams only pings. The event
+        watchdog ends such a stream at about 750 s, where clients left."""
+        self.assertEqual(self.env()["CLAUDE_ENABLE_STREAM_WATCHDOG"], "0")
 
     def test_offers_the_model_in_the_picker(self):
         """Gateway discovery only keeps ids containing claude or anthropic, so
@@ -1691,8 +1859,8 @@ class ParkBeforeAdmitting(SlotDirCase):
         """A copy from an earlier turn is a prefix, not the slot.
 
         Asking only whether a copy existed froze it at the first park: on a
-        pool where every backend reads - the shipped default, and what
-        generator() returns None for - nothing else writes one, so turn 10
+        pool where every backend reads, the shipped default where no turn
+        moves to a generator, nothing else writes one, so turn 10
         recalled turn 1 and read the nine turns between from cold."""
         self.pool.pins["old"] = pin("cpu", slot=0, last=1.0, turns=4,
                                     parked="old.park", parked_turn=1)
@@ -3500,8 +3668,15 @@ class WhoIsWaiting(unittest.TestCase):
         started = threading.Event()
 
         def queue_for_it():
+            with self.pool.cv:
+                place = self.pool._join_generate_queue(
+                    500, self.pool.backends[1])
             started.set()
-            self.pool._wait_to_generate(gpu, lambda: not len(seen))
+            try:
+                self.pool._wait_to_generate(place, lambda: not len(seen))
+            finally:
+                with self.pool.cv:
+                    self.pool._leave_generate_queue(place)
 
         hand = threading.Thread(target=queue_for_it, daemon=True)
         hand.start()
@@ -3533,9 +3708,18 @@ class WhoIsWaiting(unittest.TestCase):
         self.assertEqual(self.pool.status()["waiting_detail"][0]["waiting_on"], "big")
 
     def test_status_says_what_each_backend_may_do(self):
+        """The raw setting, not "generates anything": a list names the paths
+        a backend may serve, and a cpu that answers only /v1/systemone must
+        not read as one that answers every path."""
+        pool = make_pool(
+            [{"name": "gpu", "url": "http://gpu", "pref": 0,
+              "prefill": False, "generate": True},
+             {"name": "cpu", "url": "http://cpu", "pref": 1,
+              "generate": [router.SYSTEMONE]}], watch=False)
         can = {b["name"]: (b["prefill"], b["generate"])
-               for b in self.pool.status()["backends"]}
-        self.assertEqual(can, {"gpu": (False, True), "cpu": (True, True)})
+               for b in pool.status()["backends"]}
+        self.assertEqual(can, {"gpu": (False, True),
+                               "cpu": (True, [router.SYSTEMONE])})
 
 
 class TheBackendTableIsCheckedAtStartup(unittest.TestCase):
@@ -3548,14 +3732,15 @@ class TheBackendTableIsCheckedAtStartup(unittest.TestCase):
     This used to run in a subprocess, because the check was work done at
     import and there was no other way to reach it. It is a function now."""
 
-    def loading(self, table):
+    def loading(self, table, **env):
         """Read this table the way the router does. Returns (code, output)."""
         room = Path(tempfile.mkdtemp(prefix="router-table-"))
         self.addCleanup(shutil.rmtree, room, ignore_errors=True)
         path = room / "backends.json"
         path.write_text(json.dumps(table))
         try:
-            router.read_backend_table({"ROUTER_BACKENDS": str(path)})
+            router.read_backend_table(
+                {"ROUTER_BACKENDS": str(path), **env})
         except SystemExit as stop:
             return 1, str(stop)
         return 0, ""
@@ -3596,6 +3781,39 @@ class TheBackendTableIsCheckedAtStartup(unittest.TestCase):
         code, said = self.loading([self.row("pre", generate=False)])
         self.assertNotEqual(code, 0)
         self.assertIn("can generate", said)
+
+    def test_an_empty_generate_list_is_refused(self):
+        code, said = self.loading([self.row("solo", generate=[])])
+        self.assertNotEqual(code, 0)
+        self.assertIn("can generate", said)
+
+    def test_a_path_some_backend_reads_and_none_generates_is_refused(self):
+        """A `generate` list passes only when some backend answers every path
+        some backend reads. Here both read every path; /v1/messages is
+        answered by neither."""
+        code, said = self.loading(
+            [self.row("gpu", generate=[router.SYSTEMONE]),
+             self.row("cpu", pref=1, generate=["/v1/chat/completions"])])
+        self.assertNotEqual(code, 0)
+        self.assertIn("generates every path", said)
+
+    def test_the_handoff_off_refuses_a_generate_list(self):
+        """With no handoff a turn answers where it read, so every backend
+        must generate every path, not just name a few."""
+        code, said = self.loading(
+            [self.row("gpu", prefill=False),
+             self.row("cpu", pref=1, generate=[router.SYSTEMONE])],
+            HANDOFF="0")
+        self.assertNotEqual(code, 0)
+        self.assertIn("handoff is off", said)
+
+    def test_a_generate_list_passes_with_the_handoff_on(self):
+        """The same table loads when a turn may move to the one generator
+        that answers every path."""
+        code, said = self.loading(
+            [self.row("gpu", prefill=False),
+             self.row("cpu", pref=1, generate=[router.SYSTEMONE])])
+        self.assertEqual(code, 0, said)
 
     def test_an_old_table_is_told_what_the_fields_became(self):
         """`reads` was one flag where there are now two, and a plain missing
@@ -3709,6 +3927,204 @@ class RecentRequests(unittest.TestCase):
         self.assertEqual(rows[0]["conv"], f"conv{SANDBOX.tuning.recent_requests + 4:04d}"[:8])
         self.assertEqual(rows[0]["started"], "cold")
         self.assertEqual(rows[0]["took"], 12.3)
+
+    def test_the_decomposed_fields_ride_on_the_dashboard_row(self):
+        """The request event's numbers are the same ones the dashboard lists,
+        so a reader can open the log and match a row to it."""
+        pool = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0}], watch=False)
+        pool.note_request("c1", pool.backends[0], "/v1/chat/completions",
+                          5.0, 1.0, "cold", 100, serving="gpu", slot=2, node=1,
+                          build="b1", ctx=500, pre_ms=3.0, gen_ms=4.0, gen_n=7,
+                          tg=1750.0, draft_n=10, accept=60.0, recall_s=0.5,
+                          handoff_s=1.5, readers_on_node=1, waited_on="prefill",
+                          fingerprint="fp")
+        row = pool.status()["recent_requests"][0]
+        self.assertEqual(row["serving"], "gpu")
+        self.assertEqual((row["gen_n"], row["gen_ms"], row["tg"]), (7, 4.0, 1750.0))
+        self.assertEqual((row["draft_n"], row["accept"]), (10, 60.0))
+        self.assertEqual(row["waited_on"], "prefill")
+        self.assertEqual(row["fingerprint"], "fp")
+
+
+class TheSampleEventKeepsTheLongSeries(unittest.TestCase):
+    """The History drops everything past ten minutes. The sample event is the
+    long series: gauges, counter deltas, cache totals, disk and the
+    slot-seconds since the last one."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="router-sample-")
+        self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
+        self.log = router.EventLog(directory=self.dir, on=True)
+
+    def samples(self):
+        self.log.flush()
+        rows = [json.loads(line)
+                for path in Path(self.dir).glob("cache-events-*.jsonl")
+                for line in path.read_text().splitlines()]
+        return [r for r in rows if r["event"] == "sample"]
+
+    def test_one_event_every_sample_every_polls(self):
+        tuning = replace(SANDBOX.tuning, sample_every=3)
+        pool = make_pool([backend("cpu", 0)], events=self.log, tuning=tuning,
+                         watch=False)
+        be = pool.backends[0]
+        be.update(up=True, counters={"tokens_predicted_total": 100.0},
+                  slots_detail=[{"phase": "generating", "tg_rate": 10.0}],
+                  cache={"evictions": 2, "checkpoints": 5})
+        for i in range(3):
+            be["counters"]["tokens_predicted_total"] += 5
+            pool._sample(100.0 + i)
+        got = self.samples()
+        self.assertEqual(len(got), 1)
+        self.assertEqual(got[0]["counters"]["cpu"]["tokens_predicted_total"], 10.0)
+        self.assertEqual(got[0]["cache"]["cpu"]["checkpoints"], 5)
+        self.assertEqual(got[0]["slot_seconds"]["cpu"]["gen"], 2.0)
+        self.assertIn("machine", got[0])
+        self.assertIn("disk", got[0])
+
+    def test_nothing_before_the_cadence(self):
+        tuning = replace(SANDBOX.tuning, sample_every=30)
+        pool = make_pool([backend("cpu", 0)], events=self.log, tuning=tuning,
+                         watch=False)
+        pool.backends[0].update(up=True)
+        for i in range(5):
+            pool._sample(100.0 + i)
+        self.assertEqual(self.samples(), [])
+
+    def test_a_counter_that_went_backwards_is_a_restart_taken_as_it_stands(self):
+        """A backend restart zeroes its counters. The delta is the new value,
+        the same rule since_reset uses, not a negative or a skipped poll."""
+        tuning = replace(SANDBOX.tuning, sample_every=3)
+        pool = make_pool([backend("cpu", 0)], events=self.log, tuning=tuning,
+                         watch=False)
+        be = pool.backends[0]
+        be.update(up=True, counters={"tokens_predicted_total": 100.0})
+        pool._sample(100.0)
+        be["counters"]["tokens_predicted_total"] = 200.0
+        pool._sample(101.0)
+        be["counters"]["tokens_predicted_total"] = 5.0     # it restarted
+        pool._sample(102.0)
+        got = self.samples()
+        self.assertEqual(got[-1]["counters"]["cpu"]["tokens_predicted_total"],
+                         105.0)                            # 100 + 5
+
+    def test_a_phase_boundary_is_charged_the_same_way_as_history(self):
+        """History charges an interval to the phase the earlier poll saw. The
+        sample must agree, or the two series part at every boundary: a slot
+        that read for the interval then generated would be charged the wrong
+        way in one of them."""
+        pool = make_pool([backend("cpu", 0)], events=self.log, watch=False)
+        be = pool.backends[0]
+        be.update(up=True, slots_detail=[{"phase": "reading", "tg_rate": None}])
+        pool._sample(100.0)
+        pool.history.push(pool.backends, 100.0)
+        be["slots_detail"] = [{"phase": "generating", "tg_rate": 10.0}]
+        pool._sample(105.0)
+        pool.history.push(pool.backends, 105.0)
+        charge = pool.sample_charge["cpu"]
+        hist = pool.history.rows["cpu"]["cur"]
+        self.assertEqual((charge["read"], charge["gen"]), (5.0, 0.0))
+        self.assertEqual((hist["read"], hist["gen"]), (5.0, 0.0))
+
+
+class TheUpTransitionNamesTheBuild(unittest.TestCase):
+    """A backend that comes up writes one `up` event with the code and
+    settings it started with, read from its log. A crash gives the down
+    transition its reason."""
+
+    HEAD = ("0.00.028 I cmn common_param: build 11465 (971a0d3d1) with GNU 14\n"
+            "0.00.146 I cmn common_param: system_info: n_threads = 18 / 72\n"
+            "0.04.100 I llama_context: n_batch               = 2048\n")
+
+    def setUp(self):
+        self.where = tempfile.mkdtemp(prefix="router-up-")
+        self.addCleanup(shutil.rmtree, self.where, ignore_errors=True)
+        self.logdir = tempfile.mkdtemp(prefix="router-upev-")
+        self.addCleanup(shutil.rmtree, self.logdir, ignore_errors=True)
+        self.store = router.Store(self.where)
+        self.store.run.mkdir(parents=True, exist_ok=True)
+        self.log = router.EventLog(directory=self.logdir, on=True)
+
+    def rows(self):
+        self.log.flush()
+        return [json.loads(line)
+                for path in Path(self.logdir).glob("cache-events-*.jsonl")
+                for line in path.read_text().splitlines()]
+
+    def test_the_build_and_settings_ride_on_the_up_event(self):
+        self.store.log("cpu").write_text(self.HEAD)
+        pool = make_pool([backend("cpu", 0)], store=self.store,
+                         events=self.log, watch=False)
+        be = pool.backends[0]
+        be.update(n_ctx=150000, node=1)
+        pool._note_up(be)
+        up = [r for r in self.rows() if r["event"] == "up"][0]
+        self.assertEqual(up["backend"], "cpu")
+        self.assertEqual(up["build"], "11465 (971a0d3d1)")
+        self.assertEqual(up["ctx"], 150000)
+        self.assertEqual(up["node"], 1)
+        self.assertEqual(up["config"]["n_batch"], 2048)
+
+    def test_a_down_backend_keeps_the_last_error_from_its_log(self):
+        pool = make_pool([dict(backend("cpu", 0), url="http://cpu")],
+                         store=self.store, events=self.log, watch=False)
+        be = pool.backends[0]
+        be["cache"] = {"last_error": "CUDA error: out of memory"}
+        pool._note_down(be)
+        self.assertEqual(be["down_reason"], "CUDA error: out of memory")
+        row = next(r for r in pool.status()["backends"] if r["name"] == "cpu")
+        self.assertEqual(row["down_reason"], "CUDA error: out of memory")
+
+    def test_going_down_writes_one_event_with_the_reason_and_the_start(self):
+        pool = make_pool([dict(backend("cpu", 0), url="http://cpu")],
+                         store=self.store, events=self.log, watch=False)
+        be = pool.backends[0]
+        be.update(node=1, cache={"last_error": "CUDA error: out of memory"})
+        pool._note_down(be)
+        down = [r for r in self.rows() if r["event"] == "down"][0]
+        self.assertEqual(down["backend"], "cpu")
+        self.assertEqual(down["node"], 1)
+        self.assertEqual(down["reason"], "CUDA error: out of memory")
+        self.assertIsInstance(down["since"], float)
+        self.assertEqual(be["down_since"], down["since"])
+
+    def test_a_later_error_during_the_outage_replaces_the_reason(self):
+        pool = make_pool([dict(backend("cpu", 0), url="http://cpu")],
+                         store=self.store, events=self.log, watch=False)
+        be = pool.backends[0]
+        be["cache"] = {"last_error": "CUDA error: out of memory"}
+        pool._note_down(be)
+        be["cache"] = {"last_error": "failed to allocate a buffer"}
+        pool._note_down_reason(be)
+        self.assertEqual(be["down_reason"], "failed to allocate a buffer")
+        self.assertEqual([r for r in self.rows() if r["event"] == "down"][0]
+                         ["reason"], "CUDA error: out of memory")
+
+
+class TheCheckpointLineIsCountedNotLogged(unittest.TestCase):
+    """One checkpoint is printed per restored slot: 71,644 backend events
+    over nine days. Its count rides on the cache totals instead."""
+
+    def test_a_poll_counts_it_and_writes_no_backend_event(self):
+        where = tempfile.mkdtemp(prefix="router-cache-")
+        self.addCleanup(shutil.rmtree, where, ignore_errors=True)
+        logdir = tempfile.mkdtemp(prefix="router-cacheev-")
+        self.addCleanup(shutil.rmtree, logdir, ignore_errors=True)
+        store = router.Store(where)
+        store.run.mkdir(parents=True, exist_ok=True)
+        store.log("cpu").write_text(
+            "restored context checkpoint (pos_min = 9, pos_max = 9, "
+            "n_tokens = 10, n_past = 10, size = 1.0 MiB)\n")
+        events = router.EventLog(directory=logdir, on=True)
+        pool = make_pool([backend("cpu", 0)], store=store, events=events,
+                         watch=False)
+        pool._read_cache(pool.backends[0])
+        events.flush()
+        self.assertEqual(pool.backends[0]["cache"]["checkpoints"], 1)
+        rows = [json.loads(line)
+                for path in Path(logdir).glob("cache-events-*.jsonl")
+                for line in path.read_text().splitlines()]
+        self.assertEqual([r for r in rows if r.get("kind") == "checkpoint"], [])
 
 
 class ACopyIsNoUseWhenTheOpeningChanges(unittest.TestCase):
@@ -3891,6 +4307,19 @@ class TheOldestPinThatCanGoIsEvicted(unittest.TestCase):
         self.assertIn("reading", self.pool.pins, "a turn mid-read lost its pin")
         self.assertNotIn("newer", self.pool.pins)
 
+    def test_a_waiting_turns_record_is_not_evicted(self):
+        """A turn waiting for a generator parks its read and holds no slot,
+        but it keeps its claim until it finishes. Its parked copy is the whole
+        reply it is waiting to carry, so the record must outlive the wait:
+        evicting it would delete the copy and the carry would fail after it."""
+        self.pool.pins["waiting"] = pin("cpu", slot=None, parked="waiting.park")
+        self.pool.claim_turn("waiting", "t1")
+        self.pool.pins["idle"] = pin("cpu", slot=0)
+        self.pool._take(self.cpu, "fresh", tokens=10)
+        self.assertIn("waiting", self.pool.pins,
+                      "a waiting turn's parked copy was evicted")
+        self.assertNotIn("idle", self.pool.pins)
+
     def test_eviction_gives_up_when_nothing_may_go(self):
         self.pool.pins["reading"] = pin("cpu", slot=0, inflight=True)
         self.pool.pins["writing"] = pin("cpu", slot=0, parking=True)
@@ -4052,6 +4481,13 @@ class WhatIsLeftToRead(unittest.TestCase):
         self.assertGreaterEqual(row["prompt"], 0)
 
 
+def generates_on(pool, tokens, source, path=None):
+    """The names of the generators a turn read on `source` may take a slot
+    on now, or [] when it is answered where it was read."""
+    with pool.cv:
+        return [be["name"] for be in pool._generators(tokens, source, path)]
+
+
 class WhereToGenerate(unittest.TestCase):
     """A turn moves to the best place to generate that will take it.
 
@@ -4083,49 +4519,49 @@ class WhereToGenerate(unittest.TestCase):
         be["busy"] = be["slots"]
 
     def test_the_gpu(self):
-        self.assertEqual(self.pool.generator(1000, self.cpu)["name"], "gpu")
+        self.assertEqual(generates_on(self.pool, 1000, self.cpu), ["gpu"])
 
     def test_the_gpu_even_when_every_cpu_is_idle_and_it_is_not(self):
         """Busy is a queue to join, not a reason to go elsewhere."""
         self.fill(self.gpu)
-        self.assertEqual(self.pool.generator(1000, self.cpu)["name"], "gpu")
+        self.assertEqual(generates_on(self.pool, 1000, self.cpu), ["gpu"])
 
     def test_never_a_cpu(self):
         for be in self.pool.backends:
             self.fill(be)
-        self.assertEqual(self.pool.generator(1000, self.cpu2)["name"], "gpu")
+        self.assertEqual(generates_on(self.pool, 1000, self.cpu2), ["gpu"])
 
     def test_nothing_when_the_gpu_is_down(self):
         self.gpu["up"] = False
-        self.assertIsNone(self.pool.generator(1000, self.cpu))
+        self.assertEqual(generates_on(self.pool, 1000, self.cpu), [])
 
     def test_nothing_when_the_gpu_is_draining(self):
         self.gpu["draining"] = True
-        self.assertIsNone(self.pool.generator(1000, self.cpu))
+        self.assertEqual(generates_on(self.pool, 1000, self.cpu), [])
 
     def test_nothing_when_the_prompt_outgrew_the_gpu(self):
         self.gpu["n_ctx"] = 4096
-        self.assertIsNone(self.pool.generator(100000, self.cpu))
+        self.assertEqual(generates_on(self.pool, 100000, self.cpu), [])
 
     def test_a_generator_that_also_reads_is_still_the_place_to_generate(self):
         """The rule that kept chat on a cpu at 5-7 tokens/s: an instance
         that read as well was never a place to carry a turn to."""
         self.gpu["prefill"] = True
-        self.assertEqual(self.pool.generator(1000, self.cpu)["name"], "gpu")
+        self.assertEqual(generates_on(self.pool, 1000, self.cpu), ["gpu"])
 
     def test_a_generator_that_reads_some_paths_is_the_place_for_all(self):
         self.gpu["prefill"] = ["/v1/systemone"]
-        self.assertEqual(self.pool.generator(1000, self.cpu)["name"], "gpu")
+        self.assertEqual(generates_on(self.pool, 1000, self.cpu), ["gpu"])
 
     def test_nothing_when_the_turn_was_read_on_the_gpu(self):
         """It is already in the best place: no carry to make."""
         self.gpu["prefill"] = True
-        self.assertIsNone(self.pool.generator(1000, self.gpu))
+        self.assertEqual(generates_on(self.pool, 1000, self.gpu), [])
 
     def test_the_next_in_order_when_the_gpu_cannot_take_it(self):
         """pref is the order. With the gpu down, the next one in it."""
         self.gpu["up"] = False
-        self.assertEqual(self.pool.generator(1000, self.cpu2)["name"], "cpu")
+        self.assertEqual(generates_on(self.pool, 1000, self.cpu2), ["cpu"])
 
     def test_nothing_from_a_peer_of_the_same_pref(self):
         """Equal pref says neither is a better place to generate, so a carry
@@ -4133,24 +4569,24 @@ class WhereToGenerate(unittest.TestCase):
         self.gpu["up"] = False
         for be in (self.cpu, self.cpu0, self.cpu2):
             be["pref"] = 1
-        self.assertIsNone(self.pool.generator(1000, self.cpu2))
+        self.assertEqual(generates_on(self.pool, 1000, self.cpu2), [])
 
     def test_nothing_after_the_reader_in_the_order(self):
         """A generator the operator ranked below the reader is no better
         place to generate, even one that does nothing else."""
         self.gpu["pref"] = 5
-        self.assertIsNone(self.pool.generator(1000, self.cpu))
+        self.assertEqual(generates_on(self.pool, 1000, self.cpu), [])
 
     def test_any_generator_for_a_reader_that_may_not_generate(self):
         self.cpu["generate"] = False
         self.gpu["pref"] = 5
-        self.assertEqual(self.pool.generator(1000, self.cpu)["name"], "cpu0")
+        self.assertEqual(generates_on(self.pool, 1000, self.cpu), ["cpu0"])
 
     def test_nothing_when_the_candidate_does_not_generate(self):
         """prefill off and generate off is refused at startup, but a backend
         that only prefills is not a place to carry a turn to."""
         self.gpu["generate"] = False
-        self.assertIsNone(self.pool.generator(1000, self.cpu))
+        self.assertEqual(generates_on(self.pool, 1000, self.cpu), [])
 
 
 class AnInstanceThatDoesNotGenerate(unittest.TestCase):
@@ -4172,9 +4608,11 @@ class AnInstanceThatDoesNotGenerate(unittest.TestCase):
 
     def test_it_waits_rather_than_generate_where_it_is_set_not_to(self):
         """The old fallback was "answering slowly beats not answering", which
-        took the prefiller back. Where an operator said no, the turn waits: it
-        is parked on disk, so waiting there costs nothing but time."""
+        took the prefiller back. Where an operator said no, the turn waits:
+        the read is parked on disk and the slot given back, so waiting costs
+        nothing but time and the prefiller reads the next prompt meanwhile."""
         self.pool.pins["a"] = pin("pre", slot=0)
+        self.pre["busy"] = 1               # it holds the read to start with
         self.gen.update(up=False)          # no generator to carry it to
         gave_up = []
         # `alive` is what ends the wait, so answer False on the second ask.
@@ -4182,19 +4620,26 @@ class AnInstanceThatDoesNotGenerate(unittest.TestCase):
             asked.append(1)
             gave_up.append(len(asked))
             return len(asked) < 2
-        with self.assertRaises(router.Gone,
-                               msg="it generated on an instance set not to"):
+        # The read is parked before the second ask, so the ending is the None
+        # that says the source is already released - not the Gone of a turn
+        # that still holds its reader.
+        self.assertIsNone(
             with_link(self.pool, FakeLink(written=200_000_000)).hand_off(
-                "a", self.pre, 1000, alive=alive)
+                "a", self.pre, 1000, alive=alive),
+            "it generated on an instance set not to")
         self.assertTrue(gave_up, "it never waited at all")
+        self.assertEqual(self.pre["busy"], 0, "the reader was left holding")
+        self.assertEqual(self.pool.pins["a"]["parked"], "a.park",
+                         "the read was not kept while it waited")
 
-    def test_it_generates_in_place_only_when_the_carry_never_happened(self):
+    def test_it_refuses_rather_than_generate_where_it_is_set_not_to(self):
         """Nothing was carried, so there is no copy for a generator to take
-        and no prompt left to save. Breaking the preference beats throwing away
-        a prompt that took tens of minutes - and it says so in the log."""
+        and no prompt left to save. The prompt is still not worth answering on
+        an instance the operator said only reads: the turn fails, the caller's
+        ending releases the slot, and the log says why."""
         self.pool.pins["a"] = pin("pre", slot=None)     # nothing to carry
-        got = with_link(self.pool, FakeLink()).hand_off("a", self.pre, 1000)
-        self.assertIs(got, self.pre)
+        with self.assertRaises(router.Rejected):
+            with_link(self.pool, FakeLink()).hand_off("a", self.pre, 1000)
 
 
 class ParkAfterGenerating(unittest.TestCase):
@@ -4464,6 +4909,24 @@ class MachineLoad(unittest.TestCase):
         finally:
             shutil.rmtree(d, ignore_errors=True)
 
+    def test_the_page_cache_a_node_is_short_of_its_model(self):
+        """`nodeN.short` is the page cache the node still needs for its
+        backends: what they map less lazy, less what FilePages already
+        holds. A node the pager has not filled for its model is minutes of
+        disk on its first read."""
+        machine = router.Machine(nodes=[{"id": 0, "cpus": {0},
+                                         "path": Path("/nonexistent")}],
+                                 gpu_cmd=("/nonexistent/nvidia-smi",))
+        machine.mem = {0: {"cache": 3 * 1024 * 1024}}
+        be = {"name": "cpu0", "node": 0,
+              "cache": {"mapped_mib": 10.0, "lazy_mib": 2.0}}   # 8 MiB
+        self.assertEqual(machine.gauges([be])["node0.short"], 5 * 1024 * 1024)
+        machine.mem = {0: {}}
+        self.assertIsNone(machine.gauges([be])["node0.short"],
+                          "nothing known about the node's file pages")
+        self.assertIsNone(machine.gauges([])["node0.short"],
+                          "no backend on the node means no shortfall to show")
+
     def test_load_shares_the_history_buckets(self):
         h = router.History(keep=5, step=10.0)
         h.push([], 0.0)
@@ -4714,15 +5177,52 @@ class HandOff(unittest.TestCase):
         self.assertEqual(self.pool.pins["a"]["parked"], "a.park")
         self.assertEqual((self.cpu["busy"], self.gpu["busy"]), (0, 1))
 
+    def test_a_generator_that_goes_down_as_the_carry_starts_leaves_it_here(self):
+        """The reader may answer this path, so a generator that goes away
+        between the two looks leaves the turn where it was read. Taken for a
+        reader that may not, the read was parked, the reader given back, and
+        the turn ended Overloaded after its whole patience."""
+        self.pool.tuning = replace(self.pool.tuning, generate_patience=0.5)
+        carry = self.pool._carry
+
+        def generator_goes_down(*args, **kwargs):
+            self.gpu["up"] = False
+            return carry(*args, **kwargs)
+
+        self.pool._carry = generator_goes_down
+        self.assertIs(self.go(self.mover()), self.cpu)
+        self.assertEqual(self.cpu["busy"], 1, "the caller holds its reader")
+
+    def test_a_client_that_leaves_the_wait_leaves_no_claim_on_the_reader(self):
+        """hand_off answers None, so the caller releases nothing. A claim
+        left on the pin kept the reader's slot from every other turn until
+        this conversation sent again, and kept the pin from eviction."""
+        self.pool.pins["a"]["using"] = 0
+        self.gpu["busy"] = 1
+        self.assertIsNone(self.go(self.mover(), alive=lambda: False))
+        record = self.pool.pins["a"]
+        self.assertFalse(record["inflight"])
+        self.assertIsNone(record.get("using"))
+
     def test_the_reader_is_handed_back_before_the_wait_not_after(self):
         """The whole point. Three readers sat idle holding finished caches
-        while the gpu spent seven minutes on one reply."""
+        while the gpu spent seven minutes on one reply. A lower `busy` alone
+        is not a slot given back: the pin's claim kept it from every other
+        turn, so the next prompt must be able to take the very slot."""
+        self.cpu.update(generate=False, slots=1,
+                        slots_detail=[{"id": 0, "busy": False,
+                                       "phase": "idle"}])
+        self.pool.pins["a"]["using"] = 0
         self.gpu["busy"] = 1
         freed = threading.Event()
+        seen = {}
 
         def watch():
             for _ in range(200):
                 if self.cpu["busy"] == 0:
+                    with self.pool.cv:
+                        seen["slot"] = self.pool.pick_slot(self.cpu, "b")
+                        seen["inflight"] = self.pool.pins["a"]["inflight"]
                     freed.set()
                     break
                 time.sleep(0.01)
@@ -4736,6 +5236,10 @@ class HandOff(unittest.TestCase):
         hand.join()
         self.assertTrue(freed.is_set(),
                         "the reader was held through the wait for the gpu")
+        self.assertEqual(seen["slot"], 0,
+                         "another conversation could not read in the slot")
+        self.assertFalse(seen["inflight"],
+                         "the waiting pin still claimed the reader")
 
     def test_stays_when_the_gpu_cannot_serve_the_turn_at_all(self):
         """Down, draining or too small. Answering slowly beats not answering."""
@@ -4823,6 +5327,492 @@ class HandOff(unittest.TestCase):
         self.assertEqual(on_gpu, [("save", "b.park"), ("restore", "a.park")])
         self.assertEqual(self.pool.pins["b"]["parked"], "b.park")
         self.assertIsNone(self.pool.pins["b"]["slot"])
+
+
+class AReaderThatMayNotGenerateIsFreedForTheWait(unittest.TestCase):
+    """A reader set not to generate a path holds nothing while its turn
+    waits for a busy generator. The read is parked, its slot goes back, and
+    the next prompt is read there. Held through the wait, the slot sat idle:
+    1154 of 1310 long waits on prefill ended within 3 s of a carry out of
+    the reader that held it."""
+
+    def setUp(self):
+        self.pool = make_pool(
+            [{"name": "gpu", "url": "http://gpu", "pref": 0,
+              "prefill": False, "generate": True},
+             {"name": "cpu", "url": "http://cpu", "pref": 1,
+              "prefill": True, "generate": False}],
+            tuning=replace(SANDBOX.tuning, handoff=True), watch=False)
+        self.gpu, self.cpu = self.pool.backends
+        for be in self.pool.backends:
+            be.update(up=True, slots=1, n_ctx=150000)
+        self.pool.pins["a"] = dict(pin("cpu", slot=0, inflight=True), using=0)
+        self.pool.turns["a"] = 1           # the turn is open
+        self.cpu["busy"] = 1               # the read holds it
+        self.gpu["busy"] = 1               # another turn generates
+        self.removed = []
+        self.link = linked(self.pool, FakeLink(written=200_000_000))
+        self.gone = threading.Event()
+        self.got = []
+        self.hand = threading.Thread(target=self.carry, daemon=True)
+
+    def carry(self):
+        try:
+            self.got.append(self.pool.hand_off(
+                "a", self.cpu, 1000, remove=self.removed.append,
+                alive=lambda: not self.gone.is_set()))
+        except Exception as err:
+            self.got.append(err)
+
+    def wait_for_the_line(self):
+        self.hand.start()
+        for _ in range(500):
+            if self.cpu["busy"] == 0 and self.pool.generate_waits["gpu"]:
+                return
+            time.sleep(0.01)
+        self.fail("the turn never gave its reader back to wait")
+
+    def free_the_gpu(self):
+        with self.pool.cv:
+            self.gpu["busy"] = 0
+            self.pool.cv.notify_all()
+        self.hand.join(10)
+
+    def tearDown(self):
+        self.gone.set()
+        with self.pool.cv:
+            self.pool.cv.notify_all()
+        if self.hand.is_alive():
+            self.hand.join(10)
+
+    def test_another_conversation_reads_in_the_slot_during_the_wait(self):
+        self.wait_for_the_line()
+        self.assertEqual(self.pool.pick_slot(self.cpu, "b"), 0)
+
+    def test_the_waiting_pin_claims_no_slot_on_the_reader(self):
+        self.wait_for_the_line()
+        record = self.pool.pins["a"]
+        self.assertFalse(record["inflight"])
+        self.assertIsNone(record.get("using"))
+        self.assertIsNone(record["slot"])
+        self.assertEqual(record["parked"], "a.park",
+                         "the pin does not say where the copy is")
+
+    def test_the_parked_copy_travels_to_the_generator(self):
+        self.wait_for_the_line()
+        self.free_the_gpu()
+        self.assertEqual(self.got, [self.gpu])
+        self.assertEqual(self.link.files(), ["a.park", "a.park"],
+                         "one copy, saved once and restored once")
+        self.assertEqual(self.pool.pins["a"]["backend"], "gpu")
+        self.assertEqual((self.cpu["busy"], self.gpu["busy"]), (0, 1))
+
+    def test_a_free_generator_is_taken_without_a_release(self):
+        """A carry that need not wait has nothing to give back early, and
+        its copy stays in the page cache for the restore that follows."""
+        self.gpu["busy"] = 0
+        self.hand.start()
+        self.hand.join(10)
+        self.assertEqual(self.got, [self.gpu])
+        self.assertEqual(self.link.ops(), ["save", "restore"])
+
+    def test_the_copy_of_a_waiting_turn_outlives_the_budget_sweep(self):
+        """The copy is the only place the read is while the turn waits.
+        Dropped for disk room, the carry has nothing to restore."""
+        self.wait_for_the_line()
+        self.pool.tuning = replace(self.pool.tuning, park_budget=1)
+        self.pool.pins["b"] = pin("cpu", slot=0)
+        self.pool.park_partial("b", self.cpu, 0, remove=self.removed.append)
+        self.assertNotIn("a.park", self.removed)
+        self.assertEqual(self.pool.pins["a"]["parked"], "a.park")
+
+    def test_a_refused_restore_fails_the_turn_rather_than_answer_here(self):
+        """The slot may hold another prompt by now, and the reader may not
+        answer this path anyway. The reader was given back already, so the
+        turn fails holding nothing, and says so to its caller."""
+        self.link.fail_on = "restore"
+        self.wait_for_the_line()
+        self.free_the_gpu()
+        self.assertIsInstance(self.got[0], router.Rejected)
+        self.assertTrue(self.got[0].reader_released)
+        self.assertEqual(self.cpu["busy"], 0)
+        self.assertEqual(self.gpu["busy"], 0)
+
+    def test_a_give_up_does_not_take_back_a_reader_another_turn_holds(self):
+        """Taken back for the caller's ending to release, the reader counted
+        two turns in its one slot until that ending ran, and refused every
+        other read meanwhile."""
+        self.pool.tuning = replace(self.pool.tuning, generate_patience=0.5)
+        self.wait_for_the_line()
+        with self.pool.cv:
+            self.pool._take(self.cpu, "b", tokens=10)  # the next read
+        self.hand.join(10)
+        self.assertIsInstance(self.got[0], router.Overloaded)
+        self.assertTrue(self.got[0].reader_released)
+        self.assertEqual(self.cpu["busy"], 1, "the reader counts b alone")
+
+    def test_a_client_that_leaves_ends_the_wait_holding_nothing(self):
+        self.wait_for_the_line()
+        self.gone.set()
+        with self.pool.cv:
+            self.pool.cv.notify_all()
+        self.hand.join(10)
+        self.assertEqual(self.got, [None])
+        self.assertEqual(self.cpu["busy"], 0)
+        self.assertFalse(self.pool.pins["a"]["inflight"])
+        self.assertEqual(self.pool.generate_waits["gpu"], 0)
+
+
+class SeveralGenerators(unittest.TestCase):
+    """Generators of the same pref are peers, each with one slot. A turn
+    read on a reader takes whichever peer is free, and turns that wait for
+    one share one queue, first come, first served. On a cpu-only machine two
+    one-slot processes write more at once than one process with two slots."""
+
+    def setUp(self):
+        self.pool = make_pool(
+            [{"name": "gen0", "url": "http://gen0", "pref": 0,
+              "prefill": False, "generate": True},
+             {"name": "gen1", "url": "http://gen1", "pref": 0,
+              "prefill": False, "generate": True},
+             {"name": "cpu", "url": "http://cpu", "pref": 1,
+              "prefill": True, "generate": False}],
+            tuning=replace(SANDBOX.tuning, handoff=True), watch=False)
+        self.gen0, self.gen1, self.cpu = self.pool.backends
+        for be in self.pool.backends:
+            be.update(up=True, slots=1, n_ctx=150000)
+        self.cpu["slots"] = 2
+        self.link = linked(self.pool, FakeLink(written=200_000_000))
+        self.gone = set()
+        self.got = {}
+        self.threads = []
+
+    def tearDown(self):
+        self.gone.update(self.got.keys() | {"a", "b"})
+        with self.pool.cv:
+            self.pool.cv.notify_all()
+        for thread in self.threads:
+            thread.join(10)
+
+    def reading(self, conv, slot):
+        """A turn that has read its prompt in this cpu slot."""
+        self.pool.pins[conv] = dict(pin("cpu", slot=slot, inflight=True),
+                                    using=slot)
+        self.pool.turns[conv] = conv
+        self.cpu["busy"] += 1
+
+    def carry(self, conv, slot=0, alive=None):
+        """hand_off on a thread. Returns once the turn waits to generate,
+        or has its answer."""
+        self.reading(conv, slot)
+        alive = alive or (lambda: conv not in self.gone)
+
+        def run():
+            try:
+                self.got[conv] = self.pool.hand_off(
+                    conv, self.cpu, 1000, alive=alive)
+            except Exception as err:
+                self.got[conv] = err
+        thread = threading.Thread(target=run, daemon=True)
+        self.threads.append(thread)
+        waiting = self.pool.status()["waiting_to_generate"]
+        thread.start()
+        for _ in range(300):
+            if (conv in self.got
+                    or self.pool.status()["waiting_to_generate"] > waiting):
+                return thread
+            time.sleep(0.01)
+        self.fail(f"{conv} never began to wait")
+
+    def first_claim(self):
+        """The generator a carried turn from the cpu claims a slot on."""
+        with self.pool.cv:
+            place = self.pool._join_generate_queue(1000, self.cpu)
+            got = self.pool._claim_generator(place)
+            self.pool._leave_generate_queue(place)
+        return got and got[0]
+
+    def free(self, be, tell=True):
+        with self.pool.cv:
+            be["busy"] = 0
+            if tell:
+                self.pool.cv.notify_all()
+
+    def test_a_busy_generator_sends_the_turn_to_its_free_peer(self):
+        self.gen0["busy"] = 1
+        self.assertIs(self.first_claim(), self.gen1)
+
+    def test_the_turn_is_carried_to_the_free_peer(self):
+        self.gen0["busy"] = 1
+        self.carry("a").join(10)
+        self.assertIs(self.got["a"], self.gen1)
+        self.assertEqual(self.pool.pins["a"]["backend"], "gen1")
+
+    def test_a_waiting_turn_takes_the_first_generator_that_frees(self):
+        self.gen0["busy"] = self.gen1["busy"] = 1
+        waiting = self.carry("a")
+        self.free(self.gen1)
+        waiting.join(10)
+        self.assertIs(self.got["a"], self.gen1)
+
+    def test_turns_waiting_on_both_are_counted_once(self):
+        self.gen0["busy"] = self.gen1["busy"] = 1
+        self.carry("a")
+        self.carry("b", slot=1)
+        self.assertEqual(self.pool.status()["waiting_to_generate"], 2)
+
+    def test_a_peer_with_nothing_to_save_comes_first(self):
+        """The read is parked and restored whichever peer takes it, so a
+        move between peers costs nothing more. A peer whose slot holds
+        another conversation's cache with no copy costs a save first."""
+        self.pool.pins["other"] = pin("gen0", slot=0)
+        self.assertIs(self.first_claim(), self.gen1)
+
+    def test_between_equal_peers_the_table_order(self):
+        self.assertIs(self.first_claim(), self.gen0)
+
+    def restores_while_the_first_hangs(self):
+        """Carry a, whose restore hangs in the backend, then b. The
+        generators b may restore on, while a's restore still hangs."""
+        link = linked(self.pool, RestoreHangs(written=200_000_000))
+        self.addCleanup(link.go.set)
+        self.carry("a")
+        self.assertTrue(link.entered.wait(5), "a never began its restore")
+        self.carry("b", slot=1)
+        for _ in range(200):
+            later = [call[1:3] for call in link.calls
+                     if call[0] == "restore"][1:]
+            if later:
+                return later
+            time.sleep(0.01)
+        return []
+
+    def test_a_turn_restoring_on_one_peer_does_not_hold_back_the_other(self):
+        self.assertEqual(self.restores_while_the_first_hangs(), [("gen1", 0)])
+
+    def test_a_turn_restoring_does_not_hold_back_a_second_slot(self):
+        """One generator with two slots, the layout before gen1 exists."""
+        self.gen0["slots"] = 2
+        self.gen1["up"] = False
+        self.assertEqual(self.restores_while_the_first_hangs(), [("gen0", 1)])
+
+    def refusing(self, *names):
+        """A link whose restores fail on the backends named. A crashed
+        generator stays up until two polls miss it."""
+        link = linked(self.pool, FakeLink(written=200_000_000))
+        restore = link.restore
+
+        def refuse_there(be, slot, file, timeout=None):
+            if be["name"] in names:
+                link.calls.append(("restore", be["name"], slot, file))
+                raise OSError("backend said no")
+            return restore(be, slot, file, timeout)
+
+        link.restore = refuse_there
+        return link
+
+    def test_a_restore_refused_on_one_peer_is_carried_to_the_other(self):
+        self.refusing("gen0")
+        self.carry("a").join(10)
+        self.assertIs(self.got["a"], self.gen1)
+        self.assertEqual(self.pool.pins["a"]["backend"], "gen1")
+        self.assertEqual((self.gen0["busy"], self.gen0["handed"]), (0, set()))
+
+    def test_a_peer_that_refused_a_restore_is_tried_last(self):
+        """Tried first, it would cost every carried turn a failed restore
+        until a poll found it down."""
+        link = self.refusing("gen0")
+        self.carry("a").join(10)
+        self.pool.release(self.gen1, "a")  # a's reply is written
+        self.carry("b", slot=1).join(10)
+        self.assertIs(self.got["b"], self.gen1)
+        self.assertEqual([call[1] for call in link.calls
+                          if call[0] == "restore"], ["gen0", "gen1", "gen1"])
+
+    def wait_for_refusals(self, link, times):
+        """Until `times` restores were refused and as many turns wait
+        again."""
+        for _ in range(500):
+            restores = [call for call in link.calls if call[0] == "restore"]
+            if (len(restores) >= times and self.pool.status()[
+                    "waiting_to_generate"] == times):
+                return
+            time.sleep(0.01)
+        self.fail("the restores were never refused")
+
+    def test_a_refused_turn_waits_from_its_place_in_the_queue(self):
+        link = self.refusing("gen0")
+        self.gen1["busy"] = 1              # another reply runs
+        first = self.carry("a")
+        self.wait_for_refusals(link, 1)
+        self.carry("b", slot=1)
+        self.wait_for_refusals(link, 2)
+        self.free(self.gen1)
+        first.join(5)
+        self.assertIs(self.got.get("a"), self.gen1)
+        self.assertNotIn("b", self.got, "the later turn passed the first")
+
+    def test_a_refused_turn_waits_again_holding_no_reader_slot(self):
+        """gen0 was free right after the save, so the reader kept its slot
+        for the restore. gen0 refused it and gen1 is busy: the wait again
+        can run to generate_patience, and the reader may not answer."""
+        link = self.refusing("gen0")
+        self.gen1["busy"] = 1              # another reply runs
+        self.carry("a")
+        self.wait_for_refusals(link, 1)
+        self.assertFalse(self.pool.pins["a"]["inflight"])
+        self.assertEqual(self.pool.pick_slot(self.cpu, "x"), 0,
+                         "another turn cannot read in the reader's slot")
+
+    def test_a_refused_turn_no_longer_counts_against_the_refuser(self):
+        """It will not take gen0 again, so it must not keep reads off it."""
+        link = self.refusing("gen0")
+        self.gen1["busy"] = 1              # another reply runs
+        self.carry("a")
+        self.wait_for_refusals(link, 1)
+        self.assertEqual((self.pool.generate_waits["gen0"],
+                          self.pool.generate_waits["gen1"]), (0, 1))
+
+    def test_a_copy_every_peer_refuses_marks_none_of_them(self):
+        """The fault is in the copy, not in the generators."""
+        self.refusing("gen0", "gen1")
+        self.carry("a").join(10)
+        self.assertIsInstance(self.got["a"], router.Rejected)
+        self.assertFalse(self.pool._refused_lately(self.gen0))
+        self.assertFalse(self.pool._refused_lately(self.gen1))
+
+    def test_a_refusal_the_peer_then_takes_marks_the_refuser(self):
+        self.refusing("gen0")
+        self.carry("a").join(10)
+        self.assertIs(self.got["a"], self.gen1)
+        self.assertTrue(self.pool._refused_lately(self.gen0))
+        self.assertFalse(self.pool._refused_lately(self.gen1))
+
+    def test_the_mark_lapses_once_the_polls_could_see_a_crash(self):
+        self.refusing("gen0")
+        self.carry("a").join(10)
+        self.pool.release(self.gen1, "a")  # a's reply is written
+        self.gen0["refused_at"] -= self.pool._refusal_lapse() + 1
+        self.assertFalse(self.pool._refused_lately(self.gen0))
+        self.assertIs(self.first_claim(), self.gen0)
+
+    def test_a_reader_that_may_answer_stops_waiting_on_refusers_only(self):
+        """gen0 refused the turn and gen1 went down during the wait. gen0
+        is up but will not be tried again, so the reader answers."""
+        self.cpu["generate"] = True
+        link = self.refusing("gen0")
+        self.gen1["busy"] = 1              # another reply runs
+        waiting = self.carry("a")
+        self.wait_for_refusals(link, 1)
+        with self.pool.cv:
+            self.gen1["up"] = False
+            self.pool.cv.notify_all()
+        waiting.join(5)
+        self.assertIs(self.got.get("a"), self.cpu)
+
+    def test_a_lone_generator_that_refuses_still_fails_the_turn(self):
+        self.gen1["up"] = False
+        self.refusing("gen0")
+        self.carry("a").join(10)
+        self.assertIsInstance(self.got["a"], router.Rejected)
+
+    def test_the_queue_keeps_its_order_when_a_generator_drains(self):
+        """A drain or a restart of one peer must not send the turns waiting
+        for it to the back of the queue."""
+        self.gen0["busy"] = self.gen1["busy"] = 1
+
+        def slow_to_notice():
+            if self.gen0.get("draining"):
+                time.sleep(0.5)            # b arrives meanwhile
+            return "a" not in self.gone
+
+        first = self.carry("a", alive=slow_to_notice)
+        with self.pool.cv:
+            self.gen0["draining"] = True   # and nobody told yet
+            self.pool.cv.notify_all()
+        self.carry("b", slot=1)
+        self.free(self.gen1)
+        first.join(5)
+        self.assertIs(self.got.get("a"), self.gen1)
+        self.assertNotIn("b", self.got, "the later turn passed the first")
+
+
+class TheFirstTurnToWaitGeneratesFirst(unittest.TestCase):
+    """Turns that wait for a generator slot take it in the order they began
+    to wait. Polled, every waiter raced for a freed slot, and a turn that
+    had waited minutes could lose it to one that had just arrived."""
+
+    def setUp(self):
+        self.pool = make_pool(
+            [{"name": "gpu", "url": "http://gpu", "pref": 0,
+              "prefill": False, "generate": True},
+             {"name": "cpu", "url": "http://cpu", "pref": 1,
+              "prefill": True, "generate": False}], watch=False)
+        self.gpu, self.cpu = self.pool.backends
+        for be in self.pool.backends:
+            be.update(up=True, slots=1, n_ctx=150000)
+        self.gpu["busy"] = 1               # another reply runs
+        self.got = {}
+        self.gone = set()
+        self.threads = []
+
+    def tearDown(self):
+        self.gone.update(("first", "second"))
+        with self.pool.cv:
+            self.pool.cv.notify_all()
+        for thread in self.threads:
+            thread.join(10)
+
+    def wait_in_the_queue(self, name, patience=5.0):
+        with self.pool.cv:
+            place = self.pool._join_generate_queue(1000, self.cpu)
+
+        def wait():
+            try:
+                got = self.pool._wait_to_generate(
+                    place, lambda: name not in self.gone,
+                    time.time() + patience)
+                self.got[name] = got and got[1]
+            finally:
+                with self.pool.cv:
+                    self.pool._leave_generate_queue(place)
+        thread = threading.Thread(target=wait, daemon=True)
+        self.threads.append(thread)
+        thread.start()                     # its place is already taken
+        return thread
+
+    def test_a_slot_freed_goes_to_the_turn_that_waited_first(self):
+        first = self.wait_in_the_queue("first")
+        with self.pool.cv:
+            self.gpu["busy"] = 0           # freed, and nobody told yet
+        second = self.wait_in_the_queue("second", patience=0.5)
+        second.join(5)
+        first.join(5)
+        self.assertEqual(self.got, {"first": 0, "second": None})
+
+    def test_a_turn_whose_client_left_gives_up_its_place(self):
+        first = self.wait_in_the_queue("first")
+        second = self.wait_in_the_queue("second")
+        self.gone.add("first")
+        with self.pool.cv:
+            self.gpu["busy"] = 0
+            self.pool.cv.notify_all()
+        first.join(5)
+        second.join(5)
+        self.assertEqual(self.got, {"first": None, "second": 0})
+
+    def test_a_carry_that_need_not_wait_does_not_pass_the_queue(self):
+        """A carry claims a free generator slot at once only while nobody
+        waits for one. Otherwise it would pass every turn in the queue."""
+        first = self.wait_in_the_queue("first")
+        with self.pool.cv:
+            self.gpu["busy"] = 0           # freed, and nobody told yet
+            place = self.pool._join_generate_queue(1000, self.cpu)
+            claimed = self.pool._claim_generator(place)
+            self.pool._leave_generate_queue(place)
+        first.join(5)
+        self.assertIsNone(claimed)
+        self.assertEqual(self.got, {"first": 0})
 
 
 class WhatMustStayResident(unittest.TestCase):
@@ -5031,12 +6021,19 @@ class AReadOnTheGeneratorEndsBeforeItIsNeeded(unittest.TestCase):
         self.pool.begin_wait("warm", 100000)
         self.assertEqual(self.reader("new", 10), "gpu")
 
-    def test_its_own_cache_in_the_slot_is_read_there_whatever_waits(self):
+    def test_its_own_cache_in_the_slot_is_read_there_whatever_reads(self):
         """Read elsewhere, it would cost a copy out and a carry back."""
         self.pool.pins["a"] = pin("gpu", slot=0)
         self.reading_on(self.cpu, "x", 10)
-        self.pool.generate_waits["gpu"] = 1
         self.assertEqual(self.reader("a", 100000), "gpu")
+
+    def test_its_own_cache_does_not_pass_a_turn_waiting_to_generate(self):
+        """A turn in the generate queue was read and waits only for this
+        slot. A read here, warm or not, would take the slot ahead of it."""
+        self.pool.pins["a"] = pin("gpu", slot=0)
+        self.pool.generate_waits["gpu"] = 1
+        self.pool.tuning = replace(self.pool.tuning, pin_patience=0.0)
+        self.assertNotEqual(self.reader("a", 100000), "gpu")
 
     def test_a_pin_to_the_gpu_without_its_cache_there_is_held_too(self):
         """A stale copy or a lost slot makes a pinned turn read from
@@ -5469,6 +6466,111 @@ class TheBackendsMessageStartIsTakenOut(unittest.TestCase):
         splice = router.AnthropicSplice()
         self.assertEqual(self.through(splice, self.END), self.END)
 
+    def usage_after(self, prefilled):
+        splice = router.AnthropicSplice(prefilled)
+        _, data = router.read_event(self.through(splice, self.START + self.END))
+        return data["usage"]
+
+    def test_what_the_read_pass_prefilled_is_a_cache_write(self):
+        """The generator restores the read and finds nearly all of it
+        cached. The read pass is where the prompt was written."""
+        usage = self.usage_after(prefilled=5)
+        self.assertEqual(usage["cache_creation_input_tokens"], 5)
+        self.assertEqual(usage["cache_read_input_tokens"], 3)
+        self.assertEqual(usage["input_tokens"], 40)
+
+    def test_the_three_input_counts_keep_their_sum(self):
+        """Claude Code sizes the context from that sum. A larger one can
+        start a compaction early."""
+        for prefilled in (0, 5, 8, 100):
+            usage = self.usage_after(prefilled)
+            self.assertEqual(usage["input_tokens"]
+                             + usage["cache_read_input_tokens"]
+                             + usage.get("cache_creation_input_tokens", 0),
+                             48, prefilled)
+
+    def test_a_whole_reply_reports_the_cache_write_too(self):
+        body = json.dumps({"type": "message", "usage": {
+            "input_tokens": 4, "cache_read_input_tokens": 900,
+            "output_tokens": 7}}).encode()
+        usage = json.loads(router.with_cache_write(body, 300))["usage"]
+        self.assertEqual((usage["input_tokens"],
+                          usage["cache_read_input_tokens"],
+                          usage["cache_creation_input_tokens"],
+                          usage["output_tokens"]), (4, 600, 300, 7))
+
+    def test_the_tool_calls_and_the_stop_reason_are_counted(self):
+        tool = lambda index: router.sse_event("content_block_start", {
+            "type": "content_block_start", "index": index,
+            "content_block": {"type": "tool_use", "id": f"t{index}",
+                              "name": "Read"}})
+        end = router.sse_event("message_delta", {
+            "type": "message_delta", "delta": {"stop_reason": "tool_use"},
+            "usage": {"output_tokens": 9}})
+        splice = router.AnthropicSplice()
+        self.through(splice, self.START + tool(0) + tool(1) + end)
+        self.assertEqual(splice.facts(),
+                         {"tool_calls": 2, "stop_reason": "tool_use",
+                          "output_tokens": 9, "thinking_tokens": None})
+
+    def test_a_whole_reply_has_its_tool_calls_counted(self):
+        body = json.dumps({"type": "message", "stop_reason": "tool_use",
+                           "content": [{"type": "text", "text": "x"},
+                                       {"type": "tool_use", "id": "t",
+                                        "name": "Bash", "input": {}}]})
+        self.assertEqual(router.reply_facts(body.encode()),
+                         {"tool_calls": 1, "stop_reason": "tool_use",
+                          "output_tokens": None, "thinking_tokens": None})
+
+    TIMINGS = {"predicted_n": 40, "predicted_ms": 2000.0,
+               "predicted_per_second": 20.0, "draft_n": 50,
+               "draft_n_accepted": 25, "reasoning_budget_hit": True}
+    PATCHED_END = router.sse_event("message_delta", {
+        "type": "message_delta", "delta": {"stop_reason": "end_turn"},
+        "usage": {"output_tokens": 40,
+                  "output_tokens_details": {"thinking_tokens": 30}},
+        "timings": TIMINGS})
+
+    def test_the_timings_are_kept_and_not_sent_on(self):
+        """A patched server puts `timings` on the closing message_delta.
+        The client is told only anthropic fields."""
+        splice = router.AnthropicSplice()
+        out = self.through(splice, self.START + self.PATCHED_END)
+        _, data = router.read_event(out)
+        self.assertNotIn("timings", data)
+        self.assertEqual(data["usage"]["output_tokens_details"],
+                         {"thinking_tokens": 30})
+        self.assertEqual(splice.timings, self.TIMINGS)
+
+    def test_the_reply_says_its_thinking_and_output_tokens(self):
+        splice = router.AnthropicSplice()
+        self.through(splice, self.START + self.PATCHED_END)
+        self.assertEqual(splice.facts(),
+                         {"tool_calls": 0, "stop_reason": "end_turn",
+                          "output_tokens": 40, "thinking_tokens": 30})
+
+    def test_an_unpatched_stream_reports_what_it_has(self):
+        splice = router.AnthropicSplice()
+        self.through(splice, self.START + self.END)
+        self.assertEqual(splice.timings, {})
+        self.assertEqual(splice.facts()["output_tokens"], 3)
+        self.assertIsNone(splice.facts()["thinking_tokens"])
+
+    def test_a_whole_reply_keeps_its_timings_from_the_client(self):
+        body = json.dumps({"type": "message", "content": [],
+                           "usage": {"output_tokens": 40},
+                           "timings": self.TIMINGS}).encode()
+        sent, timings = router.take_timings(body)
+        self.assertNotIn("timings", json.loads(sent))
+        self.assertEqual(timings, self.TIMINGS)
+
+    def test_a_whole_reply_without_timings_goes_through_as_it_came(self):
+        body = b'{"type": "message", "content": []}'
+        self.assertEqual(router.take_timings(body), (body, {}))
+
+    def test_a_whole_reply_that_is_not_json_is_left_alone(self):
+        self.assertEqual(router.with_cache_write(b"not json", 300), b"not json")
+
     def test_whatever_is_left_over_is_still_sent(self):
         """A backend that stops mid-event has still said something."""
         splice = router.AnthropicSplice()
@@ -5681,6 +6783,13 @@ class WhatEachBackendWasStartedWith(unittest.TestCase):
         """A restart appends to the same file, so later runs must not win."""
         lines = self.HEAD.splitlines() + ["I llama_context: n_batch = 512"]
         self.assertEqual(router.read_config(lines)["n_batch"], 2048)
+
+    def test_it_reads_the_build_and_the_system_info(self):
+        lines = ["I cmn common_param: build 11465 (971a0d3d1) with GNU 14",
+                 "I cmn common_param: system_info: n_threads = 18 / 72"]
+        seen = router.read_config(lines)
+        self.assertEqual(seen["build"], "11465 (971a0d3d1)")
+        self.assertEqual(seen["system_info"], "n_threads = 18 / 72")
 
     def test_it_reads_again_when_the_log_is_a_new_file(self):
         """restart-backend.sh moves the log aside; the backend makes its own.

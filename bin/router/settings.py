@@ -96,6 +96,11 @@ class Tuning:
     # needs patches/slot-state-carries-checkpoints.patch. Without the patch a
     # move is followed by a full re-read: turn this off.
     handoff: bool = True
+    # Longest a read turn waits for a generator, then it is answered as
+    # overloaded and sent again. Ten minutes ended 38 turns whose clients were
+    # still there. Thirty is the cap Claude Code puts on its byte watchdog,
+    # the longest quiet any of its settings allows.
+    generate_patience: float = 1800.0
 
     # -- what the dashboard is shown
     history_step: float = 10.0        # seconds per history bucket
@@ -111,6 +116,8 @@ class Tuning:
 
     # -- telemetry
     cache_log: bool = True            # one JSON line per cache decision
+    sample_every: int = 30            # polls between `sample` events: one
+                                      # about every 60 s at poll=2.0
 
     @classmethod
     def from_env(cls, env=None):

@@ -20,8 +20,8 @@
 # koishi builds the pin in a second worktree, llama.cpp-pin, so the old fork
 # kept running while it built: DIR=$PWD/llama.cpp-pin LLAMA_REF= CUDA=1
 # CMAKE_ARGS=-DCMAKE_CUDA_ARCHITECTURES=86 tools/get-llama.sh. Its
-# SERVER_MTP points at the newest release worktree (llama.cpp-rel4), built
-# the same way from the current patches/; the one before it (llama.cpp-rel3)
+# SERVER_MTP points at the newest release worktree (llama.cpp-rel7), built
+# the same way from the current patches/; the one before it (llama.cpp-rel6)
 # stays for a rollback and as the baseline of open experiments. llama.cpp-pin stays
 # at the commit the experiments in docs/GPU-FOLLOWUPS.md measure against.
 
@@ -73,7 +73,7 @@
 # '
 #
 # One socket and no GPU: two readers over every core, and a generator that
-# floats over the same cores at a higher priority.
+# floats over the same cores.
 #
 # BACKENDS='
 # pre0 8080 cpu-prefill.sh  CPUSET=0-31 THREADS=32
@@ -81,18 +81,54 @@
 # gen0 8082 cpu-generate.sh CPUSET=0-31 THREADS=16 SLOTS=2
 # '
 #
+# Row variables beyond CPUSET, THREADS and SLOTS:
+#   NICE       any row: the backend starts through `nice -n $NICE`. Unset: nice 0.
+#              A NICE that is not a whole number stops the start.
+#   STRICT     cpu-generate.sh: 1 pins one thread to each cpu of CPUSET.
+#              Default 0. STRICT=1 needs CPUSET. A cpu-prefill.sh row is
+#              always strict.
+#   PIN_BATCH  1 pins the batch pool the same way. Without it only the
+#              single-token pool is pinned, and where the batch pool runs
+#              depends on what the server ran first. Default 0.
+#
+# Several generators, each on its own cpus, and a reader on the others. The
+# numbers only show the syntax. The right values depend on the machine:
+# docs/LAYOUT.md says how to measure them.
+#
+# BACKENDS='
+# pre0 8080 cpu-prefill.sh  CPUSET=8-15 THREADS=8 NICE=10 PIN_BATCH=1
+# gen0 8082 cpu-generate.sh CPUSET=0-3  THREADS=4 STRICT=1 PIN_BATCH=1 SLOTS=1
+# gen1 8083 cpu-generate.sh CPUSET=4-7  THREADS=4 STRICT=1 PIN_BATCH=1 SLOTS=1
+# '
+#
 # The JSON has the same names plus what each instance may do: "prefill" and
 # "generate". "pref" orders the instances a turn would rather generate on,
-# lowest first. A turn read on one instance moves to the first instance in
-# that order that generates and can take it, if that one comes before the
-# reader; otherwise it is answered where it was read. Peers get the same pref:
-# a move between two equal instances costs a copy and buys nothing.
+# lowest first. A turn read on one instance moves to the best pref in that
+# order that generates and can take it, if that one comes before the reader;
+# otherwise it is answered where it was read. Generators of one pref are
+# peers: a turn takes whichever has a free slot, and the turns that wait for
+# one share one queue, first come, first served. A turn read on one peer is
+# not moved to another: the move costs a copy and buys nothing.
 # Prefill off: an instance that only answers. Generate off: read for the pool
 # and hand every turn on. The router refuses a table with nothing to prefill
 # on, nothing to generate on, or an instance that does neither.
 #
 # "prefill" can also list the paths an instance reads for. At least one
-# instance must read every path.
+# instance must read every path. "generate" can list paths the same way, and
+# at least one instance must generate every path. A reader set to
+# "generate": ["/v1/systemone"] answers a typed question where it read it,
+# because carrying the state to write one token costs a park and a recall.
+# Chat still moves to a generator. koishi's cpu readers run this way, and so
+# should the readers of any table that splits reading from generating:
+#
+#   pre0 8080 cpu-prefill.sh  ...  "prefill": true,  "generate": ["/v1/systemone"]
+#   gen0 8082 cpu-generate.sh ...  "prefill": false, "generate": true
+#
+# With two generators, gen1 has the row of gen0 on its own port and the same
+# pref, so the two are peers:
+#
+#   {"name": "gen1", "url": "http://127.0.0.1:8083", "pref": 0,
+#    "prefill": false, "generate": true, "node": 0}
 # A prompt is read on the free reader with the highest measured prompt rate,
 # after the rule that keeps two reads off one socket. A reader that turns
 # move to reads only what it should finish before the first turn that needs
@@ -118,7 +154,9 @@
 # koishi runs the gpu backend on both sockets (core/0039): each socket's
 # threads read the experts from that socket's own copy of the model files.
 #   gpu0_0 8080 qwen-mtp.sh BATCH=512 UBATCH=512 NODE=0,1 NUMA_MODE=distribute LLAMA_NUMA_MIRROR=1:/mnt/nvme/models/=/mnt/nvme/models-node1/
-# and one CPU reader per node (cpu0_0, cpu1_0). With node 1 to itself it
+# and one CPU reader per node (cpu0_0, cpu1_0), each at THREADS=17: at 18 a
+# reader and the gpu backend fill every logical CPU of the node, and the gpu
+# backend generated at half speed while the reader read. With node 1 to itself it
 # generated 10.9% faster and read prompts 29% faster than on node 0 alone.
 # export ROUTER_BACKENDS=$ROOT/backends.local.json
 

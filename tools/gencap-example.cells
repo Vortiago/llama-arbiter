@@ -1,0 +1,16 @@
+# An example cell list for gencap-list. One line is a label and the layout
+# flags of gencap. # starts a comment. A reader is THREADS:CPUS[:NICE], strict
+# on its cpus, and a cpu set joins ranges with +. The cpu numbers only show the
+# syntax: write the cpus of your own machine.
+#
+#   perf-ab.py gencap-list --cells tools/gencap-example.cells --rounds 2 \
+#       --build DIR --state FILE --reader-prompt FILE --tsv FILE --pid-dir DIR
+
+# One process with two slots, floating over the cpus of the example.
+one-process --servers 1 --slots 2 --streams 2 --threads 8 --cpus 0-15
+
+# Two one-slot processes, each strict on its own cpus, both pools pinned.
+two-processes --servers 2 --slots 1 --streams 2 --threads 4 --cpus 0-3,4-7 --strict --pin-batch
+
+# The same, with a reader at nice 10 on the other cpus and their SMT siblings.
+two-processes-reader --servers 2 --slots 1 --streams 2 --threads 4 --cpus 0-3,4-7 --strict --pin-batch --reader 8:8-15+24-31:10

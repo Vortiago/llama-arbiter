@@ -91,11 +91,16 @@ def client_config(kind, host, model, n_ctx, provider=None):
                 "ANTHROPIC_DEFAULT_FABLE_MODEL": model,
                 "ANTHROPIC_SMALL_FAST_MODEL": model,
                 "API_TIMEOUT_MS": str(patience_ms),
-                # Both watchdogs give up after five minutes of quiet. Claude
-                # Code clamps the byte watchdog to 30 min (2.1.296), so a cold
-                # read longer than that ends the request.
+                # Both watchdogs give up after five minutes of quiet by
+                # default. Claude Code clamps the byte watchdog to 30 min, and
+                # the router's pings reset it.
                 "CLAUDE_STREAM_IDLE_TIMEOUT_MS": str(patience_ms),
                 "CLAUDE_BYTE_STREAM_IDLE_TIMEOUT_MS": str(BYTE_WATCHDOG_MAX_MS),
+                # Pings reset the event watchdog only for a while: at its
+                # default, a pings-only stream ends at about 750 s, where
+                # clients waiting for a generator left. The byte watchdog
+                # still ends a dead connection.
+                "CLAUDE_ENABLE_STREAM_WATCHDOG": "0",
                 "API_FORCE_IDLE_TIMEOUT": "0",
                 # Nothing here needs the internet.
                 "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",

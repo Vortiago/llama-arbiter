@@ -114,6 +114,32 @@ Two things to know before sending a large state:
 - The turn queues like any other. It is not allowed to skip ahead, because how
   long it will take is not knowable before its state is read.
 
+## Reasoning effort
+
+The router honours the effort field of the API it serves. On
+`/v1/messages` that is `output_config.effort`. In Claude Code it is
+`CLAUDE_CODE_EFFORT_LEVEL` or `/effort`. With no setting, Claude Code sends
+`high`. On the openai routes it is the top-level `reasoning_effort`.
+
+The router writes the level into the model template's `reasoning_effort`:
+
+| level asked | template |
+|---|---|
+| `low` | `low` |
+| `medium` | `medium` |
+| `high`, `xhigh`, `max`, or no level | its default, the highest level |
+| `none` (openai routes) | thinking off |
+
+A `reasoning_effort` that the client sets in `chat_template_kwargs` wins on
+`/v1/messages`. The template writes the effort into the first system line,
+so sessions of a different effort share no opening and no copy. The
+request event records the effort in effect as `reasoning_effort`, and
+`tools/effort-report.py` compares sessions by it.
+
+A client that wants a hard cap on its thinking sends the API's own
+`thinking: {"type": "enabled", "budget_tokens": N}`, which the router
+passes on untouched.
+
 ## What it needs
 
 ### A patched llama.cpp
@@ -211,13 +237,16 @@ For more than one instance, set two tables and keep them in step:
 To prefill is to read a prompt. That work is compute bound, and it runs for
 tens of minutes. To generate is to write the reply. That work is memory bound,
 and it runs for seconds. The two are separate settings, because an instance can
-be good at one, at the other, or at both:
+be good at one, at the other, or at both. Each is a boolean, or a list of
+request paths: a list means the instance reads, or generates, only those paths.
+No path asks whether the instance does that job at all.
 
 | `prefill` | `generate` | what the instance is |
 |---|---|---|
 | true | true | It reads and answers in the same slot. One instance wants this. |
-| false | true | A **generator**. Turns migrate here after another instance reads the prompt. |
+| false | true | A **generator**. Turns migrate here after another instance reads the prompt. Several generators of one `pref` share the turns that wait for them. |
 | true | false | It reads for the pool. It hands on every turn, and never spends a slot on a reply. |
+| true | `["/v1/systemone"]` | It reads every prompt, but answers only a typed question. A chat turn it reads waits for a generator rather than spending a slot on a slow reply. |
 
 Hardware does not decide this. For example, the machine these defaults came
 from sets `prefill: false` on the instance that holds the GPU. That card
@@ -267,6 +296,10 @@ lists what those tests found.
 - A read sends nothing for tens of minutes. The router holds the stream open
   with the keep-alive of that protocol: a comment for OpenAI, a `ping` event
   for anthropic.
+- A turn read on a backend that may not answer it waits for a generator. It
+  holds no slot on the reader while it waits, and the turns that wait get a
+  generator slot first come, first served. After 30 minutes the turn gets a
+  529 `overloaded_error`, which Claude Code sends again.
 - The router names a conversation from `x-claude-code-session-id` or
   `prompt_cache_key`. If a request carries neither, it hashes the start of the
   prompt.

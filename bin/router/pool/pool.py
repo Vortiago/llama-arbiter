@@ -2,6 +2,7 @@
 
 import math, queue, threading, time
 from collections import Counter, OrderedDict, deque
+from dataclasses import dataclass, field
 from ..backends import by_place, generates, prefills
 from ..identity import copy_is_current, last_used, short_key, worth_keeping
 from ..protocol.body import (common_prefix, deepest_shared, head_of,
@@ -11,9 +12,10 @@ from ..sizing import VISION
 from ..store.backendlog import CacheWatch, read_config, read_vision
 from ..store.events import EventLog
 from ..store.files import adopt_files, opening_key, shelf_of, trim_openings
-from ..transport import Gone, Rejected
-from ..backend.link import Link
-from ..backend.poll import counters, read_rate, slot_state, stats
+from ..transport import Gone, Overloaded, Rejected, reader_released
+from ..backend.link import LOOK_TIMEOUT, Link
+from ..backend.poll import (accepted_positions, counters, read_rate,
+                            slot_state, stats)
 from .turn import Turn
 from .machine import Flow, History, Machine
 
@@ -34,6 +36,30 @@ def disk_summary(pins, openings, opening_bytes, tuning):
                          "budget": tuning.block_budget},
             "bases": {"count": kinds.count("base")},
             "deeps": {"count": kinds.count("deep")}}
+
+
+# Polls a refused restore ranks a generator last for: see _refusal_lapse.
+REFUSAL_POLLS = 3
+
+
+@dataclass(eq=False)
+class Place:
+    """One carried turn's place in the generate queue. Compared by identity:
+    two turns of one size, read on one reader, are still two places."""
+
+    tokens: int
+    source: dict
+    path: str | None
+    # The generators it counts against in Pool.generate_waits.
+    names: list = field(default_factory=list)
+    # True until its handoff ends.
+    waiting: bool = True
+    # True while it holds a generator slot and restores into it. It then
+    # keeps back no slot for itself, and keeps its place in case the
+    # restore is refused.
+    holding: bool = False
+    # The generators that refused its restore. It does not take them again.
+    refused: set = field(default_factory=set)
 
 
 class Pool:
@@ -67,7 +93,7 @@ class Pool:
         self.link = link or Link(post_timeout=self.tuning.post_timeout)
         self.backends = [dict(b, slots=1, n_ctx=0, busy=0, up=False, served=0, model="",
                               stats={}, slots_detail=[], slot_prev={}, misses=0,
-                              cache={}, draining=False,
+                              cache={}, draining=False, down_reason=None,
                               # slot id -> how many saves are reading it.
                               saving=Counter(),
                               # Slots a carried turn was handed before its
@@ -76,7 +102,10 @@ class Pool:
                               # Bumped on every restart. A save queued before
                               # one cannot write a slot the fresh backend now
                               # holds, even though its record kept the claim.
-                              generation=0)
+                              generation=0,
+                              # When it last refused a restore that a peer
+                              # then took, or None. See _refused_lately.
+                              refused_at=None)
                          for b in backends]
         # Each backend reports prompt cache evictions only in its own log.
         self.cache_watch = {be["name"]: CacheWatch(
@@ -112,7 +141,13 @@ class Pool:
         self.heads = {}
         self.waiting = 0          # requests with no free slot yet
         self.waiters = {}         # ticket -> the waiting request
-        # Turns read and parked, waiting for a slot on the backend named.
+        # The carried turns waiting for a generator slot, first come first,
+        # one queue for every generator. Written only by _join_generate_queue
+        # and _leave_generate_queue: a place joins when the handoff begins
+        # and leaves when it has its slot, or when the handoff ends.
+        self.generate_queue = []
+        # Backend name -> the turns in the generate queue it could serve.
+        # _owed reads it: a read there would pass them.
         self.generate_waits = Counter()
         self.wait_seq = 0
         self.flow = Flow(self.tuning.flow_log)
@@ -123,6 +158,19 @@ class Pool:
         self.history = History(self.tuning.history_keep, self.tuning.history_step,
                                self.tuning.stall_rate)
         self.machine = Machine(gpu_poll=self.tuning.gpu_poll)
+        # The long-memory `sample` event: the poll it is due on, the counters
+        # and slot-seconds charged since the last one. The 10-minute History
+        # keeps none of this past its window.
+        self.poll_count = 0
+        self.sample_at = None
+        self.sample_since = None
+        self.sample_counters = {}
+        self.sample_delta = {}
+        self.sample_charge = {}
+        # backend name -> [(phase, tg_rate)] the last poll saw. Slot-seconds
+        # are charged to this, the earlier poll's phase, as History charges
+        # its own `state`.
+        self.sample_slots = {}
         self.loads = {}           # opening key -> times a request loaded it
         self.mounts = []          # disk usage, refreshed every mount_poll
         self.mounts_at = 0.0
@@ -217,16 +265,17 @@ class Pool:
     def _doomed(self, held, keep=None):
         """Which of `held` a park_budget sweep drops, in _sweep_order order.
         The rule both halves of the sweep read: a copy past the budget goes,
-        except `keep` (the copy just written, which _sweep_order front-loads)
-        and any record with `parking` set, which is the copy being written
-        now and must not have its file pulled out from under it. Held under
-        the lock."""
+        except `keep` (the copy just written, which _sweep_order front-loads),
+        any record with `parking` set, which is the copy being written now
+        and must not have its file pulled out from under it, and the copy of
+        a conversation whose turn is open: a turn waiting for a generator is
+        only in its copy. Held under the lock."""
         doomed, total = set(), 0
         for name in held:
             record = self.pins[name]
             total += record.get("bytes") or 0
             if (total > self.tuning.park_budget and name != keep
-                    and not record.get("parking")):
+                    and not record.get("parking") and name not in self.turns):
                 doomed.add(name)
         return doomed
 
@@ -280,14 +329,31 @@ class Pool:
             self.waiters[self.wait_seq] = {"conv": conv, "tokens": tokens,
                                            "images": images,
                                            "image_tokens": image_tokens_,
+                                           # Set by _note_wait while this
+                                           # request is still waiting.
+                                           "reason": None,
                                            "since": time.time()}
             self.waiting = len(self.waiters)
             return self.wait_seq
 
     def end_wait(self, ticket):
+        """Stop counting a request as waiting. Returns why it waited, for the
+        request record: the reason snapshotted while it was still in the
+        queue, or None when it never had to wait."""
         with self.cv:
-            self.waiters.pop(ticket, None)
+            waiter = self.waiters.pop(ticket, None)
             self.waiting = len(self.waiters)
+            return (waiter or {}).get("reason")
+
+    def _note_wait(self, ticket):
+        """Snapshot why a waiter is about to wait, onto the waiter. Held under
+        the lock: `_wait_reason` has to run while the waiter is still in the
+        queue and before `_take` re-points the record at the backend that
+        takes it. Classified any later, every served request reads `pinned`
+        and `turn`/`big` are unreachable."""
+        waiter = self.waiters.get(ticket) if ticket is not None else None
+        if waiter is not None:
+            waiter["reason"] = self._wait_reason(ticket, waiter)
 
     def claim_turn(self, conv, ticket, alive=None, kind=None):
         """Hold this conversation until finish_turn. One turn of it at a time.
@@ -302,6 +368,8 @@ class Pool:
                 if alive is not None and not alive():
                     return False
                 began = began or time.time()
+                # Snapshot before the wait: this is a wait for the turn ahead.
+                self._note_wait(ticket)
                 self.cv.wait(1.0)
             self.turns[conv] = ticket
             # Noted here, not in begin_wait: a waiting turn must not move the
@@ -325,29 +393,35 @@ class Pool:
                 del self.turns[conv]
                 self.cv.notify_all()
 
+    def _wait_reason(self, ticket, w):
+        """Why one waiter is waiting: `turn`, `pinned`, `big` or `prefill`, or
+        None when there is no such waiter. Held under the lock."""
+        if w is None:
+            return None
+        takers = [be for be in self.backends
+                  if be["up"] and not be.get("draining") and prefills(be)]
+        largest = max([be["n_ctx"] for be in takers], default=0)
+        record = self.pins.get(w["conv"]) if w["conv"] else None
+        pinned = record["backend"] if record else None
+        held = self.turns.get(w["conv"]) if w["conv"] else None
+        if held is not None and held != ticket:
+            return "turn"
+        if pinned and any(be["name"] == pinned and be["up"]
+                          and prefills(be) for be in self.backends):
+            return "pinned"
+        if w["tokens"] > largest:
+            return "big"
+        return "prefill"
+
     def _waiting_detail(self, now):
         """Each waiter, and what it waits for. Held under the lock. A pin is
         named only when acquire would wait for it: a pin to a generator is
         dropped at once."""
-        takers = [be for be in self.backends
-                  if be["up"] and not be.get("draining") and prefills(be)]
-        largest = max([be["n_ctx"] for be in takers], default=0)
         rows = []
         for ticket, w in self.waiters.items():
+            waiting_on = self._wait_reason(ticket, w)
             record = self.pins.get(w["conv"]) if w["conv"] else None
             pinned = record["backend"] if record else None
-            held = self.turns.get(w["conv"])
-            if held is not None and held != ticket:
-                waiting_on = "turn"
-            elif pinned and any(be["name"] == pinned and be["up"]
-                                and prefills(be) for be in self.backends):
-                waiting_on = "pinned"
-            elif w["tokens"] > largest:
-                waiting_on = "big"
-            else:
-                waiting_on = "prefill"
-            # `tokens` includes reply_tokens, as begin_wait was handed it. The
-            # fix is for the ticket to carry prompt and room as two numbers.
             rows.append({"conv": short_key(w["conv"]), "since": w["since"],
                          "waited": round(now - w["since"], 1),
                          "tokens": w["tokens"], "waiting_on": waiting_on,
@@ -359,18 +433,25 @@ class Pool:
 
     def note_request(self, conv, be, path, took, waited, started, tokens,
                      read_prompt_n=None, read_cache_n=None,
-                     images=0, image_tokens_=0):
+                     images=0, image_tokens_=0, **extra):
         """Record one finished request for the dashboard. `tokens` has the
         reply room taken off. The two read counts come from the reply's
-        `timings`, None for a turn that never read."""
+        `timings`, None for a turn that never read. `extra` is the decomposed
+        request event's own fields, carried through so the dashboard and the
+        log say the same thing.
+
+        The names differ by reader: the dashboard row shows them as `read`
+        and `reused`, the event keeps the reply's own `read_prompt_n` and
+        `read_cache_n` (see turn.run)."""
         with self.cv:
-            self.recent_requests.appendleft({
-                "conv": short_key(conv), "backend": be["name"], "path": path,
-                "took": round(took, 1), "waited": round(waited, 1),
-                "started": started, "tokens": tokens,
-                "read": read_prompt_n, "reused": read_cache_n,
-                "images": images, "image_tokens": image_tokens_,
-                "at": time.time()})
+            row = {"conv": short_key(conv), "backend": be["name"], "path": path,
+                   "took": round(took, 1), "waited": round(waited, 1),
+                   "started": started, "tokens": tokens,
+                   "read": read_prompt_n, "reused": read_cache_n,
+                   "images": images, "image_tokens": image_tokens_,
+                   "at": time.time()}
+            row.update({k: v for k, v in extra.items() if v is not None})
+            self.recent_requests.appendleft(row)
 
     def _read_mounts(self, now):
         """Free space on the disks the slot files land on, refreshed every
@@ -459,7 +540,8 @@ class Pool:
             return
         value = counters(text)
         be["counters"] = dict(value)      # raw, so a reset can mark this point
-        be["stats"] = stats(self.since_reset(be, value))
+        be["stats"] = stats(self.since_reset(be, value), accepted_positions(text),
+                            value)
 
     def _read_slots(self, be, raw=None):
         """Per-slot state, so a 3-slot backend is not a single average. `raw`
@@ -492,10 +574,13 @@ class Pool:
                     be["model"] = props.get("model_alias") or ""
                     self._read_metrics(be)
                     self._read_slots(be)
-                    self._read_cache(be)
                     up = True
                 except Exception:
                     up = False
+                # The log is read even while the backend is down: that is
+                # where a crash says why, and the poll where it went down is
+                # the only one that sees the line.
+                self._read_cache(be)
                 # Two misses before down: a loaded box can miss a 3 second
                 # deadline once, and down re-pins every waiting conversation.
                 if up:
@@ -506,10 +591,20 @@ class Pool:
                 came_back = up and not be["up"] and be.get("seen")
                 if up != be["up"]:
                     if up:
+                        # The build and the settings are printed once, and
+                        # read here: the one line that says which code this
+                        # instance runs.
+                        self._note_up(be)
                         print(f"[router] {be['name']} is up: "
                               f"{be['slots']} slots, {be['n_ctx']} ctx each", flush=True)
                     else:
-                        print(f"[router] {be['name']} is down", flush=True)
+                        self._note_down(be)
+                        print(f"[router] {be['name']} is down"
+                              + (f": {be['down_reason']}" if be["down_reason"]
+                                 else ""), flush=True)
+                elif not up:
+                    # Already down. A later error line replaces why it is.
+                    self._note_down_reason(be)
                 with self.cv:
                     be["up"] = up
                     if up:
@@ -527,8 +622,74 @@ class Pool:
                 print(f"[router] machine sample failed: {err}", flush=True)
             with self.cv:
                 self.history.push(self.backends, now)
-                self.history.push_load(self.machine.gauges())
+                self.history.push_load(self.machine.gauges(self.backends))
+            self._sample(now)
             time.sleep(self.tuning.poll)
+
+    @staticmethod
+    def _charge_empty():
+        return {"read": 0.0, "gen": 0.0, "stalled": 0.0}
+
+    def _sample(self, now):
+        """Charge one poll's slot-seconds, and every sample_every polls write
+        the `sample` event. The 10-minute History drops what this keeps: it is
+        the series a slow question is answered from.
+
+        Slot-seconds follow History's rule: between two polls a slot stays in
+        the phase the earlier poll saw, so a phase boundary is charged to the
+        phase that opened the interval, not the one that closed it. The
+        earlier poll's phases are kept in `sample_slots`, as History keeps
+        them in its own `state`."""
+        self.poll_count += 1
+        dt = now - (self.sample_at or now)
+        self.sample_at = now
+        with self.cv:
+            for be in self.backends:
+                name = be["name"]
+                charge = self.sample_charge.setdefault(name, self._charge_empty())
+                for phase, rate in self.sample_slots.get(name) or ():
+                    if phase == "reading":
+                        charge["read"] += dt
+                    elif phase == "generating":
+                        stalled = (rate is not None
+                                   and rate < self.tuning.stall_rate)
+                        charge["stalled" if stalled else "gen"] += dt
+                # Counters are cumulative, so the sample carries the rise
+                # since the last one. A counter that went backwards is a
+                # restart, taken as it stands, as since_reset takes it.
+                now_counters = be.get("counters") or {}
+                was = self.sample_counters.get(name)
+                if was is not None:
+                    delta = self.sample_delta.setdefault(name, {})
+                    for key, value in now_counters.items():
+                        grew = (value - was.get(key, 0) if value >= was.get(key, 0)
+                                else value)
+                        delta[key] = delta.get(key, 0) + grew
+                self.sample_counters[name] = dict(now_counters)
+            # The phase this poll saw, for the interval that follows it.
+            self.sample_slots = {
+                be["name"]: [(s.get("phase"), s.get("tg_rate"))
+                             for s in be.get("slots_detail") or []]
+                for be in self.backends if be.get("up")}
+        if self.poll_count % self.tuning.sample_every:
+            return
+        counters = {name: dict(delta) for name, delta in self.sample_delta.items()}
+        charges = {}
+        for be in self.backends:
+            name = be["name"]
+            charges[name] = {k: round(v, 1)
+                             for k, v in self.sample_charge[name].items()}
+            self.sample_charge[name] = self._charge_empty()
+        self.sample_delta = {}
+        self.events.write(
+            "sample", seconds=round(now - (self.sample_since or now), 1),
+            machine=self.machine.gauges(self.backends),
+            counters=counters,
+            cache={be["name"]: dict(be.get("cache") or {})
+                   for be in self.backends},
+            disk=self.store.disks(),
+            slot_seconds=charges)
+        self.sample_since = now
 
     def _read_cache(self, be):
         """Total the prompt cache events this backend has logged."""
@@ -543,6 +704,34 @@ class Pool:
                   f"holding {watch.stats['prompts']} prompts "
                   f"in {watch.stats['used_mib']:.0f} of "
                   f"{watch.stats['limit_mib']:.0f} MiB", flush=True)
+
+    def _note_up(self, be):
+        """One `up` event: the code and settings this instance came back
+        with, read from its log. The build is the one line that says which
+        code is running, and the poll is where the log has just been read."""
+        config = self.read_settings(be)
+        be["down_reason"] = None
+        self.events.write("up", backend=be["name"], build=config.get("build"),
+                          config=config, ctx=be["n_ctx"], node=be.get("node"))
+
+    def _note_down(self, be):
+        """Remember why a backend went down, from the last error its log
+        showed, and write one `down` event for the outage. Downtime is
+        otherwise invisible except by inference from the next `up`."""
+        reason = (be.get("cache") or {}).get("last_error")
+        be["down_reason"] = reason
+        be["down_since"] = time.time()
+        self.events.write("down", backend=be["name"], node=be.get("node"),
+                          reason=reason, since=be["down_since"])
+
+    def _note_down_reason(self, be):
+        """A later error line during an outage is why it is down now. The
+        poll reads the log while the backend is down, so this is where a
+        `CUDA error` or `failed to allocate` that arrives after the
+        transition replaces the reason on record. Held by the caller."""
+        reason = (be.get("cache") or {}).get("last_error")
+        if reason and reason != be.get("down_reason"):
+            be["down_reason"] = reason
 
     def pick_slot(self, be, conv):
         """The slot this read should use on this backend. The router chooses:
@@ -561,9 +750,6 @@ class Pool:
                     # Nor while a carried turn is about to restore over it.
                     and record["slot"] not in be["saving"]
                     and record["slot"] not in be["handed"]):
-                # `taken` below is built from `using`. Without this a
-                # second request could be handed this warm slot.
-                record["using"] = record["slot"]
                 return record["slot"]
             taken = self._turn_slots(be, skip=conv)
             detail = be.get("slots_detail") or []
@@ -577,11 +763,8 @@ class Pool:
             # None rather than ids[0]: a slot a save is still reading must
             # not be handed out, or the copy lands under the wrong
             # conversation's name. acquire treats the backend as full.
-            slot = next((i for i in ids if i not in taken and i not in working),
+            return next((i for i in ids if i not in taken and i not in working),
                         next((i for i in ids if i not in taken), None))
-            if slot is not None and record is not None:
-                record["using"] = slot
-            return slot
 
     def _reading_rank(self, be):
         """Order backends for a prompt that must be read somewhere. A socket
@@ -680,18 +863,26 @@ class Pool:
         return True
 
     def largest(self, path=None):
-        """The largest prompt any prefiller will read. A generator's ctx does
-        not count: a conversation pinned to one spills to a prefiller."""
-        return max([be["n_ctx"] for be in self.backends
+        """The largest prompt of this path that can be served: one an up
+        prefiller reads and a generator of the path holds. A generator that
+        is down counts at its last ctx, because a turn waits for it."""
+        read = max([be["n_ctx"] for be in self.backends
                     if be["up"] and prefills(be, path)], default=0)
+        made = max([be["n_ctx"] for be in self.backends
+                    if generates(be, path)], default=0)
+        return min(read, made)
 
-    def acquire(self, conv, tokens, alive=None, path=None):
+    def acquire(self, conv, tokens, alive=None, path=None, ticket=None):
         """Take a slot on the backend holding this conversation. Answers
         (backend, slot), or None.
 
         A busy box is a queue, not a refusal, so the wait has no deadline. It
         ends when a slot frees, when no backend can serve the request, or when
-        `alive` says the client left. A pin holds for pin_patience."""
+        `alive` says the client left. A pin holds for pin_patience.
+
+        `ticket` is this request's wait ticket: the reason it waited is
+        snapshotted before each wait, while `_wait_reason` still reads the
+        queue and the un-re-pointed record (see `_note_wait`)."""
         patience = time.time() + self.tuning.pin_patience
         spill = False              # set once the pin is given up on
         kept = set()               # free backends held back for generating
@@ -706,7 +897,7 @@ class Pool:
 
                 if target:
                     if prefills(target, path) and self._usable(target, tokens):
-                        if self._owed(target, conv, tokens):
+                        if self._owed(target, conv, tokens, path):
                             kept.add(target["name"])
                         else:
                             got = self._take(target, conv, tokens)
@@ -723,9 +914,10 @@ class Pool:
 
                 if not target:
                     free = [b for b in self.backends
-                            if prefills(b, path) and self._usable(b, tokens)]
+                            if self._reads_for(b, conv, path)
+                            and self._usable(b, tokens)]
                     owed = {b["name"] for b in free
-                            if self._owed(b, conv, tokens)}
+                            if self._owed(b, conv, tokens, path)}
                     kept |= owed
                     for be in sorted(free, key=self._reading_rank):
                         if be["name"] in owed:
@@ -739,7 +931,8 @@ class Pool:
 
                 # Nothing that could serve this is up. Waiting cannot help.
                 served_by = target is not None or any(
-                    b["up"] and prefills(b, path) for b in self.backends)
+                    b["up"] and self._reads_for(b, conv, path)
+                    for b in self.backends)
                 if not served_by:
                     return None
                 if alive is not None and not alive():
@@ -749,6 +942,9 @@ class Pool:
                 if target and time.time() > patience:
                     spill = True
 
+                # Snapshot the reason before the wait. Once a slot is taken,
+                # the record points at the taker and every reason reads pinned.
+                self._note_wait(ticket)
                 self.cv.wait(1.0)
 
         # Printed with the lock let go: the condition is the one every turn's
@@ -757,7 +953,28 @@ class Pool:
             print(line, flush=True)
         return got
 
-    def _owed(self, be, conv, tokens):
+    @staticmethod
+    def _reads_for(be, conv, path=None):
+        """May this turn be read on `be`. A turn with no conversation has no
+        pin, so no slot to carry: it is read only where it may generate."""
+        return prefills(be, path) and (bool(conv) or generates(be, path))
+
+    def needs_carry_key(self, path=None):
+        """True when no backend may both read and answer this path. A turn
+        with no conversation then needs a key of its own to be carried, or
+        it has nowhere to be read."""
+        return not any(self._reads_for(be, None, path) for be in self.backends)
+
+    def forget(self, conv):
+        """Drop what the router holds for a conversation it keeps nothing of:
+        its record, and the copy that carried it."""
+        with self.cv:
+            record = self.pins.pop(conv, None)
+        if record and record.get("parked"):
+            self.store.drop(record["parked"])
+            self.save_pins()
+
+    def _owed(self, be, conv, tokens, path=None):
         """True when reading this turn here would keep another turn from
         generating here. Held under the lock.
 
@@ -767,15 +984,16 @@ class Pool:
         it: no turn waits to generate here, no turn whose cache is in a slot
         here waits to come back, and the read ends before every read in
         flight whose turn moves here, at the rates each reader has shown. A
-        read onto the conversation's own cache in a slot here is never held:
-        read anywhere else, it costs a copy out and a carry back."""
-        if not generates(be):
-            return False
-        record = self.pins.get(conv) if conv else None
-        if self._holds_here(record, be):
+        read onto the conversation's own cache in a slot here is held only
+        for a turn in the generate queue, which a read must never pass: read
+        anywhere else, it costs a copy out and a carry back."""
+        if not generates(be, path):
             return False
         if self.generate_waits[be["name"]]:
             return True
+        record = self.pins.get(conv) if conv else None
+        if self._holds_here(record, be):
+            return False
         for w in self.waiters.values():
             other = self.pins.get(w["conv"]) if w["conv"] != conv else None
             # A waiter that cannot fit on `be` must spill elsewhere, so it
@@ -796,7 +1014,8 @@ class Pool:
             if (name == conv or not other.get("inflight") or other.get("stays")
                     or reader is None
                     or reader is be or not self._read_rate(reader)
-                    or self.generator(0, reader) is not be):
+                    or all(peer is not be
+                           for peer in self._generators(0, reader, path))):
                 continue
             left = self._read_left(reader, other)
             if left is None:
@@ -877,15 +1096,23 @@ class Pool:
                 tokens=tokens,
                 last=time.time(),
                 inflight=True,
+                # `_turn_slots` is built from `using`. Set here and not in
+                # pick_slot, where a first turn has no record yet, so the
+                # next turn was handed the slot this one reads in.
+                using=slot,
                 turns=record.get("turns", 0) + 1)
             self.pins.move_to_end(conv)
             while len(self.pins) > self.tuning.max_pins:
                 # Least recently used first, but never a record a save is
                 # reading or a turn is still on: evicting one drops its copy
                 # from the map and its `using` from _turn_slots, and its slot
-                # can be handed out mid-read.
+                # can be handed out mid-read. A turn waiting for a generator
+                # holds no slot and no `inflight`, but keeps its claim until
+                # it finishes; its parked copy is the reply it will carry, so
+                # evicting the record would delete it and fail the carry.
                 victim = next((name for name, p in self.pins.items()
-                               if not p.get("inflight") and not p.get("parking")),
+                               if not p.get("inflight") and not p.get("parking")
+                               and name not in self.turns),
                               None)
                 if victim is None:
                     break
@@ -919,6 +1146,7 @@ class Pool:
         for be in self.backends:
             if be["name"] == name:
                 be["generation"] += 1
+                be["refused_at"] = None
         for record in self.pins.values():
             if (record.get("backend") == name
                     and not record.get("inflight")
@@ -950,6 +1178,22 @@ class Pool:
             record = self.pins.get(conv)
             return bool(record) and record["slot"] is not None
 
+    def pin_slot(self, conv):
+        """The slot this conversation's cache is in now, or None. Held under
+        the lock: hand_off moves it between a read and the reply."""
+        with self.cv:
+            record = self.pins.get(conv) if conv else None
+            return record.get("slot") if record else None
+
+    def readers_on_node(self, node):
+        """Slots reading a prompt on this node now, for the request record:
+        a read is what makes a generator crawl, and it is already too late
+        once the reply is out."""
+        with self.cv:
+            return sum(1 for be in self.backends if be.get("node") == node
+                       for slot in (be.get("slots_detail") or [])
+                       if slot.get("phase") == "reading")
+
     def note_slot(self, conv, slot):
         """Record which slot served this conversation, for the save."""
         with self.cv:
@@ -957,8 +1201,9 @@ class Pool:
             if record:
                 record["slot"] = slot
 
-    def _free_slot(self, be):
-        """A slot id on this backend that is not working, or None.
+    def _free_generator_slots(self, be):
+        """The slots on this generator a carried turn can take now, lowest
+        first, no more than `busy` leaves room for. Held under the lock.
 
         The same three accounts pick_slot reads, for the generate side: a slot
         another turn was handed, a slot a copy is being read out of, and the
@@ -966,14 +1211,14 @@ class Pool:
         one window were told the same slot and the second restore landed on
         the first turn's cache. `handed` is the fourth: a slot this router
         gave a carry whose restore has not landed yet."""
+        room = be["slots"] - be["busy"]
+        if room <= 0:
+            return []
         taken = self._turn_slots(be) | set(be["saving"]) | be["handed"]
         detail = be.get("slots_detail") or []
-        if not detail:
-            return None if 0 in taken else 0   # nothing reported yet
-        for slot in detail:
-            if not slot["busy"] and slot["id"] not in taken:
-                return slot["id"]
-        return None
+        ids = ([slot["id"] for slot in detail if not slot["busy"]] if detail
+               else range(be["slots"]))      # nothing reported yet
+        return [slot for slot in ids if slot not in taken][:room]
 
     def ensure_parked(self, be, skip_conv, remove=None):
         """Copy every cache on this backend to disk before a request lands. A
@@ -1494,7 +1739,7 @@ class Pool:
         return len(kept)
 
     def hand_off(self, conv, source, tokens, remove=None, alive=None,
-                 migrate=True):
+                 migrate=True, path=None):
         """Move a conversation to the backend it generates on.
 
         The prefiller is released before the wait to generate. The other
@@ -1502,13 +1747,17 @@ class Pool:
         Between the save and the restore the conversation is parked, so a
         failure leaves it parked, not lost.
 
-        Three ways out, and they say different things about who holds
+        Five ways out, and they say different things about who holds
         `source`:
           `source`  nothing was carried, and the caller still holds it
           None      the cache is parked and `source` is already released
           Gone      the client left before any of that. Nothing is parked,
                     the caller still holds `source`, and its ending is the
                     one that releases it and parks what the read got through
+          Rejected  no generator could take it. The caller holds `source`
+                    again, unless the exception's `reader_released` says the
+                    reader was given back for the wait
+          Overloaded  none did within generate_patience. As Rejected
 
         `migrate` false asks for a turn that is not worth carrying: a park and
         a recall of the whole slot, to write one token. A source that may not
@@ -1517,79 +1766,143 @@ class Pool:
         """
         remove = remove or self.store.drop
         if not self.tuning.handoff:
-            return self._stay(source, "the handoff is turned off")
-        if not migrate and generates(source):
-            return self._stay(source, "this turn is not worth carrying")
-        target = self.generator(tokens, source)
-        while target is None and not generates(source):
-            # Nothing to carry this to, and the instance holding it does
-            # not generate. Wait, holding a prefill slot.
-            if alive is not None and not alive():
-                # The client leaving mid-turn, which the caller's ending
-                # already finishes. The give-up below is not: past the save
-                # the cache is on disk and only the reply is lost.
-                raise Gone("while it waited for a slot to generate in")
-            with self.cv:
-                self.cv.wait(1.0)
-            target = self.generator(tokens, source)
-        if target is None or target is source:
-            return self._stay(source, "nothing that generates can take it")
+            return self._stay(source, "the handoff is turned off", path)
+        deadline = time.time() + self.tuning.generate_patience
+        if not migrate and generates(source, path):
+            return self._stay(source, "this turn is not worth carrying", path)
         with self.cv:
-            record = self.pins.get(conv)
-            slot = record["slot"] if record else None
-        if slot is None:
-            return self._stay(source, "its prompt is in no slot to carry")
-
-        if not self._save_park(conv, source, slot, remove, settle=False):
-            return self._stay(source, "the slot had already changed hands")
-        with self.cv:
-            name = self.pins[conv]["parked"]
-            written = self.pins[conv].get("bytes") or 0
-            source["busy"] -= 1            # the reader takes the next prompt
-            self.flow.note(conv, "generate-queue")
-            self.cv.notify_all()
-        queued = time.time()
-
+            nowhere = (generates(source, path)
+                       and not self._generators(tokens, source, path))
+            place = (None if nowhere
+                     else self._join_generate_queue(tokens, source, path))
+        if nowhere:
+            return self._stay(source, "nothing that generates can take it",
+                              path)
         try:
-            while True:
-                # None once the last generator went away.
-                free = None if target is None else self._wait_to_generate(target, alive)
-                if free is not None:
-                    waited = time.time() - queued
-                    break
-                if alive is not None and not alive():
-                    return None                # parked, and nobody to answer
-                if generates(source):
-                    # The generator went away. A slow answer beats none.
-                    with self.cv:
-                        source["busy"] += 1
-                    return source
-                # `generate: false` is an operator's setting. The turn is parked
-                # on disk, the cheapest place to wait. Wait for a generator.
-                target = self.generator(tokens, source)
-                if target is None:
+            return self._carry(conv, source, place, alive, deadline, remove)
+        finally:
+            with self.cv:
+                self._leave_generate_queue(place)
+
+    def _carry(self, conv, source, place, alive, deadline, remove):
+        """hand_off from the turn's place in the generate queue on. Its ways
+        out are hand_off's."""
+        tokens, path = place.tokens, place.path
+        released = False
+        # Only for a reader that may not answer the path: one that may keeps
+        # its slot, and answers itself when every generator is gone.
+        with self.cv:
+            nothing_up = (not generates(source, path)
+                          and not self._generators(tokens, source, path))
+        if nothing_up:
+            # Nothing generates this path yet and the instance holding it
+            # does not. Park the read and give its slot back, then wait
+            # holding nothing: a read left holding the slot starves every
+            # other prefill on the instance, typed turns included, for as
+            # long as the wait lasts.
+            try:
+                while nothing_up:
+                    if alive is not None and not alive():
+                        # The client leaving mid-turn. Past a release the
+                        # cache is already parked and the caller's ending
+                        # finishes it: `None` says so. Before one the
+                        # give-up is the caller's to finish: it still holds
+                        # `source` and parks what the read got through.
+                        if released:
+                            return None        # parked, and nobody to answer
+                        raise Gone("while it waited for a slot to generate in")
+                    if time.time() > deadline:
+                        return self._out_of_patience(source, released, path)
+                    if not released:
+                        released = self._park_and_release(conv, source, remove)
                     with self.cv:
                         self.cv.wait(1.0)
-
-            # The restore writes over the slot, as a read landing here would.
-            # ensure_parked is inside the try too: a save that throws must
-            # still give back the slot and the busy count the carry took, or
-            # the generator keeps a slot no turn holds. "A slow answer beats
-            # none."
-            try:
-                self.ensure_parked(target, conv, remove)
-                self.link.restore(target, free, name)
+                        nothing_up = not self._generators(tokens, source, path)
             except Exception as err:
-                print(f"[router] {short_key(conv)} could not be carried to "
-                      f"{target['name']}: {err}", flush=True)
+                # Before a release the caller still holds the reader.
+                if released:
+                    raise reader_released(err)
+                raise
+        if not released:
+            with self.cv:
+                record = self.pins.get(conv)
+                slot = record["slot"] if record else None
+            if slot is None:
+                return self._carry_failed(
+                    source, "its prompt is in no slot to carry", path)
+
+            if not self._save_park(conv, source, slot, remove, settle=False):
+                return self._carry_failed(
+                    source, "the slot had already changed hands", path)
+            with self.cv:
+                record = self.pins[conv]
+                name = record["parked"]
+                written = record.get("bytes") or 0
+                got = self._claim_generator(place)
+                if got is None:
+                    released = self._let_go_for_the_wait(record, source, path)
+                source["busy"] -= 1        # the reader takes the next prompt
+                self.flow.note(conv, "generate-queue")
+                self.cv.notify_all()
+            if released:
+                self.store.settle(name)    # the wait can be long
+        else:
+            # The read is already parked and the slot it was read in given
+            # back, so the copy is what travels from here; there is nothing
+            # left to take out of `source`.
+            with self.cv:
+                record = self.pins.get(conv) or {}
+                name = record.get("parked")
+                written = record.get("bytes") or 0
+            got = None
+        queued = time.time()
+
+        # A read is released only from a reader that may not answer this
+        # path, so a way out below that answers on `source` finds the prompt
+        # still in the slot this turn holds there.
+        try:
+            while True:
+                if got is None:
+                    try:
+                        got = self._wait_to_generate(place, alive, deadline)
+                    except Exception as err:
+                        raise self._hand_back(source, released, err)
+                if got is None:
+                    if alive is not None and not alive():
+                        if not released:
+                            self._end_read_claim(conv)
+                        return None            # parked, and nobody to answer
+                    if not released:
+                        with self.cv:
+                            source["busy"] += 1    # its slot is still claimed
+                            gone = not self._untried_generators(place)
+                        if gone and generates(source, path):
+                            return source      # a slow answer beats none
+                    return self._out_of_patience(source, released, path)
+                target, free = got
+                if self._restore(conv, target, free, name, remove):
+                    break
+                got = None
                 with self.cv:
-                    target["busy"] -= 1
-                    target["handed"].discard(free)
-                    source["busy"] += 1        # it generates where it read instead
-                    self.cv.notify_all()
-                return self._stay(source, f"{target['name']} refused the restore")
+                    retry = self._refused(place, target, free)
+                    if retry and not released:
+                        released = self._let_go_for_the_wait(
+                            self.pins.get(conv) or {}, source, path)
+                        if released:
+                            self.store.settle(name)    # the wait can be long
+                    elif not retry and not released:
+                        source["busy"] += 1    # its slot is still claimed
+                if retry:
+                    continue                   # a peer it has not tried
+                why = f"{target['name']} refused the restore"
+                if released:
+                    raise reader_released(Rejected(
+                        f"no generator could take its prompt ({why})"))
+                return self._carry_failed(source, why, path)
+            waited = time.time() - queued
 
             with self.cv:
+                self._note_refusals(place, target)
                 target["handed"].discard(free)
                 record = self.pins.get(conv)
                 if record:
@@ -1614,58 +1927,324 @@ class Pool:
         finally:
             self.store.settle(name)        # read by the target, or by nobody
 
-    def _stay(self, source, why):
+    def _restore(self, conv, target, slot, name, remove):
+        """Put the carried copy into the generator slot. False when the
+        generator refused it. The restore writes over the slot, as a read
+        landing here would, so the cache in it is parked first. A save that
+        throws is a refusal too: the slot and the busy count the carry took
+        must still go back, or the generator keeps a slot no turn holds."""
+        try:
+            self.ensure_parked(target, conv, remove)
+            self.link.restore(target, slot, name)
+        except Exception as err:
+            print(f"[router] {short_key(conv)} could not be carried to "
+                  f"{target['name']}: {err}", flush=True)
+            return False
+        return True
+
+    def _park_and_release(self, conv, source, remove=None):
+        """Park the read a waiting turn made and give its slot back, so the
+        wait holds nothing and the instance is free to read the next prompt.
+
+        False when there is no copy to wait on: the caller keeps holding
+        `source`, as the give-up paths expect. The copy is the read's whole
+        value, so once it is parked the slot is only where the prompt was
+        read; another turn taking it loses nothing."""
+        with self.cv:
+            record = self.pins.get(conv) if conv else None
+            slot = record["slot"] if record else None
+        if slot is None:
+            return False
+        # Settled: the wait to generate can run to generate_patience, so the
+        # copy has to outlive the pages the read left behind.
+        self.park_partial(conv, source, slot, remove)
+        with self.cv:
+            record = self.pins.get(conv)
+            if not record or not copy_is_current(record):
+                return False               # nothing to wait on yet; try again
+            self._let_go_of_read(record)
+            source["busy"] -= 1            # the reader takes the next prompt
+            self.flow.note(conv, "generate-queue")
+            self.cv.notify_all()
+        return True
+
+    def _end_read_claim(self, conv):
+        """End the claim a held read keeps on its slot, for a hand_off that
+        answers None: the caller then releases nothing. `busy` is already
+        lowered. The slot and the copy both still hold the prompt, so the
+        pin keeps naming both."""
+        with self.cv:
+            record = self.pins.get(conv)
+            if record:
+                record.pop("using", None)
+                record["inflight"] = False
+                record["last"] = time.time()
+            self.cv.notify_all()
+
+    def _let_go_for_the_wait(self, record, source, path):
+        """Let go of the reader's slot for a wait to generate, when the
+        reader may not answer this path. True when it let go. Held under
+        the lock; `busy` is the caller's.
+
+        Such a reader has no use for the slot during the wait, so the next
+        prompt is read there. Held, it sat idle: 1154 of 1310 long waits on
+        prefill ended within 3 s of a carry out of the reader holding it."""
+        if generates(source, path):
+            return False
+        self._let_go_of_read(record)
+        return True
+
+    @staticmethod
+    def _let_go_of_read(record):
+        """Leave a parked read's pin holding no slot, so the next prompt can
+        be read there. The pin then names only the copy. Held under the lock:
+        the caller lowers `busy` in the same hold."""
+        record["slot"] = None
+        record.pop("using", None)
+        record["inflight"] = False
+        record["last"] = time.time()
+
+    def _stay(self, source, why, path=None):
         """Generate where the prompt was read, because carrying it failed. Said
         aloud when the instance is set not to generate: nothing was carried,
         so there is no copy for a generator to restore."""
-        if not generates(source):
+        if not generates(source, path):
             print(f"[router] generating on {source['name']} though it is set "
                   f"not to: {why}", flush=True)
         return source
 
-    def generator(self, tokens, source):
-        """The backend a turn read on `source` moves to, or None: it stays.
+    def _carry_failed(self, source, why, path=None):
+        """Where to answer when the carry did not happen.
 
-        The first in pref order that generates and can take the turn (up,
-        not draining, big enough), if it comes before `source`. pref is the
+        Generating where the prompt was read is only a place when that
+        backend may generate this path. One set not to must not answer it, so
+        the turn fails cleanly instead: `Rejected` becomes the 502 the turn
+        already sends for an error, never a reply from the reader. The
+        caller's ending releases the read slot it still holds."""
+        if not generates(source, path):
+            raise Rejected(f"no generator could take its prompt ({why})")
+        return self._stay(source, why, path)
+
+    def _hand_back(self, source, released, err):
+        """Settle who holds the reader for a fault nobody planned for in the
+        wait to generate, where its `busy` is already lowered. A reader given
+        back stays so, and the exception says it. One whose slot is still
+        claimed is taken back for the caller's ending to release. Returns the
+        exception, for `raise`."""
+        if released:
+            return reader_released(err)
+        with self.cv:
+            source["busy"] += 1
+        return err
+
+    def _out_of_patience(self, source, released, path=None):
+        """No generator took the turn within generate_patience. A reader
+        that may answer this path answers it, slowly. Otherwise the turn is
+        Overloaded, which the client sends again. `released` says the reader
+        was given back for the wait, and the exception says so too."""
+        why = f"no generator was free within {self.tuning.generate_patience:.0f}s"
+        if released:
+            raise reader_released(Overloaded(why))
+        if generates(source, path):
+            return self._stay(source, why, path)
+        raise Overloaded(why)
+
+    def _eligible_generators(self, tokens, source, path=None):
+        """Every backend a turn read on `source` may move to, up or not, in
+        pref order: it generates this path and is big enough. pref is the
         operator's order of where to generate, so a turn only moves forward
-        in it, and a peer of the same pref is no better place. Whether the
-        target also reads does not matter. A source that may not generate
-        takes any generator."""
-        with self.cv:
-            for be in sorted(self.backends, key=lambda b: b["pref"]):
-                if generates(source) and be["pref"] >= source["pref"]:
-                    return None
-                if (generates(be) and be["up"] and not be.get("draining")
-                        and tokens <= be["n_ctx"]):
-                    return be
-            return None
+        in it, and a peer of the same pref is no better place. A source
+        that may not generate this path takes any generator. Whether the
+        target also reads does not matter. Held under the lock."""
+        stays = generates(source, path)
+        return [be for be in sorted(self.backends, key=lambda b: b["pref"])
+                if be is not source and generates(be, path)
+                and tokens <= be["n_ctx"]
+                and not (stays and be["pref"] >= source["pref"])]
 
-    def _wait_to_generate(self, target, alive):
-        """Wait until the generator has a slot. Returns the slot id, or None
-        when the generator cannot serve this turn or the client left."""
-        with self.cv:
-            self.generate_waits[target["name"]] += 1
-        try:
-            while True:
-                with self.cv:
-                    if not target["up"] or target.get("draining"):
-                        return None
-                    if target["busy"] < target["slots"]:
-                        free = self._free_slot(target)
-                        if free is not None:
-                            target["busy"] += 1   # counted like a request
-                            # Recorded under the same hold, or a second carry
-                            # inside this window is handed the same slot and
-                            # its restore lands on the first's cache.
-                            target["handed"].add(free)
-                            return free
-                    if alive is not None and not alive():
-                        return None
-                    self.cv.wait(1.0)
-        finally:
+    def _generators(self, tokens, source, path=None):
+        """The generators a turn may take a slot on now: the eligible ones
+        that are up and not draining, of the best pref among those. Peers of
+        one pref are equal places. Empty when none is. Held under the
+        lock."""
+        ready = [be for be in self._eligible_generators(tokens, source, path)
+                 if be["up"] and not be.get("draining")]
+        return [be for be in ready if ready and be["pref"] == ready[0]["pref"]]
+
+    def _waited_for(self, tokens, source, path=None):
+        """The generators a turn in the generate queue counts against: the
+        eligible ones of the best pref, up or down, fixed when it joins.
+        `_owed` keeps a read off them. A generator never seen since the
+        router started has `n_ctx` 0, so it is not eligible and not counted,
+        even once it comes up during the wait. Held under the lock."""
+        eligible = self._eligible_generators(tokens, source, path)
+        return [be for be in eligible
+                if eligible and be["pref"] == eligible[0]["pref"]]
+
+    def _join_generate_queue(self, tokens, source, path=None):
+        """Put a carried turn at the back of the generate queue. Returns its
+        place. Held under the lock."""
+        place = Place(tokens, source, path,
+                      [be["name"]
+                       for be in self._waited_for(tokens, source, path)])
+        self.generate_queue.append(place)
+        for name in place.names:
+            self.generate_waits[name] += 1
+        return place
+
+    def _leave_generate_queue(self, place):
+        """Take a turn out of the generate queue, whatever way its handoff
+        ended. Twice is safe. Held under the lock."""
+        if not place.waiting:
+            return
+        place.waiting = False
+        self.generate_queue = [other for other in self.generate_queue
+                               if other is not place]
+        if not place.holding:
+            self._count_waits(place, -1)
+        self.cv.notify_all()               # the next in the queue may be first
+
+    def _count_waits(self, place, step):
+        """Count a place in generate_waits, or stop counting it. Held under
+        the lock."""
+        for name in place.names:
+            self.generate_waits[name] += step
+
+    def _refused(self, place, target, slot):
+        """The restore of this place's turn failed on `target`. Give the slot
+        back. True when a peer the turn has not tried may still take it:
+        the place then waits again from where it stood in the queue, not
+        from the back. Held under the lock."""
+        target["busy"] -= 1
+        target["handed"].discard(slot)
+        place.refused.add(target["name"])
+        untried = self._untried_generators(place)
+        if untried:
+            # It will not take `target` again, so it keeps no read off it.
+            place.names = [name for name in place.names
+                           if name != target["name"]]
+            place.holding = False
+            self._count_waits(place, +1)
+        self.cv.notify_all()
+        return bool(untried)
+
+    def _untried_generators(self, place):
+        """The generators this place's turn may still take a slot on: up,
+        and none that refused its restore. Held under the lock."""
+        return [be for be in self._generators(place.tokens, place.source,
+                                              place.path)
+                if be["name"] not in place.refused]
+
+    def _wait_to_generate(self, place, alive, deadline=math.inf):
+        """Wait in the queue until a generator has a slot for this place.
+        Returns (backend, slot id), or None when the client left, the
+        deadline passed, or no generator it may still try is up and the
+        reader may answer this path itself.
+
+        First come, first served. Polled, every waiter raced for a freed
+        slot, and a turn that had waited minutes could lose it to one that
+        had just arrived. A generator that drains or restarts keeps the
+        turns in their places: they wait for its peers, or for it to come
+        back."""
+        source, path = place.source, place.path
+        while True:
             with self.cv:
-                self.generate_waits[target["name"]] -= 1
+                # Before the take: a turn nobody waits for gives its place
+                # to the one behind it.
+                if alive is not None and not alive():
+                    return None
+                got = self._claim_generator(place)
+                if got is not None:
+                    return got
+                if (generates(source, path)
+                        and not self._untried_generators(place)):
+                    return None
+                if time.time() > deadline:
+                    return None
+                self.cv.wait(1.0)
+
+    def _claim_generator(self, place):
+        """Claim a free generator slot for the turn at this place in the
+        generate queue, or None. A turn ahead in the queue that could take
+        the same generator takes it first. Held under the lock.
+
+        Among free peers, the one that needs no save goes first, then the
+        table order. The read is parked and restored whichever peer takes
+        it, so a move between peers costs nothing more. A slot that holds
+        another conversation's cache with no copy costs a save first."""
+        # Each turn ahead keeps back the free slot it would take, and only
+        # that one: the others are free for the turns behind it.
+        kept = set()
+        for other in self.generate_queue:
+            if other is place:
+                break
+            if other.holding:
+                continue
+            open_slots = self._open_slots(other, kept)
+            if open_slots:
+                be, slot = min(open_slots,
+                               key=lambda pair: self._generator_rank(*pair))
+                kept.add((be["name"], slot))
+        open_slots = self._open_slots(place, kept)
+        if not open_slots:
+            return None
+        be, slot = min(open_slots, key=lambda pair: self._generator_rank(*pair))
+        be["busy"] += 1                    # counted like a request
+        # Recorded under the same hold, or a second carry inside this window
+        # is handed the same slot and its restore lands on the first's cache.
+        be["handed"].add(slot)
+        # It has its slot, so it holds back no turn behind it from here.
+        place.holding = True
+        self._count_waits(place, -1)
+        self.cv.notify_all()
+        return be, slot
+
+    def _open_slots(self, place, kept):
+        """The free generator slots this place may take, less those `kept`
+        for turns ahead of it, as (backend, slot). Held under the lock."""
+        return [(be, slot)
+                for be in self._generators(place.tokens, place.source,
+                                           place.path)
+                if be["name"] not in place.refused
+                for slot in self._free_generator_slots(be)
+                if (be["name"], slot) not in kept]
+
+    def _generator_rank(self, be, slot):
+        """Order free generator slots: one on a generator not refused
+        lately first, then one that needs no save, then the table order.
+        Held under the lock."""
+        needs_save = slot is not None and any(
+            p.get("backend") == be["name"] and p.get("slot") == slot
+            and not p.get("inflight") and not p.get("parking")
+            and not copy_is_current(p) and worth_keeping(p, self.tuning)
+            for p in self.pins.values())
+        order = next(i for i, other in enumerate(self.backends)
+                     if other is be)
+        return self._refused_lately(be), needs_save, order
+
+    def _note_refusals(self, place, target):
+        """The turn at this place was restored on `target`. The generators
+        that refused it before are at fault, not its copy, so they rank after
+        their peers for a while. A copy that every peer refuses marks none.
+        `target` took a restore, so it is clear. Held under the lock."""
+        now = time.time()
+        for be in self.backends:
+            if be["name"] in place.refused:
+                be["refused_at"] = now
+        target["refused_at"] = None
+
+    def _refusal_lapse(self):
+        """How long a refusal ranks a generator after its peers. Its only job
+        is to cover a crashed generator until the polls see it down: two
+        polls must miss, each up to LOOK_TIMEOUT late. Three polls cover
+        those two and the one under way."""
+        return REFUSAL_POLLS * (self.tuning.poll + LOOK_TIMEOUT)
+
+    def _refused_lately(self, be):
+        """True while a refusal ranks this generator after its peers."""
+        refused_at = be.get("refused_at")
+        return (refused_at is not None
+                and time.time() - refused_at < self._refusal_lapse())
 
     def park_later(self, be, conv, ticket, remove=None, path=None):
         """Copy a cache out of a backend that cannot read it, on a worker: the
@@ -1977,12 +2556,14 @@ class Pool:
         configs = {be["name"]: self.read_settings(be) for be in self.backends}
         with self.cv:
             keys = ("name", "url", "model", "slots", "n_ctx", "busy", "up", "served",
-                    "stats", "slots_detail", "cache", "draining")
+                    "stats", "slots_detail", "cache", "draining", "down_reason")
             rows = []
             for be in sorted(self.backends, key=lambda b: by_place(b["name"])):
                 row = {k: be[k] for k in keys}
-                row["prefill"] = prefills(be)
-                row["generate"] = generates(be)
+                # The raw setting, not a yes/no: a list names the paths this
+                # backend may serve, and "generates anything" hid it.
+                row["prefill"] = be.get("prefill", True)
+                row["generate"] = be.get("generate", True)
                 row["node"] = be.get("node")
                 row["config"] = configs.get(be["name"]) or {}
                 detail = be.get("slots_detail") or []
@@ -2028,7 +2609,9 @@ class Pool:
                                       for c in reversed(self.choices)],
                     "machine": machine,
                     "waiting": len(self.waiters),
-                    "waiting_to_generate": sum(self.generate_waits.values()),
+                    "waiting_to_generate": sum(
+                        1 for place in self.generate_queue
+                        if not place.holding),
                     "waiting_detail": self._waiting_detail(now),
                     "pinned_conversations": len(self.pins),
                     "saved_prompts": len(self.openings),

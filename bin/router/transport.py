@@ -37,6 +37,24 @@ class Rejected(OSError):
     did not answer raises a plain OSError: it may be back soon."""
 
 
+class Overloaded(Rejected):
+    """No generator took the turn within generate_patience. The router did
+    not fail: the queue was long, and the client may send the turn again."""
+
+
+def reader_released(err):
+    """Mark an exception from a handoff whose reader was already given back
+    for the wait. The caller then releases nothing: another turn may read in
+    that slot by now. Returns the exception, for `raise`."""
+    err.reader_released = True
+    return err
+
+
+def holds_reader(err):
+    """False when this exception says the reader was already given back."""
+    return not getattr(err, "reader_released", False)
+
+
 def http_post_watched(url, path, payload, timeout, alive, every=2.0):
     """POST to a backend. Stop when nobody waits for the answer.
 

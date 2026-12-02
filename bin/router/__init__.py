@@ -28,24 +28,27 @@ The modules, in the order a turn meets them:
 
 from .backends import (DEFAULT_BACKENDS, by_place, generates, prefills,
                        read_backend_table)
-from .identity import (SHELF_MARKS, client_kind, conversation_id,
+from .identity import (SHELF_MARKS, client_facts, client_kind, conversation_id,
                        copy_is_current, file_safe, last_used, prompt_key,
                        session_key, short_key, worth_keeping)
-from .backend.poll import (RATE_FLOOR, counters, per_second, read_rate,
-                          slot_state, stats)
+from .backend.poll import (RATE_FLOOR, accepted_positions, counters,
+                           per_second, read_rate, slot_state, stats)
 from .pool.machine import (GPU_CMD, Flow, History, Machine,
                            cpu_times, gpu_query, node_busy, node_meminfo,
                            parse_cpulist, read_nodes, resident_bytes)
 from .pool.pool import Pool, disk_summary
-from .pool.turn import Ask, Turn, capture, how_started, name_conversation
+from .pool.turn import (Ask, Turn, capture, how_started, name_conversation,
+                        timing_fields)
 from .protocol.body import (IGNORED_KEYS, SYSTEM_ROLES, closes,
                             common_prefix, content_size,
                             deepest_shared, hoist_system, leading_system,
                             message_shape, prompt_cuts, read_only,
+                            tool_errors, with_template_effort,
                             request_shape, template_route, text_of,
                             wants_stream, without_ignored)
-from .protocol.splice import (AnthropicSplice, OaiUsageSplice, wants_usage,
-                              with_usage)
+from .protocol.splice import (AnthropicSplice, OaiUsageSplice, read_oai,
+                              reply_facts, take_timings, wants_usage,
+                              with_cache_write, with_usage)
 from .protocol.systemone import (SYSTEMONE, SYSTEMONE_LETTERS,
                                  SYSTEMONE_RUBRIC, SYSTEMONE_UP,
                                  Refused, answers, noul_criteria,
@@ -61,7 +64,7 @@ from .store.backendlog import CacheWatch, cache_event, read_config, read_vision
 from .store.events import EventLog
 from .store.files import (Store, adopt_files, opening_key, shelf_of,
                           trim_openings)
-from .transport import Gone, Rejected, http_post, http_post_watched, said, said_in
+from .transport import Gone, Overloaded, Rejected, http_post, http_post_watched, said, said_in
 from .web.config import CONFIG_FILES, client_config, default_provider, host_only
 from .web.handler import (DROP_HEADERS, INFERENCE, MIME, PASSED, WEB, Handler,
                           on_the_page, passed_paths)
@@ -71,24 +74,27 @@ __all__ = ["ANTHROPIC_PING", "AnthropicSplice", "Ask", "CONFIG_FILES",
     "CacheWatch", "DEFAULT_BACKENDS", "DROP_HEADERS", "EventLog", "Flow",
     "GPU_CMD", "Gone", "HEADER_B64", "Handler", "History", "IGNORED_KEYS",
     "INFERENCE", "MIME", "Machine", "OaiUsageSplice", "PASSED", "PING",
-    "Pool", "RATE_FLOOR", "Refused", "Rejected", "SHELF_MARKS", "SYSTEMONE",
+    "Overloaded", "Pool", "RATE_FLOOR", "Refused", "Rejected", "SHELF_MARKS", "SYSTEMONE",
     "SYSTEMONE_LETTERS", "SYSTEMONE_RUBRIC", "SYSTEMONE_UP", "SYSTEM_ROLES",
     "Server", "Stamped", "Store", "Tuning", "Turn", "VISION", "WEB",
-    "adopt_files", "answers", "anthropic", "by_place", "cache_event",
-    "capture", "client_config", "client_kind", "closes", "common_prefix",
-    "content_size", "conversation_id", "copy_is_current", "counters",
-    "cpu_times", "deepest_shared", "default_provider", "disk_summary",
-    "file_safe", "generates", "gpu_query", "hoist_system", "host_only",
-    "how_started", "http_post", "http_post_watched", "image_size",
+    "accepted_positions", "adopt_files", "answers", "anthropic", "by_place",
+    "cache_event", "capture", "client_config", "client_facts", "client_kind", "closes",
+    "common_prefix", "content_size", "conversation_id", "copy_is_current",
+    "counters", "cpu_times", "deepest_shared", "default_provider",
+    "disk_summary", "file_safe", "generates", "gpu_query", "hoist_system",
+    "host_only", "how_started", "http_post", "http_post_watched", "image_size",
     "image_tokens", "images_in", "last_used", "leading_system",
     "message_shape", "name_conversation", "node_busy", "node_meminfo",
     "noul_criteria", "on_the_page", "opening_event", "opening_key",
     "parse_cpulist", "passed_paths", "per_second", "ping_for", "prefills",
     "prompt_cuts", "prompt_key", "read_backend_table", "read_config",
-    "read_event", "read_nodes", "read_only", "read_vision", "request_cost",
-    "request_shape", "resident_bytes", "said", "said_in", "session_key",
-    "shelf_of", "short_key", "slot_state", "sse_event", "stats",
-    "systemone_body", "systemone_options", "systemone_plan", "systemone_read",
-    "systemone_says", "template_route", "text_of", "token_estimate",
-    "trim_openings", "wants_ping", "wants_stream", "wants_usage",
-    "with_usage", "without_ignored", "worth_keeping"]
+    "read_event", "read_nodes", "read_oai", "read_only", "read_vision",
+    "tool_errors", "reply_facts", "with_template_effort",
+    "take_timings",
+    "request_cost", "request_shape", "resident_bytes", "said", "said_in",
+    "session_key", "shelf_of", "short_key", "slot_state", "sse_event",
+    "stats", "systemone_body", "systemone_options", "systemone_plan",
+    "systemone_read", "systemone_says", "template_route", "text_of",
+    "timing_fields", "token_estimate", "trim_openings", "wants_ping",
+    "wants_stream", "wants_usage", "with_cache_write", "with_usage", "without_ignored",
+    "worth_keeping"]

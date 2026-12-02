@@ -35,28 +35,134 @@ class Splice:
         return last
 
 
+def as_cache_write(usage, prefilled):
+    """The usage with what the read pass prefilled reported as a cache
+    write. The generator restores the read and finds it in the cache, so its
+    own count calls it a cache read. The tokens move from
+    cache_read_input_tokens, so the three input counts keep their sum:
+    Claude Code sizes its context from that sum, and a larger one can start
+    a compaction early."""
+    moved = min(prefilled or 0, usage.get("cache_read_input_tokens") or 0)
+    if moved <= 0:
+        return usage
+    return dict(usage,
+                cache_read_input_tokens=usage["cache_read_input_tokens"] - moved,
+                cache_creation_input_tokens=(
+                    usage.get("cache_creation_input_tokens") or 0) + moved)
+
+
+def with_cache_write(body, prefilled):
+    """A whole anthropic reply with its usage as_cache_write, or the body
+    as it came when that changes nothing or it is not one."""
+    try:
+        reply = json.loads(body)
+    except ValueError:
+        return body
+    usage = reply.get("usage") if isinstance(reply, dict) else None
+    if not isinstance(usage, dict):
+        return body
+    written = as_cache_write(usage, prefilled)
+    if written is usage:
+        return body
+    reply["usage"] = written
+    return json.dumps(reply).encode()
+
+
+def reply_facts(body):
+    """What a whole anthropic reply did, as AnthropicSplice.facts says it
+    for a stream, or None when the body is not a reply."""
+    try:
+        reply = json.loads(body)
+    except ValueError:
+        return None
+    if not isinstance(reply, dict):
+        return None
+    content = reply.get("content")
+    usage = reply.get("usage") if isinstance(reply.get("usage"), dict) else {}
+    details = usage.get("output_tokens_details")
+    details = details if isinstance(details, dict) else {}
+    return {"tool_calls": sum(
+                1 for block in (content if isinstance(content, list) else ())
+                if isinstance(block, dict) and block.get("type") == "tool_use"),
+            "stop_reason": reply.get("stop_reason"),
+            "output_tokens": usage.get("output_tokens"),
+            "thinking_tokens": details.get("thinking_tokens")}
+
+
+def take_timings(body):
+    """A whole anthropic reply without the server's `timings`, which is
+    not an anthropic field, and those timings. The body as it came, and an
+    empty object, when it has none."""
+    try:
+        reply = json.loads(body)
+    except ValueError:
+        return body, {}
+    if not isinstance(reply, dict) or "timings" not in reply:
+        return body, {}
+    timings = reply.pop("timings")
+    return (json.dumps(reply).encode(),
+            timings if isinstance(timings, dict) else {})
+
+
 class AnthropicSplice(Splice):
     """Join a backend's stream onto one the router has already opened.
 
     The backend's message_start must come out: two in one stream break every
-    parser. Its prompt token count moves onto the closing message_delta."""
+    parser. Its prompt token count moves onto the closing message_delta,
+    with what the read pass `prefilled` reported as a cache write."""
 
-    def __init__(self):
+    def __init__(self, prefilled=None):
         super().__init__()
         self.usage = None
+        self.prefilled = prefilled
         # What the client ends up seeing.
         self.reported = {}
+        self.tool_calls = 0
+        self.stop_reason = None
+        # The server's own numbers for the reply, from a server that puts
+        # them on the closing message_delta. Empty from one that does not.
+        self.timings = {}
+        self.output_tokens = None
+        self.thinking_tokens = None
+
+    def facts(self):
+        """What the reply did, for the request event: the tool calls it
+        made, why it stopped, and the tokens it wrote and thought, as far as
+        the server says them."""
+        return {"tool_calls": self.tool_calls, "stop_reason": self.stop_reason,
+                "output_tokens": self.output_tokens,
+                "thinking_tokens": self.thinking_tokens}
 
     def _one(self, raw):
         name, data = read_event(raw)
+        if name == "content_block_start":
+            block = data.get("content_block")
+            if isinstance(block, dict) and block.get("type") == "tool_use":
+                self.tool_calls += 1
         if name == "message_start":
             if self.usage is None:
                 self.usage = (data.get("message") or {}).get("usage") or {}
                 self.reported.update(self.usage)
             return b""
-        if name == "message_delta" and self.usage is not None:
+        if name == "message_delta":
+            return self._closing(raw, data)
+        return raw
+
+    def _closing(self, raw, data):
+        """The message_delta that closes the reply: it says why the reply
+        stopped and what it wrote. `timings` is not an anthropic field, so
+        it is kept here and does not reach the client."""
+        delta = data.get("delta")
+        if isinstance(delta, dict) and delta.get("stop_reason"):
+            self.stop_reason = delta["stop_reason"]
+        timings = data.pop("timings", None)
+        if isinstance(timings, dict):
+            self.timings = timings
+        self._count_output(data.get("usage"))
+        if self.usage is not None:
             # The backend's own generation figures win.
-            merged = dict(self.usage, **(data.get("usage") or {}))
+            merged = as_cache_write(
+                dict(self.usage, **(data.get("usage") or {})), self.prefilled)
             self.usage = {}
             # Only when there is something to say. An empty `usage` written
             # onto a delta that carried none is not what an anthropic parser
@@ -64,8 +170,19 @@ class AnthropicSplice(Splice):
             if merged:
                 data["usage"] = merged
                 self.reported.update(merged)
-                return sse_event(name, data)
-        return raw
+                return sse_event("message_delta", data)
+        return raw if timings is None else sse_event("message_delta", data)
+
+    def _count_output(self, usage):
+        """The tokens the reply wrote, and those of them it thought."""
+        if not isinstance(usage, dict):
+            return
+        if isinstance(usage.get("output_tokens"), int):
+            self.output_tokens = usage["output_tokens"]
+        details = usage.get("output_tokens_details")
+        if isinstance(details, dict) and isinstance(
+                details.get("thinking_tokens"), int):
+            self.thinking_tokens = details["thinking_tokens"]
 
 
 def wants_usage(body):
@@ -98,24 +215,58 @@ def with_usage(body):
         return None
 
 
+def read_oai(body):
+    """The usage, timings and fingerprint in a whole (unstreamed) openai
+    reply, or empty values when it is not one. A streamed reply is read by
+    OaiUsageSplice; a non-streamed one has no events to frame. `usage` and
+    `timings` are returned only when they are objects: a payload that sets
+    one to a list or a string must not carry it into the turn record."""
+    try:
+        obj = json.loads(body)
+    except (ValueError, TypeError):
+        return {}, {}, None
+    if not isinstance(obj, dict):
+        return {}, {}, None
+    usage, timings = obj.get("usage"), obj.get("timings")
+    return (usage if isinstance(usage, dict) else {},
+            timings if isinstance(timings, dict) else {},
+            obj.get("system_fingerprint"))
+
+
 class OaiUsageSplice(Splice):
     """Read the usage figures out of an openai stream as they pass. The
-    chunk carrying them has no choices, so it can be removed."""
+    chunk carrying them has no choices, so it can be removed.
+
+    The final chunk also carries `timings`, the reply's own per-request
+    numbers, and every chunk carries the backend's `system_fingerprint`. Both
+    are kept for the turn record."""
 
     def __init__(self, strip=False):
         super().__init__()
         self.strip = strip
         self.usage = {}
+        self.timings = {}
+        self.system_fingerprint = None
 
     def _one(self, raw):
         line = raw.strip()
-        if line.startswith(b"data:") and b'"usage"' in line:
+        if line.startswith(b"data:") and (b'"usage"' in line
+                                          or b'"system_fingerprint"' in line):
             try:
                 obj = json.loads(line[5:])
             except ValueError:
                 return raw
+            # A payload that parses to a list or a string has no .get. Pass
+            # it through rather than raising inside the stream.
+            if not isinstance(obj, dict):
+                return raw
+            if obj.get("system_fingerprint"):
+                self.system_fingerprint = obj["system_fingerprint"]
             if obj.get("choices") == [] and obj.get("usage"):
                 self.usage = obj["usage"]
+                timings = obj.get("timings")
+                if isinstance(timings, dict) and timings:
+                    self.timings = timings
                 if self.strip:
                     return b""
         return raw

@@ -17,6 +17,7 @@ ALIAS=qwen3.8-flash-next-mtp-prefill
 
 mapfile -t VISION_ARGS < <(vision_args "$MMPROJ")
 mapfile -t TOOLS_ARGS  < <(tools_args)
+mapfile -t PIN_ARGS    < <(batch_pin_args "${CPUSET:-0-31}" 1)
 
 ARGS=(
   --device none
@@ -26,6 +27,7 @@ ARGS=(
   --parallel 1
   --ctx-size "${CTX:-150000}"
   --cpu-range "${CPUSET:-0-31}" --cpu-strict 1
+  "${PIN_ARGS[@]}"
   --batch-size "${BATCH:-512}"
   --ubatch-size "${UBATCH:-512}"
                        # 512/512, not the 2048/512 that one server alone

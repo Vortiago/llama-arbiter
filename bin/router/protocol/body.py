@@ -282,6 +282,95 @@ def template_route(path):
             else "/apply-template")
 
 
+# The levels the template knows besides its default, its highest level.
+TEMPLATE_EFFORTS = ("low", "medium")
+
+
+def with_template_effort(body, path):
+    """The body with the API's effort field set as the template's
+    reasoning_effort, and the effort in effect: "low", "medium", None for
+    the template's default, or "none" where a client turned thinking off.
+
+    On /v1/messages the field is output_config.effort, which the server
+    does not read: the router writes it into chat_template_kwargs, which
+    it does. low and medium map to themselves, and every higher level to
+    the default, which needs no setting. A reasoning_effort the client set
+    in chat_template_kwargs wins. The template writes the effort into the
+    first system line, so this runs before anything reads the prompt:
+    prompt_cuts keys every cut on chat_template_kwargs.
+
+    The other routes are openai_effort's."""
+    try:
+        fields = json.loads(body)
+    except ValueError:
+        return body, None
+    if not isinstance(fields, dict):
+        return body, None
+    template = fields.get("chat_template_kwargs")
+    template = dict(template) if isinstance(template, dict) else {}
+    if "/messages" not in (path or ""):
+        return openai_effort(body, fields, template)
+    if "reasoning_effort" in template:
+        return body, in_effect(template.get("reasoning_effort"))
+    output = fields.get("output_config")
+    level = in_effect(output.get("effort") if isinstance(output, dict)
+                      else None)
+    if level is None:
+        return body, None
+    template["reasoning_effort"] = level
+    fields["chat_template_kwargs"] = template
+    return json.dumps(fields).encode(), level
+
+
+def openai_effort(body, fields, template):
+    """with_template_effort for the routes where the server reads a
+    top-level reasoning_effort itself. It sets the template's from it, over
+    any chat_template_kwargs, and "none" turns the thinking off
+    (server-common.cpp). The router keys its cuts on chat_template_kwargs
+    alone, so it moves the field there as the server will use it, and the
+    cuts name the prompt the server renders."""
+    level = fields.get("reasoning_effort")
+    if not isinstance(level, str) or not level:
+        return body, in_effect(template.get("reasoning_effort"))
+    del fields["reasoning_effort"]
+    template.pop("reasoning_effort", None)
+    if level == "none":
+        template["enable_thinking"] = False
+    elif in_effect(level):
+        template["reasoning_effort"] = level
+    if template:
+        fields["chat_template_kwargs"] = template
+    else:
+        fields.pop("chat_template_kwargs", None)
+    return json.dumps(fields).encode(), (
+        "none" if level == "none" else in_effect(level))
+
+
+def in_effect(level):
+    """The template's effort a requested level comes to: low or medium, or
+    None for the default."""
+    return level if level in TEMPLATE_EFFORTS else None
+
+
+def tool_errors(messages):
+    """How many tool results since the last reply say the tool failed, or
+    None when there are no messages to read. A turn reports the results of
+    the reply before it, so the errors of earlier turns are not counted
+    again."""
+    if not isinstance(messages, list):
+        return None
+    errors = 0
+    for message in reversed(messages):
+        if not isinstance(message, dict) or message.get("role") == "assistant":
+            break
+        content = message.get("content")
+        for block in content if isinstance(content, list) else ():
+            if (isinstance(block, dict) and block.get("type") == "tool_result"
+                    and block.get("is_error") is True):
+                errors += 1
+    return errors
+
+
 def read_only(body):
     """The same request, asking for zero tokens. The read happens on a
     prefiller. The router chooses where to generate after the read."""

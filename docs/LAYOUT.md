@@ -97,6 +97,38 @@ awk '/file/ && /N[01]=/ { for (i=1;i<=NF;i++) {
            n0*4/1048576, 100*n0/t, n1*4/1048576, 100*n1/t }' /proc/$P/numa_maps
 ```
 
+## Several generators on one machine
+
+These hold on a cpu-only machine that runs readers and generators side by
+side. Measure the values for your own machine.
+
+- **One slot per process scales better than two slots in one process.** Two
+  one-slot generators write more at once than one generator with two slots,
+  for about the same memory.
+- **Give each generator its own cores, and pin both thread pools.** Set
+  `STRICT=1` and `PIN_BATCH=1` on its row. Without `PIN_BATCH=1`, the batch
+  pool runs every prefill batch and every MTP verify step, and it is not held
+  to `CPUSET`.
+- **A reader on the same cores costs generation.** `NICE=10` on the reader
+  lowers the cost, but cores of its own lower it more.
+- **Readers can take the remaining cores and their SMT siblings.** A reader
+  with more threads reads faster and takes more from the generators beside it.
+  That is the trade-off to measure.
+
+`tools/perf-ab.py gencap` measures one layout, and `gencap-list` measures a
+list of layouts interleaved (`tools/gencap-example.cells` shows the syntax).
+Each cell restores a saved depth state into every generator slot and sends
+all streams at once, with readers reading beside them. Its summary line has
+these columns:
+
+| column | meaning |
+|---|---|
+| `agg_tok_s` | all streams' generated tokens over the span from the first token of any stream to the last of any, mean and standard error |
+| `per_stream_tok_s` | each stream's own tok/s |
+| `acceptance` | the share of the MTP draft tokens accepted |
+| `reader_tok_s` | each reader's tok/s inside that span, from its `GET /slots` |
+| `FREE_CPU` | present when a strict backend spent more than 5% of its CPU time on threads outside its cpus |
+
 ## Sized to one machine, so yours will differ
 
 **`CTX=150000`** fits 16376 MiB of VRAM at f16 KV. That model costs about 36.5
