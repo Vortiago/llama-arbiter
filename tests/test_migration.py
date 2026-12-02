@@ -1408,6 +1408,55 @@ class TheAnthropicEffortSetsTheTemplate(unittest.TestCase):
         self.assertEqual(effort, "medium")
 
 
+class TheOpenaiEffortAgreesWithTheServer(unittest.TestCase):
+    """On the other routes the server reads a top-level reasoning_effort
+    and sets the template's from it, over any chat_template_kwargs
+    (server-common.cpp). The router keys its cuts on chat_template_kwargs,
+    so it writes the level there first, as the server will use it."""
+
+    PATH = "/v1/chat/completions"
+
+    def effort(self, fields):
+        sent, effort = router.with_template_effort(
+            json.dumps(fields).encode(), self.PATH)
+        return json.loads(sent), effort
+
+    def test_low_moves_into_the_template_setting(self):
+        fields, effort = self.effort({"reasoning_effort": "low"})
+        self.assertNotIn("reasoning_effort", fields)
+        self.assertEqual(fields["chat_template_kwargs"],
+                         {"reasoning_effort": "low"})
+        self.assertEqual(effort, "low")
+
+    def test_a_higher_level_wins_over_the_template_setting(self):
+        """The server takes the top-level field, and the template reads
+        high as its default."""
+        fields, effort = self.effort(
+            {"reasoning_effort": "high",
+             "chat_template_kwargs": {"reasoning_effort": "low"}})
+        self.assertNotIn("reasoning_effort", fields)
+        self.assertNotIn("reasoning_effort",
+                         fields.get("chat_template_kwargs") or {})
+        self.assertIsNone(effort)
+
+    def test_none_turns_the_thinking_off(self):
+        fields, effort = self.effort({"reasoning_effort": "none"})
+        self.assertEqual(fields["chat_template_kwargs"],
+                         {"enable_thinking": False})
+        self.assertEqual(effort, "none")
+
+    def test_the_two_forms_name_the_same_cuts(self):
+        system = [{"role": "system", "content": "r" * 3000},
+                  {"role": "user", "content": "hi"}]
+        top = router.with_template_effort(json.dumps(
+            {"messages": system, "reasoning_effort": "medium"}).encode(),
+            self.PATH)[0]
+        kwarg = json.dumps({"messages": system, "chat_template_kwargs": {
+            "reasoning_effort": "medium"}}).encode()
+        self.assertEqual(router.prompt_cuts(top)[0],
+                         router.prompt_cuts(kwarg)[0])
+
+
 class TheToolErrorsATurnReports(unittest.TestCase):
     """A turn reports the results of the tool calls of the reply before
     it. Only those count, not every error since the conversation began."""
