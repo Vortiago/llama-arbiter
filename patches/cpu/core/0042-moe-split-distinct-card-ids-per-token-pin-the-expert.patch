@@ -1,4 +1,4 @@
-From ba1bb2403fd77570f4fd8787c9b66a447db6285e Mon Sep 17 00:00:00 2001
+From a99303fd6d3fe80d75e687e01260a1c70d483b8f Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Thu, 8 Oct 2026 13:01:24 +0200
 Subject: [PATCH] moe split: distinct card ids per token; pin the experts

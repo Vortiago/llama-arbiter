@@ -1,4 +1,4 @@
-From 9ede4118c7283abf0967e50e702563fa58053bc8 Mon Sep 17 00:00:00 2001
+From c81a49ee3d2a90bb7283819cb3d1ed0383738303 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Tue, 13 Oct 2026 23:52:47 +0200
 Subject: [PATCH] ggml-backend: do not compute a split with a custom op behind
@@ -41,7 +41,7 @@ Claude-Session: https://claude.ai/code/session_01C6MCJC4HTKxvuGjKjqDuqQ
  create mode 100644 tests/test-backend-sched-gate.cpp
 
 diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
-index 9bd8204d9..d4b689fcc 100644
+index f8629768f..8d8fc06a9 100644
 --- a/ggml/src/ggml-backend.cpp
 +++ b/ggml/src/ggml-backend.cpp
 @@ -2365,6 +2365,14 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s

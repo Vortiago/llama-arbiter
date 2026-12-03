@@ -1,4 +1,4 @@
-From 7875e6b802e0509a7050b2a8bba3c70fb3d56b21 Mon Sep 17 00:00:00 2001
+From b5d3537af6c319cad0215cc7026773ebac3109ed Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Mon, 12 Oct 2026 16:05:07 +0200
 Subject: [PATCH] ggml: count scheduler and CUDA work behind GGML_OP_STATS
@@ -147,7 +147,7 @@ index 20de5a864..b218b912c 100644
              ggml-opt.cpp
              ggml-threading.cpp
 diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
-index 4d81d2b74..9bd8204d9 100644
+index 5d338a425..f8629768f 100644
 --- a/ggml/src/ggml-backend.cpp
 +++ b/ggml/src/ggml-backend.cpp
 @@ -12,6 +12,7 @@
@@ -272,7 +272,7 @@ index 4d81d2b74..9bd8204d9 100644
      int prev_backend_id = -1;
  
      // backends that read host memory in a queued copy during this call
-@@ -2365,9 +2401,10 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
+@@ -2372,9 +2408,10 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
          struct ggml_backend_sched_split * split = &splits[late_split];
          ggml_backend_t qb = sched->backends[splits[late_split - 1].backend_id];
          late_split = -1;
@@ -284,7 +284,7 @@ index 4d81d2b74..9bd8204d9 100644
          return ec;
      };
  
-@@ -2376,6 +2413,8 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
+@@ -2383,6 +2420,8 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
          int split_backend_id = split->backend_id;
          ggml_backend_t split_backend = sched->backends[split_backend_id];
  
@@ -293,7 +293,7 @@ index 4d81d2b74..9bd8204d9 100644
          if (late_split >= 0 && split_id != late_split + 1) {
              enum ggml_status ec = compute_late();
              if (ec != GGML_STATUS_SUCCESS) {
-@@ -2383,14 +2422,17 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
+@@ -2390,14 +2429,17 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
              }
          }
          const bool late = can_compute_late(split_id);
@@ -313,7 +313,7 @@ index 4d81d2b74..9bd8204d9 100644
              }
          }
  
-@@ -2413,7 +2455,7 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
+@@ -2420,7 +2462,7 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
                  ggml_backend_event_record(sched->host_read_events[split_backend_id], split_backend);
                  reads_host[split_backend_id] = true;
              } else {
@@ -322,7 +322,7 @@ index 4d81d2b74..9bd8204d9 100644
              }
          }
          // after the copies above, which may read host memory reused by the copies of the next split
-@@ -2430,8 +2472,16 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
+@@ -2437,8 +2479,16 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
              // the input copies above are queued on the previous split's backend
              const int q = splits[split_id - 1].backend_id;
              ggml_backend_t qb = sched->backends[q];
@@ -340,7 +340,7 @@ index 4d81d2b74..9bd8204d9 100644
                  late_split = split_id;
              }
          }
-@@ -2439,7 +2489,7 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
+@@ -2446,7 +2496,7 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
          if (late_split != split_id) {
              for (int b = 0; b < sched->n_backends; b++) {
                  if (writes_host[b]) {
@@ -349,7 +349,7 @@ index 4d81d2b74..9bd8204d9 100644
                  }
              }
          }
-@@ -2476,7 +2526,7 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
+@@ -2483,7 +2533,7 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
                  }
  
                  // TODO: pass backend to the callback, then the user can decide if they want to synchronize
@@ -358,7 +358,7 @@ index 4d81d2b74..9bd8204d9 100644
  
                  if (need && !sched->callback_eval(t, false, sched->callback_eval_user_data)) {
                      break;
-@@ -2507,12 +2557,14 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
+@@ -2514,12 +2564,14 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
              continue;
          }
          if (sched->host_read_events[b] != NULL) {

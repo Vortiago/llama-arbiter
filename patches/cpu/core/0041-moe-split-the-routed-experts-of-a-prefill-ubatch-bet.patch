@@ -1,4 +1,4 @@
-From 4f98ac44be62f90b6d15dec5dd79b0f71a1381b7 Mon Sep 17 00:00:00 2001
+From 746e5fdd357a3ae395cd69aace99243124c3bdc9 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Thu, 8 Oct 2026 09:17:06 +0200
 Subject: [PATCH] moe: split the routed experts of a prefill ubatch between the

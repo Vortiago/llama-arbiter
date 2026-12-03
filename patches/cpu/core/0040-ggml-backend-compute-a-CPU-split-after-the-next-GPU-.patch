@@ -1,4 +1,4 @@
-From 55afc60f66b3f4c0deb9615987239fd90b2119b4 Mon Sep 17 00:00:00 2001
+From 8de68e4ec1e76447fa2536bb2402406f65dc8fb7 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Wed, 2 Dec 2026 22:49:51 +0100
 Subject: [PATCH] ggml-backend: compute a CPU split after the next GPU split is
@@ -38,7 +38,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
  ggml/src/ggml-backend-impl.h             |   6 +
  ggml/src/ggml-backend-meta.cpp           |   2 +
- ggml/src/ggml-backend.cpp                | 146 +++++++++++++++++++++--
+ ggml/src/ggml-backend.cpp                | 153 +++++++++++++++++++++--
  ggml/src/ggml-blas/ggml-blas.cpp         |   2 +
  ggml/src/ggml-cann/ggml-cann.cpp         |   2 +
  ggml/src/ggml-cpu/ggml-cpu.cpp           |   2 +
@@ -58,8 +58,8 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  ggml/src/ggml-zdnn/ggml-zdnn.cpp         |   2 +
  ggml/src/ggml-zendnn/ggml-zendnn.cpp     |   2 +
  tests/CMakeLists.txt                     |   2 +
- tests/test-backend-sched-host.cpp        | 133 +++++++++++++++++++++
- 23 files changed, 395 insertions(+), 10 deletions(-)
+ tests/test-backend-sched-host.cpp        | 133 ++++++++++++++++++++
+ 23 files changed, 402 insertions(+), 10 deletions(-)
  create mode 100644 tests/test-backend-sched-host.cpp
 
 diff --git a/ggml/src/ggml-backend-impl.h b/ggml/src/ggml-backend-impl.h
@@ -93,7 +93,7 @@ index 815488f88..b3835d019 100644
  
  bool ggml_backend_is_meta(ggml_backend_t backend) {
 diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
-index 7b1d1b19a..4d81d2b74 100644
+index 7b1d1b19a..5d338a425 100644
 --- a/ggml/src/ggml-backend.cpp
 +++ b/ggml/src/ggml-backend.cpp
 @@ -1229,6 +1229,10 @@ struct ggml_backend_sched {
@@ -137,7 +137,7 @@ index 7b1d1b19a..4d81d2b74 100644
          ggml_backend_tensor_set_async(split_backend, input_cpy, input->data, 0, ggml_nbytes(input));
          return true;
      }
-@@ -2295,11 +2305,85 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
+@@ -2295,11 +2305,92 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
  
      int prev_backend_id = -1;
  
@@ -178,10 +178,17 @@ index 7b1d1b19a..4d81d2b74 100644
 +                return false;
 +            }
 +        }
-+        // every input of the next split is a queued copy from host memory: the thread must not wait for the gated backend
++        // every input of the next split is a queued copy from the backend's pinned host memory: the thread must not
++        // wait for the gated backend, and the copy must read the memory when the backend runs it (a copy from
++        // pageable memory reads it when it is queued, before the late split writes it)
++        ggml_backend_buffer_type_t pinned = ggml_backend_dev_host_buffer_type(ggml_backend_get_device(qb));
 +        for (int input_id = 0; input_id < next->n_inputs; input_id++) {
 +            struct ggml_tensor * input = next->inputs[input_id];
-+            if (sched->hv_tensor_requires_copy[hash_id(input)] && !ggml_backend_sched_fast_host_input(sched, q, input)) {
++            if (!sched->hv_tensor_requires_copy[hash_id(input)]) {
++                continue;
++            }
++            ggml_backend_buffer_t input_buf = input->view_src ? input->view_src->buffer : input->buffer;
++            if (!ggml_backend_sched_fast_host_input(sched, q, input) || pinned == NULL || input_buf->buft != pinned) {
 +                return false;
 +            }
 +        }
@@ -223,7 +230,7 @@ index 7b1d1b19a..4d81d2b74 100644
          // ensure the previous split's async work has completed before we start
          // this split, the allocator may have reused buffer regions across splits
          if (split->n_inputs == 0 && prev_backend_id >= 0 && prev_backend_id != split_backend_id) {
-@@ -2324,7 +2408,13 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
+@@ -2324,7 +2415,13 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
          }
          // the host data of async copies can be overwritten by later splits or by the user after this function returns
          if (host_read_pending) {
@@ -238,7 +245,7 @@ index 7b1d1b19a..4d81d2b74 100644
          }
          // after the copies above, which may read host memory reused by the copies of the next split
          // before the weights, whose copy callback may queue large uploads
-@@ -2336,15 +2426,30 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
+@@ -2336,15 +2433,30 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
              }
          }
  
@@ -252,18 +259,18 @@ index 7b1d1b19a..4d81d2b74 100644
 +            ggml_backend_event_record(sched->host_ready_events[q], qb);
 +            if (qb->iface.host_gate_wait(qb, &splits[split_id + 1].graph)) {
 +                late_split = split_id;
-+            }
-+        }
-+
+             }
+         }
+ 
+-        if (!sched->callback_eval) {
 +        if (late_split != split_id) {
 +            for (int b = 0; b < sched->n_backends; b++) {
 +                if (writes_host[b]) {
 +                    ggml_backend_synchronize(sched->backends[b]);
 +                }
-             }
-         }
- 
--        if (!sched->callback_eval) {
++            }
++        }
++
 +        if (late_split == split_id) {
 +            // computed after the next split is queued
 +        } else if (!sched->callback_eval) {
@@ -273,7 +280,7 @@ index 7b1d1b19a..4d81d2b74 100644
                  return ec;
              }
          } else {
-@@ -2389,6 +2494,25 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
+@@ -2389,6 +2501,25 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
          prev_backend_id = split_backend_id;
      }
  
@@ -299,7 +306,7 @@ index 7b1d1b19a..4d81d2b74 100644
      return GGML_STATUS_SUCCESS;
  }
  
-@@ -2478,6 +2602,8 @@ void ggml_backend_sched_free(ggml_backend_sched_t sched) {
+@@ -2478,6 +2609,8 @@ void ggml_backend_sched_free(ggml_backend_sched_t sched) {
              ggml_backend_event_free(sched->events[b][c]);
          }
          ggml_backend_event_free(sched->prefetch_events[b]);
