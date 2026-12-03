@@ -1,4 +1,4 @@
-From b5d3537af6c319cad0215cc7026773ebac3109ed Mon Sep 17 00:00:00 2001
+From b616a9b0239024ec1152946edc15d2a1d5131b8a Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Mon, 12 Oct 2026 16:05:07 +0200
 Subject: [PATCH] ggml: count scheduler and CUDA work behind GGML_OP_STATS
@@ -24,10 +24,10 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  ggml/src/ggml-stats.cpp         | 100 ++++++++
  src/llama-context.cpp           |   8 +
  tests/CMakeLists.txt            |   1 +
- tests/test-backend-stats.cpp    | 422 ++++++++++++++++++++++++++++++++
+ tests/test-backend-stats.cpp    | 426 ++++++++++++++++++++++++++++++++
  tools/server/server-context.cpp |   4 +
  tools/server/server-task.cpp    |  37 +++
- 12 files changed, 744 insertions(+), 16 deletions(-)
+ 12 files changed, 748 insertions(+), 16 deletions(-)
  create mode 100644 ggml/include/ggml-stats.h
  create mode 100644 ggml/src/ggml-stats.cpp
  create mode 100644 tests/test-backend-stats.cpp
@@ -692,10 +692,10 @@ index 73d10cdef..4ccd36306 100644
  if (TARGET gguf-model-data)
 diff --git a/tests/test-backend-stats.cpp b/tests/test-backend-stats.cpp
 new file mode 100644
-index 000000000..bb086fec2
+index 000000000..5a5e0cf7a
 --- /dev/null
 +++ b/tests/test-backend-stats.cpp
-@@ -0,0 +1,422 @@
+@@ -0,0 +1,426 @@
 +// The scheduler and CUDA counters in ggml/src/ggml-stats.cpp move by known amounts.
 +//
 +// The scheduler only inserts input copies between backends with different buffer types, so a
@@ -992,7 +992,10 @@ index 000000000..bb086fec2
 +                         strncmp(ggml_backend_dev_name(gpu_dev), "CUDA", 4) == 0;
 +#endif
 +
-+        // 5 splits, 5 input copies (x, the two GPU->host and two host->GPU handoffs), all F32 128x4
++        // 5 splits, 5 input copies (x, the two GPU->host and two host->GPU handoffs), all F32 128x4.
++        // x and the two host->GPU handoffs are queued with set_tensor_async without a scheduler sync
++        // first (fast_async_host_input): 3 x 2048 bytes of cuda_h2d, and every CUDA sync finds the
++        // stream used, so none takes the fast path
 +        for (int p = 0; p < N_PASSES; p++) {
 +            char what[64];
 +            snprintf(what, sizeof(what), "plain pass%d", p + 1);
@@ -1004,9 +1007,9 @@ index 000000000..bb086fec2
 +            snprintf(what, sizeof(what), "plain pass%d copy_bytes", p + 1);
 +            fails += check(what, DELTA(b[p], a[p], sched_copy_bytes), 10240);
 +            snprintf(what, sizeof(what), "plain pass%d sched_syncs", p + 1);
-+            fails += check(what, DELTA(b[p], a[p], sched_syncs), 10);
++            fails += check(what, DELTA(b[p], a[p], sched_syncs), 7);
 +            snprintf(what, sizeof(what), "plain pass%d cuda_h2d", p + 1);
-+            fails += check(what, DELTA(b[p], a[p], cuda_h2d_bytes), 4096);
++            fails += check(what, DELTA(b[p], a[p], cuda_h2d_bytes), 6144);
 +            snprintf(what, sizeof(what), "plain pass%d cuda_d2h", p + 1);
 +            fails += check(what, DELTA(b[p], a[p], cuda_d2h_bytes), 4096);
 +            snprintf(what, sizeof(what), "plain pass%d cuda_d2d", p + 1);
@@ -1015,9 +1018,9 @@ index 000000000..bb086fec2
 +            fails += check(what, DELTA(b[p], a[p], cuda_sync_waited) + DELTA(b[p], a[p], cuda_sync_fast), 6);
 +            if (sync_fast_cuda) {
 +                snprintf(what, sizeof(what), "plain pass%d cuda_sync_waited", p + 1);
-+                fails += check(what, DELTA(b[p], a[p], cuda_sync_waited), 3);
++                fails += check(what, DELTA(b[p], a[p], cuda_sync_waited), 6);
 +                snprintf(what, sizeof(what), "plain pass%d cuda_sync_fast", p + 1);
-+                fails += check(what, DELTA(b[p], a[p], cuda_sync_fast), 3);
++                fails += check(what, DELTA(b[p], a[p], cuda_sync_fast), 0);
 +            }
 +            // no host split is eligible here: the CPU splits write into the CPU default buffer,
 +            // not the GPU's pinned host buffer, so the next GPU split is not a queued host copy
@@ -1038,7 +1041,8 @@ index 000000000..bb086fec2
 +            fails += check("plain pass2 cuda_graph_captures", DELTA(b[1], a[1], cuda_graph_captures), 3);
 +            fails += check("plain pass2 cuda_graph_capture_nodes", DELTA(b[1], a[1], cuda_graph_capture_nodes), 6);
 +            fails += check("plain pass2 cuda_graph_instantiates", DELTA(b[1], a[1], cuda_graph_instantiates), 3);
-+            fails += check("plain pass2 cuda_graph_updates", DELTA(b[1], a[1], cuda_graph_updates), 3);
++            // the first capture instantiates each chunk; an update needs an executable of an earlier capture
++            fails += check("plain pass2 cuda_graph_updates", DELTA(b[1], a[1], cuda_graph_updates), 0);
 +            fails += check("plain pass2 cuda_graph_replays", DELTA(b[1], a[1], cuda_graph_replays), 3);
 +            fails += check("plain pass2 cuda_graph_evictions", DELTA(b[1], a[1], cuda_graph_evictions), 0);
 +            fails += check("plain pass3 cuda_ops", DELTA(b[2], a[2], cuda_ops), 0);
