@@ -9,6 +9,12 @@ tokens of a turn, the generate and wall time, the tool calls and tool
 errors, and the share of turns whose thinking the server cut at a budget.
 
     python3 tools/effort-report.py [--dir run] [--outcomes outcomes.txt]
+        [--since "2026-12-03 17:00"] [--until 2026-12-04]
+
+--since and --until take a local date, with or without a time, and keep the
+requests from the first up to the second. Use them when the server, its
+layout or the clients changed: the log directory holds every earlier day,
+and those turns would all count as the default effort.
 
 The router does not know whether a task passed. --outcomes names a file of
 lines "<session id> <outcome>", where the session id is the one the runner
@@ -20,6 +26,9 @@ No dependencies: it reads the JSON lines the router writes.
 """
 import argparse, json, os, pathlib, sys
 from collections import Counter, defaultdict
+from datetime import datetime
+
+TIME_FORMATS = ("%Y-%m-%d %H:%M", "%Y-%m-%d")
 
 
 def effort_of(row):
@@ -42,6 +51,27 @@ def read_requests(where):
             if isinstance(row, dict) and row.get("event") == "request":
                 rows.append(row)
     return rows
+
+
+def local_time(text):
+    """The epoch seconds of a local date, with or without a time."""
+    for layout in TIME_FORMATS:
+        try:
+            return datetime.strptime(text, layout).timestamp()
+        except ValueError:
+            continue
+    raise ValueError(f"expected YYYY-MM-DD or 'YYYY-MM-DD HH:MM', got {text!r}")
+
+
+def in_window(rows, since, until):
+    """The requests from `since` up to `until`, each in epoch seconds or None
+    for no bound. A bound drops a request that names no time."""
+    if since is None and until is None:
+        return rows
+    return [row for row in rows
+            if isinstance(row.get("ts"), (int, float))
+            and (since is None or row["ts"] >= since)
+            and (until is None or row["ts"] < until)]
 
 
 def read_outcomes(path):
@@ -104,11 +134,15 @@ def main():
                     or os.environ.get("RUN")
                     or str(pathlib.Path(__file__).resolve().parent.parent / "run"))
     ap.add_argument("--outcomes", help="lines of '<session id> <outcome>'")
+    ap.add_argument("--since", type=local_time, metavar="TIME",
+                    help="keep requests from this local time, 'YYYY-MM-DD HH:MM' or a date")
+    ap.add_argument("--until", type=local_time, metavar="TIME",
+                    help="keep requests before this local time")
     a = ap.parse_args()
 
-    requests = read_requests(a.dir)
+    requests = in_window(read_requests(a.dir), a.since, a.until)
     if not requests:
-        print(f"no request events in {a.dir}")
+        print(f"no request events in {a.dir} in that time")
         return 0
     outcomes = read_outcomes(a.outcomes) if a.outcomes else {}
     efforts = defaultdict(list)
