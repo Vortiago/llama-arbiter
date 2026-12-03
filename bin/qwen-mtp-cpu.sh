@@ -13,12 +13,11 @@ source "$(dirname "$0")/common.sh"
 
 # Each node reads its own copy of the weights. Its page cache is then local.
 if [[ $NODE == 0 ]]; then
-  MODEL=$MODEL_Q8; DRAFT_FILE=$DRAFT; MMPROJ_FILE=$MMPROJ
+  MODEL=$MODEL_Q8; MMPROJ_FILE=$MMPROJ
 else
-  MODEL=$MODEL2_Q8; DRAFT_FILE=$DRAFT2; MMPROJ_FILE=$MMPROJ2
+  MODEL=$MODEL2_Q8; DRAFT=$DRAFT2; MMPROJ_FILE=$MMPROJ2
 fi
-DRAFT=$DRAFT_FILE
-MTP_ARGS=(--model-draft "$DRAFT" --spec-type draft-mtp --spec-draft-n-max 3)
+mapfile -t MTP_ARGS < <(draft_args "$DRAFT")
 SERVER=$SERVER_MTP
 ALIAS=qwen3.8-flash-next-mtp-cpu
 
