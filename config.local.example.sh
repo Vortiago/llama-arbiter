@@ -41,6 +41,13 @@
 # less VRAM than mtp, which can go to CTX, and generates a little slower.
 # export DRAFT_TYPE=dflash2
 
+# tools/ab-all.sh restarts every backend with SERVER_MTP_AB, CTX_AB or
+# DRAFT_TYPE_AB in the environment. A setting here that should take part in
+# such an A/B reads its *_AB name first:
+# export SERVER_MTP=${SERVER_MTP_AB:-/opt/llama.cpp/build/bin/llama-server}
+# export CTX=${CTX_AB:-150000}
+# export DRAFT_TYPE=${DRAFT_TYPE_AB:-mtp}
+
 # Threads per backend. Default: the physical cores on the node it is bound
 # to, which is usually right.
 # THREADS=18
