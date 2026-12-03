@@ -1,0 +1,217 @@
+From e9cd849b8e9792c6d183eeaf6a1603a81b1232a0 Mon Sep 17 00:00:00 2001
+From: Vortiago <atle@havso.net>
+Date: Thu, 3 Dec 2026 18:06:33 +0100
+Subject: [PATCH] speculative: DFlash2 drafts picked with a copy of the
+ target's chain
+
+With greedy drafting (the default), DFlash2 took the argmax of the selector at each
+block position. For a sampled request the target then often picks another token, and
+the draft is rejected.
+
+Each step now picks among the selector's top-k candidates with a clone of the target's
+sampler chain (dparams.chain_tgt), as draft-mtp does. The clone has the target's seed and
+accepted count, so draft token j draws the Gumbel noise of row j of the verify: when the
+target's token is a candidate, the draft picks it. Verify is still an exact match, so the
+output is the target's sample. With --spec-draft-sampling probabilistic nothing changes.
+
+test-spec-pick: over 300 seeds, the pick equals the target's sample whenever that sample
+is a candidate (233 of 300 here). The argmax pick fails it.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ common/speculative.cpp   | 31 +++++++++++++++
+ common/speculative.h     |  5 +++
+ tests/CMakeLists.txt     |  1 +
+ tests/test-spec-pick.cpp | 86 ++++++++++++++++++++++++++++++++++++++++
+ 4 files changed, 123 insertions(+)
+ create mode 100644 tests/test-spec-pick.cpp
+
+diff --git a/common/speculative.cpp b/common/speculative.cpp
+index 9debe8240..0dc0f9118 100644
+--- a/common/speculative.cpp
++++ b/common/speculative.cpp
+@@ -1627,6 +1627,26 @@ public:
+     }
+ };
+ 
++int32_t common_speculative_pick_candidate(llama_sampler * chain, const float * ids, const float * scores, int32_t top_k) {
++    std::vector<llama_token_data> cur(top_k);
++    for (int32_t k = 0; k < top_k; ++k) {
++        cur[k] = { (llama_token) ids[k], scores[k], 0.0f };
++    }
++
++    llama_token_data_array cur_p = { cur.data(), cur.size(), -1, false };
++    llama_sampler_apply(chain, &cur_p);
++    GGML_ASSERT(cur_p.selected >= 0 && cur_p.selected < (int64_t) cur_p.size);
++
++    // the chain may sort and cut the candidates: find the pick by its id
++    const llama_token id = cur_p.data[cur_p.selected].id;
++    for (int32_t k = 0; k < top_k; ++k) {
++        if ((llama_token) ids[k] == id) {
++            return k;
++        }
++    }
++    GGML_ABORT("the chain picked a token that is not a candidate");
++}
++
+ // DFlash2: walks the lattice of the selector over the top-k candidates of the block
+ struct common_speculative_impl_draft_dflash2 final : public common_speculative_impl_draft_dflash {
+     int32_t selector_top_k = 0;
+@@ -1635,12 +1655,16 @@ struct common_speculative_impl_draft_dflash2 final : public common_speculative_i
+     std::vector<std::mt19937> dflash2_rng;
+     std::vector<int64_t>      dflash2_seed;
+ 
++    // per seq, a copy of the target's sampler chain for this round (see chain_tgt)
++    std::vector<llama_sampler_ptr> chain_cpl;
++
+     common_speculative_impl_draft_dflash2(const common_params_speculative & params, uint32_t n_seq)
+         : common_speculative_impl_draft_dflash(params, n_seq, COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH2)
+     {
+         selector_top_k = llama_model_dflash_selector_top_k(llama_get_model(this->params.ctx_dft));
+         dflash2_rng.resize(n_seq);
+         dflash2_seed.assign(n_seq, -1);
++        chain_cpl.resize(n_seq);
+ 
+         // DFlash2 reads its selector lattice from h_nextn and never consumes raw logits
+         init({
+@@ -1726,6 +1750,9 @@ struct common_speculative_impl_draft_dflash2 final : public common_speculative_i
+                 dflash2_rng[seq_id].seed(dp.seed == LLAMA_DEFAULT_SEED ? std::random_device{}() : dp.seed ^ 0x85ebca6bu);
+             }
+ 
++            // the copy holds the target's seed and accepted count: draft token j draws the noise of row j of the verify
++            chain_cpl[seq_id].reset(dp.chain_tgt && !sample ? llama_sampler_clone(dp.chain_tgt) : nullptr);
++
+             std::vector<float>   probs;
+             std::vector<int32_t> sorted_idx;
+ 
+@@ -1752,6 +1779,10 @@ struct common_speculative_impl_draft_dflash2 final : public common_speculative_i
+                         probs[k] /= sum;
+                     }
+                 }
++                if (chain_cpl[seq_id]) {
++                    predecessor = common_speculative_pick_candidate(chain_cpl[seq_id].get(), row, scores, top_k);
++                    llama_sampler_accept(chain_cpl[seq_id].get(), (llama_token) row[predecessor]);
++                }
+                 if (sample) {
+                     // ggml_top_k leaves candidates unordered, so walk them by token id to keep a seed's draft stable
+                     sorted_idx.resize(top_k);
+diff --git a/common/speculative.h b/common/speculative.h
+index 03659f3c0..61fea5662 100644
+--- a/common/speculative.h
++++ b/common/speculative.h
+@@ -85,6 +85,11 @@ struct common_speculative_draft_params {
+     const struct llama_sampler * chain_tgt = nullptr;
+ };
+ 
++// pick one of top_k draft candidates (ids stored as float, their scores as logits) with chain, a copy of the
++// target's sampler chain: the copy draws the noise of the verify row, so it picks the target's token when that
++// token is a candidate. Returns the index of the pick.
++int32_t common_speculative_pick_candidate(struct llama_sampler * chain, const float * ids, const float * scores, int32_t top_k);
++
+ common_speculative_draft_params & common_speculative_get_draft_params(common_speculative * spec, llama_seq_id seq_id);
+ 
+ // optionally call once at the beginning of a new generation
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+index f016b64ae..4dd9a36b6 100644
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -185,6 +185,7 @@ if (NOT WIN32 OR NOT BUILD_SHARED_LIBS)
+     # these tests are disabled on Windows because they use internal functions not exported with LLAMA_API (when building with shared libraries)
+     llama_build_and_test(test-unicode.cpp  LABEL behavior  LINK llama)
+     llama_build_and_test(test-sampling.cpp  LABEL behavior  LINK llama)
++    llama_build_and_test(test-spec-pick.cpp  LABEL behavior)
+     llama_build_and_test(test-reasoning-budget.cpp  LABEL behavior)
+     llama_build_and_test(test-grammar-parser.cpp  LABEL behavior  LINK llama)
+     llama_build_and_test(test-grammar-integration.cpp  LABEL behavior)
+diff --git a/tests/test-spec-pick.cpp b/tests/test-spec-pick.cpp
+new file mode 100644
+index 000000000..cc7342ad2
+--- /dev/null
++++ b/tests/test-spec-pick.cpp
+@@ -0,0 +1,86 @@
++// A drafter that offers a few candidates per position picks one with a copy of the target's sampler chain.
++// The dist pick is Gumbel-max keyed by (seed, accepted count, token id), so the copy draws the noise of the
++// verify row: when the target's pick is among the candidates, with the same logits, the draft picks it too.
++
++#include "speculative.h"
++#include "llama.h"
++
++#include <algorithm>
++#include <cmath>
++#include <cstdio>
++#include <numeric>
++#include <vector>
++
++#undef NDEBUG
++#include <cassert>
++
++static llama_sampler * target_chain(uint32_t seed) {
++    llama_sampler * chain = llama_sampler_chain_init(llama_sampler_chain_default_params());
++    llama_sampler_chain_add(chain, llama_sampler_init_top_k(20));
++    llama_sampler_chain_add(chain, llama_sampler_init_temp(1.0f));
++    llama_sampler_chain_add(chain, llama_sampler_init_dist(seed));
++    return chain;
++}
++
++static llama_token sample_full(llama_sampler * chain, const std::vector<float> & logits) {
++    std::vector<llama_token_data> cur;
++    for (size_t i = 0; i < logits.size(); ++i) {
++        cur.push_back({ (llama_token) i, logits[i], 0.0f });
++    }
++    llama_token_data_array cur_p = { cur.data(), cur.size(), -1, false };
++    llama_sampler_apply(chain, &cur_p);
++    assert(cur_p.selected >= 0 && (size_t) cur_p.selected < cur_p.size);
++    return cur_p.data[cur_p.selected].id;
++}
++
++int main() {
++    const int n_vocab = 512;
++    const int top_k   = 16;
++
++    int n_in = 0;
++    int n_same = 0;
++
++    for (uint32_t seed = 1; seed <= 300; ++seed) {
++        std::vector<float> logits(n_vocab);
++        for (int i = 0; i < n_vocab; ++i) {
++            logits[i] = 4.0f * std::sin(0.37f * i * seed + 0.11f * seed);
++        }
++
++        llama_sampler * tgt = target_chain(seed);
++        for (int j = 0; j < (int) (seed % 4); ++j) {
++            llama_sampler_accept(tgt, j);
++        }
++
++        // the lattice row: candidate ids as float, then the scores, in an order unrelated to the score
++        std::vector<int> order(n_vocab);
++        std::iota(order.begin(), order.end(), 0);
++        std::partial_sort(order.begin(), order.begin() + top_k, order.end(),
++                [&](int a, int b) { return logits[a] > logits[b]; });
++        std::reverse(order.begin(), order.begin() + top_k);
++
++        std::vector<float> ids(top_k), scores(top_k);
++        for (int k = 0; k < top_k; ++k) {
++            ids[k]    = (float) order[k];
++            scores[k] = logits[order[k]];
++        }
++
++        llama_sampler * cpy = llama_sampler_clone(tgt);
++        const int32_t k = common_speculative_pick_candidate(cpy, ids.data(), scores.data(), top_k);
++        llama_sampler_free(cpy);
++        assert(k >= 0 && k < top_k);
++
++        const llama_token x = sample_full(tgt, logits);
++        llama_sampler_free(tgt);
++
++        if (std::find(ids.begin(), ids.end(), (float) x) != ids.end()) {
++            n_in++;
++            n_same += (llama_token) ids[k] == x;
++            assert((llama_token) ids[k] == x);
++        }
++    }
++
++    printf("target pick among the candidates: %d of 300, draft picked it: %d\n", n_in, n_same);
++    // the loop above must have compared enough picks to mean something
++    assert(n_in >= 150);
++    return 0;
++}

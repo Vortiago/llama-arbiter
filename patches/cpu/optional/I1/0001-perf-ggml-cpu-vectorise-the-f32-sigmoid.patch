@@ -1,4 +1,4 @@
-From e75814c5b4b8e9713dc5e79799e8149b016e9e1c Mon Sep 17 00:00:00 2001
+From 775931102e8ecadae0038a60a486855b5b037a7f Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Mon, 5 Oct 2026 13:41:14 +0200
 Subject: [PATCH] perf(ggml-cpu): vectorise the f32 sigmoid
