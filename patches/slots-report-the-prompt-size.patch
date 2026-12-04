@@ -1,8 +1,8 @@
 diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
-index 809be94cd..ab7010b45 100644
+index d6be6561b..76ec96d7f 100644
 --- a/tools/server/server-context.cpp
 +++ b/tools/server/server-context.cpp
-@@ -718,6 +718,12 @@ struct server_slot {
+@@ -854,6 +854,12 @@ struct server_slot {
          if (ptask) {
              res["id_task"] = ptask->id;
              res["n_prompt_tokens"]           = (int32_t) prompt.tokens.size();
@@ -16,13 +16,13 @@ index 809be94cd..ab7010b45 100644
              res["n_prompt_tokens_cache"]     = stats.n_prompt_cached;
              res["params"] = ptask->params.to_json(only_metrics);
 diff --git a/tools/server/tests/unit/test_slot_save.py b/tools/server/tests/unit/test_slot_save.py
-index 5eca46cb2..25c2de498 100644
+index 70d06c2a9..72d8c77c1 100644
 --- a/tools/server/tests/unit/test_slot_save.py
 +++ b/tools/server/tests/unit/test_slot_save.py
-@@ -546,3 +546,36 @@ def test_slot_restore_media_file_without_mmproj(mmproj_server):
-     assert res.status_code == 200
-     assert res.body["timings"]["cache_n"] == 0
-     assert res.body["content"] == content
+@@ -924,3 +924,36 @@ def test_prompt_cache_swa_window(swa_window_server):
+ 
+     assert cached["cache_n"]  == direct["cache_n"]
+     assert cached["prompt_n"] == direct["prompt_n"]
 +
 +
 +def test_slots_report_the_prompt_the_task_arrived_with():

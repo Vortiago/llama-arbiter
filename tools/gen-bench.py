@@ -210,8 +210,12 @@ def build_prompts(url, long_file, long_tokens, edit_file):
 
 
 def run_one(url, prompt, temp, seed, n_predict):
-    body = {"prompt": prompt, "n_predict": n_predict, "cache_prompt": False,
-            "seed": seed, "stream": False, **SAMPLING[temp]}
+    return run_one_body(url, {"prompt": prompt, "n_predict": n_predict, "cache_prompt": False,
+                              "seed": seed, "stream": False, **SAMPLING[temp]})
+
+
+def run_one_body(url, body):
+    """One /completion request; the row of its timings."""
     t0 = time.monotonic()
     res = post(url, "/completion", body)
     wall = time.monotonic() - t0

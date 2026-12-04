@@ -8,6 +8,7 @@ server the rest of this repository is a router for.
 | `get-llama.sh` | Clone llama.cpp at the commit in `patches/llama-ref`, apply `patches/`, `patches/cpu/core/` and the optional CPU sets that `CPU_OPTIONAL` names, build `llama-server`. Safe to re-run. |
 | `export-cpu-patches.sh` | Write `patches/cpu/` again from a llama.cpp branch: core, and one directory for each optional set. |
 | `perf-ab.py` | Measure one llama.cpp build at a time for an A/B, and compare the results. |
+| `depth-bench.py` | Generate speed at long context, one test backend or two in an A/B: restores a saved slot at each depth (default 4k to 64k), asks a fixed question, and reports each generate step part in ms per step at each depth and its growth per 1000 tokens. The backends need their own `--slot-save-path`, never `run/slots`. |
 | `gencap.py` | The `gencap` and `gencap-list` tests of `perf-ab.py`: K backends with S slots restore a depth state, C streams generate at once, and readers read beside them. `gencap` measures one cell. `gencap-list` measures a list of cells, round 1 of every cell before round 2. `gencap_cell.py`, `gencap_readers.py`, `gencap_pinning.py` and `gencap_memory.py` hold its parts. |
 | `gencap-example.cells` | An example cell list for `gencap-list`, with a comment on its syntax. |
 | `setup-nvme.sh` | Partition and format the NVMe disk. Run once, as root. Erases the disk. |

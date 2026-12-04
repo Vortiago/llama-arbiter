@@ -4,7 +4,7 @@ set -uo pipefail
 ROOT=${ROOT:-$(cd "$(dirname "$0")" && pwd)}
 # Do not source the launch config here: a broken setting must not stop this
 # script. Take only RUN from it, in a subshell.
-RUN=${RUN:-$( (source "$ROOT/config.local.sh" >/dev/null 2>&1; echo "${RUN:-}") )}
+RUN=${RUN:-$( (source "${CONFIG_LOCAL:-$ROOT/config.local.sh}" >/dev/null 2>&1; echo "${RUN:-}") )}
 RUN=${RUN:-$ROOT/run}
 shopt -s nullglob
 

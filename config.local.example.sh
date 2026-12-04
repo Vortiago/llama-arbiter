@@ -20,21 +20,33 @@
 # koishi builds the pin in a second worktree, llama.cpp-pin, so the old fork
 # kept running while it built: DIR=$PWD/llama.cpp-pin LLAMA_REF= CUDA=1
 # CMAKE_ARGS=-DCMAKE_CUDA_ARCHITECTURES=86 tools/get-llama.sh. Its
-# SERVER_MTP points at the newest release worktree (llama.cpp-rel7), built
-# the same way from the current patches/; the one before it (llama.cpp-rel6)
+# SERVER_MTP points at the newest release worktree (llama.cpp-rel8), built
+# the same way from the current patches/; the one before it (llama.cpp-rel7)
 # stays for a rollback and as the baseline of open experiments. llama.cpp-pin stays
 # at the commit the experiments in docs/GPU-FOLLOWUPS.md measure against.
 
 # A different model. MODELS only moves the directory, so a model with another
-# name needs these too. DRAFT is the MTP draft model. Default: ggml-org's
-# mtp-Qwen3.8-Flash-Next-Q8_0.gguf, which carries its own token_embd. The
-# unsloth "shared" draft does not load on llama.cpp master. With no draft,
-# leave the --model-draft flags out of ARGS.
+# name needs these too. DRAFT is the draft model, of the kind DRAFT_TYPE
+# names (bin/common.sh has the two kinds). With no draft, leave the
+# --model-draft flags out of ARGS.
 # MODEL_Q8=$MODELS/my-model-00001-of-00004.gguf
 # MODEL2_Q8=$MODELS2/my-model-00001-of-00004.gguf
 # DRAFT=$MODELS/my-draft.gguf
 # DRAFT2=$MODELS2/my-draft.gguf
 # MMPROJ=$MODELS/mmproj-F16.gguf      # vision. VISION=0 starts without it.
+
+# The draft kind, the same on every backend: a slot file carries the draft's
+# state, and a backend with another kind drops it. mtp (default) or dflash2.
+# dflash2 needs a llama.cpp with upstream #30927 (rel8 or newer). It costs
+# less VRAM than mtp, which can go to CTX, and generates a little slower.
+# export DRAFT_TYPE=dflash2
+
+# tools/ab-all.sh restarts every backend with SERVER_MTP_AB, CTX_AB or
+# DRAFT_TYPE_AB in the environment. A setting here that should take part in
+# such an A/B reads its *_AB name first:
+# export SERVER_MTP=${SERVER_MTP_AB:-/opt/llama.cpp/build/bin/llama-server}
+# export CTX=${CTX_AB:-150000}
+# export DRAFT_TYPE=${DRAFT_TYPE_AB:-mtp}
 
 # Threads per backend. Default: the physical cores on the node it is bound
 # to, which is usually right.

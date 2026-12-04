@@ -98,7 +98,79 @@ the large weights, near the A4000's 448 GB/s; the small-K hyper-connection
 GET_ROWS 2.0%, the indexer 0.3%. The kernels Strata tuned are a small share
 here at short context.
 
-### The release in service (llama.cpp-rel7, 14 October)
+### The release in service (llama.cpp-rel8 with DFlash2, 4 December)
+
+rel/8 is upstream master `ee4671584` (2 December) + the server patches +
+core/0001-0048. `patches/README.md` lists the patches upstream replaced. All
+three backends run it, with `DRAFT_TYPE=dflash2` and `CTX=230000`.
+
+rel7 against rel8, both with the MTP draft (tools/ab-all.sh,
+run/exp/p4-rel7-rel8, ABBAAB, round 1 of each tool dropped):
+
+| path | rel7 | rel8 | change |
+|---|---|---|---|
+| gpu0_0 generate alone, code / prose, temp 0 | 34.08-34.33 / 30.18-30.34 tok/s | 35.84-36.56 / 33.38-33.41 | +5.1% / +10.4% |
+| the same under reader load | 32.42-33.93 / 29.21-29.79 | 34.73-34.88 / 31.84-32.90 | +4.8% / +10.2% |
+| gpu0_0 cold read 3.5k / 12k | median 222 / 217 | 230 / 226 | +4.0% / +4.3% |
+| reader cold read 14,704 tokens | 42.60-42.69 | 42.49-42.63 | -0.35% |
+| routes | all answered | all answered | |
+
+The reader loss shows only while gpu0_0 generates. Alone, op-profile gives
+21.92 ms a token on rel8 against 21.94-21.96 on rel7, with equal op tables.
+The likely cause: rel8's gpu0_0 does about 5% more CPU MoE work a second and
+takes that much more of the shared memory bandwidth.
+
+Generate at depth, production sampling (temperature 1, top-k 20, top-p 0.95,
+min-p 0), MTP n-max 3, tools/depth-bench.py, tok/s at 32k / 64k / 96k / 127k:
+rel7 25.5 / 18.4 / 17.8 / 16.0, rel8 29.4 / 29.1 / 28.3 / 27.1 (+15% to
++70%). A step grows by 0.56 ms per 1k tokens of context on rel7 and by 0.054
+on rel8. The production log shows the same fall on rel7: 30.2 tok/s at 0-32k,
+22.9 at 64-96k.
+
+DFlash2 (`incoai/Qwen3.8-Flash-Next-DFlash2-GGUF` Q8_0, upstream #30927) in
+place of MTP. At ctx 130000 it uses 2.6 GiB less VRAM than MTP (11280
+against 13990 MiB after a generate), and its draft KV is 50 MiB at any
+context. That buys ctx 230000: 13521 MiB used after start,
+about 1.9 GiB free after a generate. 262144 left 982 MiB, under the 1 GiB
+floor. With core/0048 its drafts follow the target's sampler. Depth A/B, 2
+windows in alternating order, n-max 3 for both (a verify step of more than 4
+tokens loses QSA's fast path):
+
+| depth | temp | MTP | DFlash2 | change | accepted MTP / DFlash2 |
+|---|---|---|---|---|---|
+| 64k | 1 | 29.0 | 25.9 | -3.1 (-10.8%) | 49% / 36% |
+| 127k | 1 | 30.6 | 27.8 | -2.8 (-9.2%) | 55% / 43% |
+| 64k | 0 | 30.1 | 27.0 | -3.1 | 52% / 39% |
+| 127k | 0 | 30.3 | 27.5 | -2.7 | 54% / 42% |
+
+The gap is the draft's own acceptance, the same at temperature 0 and 1. The
+user chose the context over the 3 tok/s (4 December): long tasks in large
+codebases need it more.
+
+The whole stack, rel8 MTP ctx 130000 (A) against rel8 DFlash2 ctx 230000 (B)
+(tools/ab-all.sh, run/exp/ab-dflash2, ABBAAB, 4 December 00:06-02:40, round 1
+and the first round inside each tool dropped):
+
+| path | A | B | change |
+|---|---|---|---|
+| gpu0_0 generate alone, code / prose, temp 0, short prompt | 36.03 / 33.39 tok/s | 34.35 / 31.21 | -4.7% / -6.5% |
+| the same under reader load | 34.31 / 31.66 | 33.18 / 29.79 | -3.3% / -5.9% |
+| gpu0_0 cold read 12k | 227.6 (223.4-228.2) | 228.5 (223.7-231.1) | +0.4% |
+| gpu0_0 cold read 3.5k | 227.8 (225.4-230.1) | 218.6 (214.0-235.0) | -4.0% |
+| reader cold read 14,704 tokens | 42.50 / 42.49 | 43.98 / 43.80 | +3.5% / +3.1% |
+| routes | all answered | all answered | |
+
+The readers read faster: DFlash2's draft costs less over a prompt on the CPU
+than MTP's layer. A reader's DFlash2 draft state reaches gpu0_0 in the slot
+file (gpu0_0 log: "restored the draft state (40.069 MiB)", written by
+cpu1_0). The 3.5k read loss is open: 4 of 6 DFlash2 reads fell below MTP's
+lowest, and the 12k read shows none.
+
+Open: since rel8 the server restores a cleared idle slot from its RAM prompt
+cache (upstream #30498, #30997; tests/live/README.md). Whether that cache
+could replace the router's slot files is not measured.
+
+### A release before (llama.cpp-rel7, 14 October)
 
 rel/7 is rel/6 + core/0053: two Q8_0 expert rows per 512-bit register in the
 multi-column dot. On gpu0_0, 4 alternating rounds, greedy 192 tokens: code

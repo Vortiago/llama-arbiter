@@ -6,7 +6,9 @@
 ROOT=${ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}
 
 # Per-machine settings. Not tracked. See config.local.example.sh.
-[[ -f $ROOT/config.local.sh ]] && source "$ROOT/config.local.sh"
+# CONFIG_LOCAL names another file; the tests use it to read no machine config.
+CONFIG_LOCAL=${CONFIG_LOCAL:-$ROOT/config.local.sh}
+[[ -f $CONFIG_LOCAL ]] && source "$CONFIG_LOCAL"
 
 # Everything a run writes: logs, pids, saved slots, cache events. The router
 # reads RUN too, so config.local.sh must export it.
@@ -21,15 +23,28 @@ RUN=${RUN:-$ROOT/run}
 MODELS=${MODELS:-$ROOT/models}
 MODELS2=${MODELS2:-$MODELS}
 
-# Override these in config.local.sh for a model with other filenames. The
-# draft is ggml-org's MTP GGUF, which carries its own token_embd. The unsloth
-# "shared" draft does not load on llama.cpp master.
+# DRAFT_TYPE is the draft model, one for the machine. A slot file carries the
+# draft's state, and a backend with another draft type drops it: a conversation
+# moved from a reader would then draft from nothing.
+#   mtp      ggml-org's MTP GGUF, which carries its own token_embd. The unsloth
+#            "shared" draft does not load on llama.cpp master.
+#   dflash2  incoai's DFlash2 GGUF (upstream #30927). On koishi its draft KV
+#            costs 2.6 GiB less VRAM than MTP's at ctx 130000, which buys ctx
+#            230000. It generates about 3 tok/s (9 to 11%) slower at 64k-127k.
+DRAFT_TYPE=${DRAFT_TYPE:-mtp}
+case $DRAFT_TYPE in
+  mtp)     DRAFT_FILE=MTP/mtp-Qwen3.8-Flash-Next-Q8_0.gguf ;;
+  dflash2) DRAFT_FILE=DFlash2/Qwen3.8-Flash-Next-DFlash2-Q8_0.gguf ;;
+  *) echo "${0##*/}: DRAFT_TYPE must be mtp or dflash2, got '$DRAFT_TYPE'" >&2; exit 1 ;;
+esac
+
+# Override these in config.local.sh for a model with other filenames.
 MODEL_Q8=${MODEL_Q8:-$MODELS/Q8_0/Qwen3.8-Flash-Next-Q8_0-00001-of-00006.gguf}
 MODEL_Q6=${MODEL_Q6:-$MODELS/UD-Q6_K_XL/Qwen3.8-Flash-Next-UD-Q6_K_XL-00001-of-00006.gguf}
-DRAFT=${DRAFT:-$MODELS/MTP/mtp-Qwen3.8-Flash-Next-Q8_0.gguf}
+DRAFT=${DRAFT:-$MODELS/$DRAFT_FILE}
 
 MODEL2_Q8=${MODEL2_Q8:-$MODELS2/Q8_0/Qwen3.8-Flash-Next-Q8_0-00001-of-00006.gguf}
-DRAFT2=${DRAFT2:-$MODELS2/MTP/mtp-Qwen3.8-Flash-Next-Q8_0.gguf}
+DRAFT2=${DRAFT2:-$MODELS2/$DRAFT_FILE}
 
 # --no-mmproj-offload keeps the image encoder in RAM. The gpu backend has under
 # 1 GiB of VRAM spare at ctx 150000, and the encoder runs once per image.
@@ -91,7 +106,12 @@ export OMP_WAIT_POLICY=${OMP_WAIT_POLICY:-PASSIVE}
 export GOMP_SPINCOUNT=${GOMP_SPINCOUNT:-0}
 
 SAMPLING=(--temp 1.0 --top-p 0.95 --top-k 20 --min-p 0.0)
-MTP_ARGS=(--model-draft "$DRAFT" --spec-type draft-mtp --spec-draft-n-max 3)
+# draft_args <draft-file>: the speculative flags. 3 drafted tokens for both
+# draft types: a verify step runs at most 4 tokens fast (QSA).
+draft_args() {
+  printf '%s\n' --model-draft "$1" --spec-type "draft-$DRAFT_TYPE" --spec-draft-n-max 3
+}
+mapfile -t MTP_ARGS < <(draft_args "$DRAFT")
 
 # vision_args <mmproj-file>: empty if the file is absent or VISION=0
 vision_args() {
@@ -176,6 +196,9 @@ COMMON=(
                          # CLEARS the slot the router has just restored.
                          # Measured: a strictly extended opening re-read all
                          # 609 tokens on a kv-unified backend, 10 without it.
+                         # Since rel8 a request gets the slot back from that
+                         # RAM cache, but the copy still runs at each task
+                         # start (tests/live/README.md).
   -lv 4                # trace: checkpoint reuse shows in the log
   --host "${HOST:-127.0.0.1}"
   --port "$PORT"

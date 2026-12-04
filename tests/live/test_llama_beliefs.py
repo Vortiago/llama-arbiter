@@ -440,10 +440,11 @@ class IdleSlotsAreEmptiedOnAUnifiedBackend(LiveCase):
     it. On a kv-unified instance nothing has to displace it: another
     conversation starting a turn is enough.
 
-    Worse, the way back is closed. The RAM cache is only consulted when the
-    server chooses the slot itself. A request that names a slot -- which is
-    what the router now does, to know which slot to save -- is given that slot
-    as it stands, empty, and reads the whole prompt again.
+    Up to rel7 the way back was closed: the RAM cache was only consulted when
+    the server chose the slot itself, and a request that named a slot -- what
+    the router does, to know which slot to save -- read the whole prompt
+    again. Since rel8 (upstream #30498, #30997) a request that names the
+    emptied slot gets it back from the RAM cache too.
     """
 
     def held_after_a_task_elsewhere(self, **kw):
@@ -463,13 +464,12 @@ class IdleSlotsAreEmptiedOnAUnifiedBackend(LiveCase):
                          "the idle slot kept its prompt, so this build no "
                          "longer clears idle slots")
 
-    def test_and_a_request_that_names_that_slot_reads_everything_again(self):
+    def test_and_a_request_that_names_that_slot_gets_it_back_from_ram(self):
         be, mine, before, after = self.held_after_a_task_elsewhere(
             tag="named", unified=True)
         reply = be.prefill(mine + " and a little more", id_slot=0)
-        self.assertEqual(tokens_reused(reply), 0,
-                         "naming the emptied slot still found the cache")
-        self.assertGreaterEqual(tokens_read(reply), before)
+        self.assertEqual(tokens_reused(reply), before,
+                         "naming the emptied slot read it again, as up to rel7")
 
     def test_while_the_same_request_without_a_slot_gets_it_back_for_free(self):
         """The same prompt, the same backend, the same moment. The only
@@ -494,10 +494,11 @@ class IdleSlotsAreEmptiedOnAUnifiedBackend(LiveCase):
             tag="split", unified=False)
         self.assertEqual(after, before)
 
-    def test_a_state_the_router_has_just_restored_is_cleared_the_same_way(self):
-        """The worst case: the opening the builder spent minutes reading is
-        loaded into a slot, another conversation starts a turn, and the
-        opening is gone before the request that asked for it arrives."""
+    def test_a_state_the_router_has_just_restored_comes_back_from_ram(self):
+        """Up to rel7 the worst case: the opening the builder spent minutes
+        reading is loaded into a slot, another conversation starts a turn, and
+        the opening was gone before the request that asked for it arrived.
+        Since rel8 the request gets it back from the RAM cache."""
         be = self.start("wiped", slots=2, unified=True)
         opening = filler(300, "opening")
         be.prefill(opening, id_slot=0, n_predict=0)
@@ -505,9 +506,8 @@ class IdleSlotsAreEmptiedOnAUnifiedBackend(LiveCase):
         be.restore_slot(1, "opening.bin")
         be.prefill(filler(200, "someone-else"), id_slot=0, n_predict=0)
         reply = be.prefill(opening + " and a little more", id_slot=1)
-        self.assertEqual(tokens_reused(reply), 0,
-                         "the restored opening survived, so this build differs")
-        self.assertGreaterEqual(tokens_read(reply), saved["n_saved"])
+        self.assertGreaterEqual(tokens_reused(reply), saved["n_saved"],
+                                "the restored opening was lost, as up to rel7")
 
 
 class WhatSlotsReports(LiveCase):

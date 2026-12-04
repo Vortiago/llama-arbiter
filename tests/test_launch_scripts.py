@@ -25,8 +25,12 @@ def launch(script, **row):
         server = Path(tmp) / "llama-server"
         server.write_text(FAKE_SERVER)
         server.chmod(0o755)
-        env = {"PATH": os.environ["PATH"], "HOME": tmp, "RUN": tmp, "SERVER_MTP": str(server),
-               "MODEL_Q8": str(server), "DRAFT": "draft.gguf", "NUMA_MODE": "off", "PRIME": "0",
+        # An empty config, so the machine's config.local.sh cannot override the row.
+        config = Path(tmp) / "config.local.sh"
+        config.write_text("")
+        env = {"PATH": os.environ["PATH"], "HOME": tmp, "RUN": tmp, "CONFIG_LOCAL": str(config),
+               "SERVER_MTP": str(server),
+               "MODEL_Q8": str(server), "MODEL2_Q8": str(server), "DRAFT": "draft.gguf", "NUMA_MODE": "off", "PRIME": "0",
                "VISION": "0", "PORT": "8282", "THREADS": "12", **row}
         done = subprocess.run(["bash", str(BIN / script)], env=env, capture_output=True,
                               text=True, timeout=30)
@@ -87,6 +91,33 @@ class Reader(unittest.TestCase):
         self.assertTrue(out.startswith(niceness_after(10)))
         self.assertIn("--cpu-range 24-31 --cpu-strict 1 --cpu-range-batch 24-31"
                       " --cpu-strict-batch 1", out)
+
+
+class Draft(unittest.TestCase):
+    """DRAFT_TYPE is one setting for the machine: a slot file carries the draft's state, and a
+    backend with another draft type drops it, so a moved conversation would draft from nothing."""
+
+    def test_the_default_is_the_mtp_draft(self):
+        for script in ("qwen-mtp.sh", "qwen-mtp-cpu.sh"):
+            code, out, _ = launch(script, DRAFT="", DRAFT2="", MODELS="/m", MODELS2="/m2")
+            self.assertEqual(code, 0, script)
+            self.assertIn("--spec-type draft-mtp --spec-draft-n-max 3", out, script)
+            self.assertIn("/MTP/mtp-Qwen3.8-Flash-Next-Q8_0.gguf", out, script)
+
+    def test_dflash2_sets_the_draft_on_the_gpu_and_on_both_readers(self):
+        for script, node, models in (("qwen-mtp.sh", "0", "/m"), ("qwen-mtp-cpu.sh", "0", "/m"),
+                                     ("qwen-mtp-cpu.sh", "1", "/m2")):
+            code, out, _ = launch(script, DRAFT_TYPE="dflash2", DRAFT="", DRAFT2="", NODE=node,
+                                  MODELS="/m", MODELS2="/m2")
+            self.assertEqual(code, 0, script)
+            self.assertIn(f"--model-draft {models}/DFlash2/Qwen3.8-Flash-Next-DFlash2-Q8_0.gguf"
+                          " --spec-type draft-dflash2 --spec-draft-n-max 3", out, script)
+            self.assertNotIn("draft-mtp", out, script)
+
+    def test_an_unknown_draft_type_is_refused(self):
+        code, _, err = launch("qwen-mtp.sh", DRAFT_TYPE="eagle")
+        self.assertNotEqual(code, 0)
+        self.assertIn("DRAFT_TYPE must be mtp or dflash2, got 'eagle'", err)
 
 
 if __name__ == "__main__":

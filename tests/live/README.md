@@ -136,11 +136,16 @@ Production does not run `--kv-unified`, so the clearing does not apply here.
 Measured both ways: a strictly extended opening read 609 tokens again on a
 kv-unified backend, and 10 without it.
 
-The other half applies whatever the layout. The server consults its RAM cache
-only when it picks the slot itself. A request that names a slot gets that slot
-as it stands, and the router must name a slot to know which one to save:
+Up to rel7 the other half applied whatever the layout. The server consulted
+its RAM cache only when it picked the slot itself. A request that names a slot
+got that slot as it stood, and the router must name a slot to know which one
+to save:
 
     named   id_slot=0   read 1491 tokens, reused    0
     unnamed             read    4 tokens, reused 1487
 
-`--no-cache-idle-slots` stops this, and production passes that flag.
+Since rel8 (upstream #30498, #30997) a named slot is restored from the RAM
+cache too: 1091 of 1091 tokens reused. The slot is still cleared, and the copy
+to RAM still runs at every task start. `--no-cache-idle-slots` stops both, and
+production passes that flag. Whether the RAM cache could replace the router's
+slot files is an open question (docs/GPU-FOLLOWUPS.md).

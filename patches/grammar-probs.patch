@@ -37,10 +37,10 @@ Three gates on n_probs had to learn about a request that asks for none: the
 call to populate_token_probs, and the partial and final result builders.
 
 diff --git a/common/sampling.cpp b/common/sampling.cpp
-index d9c508049..bf0f34235 100644
+index 078bfd984..8724300c2 100644
 --- a/common/sampling.cpp
 +++ b/common/sampling.cpp
-@@ -858,6 +858,11 @@ bool common_sampler_reasoning_budget_force(struct common_sampler * gsmpl) {
+@@ -870,6 +870,11 @@ bool common_sampler_reasoning_budget_force(struct common_sampler * gsmpl) {
  
  // helpers
  
@@ -53,7 +53,7 @@ index d9c508049..bf0f34235 100644
      const auto tm = gsmpl->tm();
  
 diff --git a/common/sampling.h b/common/sampling.h
-index 7ebae3df8..b3cde4ca8 100644
+index f19bd27c4..50c7c2686 100644
 --- a/common/sampling.h
 +++ b/common/sampling.h
 @@ -103,6 +103,12 @@ bool common_sampler_reasoning_budget_force(struct common_sampler * gsmpl);
@@ -70,10 +70,10 @@ index 7ebae3df8..b3cde4ca8 100644
  llama_token common_sampler_last(const struct common_sampler * gsmpl);
  
 diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
-index 809be94cd..9e815ed9e 100644
+index 76ec96d7f..2c84819c7 100644
 --- a/tools/server/server-context.cpp
 +++ b/tools/server/server-context.cpp
-@@ -1854,7 +1854,10 @@ private:
+@@ -2068,7 +2068,10 @@ private:
                  return false;
              }
  
@@ -85,7 +85,7 @@ index 809be94cd..9e815ed9e 100644
  
              bool use_backend_sampling = task.params.sampling.backend_sampling;
  
-@@ -2031,6 +2034,61 @@ private:
+@@ -2272,6 +2275,61 @@ private:
      void populate_token_probs(const server_slot & slot, completion_token_output & result, bool post_sampling, bool special, int idx) const {
          const size_t n_probs_request = slot.task->params.sampling.n_probs;
  
@@ -147,7 +147,7 @@ index 809be94cd..9e815ed9e 100644
          if (post_sampling) {
              const auto * cur_p = common_sampler_get_candidates(slot.smpl.get(), true);
              const size_t max_probs = cur_p->size;
-@@ -2141,7 +2199,7 @@ private:
+@@ -2382,7 +2440,7 @@ private:
          res->oaicompat_cmpl_id = slot.task->params.oaicompat_cmpl_id;
  
          // populate res.probs_output
@@ -156,7 +156,7 @@ index 809be94cd..9e815ed9e 100644
              res->prob_output = tkn; // copy the token probs
          }
  
-@@ -2196,7 +2254,7 @@ private:
+@@ -2449,7 +2507,7 @@ private:
          res->oaicompat_cmpl_id = slot.task->params.oaicompat_cmpl_id;
  
          // populate res.probs_output
@@ -165,7 +165,7 @@ index 809be94cd..9e815ed9e 100644
              if (!slot.task->params.stream && slot.stop == STOP_TYPE_WORD) {
                  const llama_tokens stop_word_toks = common_tokenize(ctx_tgt, slot.stopping_word, false);
  
-@@ -4064,8 +4122,6 @@ private:
+@@ -4863,8 +4921,6 @@ private:
  
              slot.i_batch = -1;
  
@@ -174,7 +174,7 @@ index 809be94cd..9e815ed9e 100644
              // here we have synchronized the llama_context (due to the sampling above), so we can do time measurement
              const int64_t t_now = ggml_time_us();
  
-@@ -4084,10 +4140,17 @@ private:
+@@ -4883,10 +4939,17 @@ private:
              result.text_to_send = common_token_to_piece(slot.ctx_tgt, result.tok, accept_special_token(slot, result.tok));
              result.prob         = 1.0f; // TODO: set it here instead of doing inside populate_token_probs
  
@@ -194,10 +194,10 @@ index 809be94cd..9e815ed9e 100644
                  // release slot because of stop condition
                  slot.print_timings();
 diff --git a/tools/server/server-schema.cpp b/tools/server/server-schema.cpp
-index 27ecafb7a..315e871a2 100644
+index e111e983d..f185afe0d 100644
 --- a/tools/server/server-schema.cpp
 +++ b/tools/server/server-schema.cpp
-@@ -190,6 +190,11 @@ std::vector<std::unique_ptr<field>> make_llama_cmpl_schema(const common_params &
+@@ -193,6 +193,11 @@ std::vector<std::unique_ptr<field>> make_llama_cmpl_schema(const common_params &
      add((new field_bool("post_sampling_probs", params.post_sampling_probs))
          ->set_desc("Return probabilities of top n_probs tokens after applying the sampling chain"));
  
@@ -210,10 +210,10 @@ index 27ecafb7a..315e871a2 100644
      // Speculative decoding params
      //
 diff --git a/tools/server/server-task.cpp b/tools/server/server-task.cpp
-index a5c33c056..6fc7ef8c4 100644
+index 54c4ae5f6..3ba3c247f 100644
 --- a/tools/server/server-task.cpp
 +++ b/tools/server/server-task.cpp
-@@ -284,7 +284,7 @@ json completion_token_output::probs_vector_to_json(const std::vector<completion_
+@@ -276,7 +276,7 @@ json completion_token_output::probs_vector_to_json(const std::vector<completion_
      for (const auto & p : probs) {
          std::string txt(p.text_to_send);
          txt.resize(validate_utf8(txt));
@@ -222,7 +222,7 @@ index a5c33c056..6fc7ef8c4 100644
              {"id",           p.tok},
              {"token",        txt},
              {"bytes",        str_to_bytes(p.text_to_send)},
-@@ -296,7 +296,11 @@ json completion_token_output::probs_vector_to_json(const std::vector<completion_
+@@ -288,7 +288,11 @@ json completion_token_output::probs_vector_to_json(const std::vector<completion_
                  post_sampling_probs ? "top_probs" : "top_logprobs",
                  p.to_json(post_sampling_probs)
              },
@@ -236,10 +236,10 @@ index a5c33c056..6fc7ef8c4 100644
      return out;
  }
 diff --git a/tools/server/server-task.h b/tools/server/server-task.h
-index 752595b0f..fc4db4072 100644
+index 865b4c94c..31f1b4953 100644
 --- a/tools/server/server-task.h
 +++ b/tools/server/server-task.h
-@@ -75,6 +75,9 @@ struct task_params {
+@@ -101,6 +101,9 @@ struct task_params {
  
      bool timings_per_token   = false;
      bool post_sampling_probs = false;
@@ -249,7 +249,7 @@ index 752595b0f..fc4db4072 100644
  
      struct common_params_sampling sampling;
      struct common_params_speculative speculative;
-@@ -331,6 +334,7 @@ using server_task_result_ptr = std::unique_ptr<server_task_result>;
+@@ -391,6 +394,7 @@ using server_task_result_ptr = std::unique_ptr<server_task_result>;
  struct completion_token_output {
      llama_token tok;
      float prob;

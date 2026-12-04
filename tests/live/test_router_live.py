@@ -484,10 +484,10 @@ class ASecondConversationCostsTheFirstItsCache(LiveRouter):
     it. On a kv-unified instance nothing has to displace it: another
     conversation starting a turn is enough.
 
-    The way back is closed too. The RAM cache is only consulted when the
-    server chooses the slot itself. A request that names a slot -- which is
-    what the router does, so it knows which slot to save -- is given that slot
-    as it stands, empty, and reads the whole prompt again.
+    Up to rel7 the way back was closed too: a request that names a slot --
+    which is what the router does, so it knows which slot to save -- was given
+    that slot as it stood, empty, and read the whole prompt again. Since rel8
+    (upstream #30498, #30997) it gets the slot back from the RAM cache.
 
     Both halves run here, so the difference is a measurement rather than an
     argument.
@@ -514,12 +514,11 @@ class ASecondConversationCostsTheFirstItsCache(LiveRouter):
                                        {"role": "user", "content": "Two."}])
         return read_tokens(be.since(before))
 
-    def test_with_llama_cpp_defaults_the_second_turn_reads_everything_again(self):
+    def test_with_llama_cpp_defaults_the_ram_cache_gives_it_back(self):
         read_again = self.cost_of_a_neighbour(extra=[])
-        self.assertGreater(read_again, self.SYSTEM_CHARS // 8,
-                           "the cache survived a neighbouring turn, so this "
-                           "build no longer clears idle slots and production "
-                           "no longer needs --no-cache-idle-slots")
+        self.assertLess(read_again, self.SYSTEM_CHARS // 8,
+                        f"the second turn read {read_again} tokens again, as "
+                        f"up to rel7")
 
     def test_with_no_cache_idle_slots_it_keeps_its_cache(self):
         read_again = self.cost_of_a_neighbour(extra=["--no-cache-idle-slots"])
