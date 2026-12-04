@@ -196,6 +196,9 @@ COMMON=(
                          # CLEARS the slot the router has just restored.
                          # Measured: a strictly extended opening re-read all
                          # 609 tokens on a kv-unified backend, 10 without it.
+                         # Since rel8 a request gets the slot back from that
+                         # RAM cache, but the copy still runs at each task
+                         # start (tests/live/README.md).
   -lv 4                # trace: checkpoint reuse shows in the log
   --host "${HOST:-127.0.0.1}"
   --port "$PORT"
