@@ -66,6 +66,7 @@ the rest on the card). The tool is `tools/op-profile.cpp`: a warm read of a
 | CUDA graphs survive a prompt read (agent graphwarm, `exp/graphwarm` 4aae8ded1: key = first node + first and last node shapes; sched_reserve resets the previous graph results) | profiler sequence prompt, verify, prompt, verify; test server 600-token prompts, 4 rounds AB BA AB BA | first two verify steps after a same-size prompt 270-272 ms; gen of 16 tokens 891-907 ms | 245-250 ms; 862-877 ms | about 30 ms a request, exact. Not when the KV size changed or requests are over 10 s apart (graph eviction). #29768 did not help. Candidate for the release after rel4 (overlaps the re-reserve patches); integrated in rel/5 as core/0040-0042 |
 | prefill split: each layer's experts with 32 or more tokens of a ubatch on the card, the rest on the CPU, in parallel (R4, agent prefillsplit, `exp/prefillsplit` c8d5a0baf; LLAMA_MOE_SPLIT=32, GGML_CUDA_REGISTER_HOST=1 pins the mmapped experts) | GPU run, 3 rounds; test server 4 rounds, order alternated | prompt 7.67-7.69 ms/token (1024), 7.74-7.78 (2000); server 2000-token read 118.8-121.7 tok/s | 5.41-5.43, 5.52-5.54 (-29%); 163.9-166.1 tok/s (+37%) | generation not slower; KLD 0.0452, same top 89.1% (calibration line 0.047). Pinning is required (pageable: 7.24 ms/token) and takes 17 s at the first prompt. A layer's 42-45 experts of 32+ tokens carry 52% of its routed slots. Candidate for the release after rel4, tested with the dual-socket change; integrated in rel/5 as core/0045-0046 |
 | N1 expert cache, #29887, 1500 MiB | GPU run, ctx 150000, 3 prompts x 2 rounds | 14.5-14.8 / 18.9-20.2 / 16.9-18.7 tok/s | 1.8-1.9 / 2.1 / 2.0 tok/s | rejected: 0.00% hits on this card |
+| upstream MoE cache #30966, `--moe-cache-mib` with `--moe-cache-cpu-share` (misses run on the CPU), rel8 (run/exp/p5-moe2, p5-moe3) | gpu0_0 layout, ctx 200000, DFlash2 n3, 4 coding prompts, temp 1 top-k 20, 2 rounds | 36.91 tok/s; 69.4 ms decode a step | 960:1 28.58 (-23%), 1984:1 29.21 (-21%), 1984:0.95 21.42 (-42%); 1984:1 decode 91.2 ms. Hits 7.6-15%. Of the +21.8 ms, uploads are ~5 ms; the rest is one more split, ~2 blocking syncs and a merge in each of 48 layers | rejected. A locked set of hot experts is no better: the best fixed 1984 MiB set hits 12.4%, the LRU 12.2%, and the split stays, so >= 12% slower |
 | `--spec-draft-p-min 0.5` (H3) | gpu backend, temperature 1.0, 2 rounds | see `--backend-sampling` baseline | 12.9-13.4 / 17.3-17.6 / 15.3-16.3 tok/s | rejected: -2 to -5% |
 | threads 14 / 16 / 17 / 18 (`-t` = `-tb`) | CPU run and GPU run, node 0 quiet, two passes in reversed order | 18: GPU prompt 8.41, 8.37 ms/token; CPU prompt 20.27, 19.61 | GPU prompt 17: 8.69, 8.72; 16: 9.16, 9.02. CPU prompt 17: 20.25, 20.40; 14: 24.09, 23.51 | keep 18. Verify: no count beats the spread (up to 21 ms CPU, 4 ms GPU). A 4-token verify runs on the `-tb` pool, so `-t` alone changes nothing there |
 | 36 threads (hyperthreads) for the experts | test-backend-ops, model shapes, box busy | 4-token matmul 0.83-0.86 ms | 10.9-12.1 ms | rejected |
@@ -98,11 +99,47 @@ the large weights, near the A4000's 448 GB/s; the small-K hyper-connection
 GET_ROWS 2.0%, the indexer 0.3%. The kernels Strata tuned are a small share
 here at short context.
 
-### The release in service (llama.cpp-rel8 with DFlash2, 4 December)
+### The release in service (llama.cpp-rel81 at ctx 262144, 4 December 22:51)
+
+rel/8.1 is rel/8 + core/0049 (upstream #33537, author LLLeix) + core/0050
+(upstream #33007, author Aman Gupta) + optional I1 and Q1. All three backends
+run it with `DRAFT_TYPE=dflash2` and `CTX=262144`, the model's n_ctx_train. The
+reader rows set `LLAMA_KV_ROWS_DISABLE=1`. `PARK_BUDGET_GB` went from 128 to
+144: a full conversation copy is about 8.5 GB at 262144.
+
+What each change does (run/exp/p5-readers81, ab-262k, p6-depth; drained
+windows, production sampling):
+
+| change | gpu0_0 VRAM | gpu0_0 generate ms/step | reader read 14.7k | reader generate step | quality |
+|---|---|---|---|---|---|
+| #33537, the DFlash draft graph computes only the rows it uses | +424 MiB free | same | +0.1% | | greedy text identical |
+| #33007, QSA through K/V row lists | +230 MiB free | same, within 1% | -5.1% (44.46 to 42.18) | -0.8% | KLD 0.011 |
+| I1 + Q1 (CPU only) | none | greedy text identical | +6.3% (44.42 to 47.23) | -4.1% | KLD 0.020 (20x512), 0.012 (32k x 2); line 0.047 |
+| `LLAMA_KV_ROWS_DISABLE=1` on rel8.1 readers | | | 47.12, rel8.1 without it 44.58 | | the rel8 graph |
+
+- #33007 turns the row lists on for any 1-slot backend. rel8 used them only
+  with a unified KV cache, and the readers run without one. So the switch
+  gives the readers exactly the rel8 graph. gpu0_0 keeps the row lists and
+  their 230 MiB.
+- Fit at 262144 in the gpu0_0 layout: 1967 MiB free after start, 1141 after
+  a generate. Without #33007 (#33537 alone) 256000 is the largest with 1 GiB
+  free.
+- Depth, rel8 230k against rel8.1 262144, ABBA in 2 windows, ms/step at 64k:
+  79.8-80.3 against 80.2-80.9; at 124k: 81.4-83.0 against 82.1-83.1. Equal.
+  rel8.1 at 249856 tokens: 84.9 / 85.8 ms/step (temp 0 / 1).
+- Whole stack (ab-262k, rel8.1 everywhere without the switch): every route
+  answered over 6 rounds. Generate tok/s was +2 to +8%, but that follows
+  acceptance: #33007 changes the temp-0 text (prose accept 53.7 to 59.2%).
+  Per step it is equal.
+- After the deploy (tools/path-bench.py route): every call answered. A
+  conversation read on cpu1_0 (switch on) moved to gpu0_0 with its 3
+  checkpoints and the draft state.
+
+### A release before (llama.cpp-rel8 with DFlash2, 4 December)
 
 rel/8 is upstream master `ee4671584` (2 December) + the server patches +
 core/0001-0048. `patches/README.md` lists the patches upstream replaced. All
-three backends run it, with `DRAFT_TYPE=dflash2` and `CTX=230000`.
+three backends ran it, with `DRAFT_TYPE=dflash2` and `CTX=230000`.
 
 rel7 against rel8, both with the MTP draft (tools/ab-all.sh,
 run/exp/p4-rel7-rel8, ABBAAB, round 1 of each tool dropped):
