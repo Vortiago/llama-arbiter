@@ -29,8 +29,9 @@ MODELS2=${MODELS2:-$MODELS}
 #   mtp      ggml-org's MTP GGUF, which carries its own token_embd. The unsloth
 #            "shared" draft does not load on llama.cpp master.
 #   dflash2  incoai's DFlash2 GGUF (upstream #30927). On koishi its draft KV
-#            costs 2.6 GiB less VRAM than MTP's at ctx 130000, which buys ctx
-#            230000. It generates about 3 tok/s (9 to 11%) slower at 64k-127k.
+#            costs 2.6 GiB less VRAM than MTP's at ctx 130000. With rel8.1
+#            that buys ctx 262144, the model's full context. It generates
+#            about 3 tok/s (9 to 11%) slower at 64k-127k.
 DRAFT_TYPE=${DRAFT_TYPE:-mtp}
 case $DRAFT_TYPE in
   mtp)     DRAFT_FILE=MTP/mtp-Qwen3.8-Flash-Next-Q8_0.gguf ;;
