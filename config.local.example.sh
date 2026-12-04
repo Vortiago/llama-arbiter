@@ -182,8 +182,9 @@
 # export BLOCK_DIR=/mnt/nvme/qwen-blocks
 
 # Disk the conversation copies may take, in GB. One copy per live
-# conversation in RUN/slots, 0.2 to 5.4 GB each at ctx 150000. When full, the
-# least recently used goes, which costs a full re-read. Default 256.
+# conversation in RUN/slots, 0.2 to 5.4 GB each at ctx 150000 and up to
+# about 7.5 GB at ctx 230000. When full, the least recently used goes, which
+# costs a full re-read. Default 256. koishi: 128, for 16 full conversations.
 # export PARK_BUDGET_GB=256
 
 # Disk the saved openings may take, in GB. Size it to the disk BLOCK_DIR is
