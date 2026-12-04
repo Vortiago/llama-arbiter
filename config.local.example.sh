@@ -20,9 +20,9 @@
 # koishi builds the pin in a second worktree, llama.cpp-pin, so the old fork
 # kept running while it built: DIR=$PWD/llama.cpp-pin LLAMA_REF= CUDA=1
 # CMAKE_ARGS=-DCMAKE_CUDA_ARCHITECTURES=86 tools/get-llama.sh. Its
-# SERVER_MTP points at the newest release worktree (llama.cpp-rel8), built
-# the same way from the current patches/; the one before it (llama.cpp-rel7)
-# stays for a rollback and as the baseline of open experiments. llama.cpp-pin stays
+# SERVER_MTP points at the newest release worktree (llama.cpp-rel81), built
+# the same way from the current patches/ with CPU_OPTIONAL="I1 Q1"; the one
+# before it (llama.cpp-rel8) stays for a rollback and as the baseline of open experiments. llama.cpp-pin stays
 # at the commit the experiments in docs/GPU-FOLLOWUPS.md measure against.
 
 # A different model. MODELS only moves the directory, so a model with another
@@ -99,6 +99,11 @@
 #   STRICT     cpu-generate.sh: 1 pins one thread to each cpu of CPUSET.
 #              Default 0. STRICT=1 needs CPUSET. A cpu-prefill.sh row is
 #              always strict.
+#   LLAMA_KV_ROWS_DISABLE  1 on a CPU reader row. core/0050 (#33007) reads
+#              the QSA selection through row lists on any 1-slot backend. On
+#              the card that saves 230 MiB of VRAM; on a CPU reader it reads
+#              5.1% slower. Set, the reader runs the graph rel8 ran. A copy
+#              still moves between the two: the KV layout is the same.
 #   PIN_BATCH  1 pins the batch pool the same way. Without it only the
 #              single-token pool is pinned, and where the batch pool runs
 #              depends on what the server ran first. Default 0.
@@ -182,8 +187,9 @@
 # export BLOCK_DIR=/mnt/nvme/qwen-blocks
 
 # Disk the conversation copies may take, in GB. One copy per live
-# conversation in RUN/slots, 0.2 to 5.4 GB each at ctx 150000. When full, the
-# least recently used goes, which costs a full re-read. Default 256.
+# conversation in RUN/slots, 0.2 to 5.4 GB each at ctx 150000 and up to
+# about 8.5 GB at ctx 262144. When full, the least recently used goes, which
+# costs a full re-read. Default 256. koishi: 144, for 16 full conversations.
 # export PARK_BUDGET_GB=256
 
 # Disk the saved openings may take, in GB. Size it to the disk BLOCK_DIR is

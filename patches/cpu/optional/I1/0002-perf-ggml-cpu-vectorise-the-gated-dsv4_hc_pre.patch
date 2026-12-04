@@ -1,4 +1,4 @@
-From 83ece9adf2c2682afb42abfa965ce0189ff2202c Mon Sep 17 00:00:00 2001
+From 6bef0912c8600a5478d2d801ef3c17c6eebef182 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Mon, 5 Oct 2026 13:41:22 +0200
 Subject: [PATCH] perf(ggml-cpu): vectorise the gated dsv4_hc_pre
@@ -36,7 +36,7 @@ Claude-Session: https://claude.ai/code/session_01PSPFwkoM7cKXVVQWfzQpjs
  3 files changed, 85 insertions(+)
 
 diff --git a/ggml/src/ggml-cpu/ops.cpp b/ggml/src/ggml-cpu/ops.cpp
-index f42c703fe..427ed3f77 100644
+index 2434be0d4..8b1bff2b7 100644
 --- a/ggml/src/ggml-cpu/ops.cpp
 +++ b/ggml/src/ggml-cpu/ops.cpp
 @@ -12309,6 +12309,37 @@ void ggml_compute_forward_dsv4_hc_comb(
