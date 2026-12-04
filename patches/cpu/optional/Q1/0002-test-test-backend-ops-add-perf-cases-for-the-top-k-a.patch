@@ -1,4 +1,4 @@
-From 02d9c83b4041f8be99e1b990e668654f60bb34cf Mon Sep 17 00:00:00 2001
+From 3e8679b2a86fdc605586550e63fd839881e8196a Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Mon, 5 Oct 2026 21:20:54 +0200
 Subject: [PATCH] test(test-backend-ops): add perf cases for the top-k argsort
@@ -22,10 +22,10 @@ Claude-Session: https://claude.ai/code/session_01PSPFwkoM7cKXVVQWfzQpjs
  1 file changed, 7 insertions(+)
 
 diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
-index 1257d8ef8..4f2b15fba 100644
+index 198f08748..5be4e2351 100644
 --- a/tests/test-backend-ops.cpp
 +++ b/tests/test-backend-ops.cpp
-@@ -16894,6 +16894,13 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
+@@ -16974,6 +16974,13 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
      test_cases.emplace_back(new test_argsort(GGML_TYPE_F32, {200000, 1,  1, 1}));
      test_cases.emplace_back(new test_argsort(GGML_TYPE_F32, {200000, 16, 1, 1}));
  
