@@ -28,8 +28,12 @@ name them in `CPU_OPTIONAL`, separated by spaces:
 The script applies the sets in name order, whatever order `CPU_OPTIONAL` gives.
 A name with no directory in `patches/cpu/optional/` stops the script. The
 script also stops when the checkout holds an optional set that `CPU_OPTIONAL`
-does not name. To drop that set, run `git -C llama.cpp-mtp checkout -- .`, and
-run the script again. No patch adds a file, so that removes every patch.
+does not name. To drop that set, remove every patch and run the script again:
+
+    git -C llama.cpp-mtp checkout -- . && git -C llama.cpp-mtp clean -fd
+
+Some core patches add files, and `checkout` alone leaves them. The next run
+then takes core as partly applied, skips most of it, and still exits 0.
 `LLAMA_REF` works as before.
 
 To write `patches/cpu/` again, give `export-cpu-patches.sh` the branch and one
