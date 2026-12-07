@@ -809,7 +809,10 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         with be.lock:
             be.chats.append({"slot": slot.id, "cached": cached, "read": read,
                              "key": body.get("prompt_cache_key"),
-                             "probe": is_probe(body)})
+                             "probe": is_probe(body),
+                             # The whole body, so a replay can prove what
+                             # reached the backend.
+                             "body": body})
         return cached, read
 
     def _chat(self, be, body):
