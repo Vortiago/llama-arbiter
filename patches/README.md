@@ -69,8 +69,8 @@ the sum is 5 MB. The patch puts them on the backend that runs the experts'
 matmul. A backend with its experts on the card, or op offload of a large
 batch, keeps them there.
 
-Measured on koishi (RTX A4000 on PCIe gen3 x8, experts in RAM, op offload
-off), three alternating rounds: prompt 8.38 / 8.39 / 8.47 ms a token
+Measured with an RTX A4000 on PCIe gen3 x8, experts in RAM and op offload
+off, three alternating rounds: prompt 8.38 / 8.39 / 8.47 ms a token
 against 7.48 / 7.55 / 7.51 (+10.7%); a 4-token verify step 134.5 to 131.6
 ms, within noise. Over 20 chunks the outputs moved by mean KLD 0.045
 against the unpatched GPU run, less than a CPU-only run of the same model
@@ -166,7 +166,7 @@ later patches added the GPU layout's scheduler and CUDA changes. The
 measurements in the table are from the base each patch was made on, not from
 rel8; `docs/GPU-FOLLOWUPS.md` has rel8's own A/B.
 
-- **Core**, in `cpu/core/`, is 48 patches. It applies by default. Every change in it gives the same bits as the base, except U4. U4
+- **Core**, in `cpu/core/`, is 50 patches. It applies by default. Every change in it gives the same bits as the base, except U4. U4
   changes the order in which batch-1 decode attention sums, so its output is
   numerically close, not the same.
 - **Optional**, in `cpu/optional/<name>/`, is one directory for each change
