@@ -69,8 +69,8 @@ the sum is 5 MB. The patch puts them on the backend that runs the experts'
 matmul. A backend with its experts on the card, or op offload of a large
 batch, keeps them there.
 
-Measured on koishi (RTX A4000 on PCIe gen3 x8, experts in RAM, op offload
-off), three alternating rounds: prompt 8.38 / 8.39 / 8.47 ms a token
+Measured with an RTX A4000 on PCIe gen3 x8, experts in RAM and op offload
+off, three alternating rounds: prompt 8.38 / 8.39 / 8.47 ms a token
 against 7.48 / 7.55 / 7.51 (+10.7%); a 4-token verify step 134.5 to 131.6
 ms, within noise. Over 20 chunks the outputs moved by mean KLD 0.045
 against the unpatched GPU run, less than a CPU-only run of the same model
@@ -166,7 +166,7 @@ later patches added the GPU layout's scheduler and CUDA changes. The
 measurements in the table are from the base each patch was made on, not from
 rel8; `docs/GPU-FOLLOWUPS.md` has rel8's own A/B.
 
-- **Core**, in `cpu/core/`, is 48 patches. It applies by default. Every change in it gives the same bits as the base, except U4. U4
+- **Core**, in `cpu/core/`, is 50 patches. It applies by default. Every change in it gives the same bits as the base, except U4. U4
   changes the order in which batch-1 decode attention sums, so its output is
   numerically close, not the same.
 - **Optional**, in `cpu/optional/<name>/`, is one directory for each change
@@ -254,6 +254,8 @@ and 12.2% on tg128, so a smaller single-run change is not a result.
 | `core/0046` | | The fused CPU MoE FFN skips an expert id of -1 and zeroes its row, as `MUL_MAT_ID` does. `LLAMA_MOE_SPLIT` below 7 aborted at a verify step. | | exact (fused against unfused, bit for bit) |
 | `core/0047` | | The AVX-512 Q8_0 multi-column dot (0018) puts two expert rows in one 512-bit register, so 4 tokens of one expert also use port 5. | koishi gpu backend, 4 alternating rounds, greedy: generate code 30.93-31.15 to 33.60-34.02 tok/s, prose 27.46-27.69 to 29.88-30.11 (+8.7 to +8.8%); prompt unchanged. CPU-only verify step: no change (the union there is larger and bandwidth-bound) | bit-exact (108.8M outputs, 1-16 tokens, fused and lone MUL_MAT_ID); PPL identical |
 | `core/0048` | | DFlash2 picks each drafted token from its 16 candidates with a copy of the target's sampler chain, as the MTP draft does (core/0034-0038). The copy draws the same Gumbel noise as the verify row, so a draft matches the target's pick whenever that pick is a candidate. Upstream's default greedy pick and its probabilistic pick (#30663) draw no such noise. | koishi gpu0_0, rel8, DFlash2 n-max 3, production sampling at temperature 1, depth-bench in 2 windows each: acceptance 36%/37% (probabilistic) to 36%/43% at 64k/127k, the same as its own temperature 0 (39%/42%); 127k 25.7 to 27.8 tok/s, 64k unchanged. MTP in the same windows: 29.1/30.4 and 29.0/30.6 | lossless: the target still samples every token; `tests/test-spec-pick.cpp` |
+| `core/0049` | | Upstream #33537 (author LLLeix): the DFlash draft graph computes only the output rows it uses, so the reserved buffer is smaller. | koishi gpu0_0, ctx 230000, DFlash2 n-max 3: 424 MiB more VRAM free after a generate (1905 against 1481) | lossless: greedy text equal to rel8 on 4 prompts, same draft counts |
+| `core/0050` | | Upstream #33007 (author Aman Gupta): QSA attends to its selection through K/V row lists. It turns the row lists on for every 1-slot backend. `LLAMA_KV_ROWS_DISABLE=1` turns them off and gives back rel8's graph. | koishi gpu0_0: 230 MiB more VRAM free, so ctx 262144 fits with 1141 MiB free; generate ms/step unchanged at 64k/127k. CPU readers: cold read of 14.7k tokens -5.1% (44.46 to 42.18 tok/s); with `LLAMA_KV_ROWS_DISABLE=1` the loss is gone; reader generate unchanged | KLD 0.011, same top token 96.1%, PPL ratio 1.0014 ± 0.0010 at 32768 x 2 |
 | `optional/I1/0001, 0002` | I1 | A SIMD sigmoid, which the gated `dsv4_hc_pre` now uses row by row. | *paired* on stack2: pp512 +2.4%, 8k prefill +1.7% | at most 1.2e-7 per op. KLD 0.020, same top token 96.0%, PPL ratio 0.9972 ± 0.0037 at 512 |
 | `optional/Q1/0001, 0002` | Q1 | `ggml_argsort_top_k` passes k as a hint, and the CPU kernel sorts only the top k of a row. The MoE router sorted 512 ids to read 10. | *paired* on stack2: generate +0.9 to +3.2%, tg128 +1.3% | bit-exact (1047 cases). KLD 0.002, same top token 99.5%, PPL ratio 0.9984 ± 0.0015 at 512 |
 

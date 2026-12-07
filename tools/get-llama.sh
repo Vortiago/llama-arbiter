@@ -13,10 +13,15 @@
 #
 # The pin is the commit in patches/llama-ref, which the patches are made
 # against. The build lands at llama.cpp-mtp/build/bin/llama-server, the
-# default SERVER_MTP. Safe to run again: a patch already in the tree is
-# skipped. A checkout that holds an optional set CPU_OPTIONAL does not name
-# stops the script. To drop that set, run `git -C llama.cpp-mtp checkout -- .`
-# and run the script again: no patch adds a file.
+# default SERVER_MTP. Safe to run again on a tree that holds every patch: a
+# patch already in the tree is skipped. A second run reports a server patch
+# whose lines a core patch changed as "does not apply". The tree still holds it.
+#
+# A checkout that holds an optional set CPU_OPTIONAL does not name stops the
+# script. To drop that set, remove every patch and run the script again:
+#   git -C llama.cpp-mtp checkout -- . && git -C llama.cpp-mtp clean -fd
+# Some core patches add files, and `checkout` alone leaves them. The next run
+# then takes core as partly applied, skips most of it, and still exits 0.
 set -euo pipefail
 
 ROOT=${ROOT:-$(cd "$(dirname "$0")/.." && pwd)}
@@ -82,10 +87,9 @@ for set in "${optional_sets[@]}"; do
     die "expected an optional CPU set in CPU_OPTIONAL, got $set. patches/cpu/optional/ holds: ${known_sets[*]:-none}"
 done
 
-# The router does not work without these three. patches/README.md says why.
+# The router does not work without this one. patches/README.md says why.
 # The rest are worth having and are not worth stopping for.
-REQUIRED=(slot-state-carries-checkpoints slots-report-the-prompt-size
-          anthropic-pass-id-slot)
+REQUIRED=(slots-report-the-prompt-size)
 
 required() {
   local want name=${1%.patch}
@@ -202,7 +206,8 @@ apply_cpu() {
   for set in "${known_sets[@]}"; do
     (( ${set_held[$set]} == 0 )) || [[ " ${optional_sets[*]} " == *" $set "* ]] ||
       die "$DIR holds the optional CPU set $set, which CPU_OPTIONAL does not name.
-    Name it, or remove every patch with: git -C $DIR checkout -- ."
+    Name it, or remove every patch with:
+      git -C $DIR checkout -- . && git -C $DIR clean -fd"
   done
   if ! apply_series "$core_held" "${core_patches[@]}"; then
     for set in "${optional_sets[@]}"; do

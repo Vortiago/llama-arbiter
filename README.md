@@ -147,14 +147,17 @@ passes on untouched.
 The backends run ggml-org llama.cpp master `ee4671584` (2 December 2026),
 the commit that `patches/llama-ref` names, with two sets of patches.
 
-The server patches in `patches/` change `llama-server`. Three of them are
-required. The router does not work without them:
+The server patches in `patches/` change `llama-server`. One of them is
+required. The router does not work without it:
 
 | patch | what it makes possible |
 |---|---|
-| `slot-state-carries-checkpoints` | A restored slot can be extended without a re-read. |
 | `slots-report-the-prompt-size` | The dashboard can compute "still to read". |
-| `anthropic-pass-id-slot` | The router can name a slot on `/v1/messages`. |
+
+The router also needs two features that were patches here and are upstream
+now: checkpoints in a slot file (#26004), so that a restored slot can be
+extended without a re-read, and `id_slot` on `/v1/messages` (#28554), so that
+the router can name a slot.
 
 The CPU speed patches in `patches/cpu/` make the CPU backend faster. The
 router does not need them. They come in two tiers:
