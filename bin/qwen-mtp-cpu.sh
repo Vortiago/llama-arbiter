@@ -21,6 +21,13 @@ mapfile -t MTP_ARGS < <(draft_args "$DRAFT")
 SERVER=$SERVER_MTP
 ALIAS=qwen3.8-flash-next-mtp-cpu
 
+# core/0050 (#33007) reads the QSA selection through K/V row lists on any
+# 1-slot backend. On the card that saves 230 MiB of VRAM; on a CPU reader it
+# reads 14.7k tokens 5.1% slower. Off, a reader runs the graph rel8 ran. The
+# KV layout is the same, so a copy still moves to the card. The server logs
+# "LLAMA_KV_ROWS_DISABLE set, disabling kv_rows" when it takes effect.
+export LLAMA_KV_ROWS_DISABLE=1
+
 mapfile -t VISION_ARGS < <(vision_args "$MMPROJ_FILE")
 
 # CTX must match the GPU backend.
