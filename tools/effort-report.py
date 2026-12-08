@@ -2,8 +2,9 @@
 """Compare sessions by reasoning effort, read from the router's event log.
 
 The effort is the one in effect for a turn, as the request event records
-it: low, medium, none, or the template's default. For each effort this
-prints the sessions, conversations and turns, the thinking and answer
+it: low, medium, none, a level EFFORT_MAP gives, or the template's default.
+A turn the map changed is apart from one that asked for its level. For
+each effort this prints the sessions, conversations and turns, the thinking and answer
 tokens of a turn, the generate and wall time, the tool calls and tool
 errors, and the share of turns whose thinking the server cut at a budget.
 
@@ -22,8 +23,11 @@ from collections import Counter, defaultdict
 
 
 def effort_of(row):
-    """The effort a request event names, as a label."""
-    return f"effort {row.get('reasoning_effort') or 'default'}"
+    """The effort a request event names, as a label, with the level asked
+    when the router's effort map changed it."""
+    label = f"effort {row.get('reasoning_effort') or 'default'}"
+    asked = row.get("asked_effort")
+    return f"{label}, asked {asked}" if asked else label
 
 
 def read_requests(where):

@@ -215,8 +215,9 @@ class Turn:
                               client=client.kind, path=ask.path)
         # Before anything reads the prompt: the effort changes its first
         # line, so the cuts and the read pass must see it.
-        body, effort = ((body, None) if ask.plan
-                        else with_template_effort(body, ask.path))
+        body, effort, asked_effort = (
+            (body, None, None) if ask.plan
+            else with_template_effort(body, ask.path, pool.tuning.effort_map))
         cuts, messages, system, tools = prompt_cuts(body, pool.tuning)
         # Read here, from the parse prompt_cuts already made.
         errors = tool_errors(messages)
@@ -387,7 +388,8 @@ class Turn:
                 handoff_s=round(handoff_s, 2) if handoff_s is not None else None,
                 readers_on_node=readers,
                 waited_on=waited_on,
-                reasoning_effort=effort)
+                reasoning_effort=effort,
+                asked_effort=asked_effort)
             read = {"read_prompt_n": read_stats.get("read_prompt_n"),
                     "read_cache_n": read_stats.get("read_cache_n")}
             pool.note_request(conv, be, ask.path, took, waited, started,
