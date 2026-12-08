@@ -1,4 +1,4 @@
-From 7e8275965a09912a7605aeebcd20a7d8cf591602 Mon Sep 17 00:00:00 2001
+From d73accee9234d2da0ff2017ec2acf40ed57aea8d Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Mon, 5 Oct 2026 13:43:50 +0200
 Subject: [PATCH] perf(ggml-cpu): share one work list across small experts in
@@ -232,10 +232,10 @@ index 1ca190591..d644881f8 100644
          const int64_t dr1 = (nr1 + nchunk1 - 1) / nchunk1;
  
 diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
-index b7838649a..27530ceb4 100644
+index 0b87923a1..52dd68925 100644
 --- a/tests/test-backend-ops.cpp
 +++ b/tests/test-backend-ops.cpp
-@@ -14340,6 +14340,13 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+@@ -14537,6 +14537,13 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
      test_cases.emplace_back(new test_mul_mat_id(GGML_TYPE_Q8_0, GGML_TYPE_F32, 16, 8, false, 198, 300, 512));
      test_cases.emplace_back(new test_mul_mat_id(GGML_TYPE_Q8_0, GGML_TYPE_F32, 64, 4, true,  101,  64, 256, 128));
  

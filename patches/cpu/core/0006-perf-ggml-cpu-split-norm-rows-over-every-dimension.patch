@@ -1,4 +1,4 @@
-From 0665040e3f0f7430de11c76dfa3af3b010391569 Mon Sep 17 00:00:00 2001
+From 69970bfe9b2ce2c9f43615228f3ccae6627b4097 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Mon, 5 Oct 2026 16:34:45 +0200
 Subject: [PATCH] perf(ggml-cpu): split norm rows over every dimension
@@ -33,7 +33,7 @@ Claude-Session: https://claude.ai/code/session_01PSPFwkoM7cKXVVQWfzQpjs
  2 files changed, 95 insertions(+), 91 deletions(-)
 
 diff --git a/ggml/src/ggml-cpu/ops.cpp b/ggml/src/ggml-cpu/ops.cpp
-index a80c59db3..392e71c2e 100644
+index 5699cd86d..00df1ce31 100644
 --- a/ggml/src/ggml-cpu/ops.cpp
 +++ b/ggml/src/ggml-cpu/ops.cpp
 @@ -4170,9 +4170,6 @@ static void ggml_compute_forward_norm_f32(
@@ -280,10 +280,10 @@ index a80c59db3..392e71c2e 100644
          }
      }
 diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
-index 4a4c05f5d..eb1d2217d 100644
+index 27e0c545d..691e2d3f1 100644
 --- a/tests/test-backend-ops.cpp
 +++ b/tests/test-backend-ops.cpp
-@@ -13421,6 +13421,13 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+@@ -13556,6 +13556,13 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
          }
      }
  

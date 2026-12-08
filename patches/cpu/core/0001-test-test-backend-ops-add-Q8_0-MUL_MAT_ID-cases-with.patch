@@ -1,4 +1,4 @@
-From 0ebb511b4db9e67e45c384d1a99dc15aca762ea6 Mon Sep 17 00:00:00 2001
+From 13a997d8582f4b338e341e5f0b6f76afa30d105c Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Mon, 5 Oct 2026 15:26:09 +0200
 Subject: [PATCH] test(test-backend-ops): add Q8_0 MUL_MAT_ID cases with many
@@ -25,10 +25,10 @@ Claude-Session: https://claude.ai/code/session_01PSPFwkoM7cKXVVQWfzQpjs
  1 file changed, 4 insertions(+)
 
 diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
-index 82baacb5b..b7838649a 100644
+index 656eaa7db..0b87923a1 100644
 --- a/tests/test-backend-ops.cpp
 +++ b/tests/test-backend-ops.cpp
-@@ -14335,6 +14335,10 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+@@ -14532,6 +14532,10 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
          test_cases.emplace_back(new test_mul_mat_id(GGML_TYPE_Q4_0,   GGML_TYPE_F32, 1024, 10, false, 256, n, 128));
      }
      test_cases.emplace_back(new test_mul_mat_id(GGML_TYPE_Q4_0, GGML_TYPE_F32, 32, 2, false, 2880, 32, 2880));

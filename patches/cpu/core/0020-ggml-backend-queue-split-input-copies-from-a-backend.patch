@@ -1,4 +1,4 @@
-From 3bb0a64c275f87bbebd7e733335b28080552baa4 Mon Sep 17 00:00:00 2001
+From 61c3c76305671e0ed1c7ae7bf6a8b4726d6549e8 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Wed, 7 Oct 2026 13:02:35 +0200
 Subject: [PATCH] ggml-backend: queue split input copies from a backend into
@@ -26,7 +26,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  1 file changed, 21 insertions(+), 3 deletions(-)
 
 diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
-index 9a12391bb..7b1d1b19a 100644
+index 88def1505..20b841ade 100644
 --- a/ggml/src/ggml-backend.cpp
 +++ b/ggml/src/ggml-backend.cpp
 @@ -2157,7 +2157,8 @@ static bool ggml_backend_sched_is_host_weight(const struct ggml_tensor * t) {

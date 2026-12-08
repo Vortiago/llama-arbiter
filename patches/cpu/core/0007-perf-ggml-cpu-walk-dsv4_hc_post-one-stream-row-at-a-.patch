@@ -1,4 +1,4 @@
-From f57cf8565b3f5bf2e40c978e2734506533692b13 Mon Sep 17 00:00:00 2001
+From 760656b6ef5f849342fbdd366112b04e79f96836 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Mon, 5 Oct 2026 16:36:33 +0200
 Subject: [PATCH] perf(ggml-cpu): walk dsv4_hc_post one stream row at a time
@@ -46,7 +46,7 @@ Claude-Session: https://claude.ai/code/session_01PSPFwkoM7cKXVVQWfzQpjs
  2 files changed, 66 insertions(+)
 
 diff --git a/ggml/src/ggml-cpu/ops.cpp b/ggml/src/ggml-cpu/ops.cpp
-index 392e71c2e..4f9103911 100644
+index 00df1ce31..39dded5f3 100644
 --- a/ggml/src/ggml-cpu/ops.cpp
 +++ b/ggml/src/ggml-cpu/ops.cpp
 @@ -11820,6 +11820,58 @@ void ggml_compute_forward_dsv4_hc_pre(
@@ -123,10 +123,10 @@ index 392e71c2e..4f9103911 100644
          const int64_t i0     = ir % n_embd;
          const int64_t idst   = (ir / n_embd) % hc;
 diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
-index eb1d2217d..85a71447e 100644
+index 691e2d3f1..b67871361 100644
 --- a/tests/test-backend-ops.cpp
 +++ b/tests/test-backend-ops.cpp
-@@ -12410,6 +12410,13 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+@@ -12528,6 +12528,13 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
          test_cases.emplace_back(new test_top_k_mask(type, 1001, 4, 70, 16, 3, true, 7, 1, 1, false, true));
          test_cases.emplace_back(new test_top_k_mask(type, 512, 8, 16, 32, 7, true, 5, 1, 4, false, true));
      }

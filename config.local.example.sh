@@ -163,7 +163,7 @@
 #    {"name": "cpu1_0", "url": "http://127.0.0.1:8081", "pref": 1,
 #     "prefill": true,  "generate": true,  "node": 1}]
 #
-# koishi runs the gpu backend on both sockets (core/0039): each socket's
+# koishi runs the gpu backend on both sockets (core/0036): each socket's
 # threads read the experts from that socket's own copy of the model files.
 #   gpu0_0 8080 qwen-mtp.sh BATCH=512 UBATCH=512 NODE=0,1 NUMA_MODE=distribute LLAMA_NUMA_MIRROR=1:/mnt/nvme/models/=/mnt/nvme/models-node1/
 # and one CPU reader per node (cpu0_0, cpu1_0), each at THREADS=17: at 18 a

@@ -144,7 +144,7 @@ passes on untouched.
 
 ### A patched llama.cpp
 
-The backends run ggml-org llama.cpp master `ee4671584` (2 December 2026),
+The backends run ggml-org llama.cpp master `dd3417bdc` (7 December 2026),
 the commit that `patches/llama-ref` names, with two sets of patches.
 
 The server patches in `patches/` change `llama-server`. One of them is

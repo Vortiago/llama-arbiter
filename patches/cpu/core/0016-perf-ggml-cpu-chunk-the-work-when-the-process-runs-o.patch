@@ -1,4 +1,4 @@
-From 13509ef2b279e856620822968c23a9cc143b3ff9 Mon Sep 17 00:00:00 2001
+From f953b4989a15fe9d8d5e424be4d35774d8f51aa8 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Wed, 7 Oct 2026 11:54:58 +0200
 Subject: [PATCH] perf(ggml-cpu): chunk the work when the process runs on one
@@ -33,12 +33,12 @@ Each output element is computed as before, only by another thread.
  4 files changed, 35 insertions(+), 6 deletions(-)
 
 diff --git a/ggml/src/ggml-cpu/ggml-cpu-impl.h b/ggml/src/ggml-cpu/ggml-cpu-impl.h
-index 590215b8c..529cd4a4b 100644
+index 35aa0c3cf..dfcc2e886 100644
 --- a/ggml/src/ggml-cpu/ggml-cpu-impl.h
 +++ b/ggml/src/ggml-cpu/ggml-cpu-impl.h
-@@ -540,6 +540,10 @@ void ggml_barrier(struct ggml_threadpool * tp);
- void ggml_threadpool_chunk_set(struct ggml_threadpool * tp, int value);
- int  ggml_threadpool_chunk_add(struct ggml_threadpool * tp, int value);
+@@ -543,6 +543,10 @@ int  ggml_threadpool_chunk_add(struct ggml_threadpool * tp, int value);
+ // the internal ops of the CPU backend (see ggml_custom_4d)
+ bool ggml_cpu_internal_op_supported(const char * id);
  
 +// ggml_is_numa is about the machine. This is about the CPUs this process may
 +// use: true only when they are on more than one node.
@@ -124,7 +124,7 @@ index 1bc88f117..d1bb68726 100644
  
      // the flat work list counter; every thread starts at its own chunk ith
 diff --git a/ggml/src/ggml-cpu/ops.cpp b/ggml/src/ggml-cpu/ops.cpp
-index d3ce0d120..f42c703fe 100644
+index a9d4f628c..ff82806f2 100644
 --- a/ggml/src/ggml-cpu/ops.cpp
 +++ b/ggml/src/ggml-cpu/ops.cpp
 @@ -2,6 +2,7 @@

@@ -1,4 +1,4 @@
-From 6610758a7f0c4f9b298650bb3023d672919c9564 Mon Sep 17 00:00:00 2001
+From d473e7414ba52166b7e446225408b67cbc1aa90e Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Wed, 14 Oct 2026 04:32:13 +0200
 Subject: [PATCH] perf(ggml-cpu): two Q8_0 expert rows per 512-bit register in
@@ -29,10 +29,10 @@ Claude-Session: https://claude.ai/code/session_01C6MCJC4HTKxvuGjKjqDuqQ
  1 file changed, 84 insertions(+)
 
 diff --git a/ggml/src/ggml-cpu/arch/x86/quants.c b/ggml/src/ggml-cpu/arch/x86/quants.c
-index 0d83b8b12..a6d5589c5 100644
+index 4fe3630e4..7b46488dd 100644
 --- a/ggml/src/ggml-cpu/arch/x86/quants.c
 +++ b/ggml/src/ggml-cpu/arch/x86/quants.c
-@@ -1499,6 +1499,66 @@ static inline void ggml_vec_dot_q8_0_q8_0_rows(int nb, float * GGML_RESTRICT s,
+@@ -1546,6 +1546,66 @@ static inline void ggml_vec_dot_q8_0_q8_0_rows(int nb, float * GGML_RESTRICT s,
  }
  #endif
  
@@ -99,7 +99,7 @@ index 0d83b8b12..a6d5589c5 100644
  void ggml_vec_dot_q8_0_q8_0_ncols(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, int nr, const void * const * vy, int nc) {
      assert(n % QK8_0 == 0);
  
-@@ -1506,6 +1566,30 @@ void ggml_vec_dot_q8_0_q8_0_ncols(int n, float * GGML_RESTRICT s, size_t bs, con
+@@ -1553,6 +1613,30 @@ void ggml_vec_dot_q8_0_q8_0_ncols(int n, float * GGML_RESTRICT s, size_t bs, con
      const int nb = n / QK8_0;
      const block_q8_0 * const * y = (const block_q8_0 * const *) vy;
  

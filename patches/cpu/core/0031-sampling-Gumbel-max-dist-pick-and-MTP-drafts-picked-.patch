@@ -1,4 +1,4 @@
-From 708918675b7f1fe3a1d2c5feb608d13840d700e9 Mon Sep 17 00:00:00 2001
+From 0048a2af568b6238df1915af8e8782192fe4e834 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Wed, 7 Oct 2026 19:38:57 +0200
 Subject: [PATCH] sampling: Gumbel-max dist pick, and MTP drafts picked with a
@@ -36,7 +36,7 @@ Claude-Session: https://claude.ai/code/session_01C6MCJC4HTKxvuGjKjqDuqQ
  9 files changed, 204 insertions(+), 270 deletions(-)
 
 diff --git a/common/sampling.cpp b/common/sampling.cpp
-index 8724300c2..e2258a6dc 100644
+index bce300f11..e32f85292 100644
 --- a/common/sampling.cpp
 +++ b/common/sampling.cpp
 @@ -109,6 +109,39 @@ struct ring_buffer {
@@ -116,7 +116,7 @@ index 8724300c2..e2258a6dc 100644
  
          cur_p = { cur.data(), cur.size(), -1, false };
      }
-@@ -870,6 +875,20 @@ bool common_sampler_reasoning_budget_force(struct common_sampler * gsmpl) {
+@@ -879,6 +884,20 @@ bool common_sampler_reasoning_budget_force(struct common_sampler * gsmpl) {
  
  // helpers
  
@@ -138,10 +138,10 @@ index 8724300c2..e2258a6dc 100644
      GGML_ASSERT(gsmpl);
      llama_sampler_apply(gsmpl->grmr, cur_p);
 diff --git a/common/sampling.h b/common/sampling.h
-index 50c7c2686..b0adcd430 100644
+index 9e788e89b..03c8e1f83 100644
 --- a/common/sampling.h
 +++ b/common/sampling.h
-@@ -103,6 +103,10 @@ bool common_sampler_reasoning_budget_force(struct common_sampler * gsmpl);
+@@ -110,6 +110,10 @@ bool common_sampler_reasoning_budget_force(struct common_sampler * gsmpl);
  // the .sorted flag of the result indicates whether the returned candidates are sorted
  llama_token_data_array * common_sampler_get_candidates(struct common_sampler * gsmpl, bool do_sort);
  
@@ -223,10 +223,10 @@ index 949114f35..03659f3c0 100644
  
  common_speculative_draft_params & common_speculative_get_draft_params(common_speculative * spec, llama_seq_id seq_id);
 diff --git a/src/llama-context.cpp b/src/llama-context.cpp
-index 8de28ed38..d4ae57705 100644
+index 4485e4436..19bbc622e 100644
 --- a/src/llama-context.cpp
 +++ b/src/llama-context.cpp
-@@ -2326,11 +2326,6 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
+@@ -2334,11 +2334,6 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
          return -2;
      };
  
@@ -729,10 +729,10 @@ index 353a5a1a1..be1392734 100644
      test_temp({0.1f, 0.2f, 0.3f, 0.4f}, {0.1f, 0.2f, 0.3f, 0.4f}, 1.0f);
      test_temp({0.1f, 0.2f, 0.3f, 0.4f}, {0.0f, 0.0f, 0.0f, 1.0f}, 0.0f);
 diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
-index bc070f1d6..bb207a9d0 100644
+index 1f00297ad..8e8e0087f 100644
 --- a/tools/server/server-context.cpp
 +++ b/tools/server/server-context.cpp
-@@ -3964,6 +3964,7 @@ private:
+@@ -4001,6 +4001,7 @@ private:
                              /* .result_q = */ spec_reject ? &slot.spec_draft_q : nullptr,
                              /* .temp     = */ slot.task->params.sampling.temp,
                              /* .seed     = */ slot.task->params.sampling.seed,
