@@ -1478,6 +1478,15 @@ class AnEffortMapGivesTheTemplateALevelItKnows(unittest.TestCase):
                          {"reasoning_effort": "high"})
         self.assertEqual((effort, asked), ("high", "medium"))
 
+    def test_a_mapped_level_replaces_the_level_the_server_reads(self):
+        """The server copies output_config.effort over the template's
+        level, and answers a level the template refuses with HTTP 400."""
+        _, sent, _, _ = self.effort(
+            "/v1/messages", {"output_config": {"effort": "medium",
+                                               "format": "text"}})
+        self.assertEqual(json.loads(sent)["output_config"],
+                         {"effort": "high", "format": "text"})
+
     def test_the_openai_route_maps_the_level_too(self):
         _, sent, effort, asked = self.effort(
             "/v1/chat/completions", {"reasoning_effort": "medium"})
