@@ -8,6 +8,15 @@
 # reply, not an error.
 set -uo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
+
+# A setting in the caller's environment wins over the table: a sweep restarts
+# one backend with one knob moved. Read before common.sh runs config.local.sh,
+# so a name the config sets does not pass for a knob and beat the row.
+sweep=()
+for name_of in BATCH UBATCH TB SLOTS PRIME CACHE_RAM CPUSET CKPT_STEP CKPT_N NICE STRICT PIN_BATCH N_CPU_MOE CPU_MOE_DRAFT THREADS; do
+  [[ -n ${!name_of:-} ]] && sweep+=("$name_of=${!name_of}")
+done
+
 source "$ROOT/bin/common.sh"
 source "$ROOT/bin/run-lib.sh"
 ROUTER=${ROUTER:-http://127.0.0.1:${ROUTER_PORT:-8090}}
@@ -19,17 +28,9 @@ if [[ -z $row ]]; then
   exit 2
 fi
 read -r _ port script rest <<<"$row"
+# `env` takes the last assignment of a name, so the sweep's knobs come last.
 # shellcheck disable=SC2206  # rest is a list of VAR=value words, by design
-env=($rest)
-
-# A setting in the environment wins over the table: `env` takes the last
-# assignment of a name. A sweep restarts one backend with one knob moved.
-for name_of in BATCH UBATCH TB SLOTS PRIME CACHE_RAM CPUSET CKPT_STEP CKPT_N NICE STRICT PIN_BATCH N_CPU_MOE CPU_MOE_DRAFT; do
-  [[ -n ${!name_of:-} ]] && env+=("$name_of=${!name_of}")
-done
-# THREADS_ENV, not THREADS: common.sh fills THREADS with the core count, which
-# would override every THREADS in the table.
-[[ -n $THREADS_ENV ]] && env+=("THREADS=$THREADS_ENV")
+env=($rest "${sweep[@]}")
 
 echo "draining $name (this waits for work already running)..."
 # mktemp, not /tmp/drain.$$: curl -o follows a symlink planted at a guessable

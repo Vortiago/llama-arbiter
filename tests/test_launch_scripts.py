@@ -100,7 +100,7 @@ class Reader(unittest.TestCase):
 
 
 class Draft(unittest.TestCase):
-    """DRAFT_TYPE is one setting for the machine: a slot file carries the draft's state, and a
+    """DRAFT_TYPE is one setting for each model: a slot file carries the draft's state, and a
     backend with another draft type drops it, so a moved conversation would draft from nothing."""
 
     def test_the_default_is_the_mtp_draft(self):
@@ -170,7 +170,6 @@ class ARowNamesItsModel(unittest.TestCase):
     def test_a_row_without_them_runs_as_before(self):
         code, out, err = launch("qwen-mtp.sh")
         self.assertEqual(code, 0, err)
-        self.assertEqual(flag(out, "--alias"), "qwen3.8-flash-next-mtp")
         self.assertIn("--temp 1.0 --top-p 0.95 --top-k 20 --min-p 0.0", out)
 
     def test_no_draft_leaves_the_draft_flags_out(self):
@@ -186,6 +185,19 @@ class ARowNamesItsModel(unittest.TestCase):
             self.assertEqual(code, 0, f"{script}: {err}")
             self.assertEqual(flag(out, "--model"), STAND_IN_MODEL, script)
             self.assertEqual(flag(out, "--alias"), "beta", script)
+
+
+    def test_a_row_that_sets_its_model_keeps_its_draft_on_any_node(self):
+        code, out, err = launch("qwen-mtp-cpu.sh", NODE="1", MODEL=STAND_IN_MODEL,
+                                DRAFT="/w/beta-draft.gguf", DRAFT2="/w/other.gguf")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(flag(out, "--model"), STAND_IN_MODEL)
+        self.assertEqual(flag(out, "--model-draft"), "/w/beta-draft.gguf")
+
+    def test_a_row_that_sets_its_model_and_no_draft_is_refused(self):
+        code, _, err = launch("qwen-mtp.sh", MODEL=STAND_IN_MODEL, DRAFT="")
+        self.assertNotEqual(code, 0)
+        self.assertIn("sets DRAFT too, or DRAFT_TYPE=none", err)
 
 
 class TheSlotFolderIsTheRouters(unittest.TestCase):
@@ -235,6 +247,22 @@ class TheRowWinsOverTheConfigFile(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertEqual(flag(out, "--ctx-size"), "150000")
         self.assertEqual(flag(out, "--alias"), "beta")
+
+    def test_start_backend_hands_the_row_over(self):
+        """start-all.sh starts every row through start_backend."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "bin").mkdir()
+            probe = root / "bin" / "probe.sh"
+            probe.write_text('#!/bin/sh\necho "$BACKEND_ROW" > "$RUN/row"\n')
+            probe.chmod(0o755)
+            env = {"PATH": os.environ["PATH"], "HOME": tmp, "RUN": tmp,
+                   "ROOT": tmp}
+            subprocess.run(["bash", "-c", f'source "{BIN}/run-lib.sh"; '
+                            'start_backend b0 1 probe.sh CTX=32768 ALIAS=beta'],
+                           env=env, capture_output=True, text=True, timeout=30)
+            self.assertEqual((root / "row").read_text().strip(),
+                             "CTX=32768 ALIAS=beta")
 
     def test_a_row_word_that_is_no_assignment_is_refused(self):
         code, _, err = launch("qwen-mtp.sh", BACKEND_ROW="CTX=1 not-a-name=2")

@@ -12,10 +12,11 @@ NODE=${NODE:-1}        # 1 is the socket without the GPU
 source "$(dirname "$0")/common.sh"
 
 # Each node reads its own copy of the weights. Its page cache is then local.
-if [[ $NODE == 0 ]]; then
+# A row that sets MODEL names its own files, on any node.
+if [[ -n ${MODEL:-} || $NODE == 0 ]]; then
   MODEL=${MODEL:-$MODEL_Q8}; MMPROJ_FILE=$MMPROJ
 else
-  MODEL=${MODEL:-$MODEL2_Q8}; DRAFT=$DRAFT2; MMPROJ_FILE=$MMPROJ2
+  MODEL=$MODEL2_Q8; DRAFT=$DRAFT2; MMPROJ_FILE=$MMPROJ2
 fi
 mapfile -t MTP_ARGS < <(draft_args "$DRAFT")
 SERVER=$SERVER_MTP

@@ -22,6 +22,11 @@ for word in ${BACKEND_ROW:-}; do
 done
 unset word
 
+# The router reads DEFAULT_MODEL too, and refuses a table that names no model
+# beside it. Unexported, the backends would save in their own folders while
+# the router reads RUN/slots.
+if [[ -n ${DEFAULT_MODEL:-} ]]; then export DEFAULT_MODEL; fi
+
 # Everything a run writes: logs, pids, saved slots, cache events. The router
 # reads RUN too, so config.local.sh must export it.
 RUN=${RUN:-$ROOT/run}
@@ -56,16 +61,25 @@ esac
 # Override these in config.local.sh for a model with other filenames.
 MODEL_Q8=${MODEL_Q8:-$MODELS/Q8_0/Qwen3.8-Flash-Next-Q8_0-00001-of-00006.gguf}
 MODEL_Q6=${MODEL_Q6:-$MODELS/UD-Q6_K_XL/Qwen3.8-Flash-Next-UD-Q6_K_XL-00001-of-00006.gguf}
-DRAFT=${DRAFT:-$MODELS/$DRAFT_FILE}
-
 MODEL2_Q8=${MODEL2_Q8:-$MODELS2/Q8_0/Qwen3.8-Flash-Next-Q8_0-00001-of-00006.gguf}
-DRAFT2=${DRAFT2:-$MODELS2/$DRAFT_FILE}
 
 # --no-mmproj-offload keeps the image encoder in RAM. The gpu backend has under
 # 1 GiB of VRAM spare at ctx 150000, and the encoder runs once per image.
 # VISION=0 starts without it.
-MMPROJ=${MMPROJ:-$MODELS/mmproj-F16.gguf}
-MMPROJ2=${MMPROJ2:-$MODELS2/mmproj-F16.gguf}
+#
+# A row that sets MODEL names the files that go with it, the draft and the
+# image encoder, on every node. The defaults are the files of the model under
+# MODELS, and another model's draft beside it fails or drafts nonsense.
+if [[ -z ${MODEL:-} ]]; then
+  DRAFT=${DRAFT:-$MODELS/$DRAFT_FILE}
+  DRAFT2=${DRAFT2:-$MODELS2/$DRAFT_FILE}
+  MMPROJ=${MMPROJ:-$MODELS/mmproj-F16.gguf}
+  MMPROJ2=${MMPROJ2:-$MODELS2/mmproj-F16.gguf}
+else
+  [[ $DRAFT_TYPE == none || -n ${DRAFT:-} ]] ||
+    { echo "${0##*/}: a row that sets MODEL sets DRAFT too, or DRAFT_TYPE=none" >&2; exit 1; }
+  DRAFT=${DRAFT:-} DRAFT2=${DRAFT:-} MMPROJ=${MMPROJ:-} MMPROJ2=${MMPROJ:-}
+fi
 
 SERVER_MAIN=${SERVER_MAIN:-$ROOT/qwen/llama.cpp/build/bin/llama-server}
 SERVER_MTP=${SERVER_MTP:-$ROOT/llama.cpp-mtp/build/bin/llama-server}
@@ -90,9 +104,6 @@ backend_names() { backend_rows | awk '{print $1}'; }
 backend_row() { backend_rows | awk -v n="$1" '$1 == n'; }
 
 source "$ROOT/bin/cores.sh"
-# THREADS_ENV keeps the caller's THREADS, which bin/restart-backend.sh passes
-# on in place of the count below.
-THREADS_ENV=${THREADS:-}
 THREADS=${THREADS:-$(cores_on_node "$NODE")}
 
 # --preferred, not --membind: spill to the other node instead of failing.
@@ -224,11 +235,13 @@ COMMON=(
 die() { echo "${0##*/}: $*" >&2; exit 1; }
 
 # Read the weights once, so the server maps pages already in memory: under
-# --numa it never does this itself (see NUMA_MODE above). PRIME_SKIP names shards not worth reading. The default is the
-# shard with the 50 GiB per_layer_token_embd tensor, which --lazy-mode leaves
-# on disk. Best effort: a missing DRAFT or oddly named shards must not stop a
-# backend from starting.
-PRIME_SKIP=${PRIME_SKIP:-'*00003-of-00006.gguf'}
+# --numa it never does this itself (see NUMA_MODE above). PRIME_SKIP names
+# shards not worth reading. The default is the shard with the 50 GiB
+# per_layer_token_embd tensor of the model under MODELS, which --lazy-mode
+# leaves on disk. A row that sets MODEL skips nothing unless it says so. Best
+# effort: a missing DRAFT or oddly named shards must not stop a backend from
+# starting.
+if [[ -z ${MODEL:-} ]]; then PRIME_SKIP=${PRIME_SKIP:-'*00003-of-00006.gguf'}; fi
 prime() {
   local shard keep=() head=${MODEL%%-[0-9][0-9][0-9][0-9][0-9]-of-[0-9][0-9][0-9][0-9][0-9].gguf}
   local -A seen=()
@@ -237,7 +250,7 @@ prime() {
     [[ -f $shard && -z ${seen[$shard]:-} ]] || continue
     seen[$shard]=1
     # shellcheck disable=SC2053  # PRIME_SKIP is a pattern, by design
-    [[ $shard == $PRIME_SKIP ]] || keep+=("$shard")
+    [[ -n ${PRIME_SKIP:-} && $shard == $PRIME_SKIP ]] || keep+=("$shard")
   done
   shopt -u nullglob
   (( ${#keep[@]} )) || { echo "${0##*/}: nothing to prime for $MODEL" >&2; return 0; }
