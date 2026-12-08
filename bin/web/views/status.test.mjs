@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { isStalled, secondsLeft, poolReason, nextFree, contendedRate, reuseShare, waitLabel,
          cacheShort, promptBands, cutDeeper, throughText, deeperAnswer,
-         slotKey, workBySlot, workLabel } from "./status.js";
+         slotKey, workBySlot, workLabel, modelOf } from "./status.js";
 
 /** @param {Partial<import("./status.js").Slot>} over */
 const slot = (over) => ({ id: 0, busy: true, prompt: 0, done: 0, cached: 0, decoded: 0,
@@ -232,4 +232,13 @@ test("a conversation's own copy counts as somewhere deeper to start", () => {
   // Nothing anywhere is still nothing.
   assert.equal(cutDeeper({ conv: "d", cuts: 3, stored: -1, shared: null, copied: null, held: 0 }),
     false);
+});
+
+test("a backend row names its model only when the router serves more than one", () => {
+  const be = backend({ model: "beta" });
+  const one = { models: [{ name: "beta", default: true, backends: ["cpu"], up: true }] };
+  const two = { models: [...one.models, { name: "alpha", default: false, backends: [], up: false }] };
+  assert.equal(modelOf({}, be), null);
+  assert.equal(modelOf(one, be), null);
+  assert.equal(modelOf(two, be), "beta");
 });

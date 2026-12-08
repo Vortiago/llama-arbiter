@@ -10,7 +10,7 @@ import { num, time } from "../../lib/format.js";
 import { subscribe } from "../feed.js";
 import { isStalled, readerBeside, secondsLeft, poolReason, nextFree, backendsOf, slotsOf,
          reuseShare, waitLabel, promptBands, slotKey, workBySlot, workLabel,
-         TAPE_SECONDS } from "../status.js";
+         TAPE_SECONDS, modelOf } from "../status.js";
 
 /** @typedef {import("../status.js").Status} Status */
 /** @typedef {import("../status.js").Backend} Backend */
@@ -18,7 +18,8 @@ import { isStalled, readerBeside, secondsLeft, poolReason, nextFree, backendsOf,
 /** @typedef {import("../status.js").FileEvent} FileEvent */
 /** `work` is the router's label for the turn in that slot, or null for an
  * ordinary one.
- * @typedef {{ kind: "backend", be: Backend }
+ * `model` names the backend's model when the router serves more than one.
+ * @typedef {{ kind: "backend", be: Backend, model: string | null }
  *          | { kind: "slot", be: Backend, sl: Slot, work: string | null }} Row */
 
 const MIB = 1024 * 1024;
@@ -118,7 +119,7 @@ function rowsOf(status) {
   const work = workBySlot(status);
   /** @type {Row[]} */ const rows = [];
   for (const be of backendsOf(status)) {
-    rows.push({ kind: "backend", be });
+    rows.push({ kind: "backend", be, model: modelOf(status, be) });
     for (const sl of slotsOf(be)) {
       rows.push({ kind: "slot", be, sl,
                   work: work.get(slotKey({ backend: be.name, slot: sl.id })) || null });
@@ -140,14 +141,17 @@ function create(row) {
 
 /** @param {Element} el @param {Row} row */
 function update(el, row) {
-  if (row.kind === "backend") updateBackend(el, row.be);
+  if (row.kind === "backend") updateBackend(el, row.be, row.model);
   else updateSlot(el, row.be, row.sl, row.work);
 }
 
-/** @param {Element} el @param {Backend} be */
-function updateBackend(el, be) {
+/** @param {Element} el @param {Backend} be @param {string | null} model */
+function updateBackend(el, be, model) {
   pick(el, "name").textContent = be.name;
   if (el instanceof HTMLElement) el.title = be.model || "";
+  const named = pick(el, "model");
+  named.hidden = !model;
+  named.textContent = model || "";
   const flag = pick(el, "flag");
   flag.hidden = be.prefill !== false;
   flag.textContent = "does not read";
@@ -156,7 +160,8 @@ function updateBackend(el, be) {
   const st = !be.up ? "down" : be.draining ? "draining" : "up";
   state.textContent = st;
   state.className = `phase ${st}`;
-  state.title = st === "draining" ? "Taking no new requests. Its caches go to disk once its slots finish." : "";
+  state.title = st === "draining" ? "Taking no new requests. Its caches go to disk once its slots finish."
+    : st === "down" ? be.down_reason || "" : "";
   const active = slotsOf(be).length ? slotsOf(be).filter((s) => s.busy).length : be.active;
   pick(el, "slots").textContent = `${active} / ${be.slots}`;
   pick(el, "prompt").textContent = rate(be.stats?.pp_live);
