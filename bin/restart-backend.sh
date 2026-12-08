@@ -80,7 +80,9 @@ fi
 
 echo "starting $name..."
 keep_log "$name"
-PORT=$port env "${env[@]}" nohup "$ROOT/bin/$script" > "$RUN/$name.log" 2>&1 &
+# BACKEND_ROW: common.sh sets these again after config.local.sh. The
+# environment overrides come last in it, so they still win over the row.
+PORT=$port env BACKEND_ROW="${env[*]}" "${env[@]}" nohup "$ROOT/bin/$script" > "$RUN/$name.log" 2>&1 &
 started=$!
 echo $started > "$RUN/$name.pid"
 sleep 2

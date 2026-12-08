@@ -43,7 +43,9 @@ start_backend() { # start_backend <name> <port> <script> [VAR=value ...]
   keep_log "$name"
   # `env`, not prefix assignments: a prefix assignment on a shell function
   # stays set for every later call.
-  env PORT="$port" "$@" nohup "$ROOT/bin/$script" > "$RUN/$name.log" 2>&1 &
+  # BACKEND_ROW too: common.sh sets the row again after config.local.sh, so
+  # the row wins over the config file.
+  env PORT="$port" BACKEND_ROW="$*" "$@" nohup "$ROOT/bin/$script" > "$RUN/$name.log" 2>&1 &
   echo $! > "$RUN/$name.pid"
   wait_for "$port" "$name" 2400 || return 1
   echo "    took $((SECONDS - began))s"

@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Shared settings for the launch scripts. A script sets MODEL, SERVER, ALIAS
-# and ARGS, then calls launch. ARGS comes last: a flag there overrides a
-# default here. LAYOUT.md has the measurements behind these choices.
+# and ARGS, then calls launch. A row of BACKENDS may set MODEL, ALIAS, DRAFT,
+# DRAFT_TYPE, CTX and the sampling for its backend. ARGS comes last: a flag
+# there overrides a default here. LAYOUT.md has the measurements behind these
+# choices.
 
 ROOT=${ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}
 
@@ -9,6 +11,16 @@ ROOT=${ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}
 # CONFIG_LOCAL names another file; the tests use it to read no machine config.
 CONFIG_LOCAL=${CONFIG_LOCAL:-$ROOT/config.local.sh}
 [[ -f $CONFIG_LOCAL ]] && source "$CONFIG_LOCAL"
+
+# The row wins over the config file: it is the more specific of the two. The
+# start and restart scripts hand the row's VAR=value words over in
+# BACKEND_ROW, and they are set again here, after the config has run.
+for word in ${BACKEND_ROW:-}; do
+  [[ $word =~ ^[A-Za-z_][A-Za-z0-9_]*= ]] ||
+    { echo "${0##*/}: a row holds VAR=value words, got '$word'" >&2; exit 1; }
+  export "${word?}"
+done
+unset word
 
 # Everything a run writes: logs, pids, saved slots, cache events. The router
 # reads RUN too, so config.local.sh must export it.
@@ -23,7 +35,7 @@ RUN=${RUN:-$ROOT/run}
 MODELS=${MODELS:-$ROOT/models}
 MODELS2=${MODELS2:-$MODELS}
 
-# DRAFT_TYPE is the draft model, one for the machine. A slot file carries the
+# DRAFT_TYPE is the draft model, one for each model. A slot file carries the
 # draft's state, and a backend with another draft type drops it: a conversation
 # moved from a reader would then draft from nothing.
 #   mtp      ggml-org's MTP GGUF, which carries its own token_embd. The unsloth
@@ -32,11 +44,13 @@ MODELS2=${MODELS2:-$MODELS}
 #            costs 2.6 GiB less VRAM than MTP's at ctx 130000. With rel8.1
 #            that buys ctx 262144, the model's full context. It generates
 #            about 3 tok/s (9 to 11%) slower at 64k-127k.
+#   none     no draft, for a model that has none.
 DRAFT_TYPE=${DRAFT_TYPE:-mtp}
 case $DRAFT_TYPE in
   mtp)     DRAFT_FILE=MTP/mtp-Qwen3.8-Flash-Next-Q8_0.gguf ;;
   dflash2) DRAFT_FILE=DFlash2/Qwen3.8-Flash-Next-DFlash2-Q8_0.gguf ;;
-  *) echo "${0##*/}: DRAFT_TYPE must be mtp or dflash2, got '$DRAFT_TYPE'" >&2; exit 1 ;;
+  none)    DRAFT_FILE= ;;
+  *) echo "${0##*/}: DRAFT_TYPE must be mtp, dflash2 or none, got '$DRAFT_TYPE'" >&2; exit 1 ;;
 esac
 
 # Override these in config.local.sh for a model with other filenames.
@@ -106,10 +120,14 @@ fi
 export OMP_WAIT_POLICY=${OMP_WAIT_POLICY:-PASSIVE}
 export GOMP_SPINCOUNT=${GOMP_SPINCOUNT:-0}
 
-SAMPLING=(--temp 1.0 --top-p 0.95 --top-k 20 --min-p 0.0)
-# draft_args <draft-file>: the speculative flags. 3 drafted tokens for both
-# draft types: a verify step runs at most 4 tokens fast (QSA).
+# The sampling a model's card asks for. A row of another model sets its own.
+SAMPLING=(--temp "${TEMP:-1.0}" --top-p "${TOP_P:-0.95}" --top-k "${TOP_K:-20}"
+          --min-p "${MIN_P:-0.0}")
+# draft_args <draft-file>: the speculative flags, empty for DRAFT_TYPE=none.
+# 3 drafted tokens for both draft types: a verify step runs at most 4 tokens
+# fast (QSA).
 draft_args() {
+  [[ $DRAFT_TYPE == none ]] && return 0
   printf '%s\n' --model-draft "$1" --spec-type "draft-$DRAFT_TYPE" --spec-draft-n-max 3
 }
 mapfile -t MTP_ARGS < <(draft_args "$DRAFT")
@@ -174,8 +192,6 @@ COMMON=(
                        # of logs: 5 hits in 394 reads on the cpu instances,
                        # against 39 s of "updating prompt cache" pauses. It
                        # costs its full size in anonymous memory.
-  --slot-save-path "$RUN/slots/"   # the router reads the same directory, so
-                       # RUN must agree.
   # A slot steps back to a checkpoint. This model's recurrent state cannot be
   # rewound without one at or below the point where a prompt stops matching.
   # At the default 8192, a 49,533 token prompt held four, the lowest at 17,271.
@@ -229,8 +245,25 @@ prime() {
   return 0
 }
 
+# slot_dir: where this backend writes its slot files. The router reads the
+# same folder (store_for in bin/router/models.py), so RUN must agree: the
+# default model, or a table that names none, uses RUN/slots, and every other
+# model a folder of its alias in it. llama-server refuses a folder in a slot
+# file name, so the folder is the whole --slot-save-path.
+slot_dir() {
+  if [[ -z ${DEFAULT_MODEL:-} || $ALIAS == "$DEFAULT_MODEL" ]]; then
+    printf '%s\n' "$RUN/slots"
+    return 0
+  fi
+  [[ $ALIAS =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ && $ALIAS != *..* ]] ||
+    die "ALIAS names the folder of this model's slot files: letters, numbers, '.', '_' and '-', got '$ALIAS'"
+  printf '%s\n' "$RUN/slots/$ALIAS"
+}
+
 launch() {
-  mkdir -p "$RUN/slots"
+  local slots
+  slots=$(slot_dir) || exit 1
+  mkdir -p "$slots"
   # Without this check the backend exits 127 in a log nobody reads yet.
   [[ $NUMA_MODE == off ]] || command -v numactl >/dev/null ||
     die "numactl is not installed, and every backend is started through it. NUMA_MODE=off skips it."
@@ -254,6 +287,7 @@ launch() {
     --alias "$ALIAS" \
     --threads "$THREADS" \
     "${COMMON[@]}" \
+    --slot-save-path "$slots/" \
     "${SAMPLING[@]}" \
     "${ARGS[@]}"
 }
