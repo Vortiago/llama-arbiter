@@ -232,8 +232,8 @@ file, and every launch script reads it first. Set what differs on your machine:
 - where a run writes (`RUN`)
 
 Check `CTX` first. The default of 150000 fits 16 GiB of VRAM at f16 KV. Every
-backend must use the same number, because a conversation that outgrows one
-backend can never move back to it.
+backend of one model must use the same number, because a conversation that
+outgrows one backend can never move back to it.
 
 By default the router starts one `llama-server` on :8080. That instance both
 prefills and generates. A single instance needs no further configuration.
@@ -280,6 +280,43 @@ localhost only. The router is the public port. It serves the two chat APIs and
 a short list of endpoints that a client asks about itself, and it refuses the
 rest. `PASS_THROUGH` adds to that list. Do not put a backend on a public
 address.
+
+## Two models
+
+The router can serve two models or more from one checkout. Each model has its
+own pool: its own backends, conversations, openings, generate queue and
+store. A turn, a parked copy or an opening never moves from one model to
+another. A router with one model needs none of this, and behaves as before.
+
+- Each row of `BACKENDS` sets its model: `MODEL`, `ALIAS`, `DRAFT`,
+  `DRAFT_TYPE`, `CTX` and the sampling. `ALIAS` is the model's name.
+- Each row of the JSON table names its `model`, the same name. The router
+  keeps a backend out of service while it reports another name, and the
+  dashboard says why.
+- `DEFAULT_MODEL` names the model that a request goes to when its `model`
+  field names no model the router serves. Clients send names of their own,
+  so most requests go there.
+- A request for a model whose backends are all down gets the same answer as
+  today. The router never sends it to another model.
+- `/v1/models` lists every model. `/tokenize`, `/apply-template` and
+  `/v1/messages/count_tokens` go to a backend of the model the body names.
+- `config.local.example.sh` shows a table for two models, and the settings
+  that each model may set for itself.
+
+Two models at once cost memory. These rules hold on any machine:
+
+- Each backend keeps its own memory: its KV cache, its draft and its compute
+  buffers. A second model adds its backends' memory to the first model's.
+- The weights of one model are mapped once and shared by every backend of
+  that model, through the page cache. Two models need room for both sets of
+  weights.
+- When both sets do not fit in RAM, the kernel's page cache decides which
+  weights stay. The model that is used less loses its pages first, and its
+  next turn reads them from disk again. Nothing in the router starts or stops
+  a model on demand.
+- Each model spends its own disk budgets, so the disk must hold the sum.
+- The rule that keeps two reads off one socket counts the readers of one
+  model only. Readers of two models on one socket can slow each other.
 
 ## Tests
 
