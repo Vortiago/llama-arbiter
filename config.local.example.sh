@@ -176,14 +176,16 @@
 # Two models side by side. A row of BACKENDS sets the model its backend
 # serves: MODEL (the weights file), ALIAS (the model's name, which a client
 # sends and the backend reports), DRAFT and DRAFT_TYPE, CTX, and the sampling
-# as TEMP, TOP_P, TOP_K and MIN_P. A value the row sets wins over the same
-# name in this file. Row values are not expanded: write whole paths. The names
-# here are examples.
+# as TEMP, TOP_P, TOP_K and MIN_P. Every row needs ALIAS, the default
+# model's rows too. A row that sets MODEL also sets DRAFT (or
+# DRAFT_TYPE=none) and MMPROJ (or VISION=0). A value the row sets wins over
+# the same name in this file. Row values are not expanded: write whole paths.
+# The names here are examples.
 #
 # export DEFAULT_MODEL=alpha
 # BACKENDS='
 # a0 8080 qwen-mtp.sh     ALIAS=alpha
-# b0 8084 cpu-generate.sh ALIAS=beta MODEL=/srv/models/beta-Q8_0.gguf DRAFT_TYPE=none CTX=65536 CPUSET=0-15
+# b0 8084 cpu-generate.sh ALIAS=beta MODEL=/srv/models/beta-Q8_0.gguf DRAFT_TYPE=none VISION=0 CTX=65536 CPUSET=0-15
 # '
 #
 # In the JSON every row names its model, and DEFAULT_MODEL must be one of
@@ -202,9 +204,11 @@
 #      "prefill": true, "generate": true, "node": 0, "model": "beta"}]}
 #
 # The default model keeps RUN/slots and BLOCK_DIR. Every other model keeps
-# its files in a folder of its name in each. The first start that names a
-# model marks the files already there as the default model's. A later start
-# with another DEFAULT_MODEL stops and says how to go on.
+# its files in a folder of its name in each. Make the model that ran before
+# the default at the first start that names models: that start marks the
+# files already there as the default model's, and another model's backends
+# refuse them, which deletes them. A later start with another DEFAULT_MODEL
+# stops and says how to go on.
 
 # The provider id in a generated client config. It names the machine, not
 # the model: one client can reach two of these. Default: the hostname.

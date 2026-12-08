@@ -289,7 +289,10 @@ store. A turn, a parked copy or an opening never moves from one model to
 another. A router with one model needs none of this, and behaves as before.
 
 - Each row of `BACKENDS` sets its model: `MODEL`, `ALIAS`, `DRAFT`,
-  `DRAFT_TYPE`, `CTX` and the sampling. `ALIAS` is the model's name.
+  `DRAFT_TYPE`, `CTX` and the sampling. `ALIAS` is the model's name. Every
+  row needs `ALIAS`, the default model's rows too: each launch script has an
+  alias of its own. A row that sets `MODEL` also sets `DRAFT` (or
+  `DRAFT_TYPE=none`) and `MMPROJ` (or `VISION=0`).
 - Each row of the JSON table names its `model`, the same name. The router
   keeps a backend out of service while it reports another name, and the
   dashboard says why.
@@ -302,6 +305,14 @@ another. A router with one model needs none of this, and behaves as before.
   `/v1/messages/count_tokens` go to a backend of the model the body names.
 - `config.local.example.sh` shows a table for two models, and the settings
   that each model may set for itself.
+
+Do not make a new model the default at the first start that names models.
+That start marks the files already in `RUN/slots` as the default model's,
+and they are copies of the model that ran before. A backend of another model
+refuses each of them, and the router deletes each one it refuses. Make the
+model that ran before the default. A router with one unnamed model writes no
+mark. A later start with another `DEFAULT_MODEL` stops and says how to go on:
+set the old default back, or move the files away.
 
 Two models at once cost memory. These rules hold on any machine:
 
