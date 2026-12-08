@@ -166,9 +166,12 @@ later patches added the GPU layout's scheduler and CUDA changes. The
 measurements in the table are from the base each patch was made on, not from
 rel8; `docs/GPU-FOLLOWUPS.md` has rel8's own A/B.
 
-- **Core**, in `cpu/core/`, is 51 patches. It applies by default. Every change in it gives the same bits as the base, except U4. U4
-  changes the order in which batch-1 decode attention sums, so its output is
-  numerically close, not the same.
+- **Core**, in `cpu/core/`, is 51 patches. It applies by default. Every change in it gives the same bits as the base, except U4 and
+  core/0050. U4 changes the order in which batch-1 decode attention sums, so
+  its output is numerically close, not the same. core/0050 (upstream #33007)
+  changes how the QSA selection is read: KLD 0.011 against rel8. core/0051
+  changes only which tokens the draft proposes after an image; the target
+  checks each one, so the output is the same.
 - **Optional**, in `cpu/optional/<name>/`, is one directory for each change
   that moves the model's output a little: I1 and Q1. Each set is made on top
   of core alone. The sets apply in any combination, always in name order.
