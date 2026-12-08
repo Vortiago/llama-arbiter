@@ -1,4 +1,4 @@
-From 8ed565a1db170b81b206ca0a48cf4da2a6c03e2b Mon Sep 17 00:00:00 2001
+From ae38a3e0db6df4a502588ddadd7235f0987d3257 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Mon, 5 Oct 2026 16:35:53 +0200
 Subject: [PATCH] perf(ggml-cpu): sort only the top k of an argsort_top_k row

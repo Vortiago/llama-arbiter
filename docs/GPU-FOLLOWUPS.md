@@ -135,6 +135,16 @@ windows, production sampling):
   conversation read on cpu1_0 (switch on) moved to gpu0_0 with its 3
   checkpoints and the draft state.
 
+8 December: llama.cpp-rel811 = rel8.1 + core/0051. Since rel8 every image
+request failed with HTTP 500 `failed to process speculative batch` (96 times
+in the gpu0_0 logs, 45 on the readers). The DFlash draft skips an image's rows,
+and its cache then refused the text after it, at the image's position span
+later. A conversation that failed once kept failing. core/0051 fills the hole
+with zero features. After the deploy: 4 image turns through the router, 200
+each, drafts accepted (33-37 of 76-86); route check every call answered;
+1173 MiB VRAM free after them. `bin/qwen-mtp-cpu.sh` now sets
+`LLAMA_KV_ROWS_DISABLE=1` itself, so no reader row can leave it out.
+
 ### A release before (llama.cpp-rel8 with DFlash2, 4 December)
 
 rel/8 is upstream master `ee4671584` (2 December) + the server patches +

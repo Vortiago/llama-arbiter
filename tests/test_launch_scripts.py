@@ -11,7 +11,7 @@ from pathlib import Path
 
 BIN = Path(__file__).resolve().parent.parent / "bin"
 
-FAKE_SERVER = '#!/bin/sh\necho "nice=$(nice) $*"\n'
+FAKE_SERVER = '#!/bin/sh\necho "nice=$(nice) $* kv_rows_disable=${LLAMA_KV_ROWS_DISABLE-unset}"\n'
 
 
 def niceness_after(increment):
@@ -118,6 +118,23 @@ class Draft(unittest.TestCase):
         code, _, err = launch("qwen-mtp.sh", DRAFT_TYPE="eagle")
         self.assertNotEqual(code, 0)
         self.assertIn("DRAFT_TYPE must be mtp or dflash2, got 'eagle'", err)
+
+
+
+class KvRows(unittest.TestCase):
+    """#33007 reads the QSA selection through K/V row lists on any 1-slot backend. That saves
+    VRAM on the card, but a CPU reader reads 5.1% slower with it, so every CPU reader turns it off."""
+
+    def test_both_cpu_readers_turn_the_row_lists_off(self):
+        for node in ("0", "1"):
+            code, out, _ = launch("qwen-mtp-cpu.sh", NODE=node)
+            self.assertEqual(code, 0, node)
+            self.assertIn("kv_rows_disable=1", out, node)
+
+    def test_the_gpu_backend_keeps_them(self):
+        code, out, _ = launch("qwen-mtp.sh")
+        self.assertEqual(code, 0)
+        self.assertIn("kv_rows_disable=unset", out)
 
 
 if __name__ == "__main__":

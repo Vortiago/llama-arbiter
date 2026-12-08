@@ -166,9 +166,12 @@ later patches added the GPU layout's scheduler and CUDA changes. The
 measurements in the table are from the base each patch was made on, not from
 rel8; `docs/GPU-FOLLOWUPS.md` has rel8's own A/B.
 
-- **Core**, in `cpu/core/`, is 50 patches. It applies by default. Every change in it gives the same bits as the base, except U4. U4
-  changes the order in which batch-1 decode attention sums, so its output is
-  numerically close, not the same.
+- **Core**, in `cpu/core/`, is 51 patches. It applies by default. Every change in it gives the same bits as the base, except U4 and
+  core/0050. U4 changes the order in which batch-1 decode attention sums, so
+  its output is numerically close, not the same. core/0050 (upstream #33007)
+  changes how the QSA selection is read: KLD 0.011 against rel8. core/0051
+  changes only which tokens the draft proposes after an image; the target
+  checks each one, so the output is the same.
 - **Optional**, in `cpu/optional/<name>/`, is one directory for each change
   that moves the model's output a little: I1 and Q1. Each set is made on top
   of core alone. The sets apply in any combination, always in name order.
@@ -256,6 +259,7 @@ and 12.2% on tg128, so a smaller single-run change is not a result.
 | `core/0048` | | DFlash2 picks each drafted token from its 16 candidates with a copy of the target's sampler chain, as the MTP draft does (core/0034-0038). The copy draws the same Gumbel noise as the verify row, so a draft matches the target's pick whenever that pick is a candidate. Upstream's default greedy pick and its probabilistic pick (#30663) draw no such noise. | koishi gpu0_0, rel8, DFlash2 n-max 3, production sampling at temperature 1, depth-bench in 2 windows each: acceptance 36%/37% (probabilistic) to 36%/43% at 64k/127k, the same as its own temperature 0 (39%/42%); 127k 25.7 to 27.8 tok/s, 64k unchanged. MTP in the same windows: 29.1/30.4 and 29.0/30.6 | lossless: the target still samples every token; `tests/test-spec-pick.cpp` |
 | `core/0049` | | Upstream #33537 (author LLLeix): the DFlash draft graph computes only the output rows it uses, so the reserved buffer is smaller. | koishi gpu0_0, ctx 230000, DFlash2 n-max 3: 424 MiB more VRAM free after a generate (1905 against 1481) | lossless: greedy text equal to rel8 on 4 prompts, same draft counts |
 | `core/0050` | | Upstream #33007 (author Aman Gupta): QSA attends to its selection through K/V row lists. It turns the row lists on for every 1-slot backend. `LLAMA_KV_ROWS_DISABLE=1` turns them off and gives back rel8's graph. | koishi gpu0_0: 230 MiB more VRAM free, so ctx 262144 fits with 1141 MiB free; generate ms/step unchanged at 64k/127k. CPU readers: cold read of 14.7k tokens -5.1% (44.46 to 42.18 tok/s); with `LLAMA_KV_ROWS_DISABLE=1` the loss is gone; reader generate unchanged | KLD 0.011, same top token 96.1%, PPL ratio 1.0014 ± 0.0010 at 32768 x 2 |
+| `core/0051` | | DFlash fills its draft cache up to the target's position with zero features. An M-RoPE image moves the target's position on by its span, and #28587 skips the image in the draft, so the next batch failed with `failed to process speculative batch` (upstream issue #27408; PR #30220 closed unreviewed). A draft state restored behind the target left the same hole, and every later turn of that conversation failed. | koishi: an image request on a CPU test server with DFlash2: HTTP 500 before, 200 after, with drafts accepted on both turns (35/79, 43/57). No change on text: the fill runs only when there is a hole. |
 | `optional/I1/0001, 0002` | I1 | A SIMD sigmoid, which the gated `dsv4_hc_pre` now uses row by row. | *paired* on stack2: pp512 +2.4%, 8k prefill +1.7% | at most 1.2e-7 per op. KLD 0.020, same top token 96.0%, PPL ratio 0.9972 ± 0.0037 at 512 |
 | `optional/Q1/0001, 0002` | Q1 | `ggml_argsort_top_k` passes k as a hint, and the CPU kernel sorts only the top k of a row. The MoE router sorted 512 ids to read 10. | *paired* on stack2: generate +0.9 to +3.2%, tg128 +1.3% | bit-exact (1047 cases). KLD 0.002, same top token 99.5%, PPL ratio 0.9984 ± 0.0015 at 512 |
 
