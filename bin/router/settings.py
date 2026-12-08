@@ -1,7 +1,7 @@
 """The numbers this router was tuned to."""
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 def handoff_on(env=None):
     """Whether a turn may move to another backend.
@@ -158,3 +158,32 @@ class Tuning:
             handoff=handoff_on(env),
             effort_map=parse_effort_map(env.get("EFFORT_MAP")),
             cache_log=env.get("CACHE_LOG", "1") == "1")
+
+
+# The settings a model in the backend table may set for itself, and the field
+# of Tuning each one becomes. A model without one takes the global value.
+MODEL_SETTINGS = {
+    "effort_map": ("effort_map", parse_effort_map),
+    "park_budget_gb": ("park_budget", lambda gb: int(float(gb) * 1024 ** 3)),
+    "block_budget_gb": ("block_budget", lambda gb: int(float(gb) * 1024 ** 3)),
+    "park_min_tokens": ("park_min_tokens", int),
+    "park_floor_mib": ("park_floor", lambda mib: int(float(mib) * 1024 ** 2)),
+}
+
+
+def model_tuning(tuning, said, model):
+    """The tuning of one model: the global tuning with what the model's
+    entry in the backend table sets. A setting this does not know stops the
+    router at start: ignored, a misspelt one would leave the global value
+    with no word said."""
+    unknown = sorted(set(said) - set(MODEL_SETTINGS))
+    if unknown:
+        raise SystemExit(f"[router] model {model} sets {', '.join(unknown)}, "
+                         f"which is none of {', '.join(MODEL_SETTINGS)}")
+    try:
+        changes = {MODEL_SETTINGS[key][0]: MODEL_SETTINGS[key][1](value)
+                   for key, value in said.items()}
+    except (TypeError, ValueError) as err:
+        raise SystemExit(f"[router] model {model} has a setting this cannot "
+                         f"read: {err}")
+    return replace(tuning, **changes)

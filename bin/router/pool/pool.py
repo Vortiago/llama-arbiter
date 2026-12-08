@@ -73,14 +73,19 @@ class Pool:
               "n_busy_slots_per_decode", "n_tokens_max")
 
     def __init__(self, backends, *, store, tuning=None, events=None,
-                 link=None, capture_dir=None, watch=True):
+                 link=None, capture_dir=None, watch=True, model=None):
         """`store` is where this run keeps its copies, `tuning` the numbers it
         was tuned to, `events` the log of what the cache decided. There is no
         default store on purpose: a Pool that made its own would make the one
         the checkout uses, and a test that forgot to pass one would write
-        where a live router keeps its caches."""
+        where a live router keeps its caches.
+
+        `model` is the model every backend here serves, or None when the
+        table names none. A backend that reports another model is kept out
+        of service."""
         self.cv = threading.Condition()
         self.store = store
+        self.model = model
         # Where a turn writes down what the client sent, or None.
         # build() sets it from CAPTURE.
         self.capture_dir = capture_dir
@@ -563,58 +568,7 @@ class Pool:
         counters."""
         while True:
             for be in self.backends:
-                try:
-                    props = self.link.props(be)
-                    if props is None:
-                        # Down, or too slow to answer. Same verdict either way,
-                        # and the except below is where that verdict is made.
-                        raise OSError("no answer from /props")
-                    be["slots"] = int(props.get("total_slots") or 1)
-                    be["n_ctx"] = int(props["default_generation_settings"]["n_ctx"])
-                    be["model"] = props.get("model_alias") or ""
-                    self._read_metrics(be)
-                    self._read_slots(be)
-                    up = True
-                except Exception:
-                    up = False
-                # The log is read even while the backend is down: that is
-                # where a crash says why, and the poll where it went down is
-                # the only one that sees the line.
-                self._read_cache(be)
-                # Two misses before down: a loaded box can miss a 3 second
-                # deadline once, and down re-pins every waiting conversation.
-                if up:
-                    be["misses"] = 0
-                else:
-                    be["misses"] = be.get("misses", 0) + 1
-                    up = be["up"] and be["misses"] < 2
-                came_back = up and not be["up"] and be.get("seen")
-                if up != be["up"]:
-                    if up:
-                        # The build and the settings are printed once, and
-                        # read here: the one line that says which code this
-                        # instance runs.
-                        self._note_up(be)
-                        print(f"[router] {be['name']} is up: "
-                              f"{be['slots']} slots, {be['n_ctx']} ctx each", flush=True)
-                    else:
-                        self._note_down(be)
-                        print(f"[router] {be['name']} is down"
-                              + (f": {be['down_reason']}" if be["down_reason"]
-                                 else ""), flush=True)
-                elif not up:
-                    # Already down. A later error line replaces why it is.
-                    self._note_down_reason(be)
-                with self.cv:
-                    be["up"] = up
-                    if up:
-                        be["seen"] = True
-                        # A backend that came back has empty slots. Without
-                        # this recall refused and the turn read its whole
-                        # prompt with a good copy on disk.
-                        if came_back:
-                            self.forget_slots(be["name"])
-                        self.cv.notify_all()
+                self._poll(be)
             now = time.time()
             try:
                 self.machine.sample(now)
@@ -625,6 +579,75 @@ class Pool:
                 self.history.push_load(self.machine.gauges(self.backends))
             self._sample(now)
             time.sleep(self.tuning.poll)
+
+    def _poll(self, be):
+        """Check one backend, and put it in or out of service."""
+        try:
+            props = self.link.props(be)
+            if props is None:
+                # Down, or too slow to answer. Same verdict either way,
+                # and the except below is where that verdict is made.
+                raise OSError("no answer from /props")
+            be["slots"] = int(props.get("total_slots") or 1)
+            be["n_ctx"] = int(props["default_generation_settings"]["n_ctx"])
+            be["model"] = props.get("model_alias") or ""
+            self._check_model(be)
+            self._read_metrics(be)
+            self._read_slots(be)
+            up = True
+        except Exception:
+            up = False
+        # The log is read even while the backend is down: that is
+        # where a crash says why, and the poll where it went down is
+        # the only one that sees the line.
+        self._read_cache(be)
+        # Two misses before down: a loaded box can miss a 3 second
+        # deadline once, and down re-pins every waiting conversation.
+        # A backend of another model is out at once: one turn sent there
+        # offers it this model's copies.
+        if up:
+            be["misses"] = 0
+        else:
+            be["misses"] = be.get("misses", 0) + 1
+            up = be["up"] and be["misses"] < 2 and not be.get("wrong_model")
+        came_back = up and not be["up"] and be.get("seen")
+        if up != be["up"]:
+            if up:
+                # The build and the settings are printed once, and
+                # read here: the one line that says which code this
+                # instance runs.
+                self._note_up(be)
+                print(f"[router] {be['name']} is up: "
+                      f"{be['slots']} slots, {be['n_ctx']} ctx each", flush=True)
+            else:
+                self._note_down(be)
+                print(f"[router] {be['name']} is down"
+                      + (f": {be['down_reason']}" if be["down_reason"]
+                         else ""), flush=True)
+        elif not up:
+            # Already down. A later error line replaces why it is.
+            self._note_down_reason(be)
+        with self.cv:
+            be["up"] = up
+            if up:
+                be["seen"] = True
+                # A backend that came back has empty slots. Without
+                # this recall refused and the turn read its whole
+                # prompt with a good copy on disk.
+                if came_back:
+                    self.forget_slots(be["name"])
+                self.cv.notify_all()
+
+    def _check_model(self, be):
+        """Raise when the backend serves another model than this pool's. The
+        reason is kept, and said once when it first shows."""
+        wrong = (f"serves {be['model'] or 'no named model'}, not {self.model}"
+                 if self.model and be["model"] != self.model else None)
+        if wrong and wrong != be.get("wrong_model"):
+            print(f"[router] {be['name']} {wrong}: out of service", flush=True)
+        be["wrong_model"] = wrong
+        if wrong:
+            raise OSError(wrong)
 
     @staticmethod
     def _charge_empty():
@@ -714,11 +737,17 @@ class Pool:
         self.events.write("up", backend=be["name"], build=config.get("build"),
                           config=config, ctx=be["n_ctx"], node=be.get("node"))
 
+    @staticmethod
+    def _why_down(be):
+        """Why a backend is out: the model it serves when that is not this
+        pool's, or else the last error its log showed."""
+        return be.get("wrong_model") or (be.get("cache") or {}).get("last_error")
+
     def _note_down(self, be):
         """Remember why a backend went down, from the last error its log
         showed, and write one `down` event for the outage. Downtime is
         otherwise invisible except by inference from the next `up`."""
-        reason = (be.get("cache") or {}).get("last_error")
+        reason = self._why_down(be)
         be["down_reason"] = reason
         be["down_since"] = time.time()
         self.events.write("down", backend=be["name"], node=be.get("node"),
@@ -729,7 +758,7 @@ class Pool:
         poll reads the log while the backend is down, so this is where a
         `CUDA error` or `failed to allocate` that arrives after the
         transition replaces the reason on record. Held by the caller."""
-        reason = (be.get("cache") or {}).get("last_error")
+        reason = self._why_down(be)
         if reason and reason != be.get("down_reason"):
             be["down_reason"] = reason
 

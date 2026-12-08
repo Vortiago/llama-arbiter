@@ -15,20 +15,119 @@ DEFAULT_BACKENDS = [
 
 
 def read_backend_table(env=None):
-    """The backends to serve, and where the table came from.
+    """The backends to serve, and where the table came from. See read_table."""
+    table, _, whence = read_table(env)
+    return table, whence
 
-    ROUTER_BACKENDS names a JSON file holding another table: the same fields.
-    A table this cannot serve raises here, at startup, rather than at the
-    first turn that needs the field. This is a function and not work done at
-    import, so that importing this module cannot exit the process that did
-    it.
+
+def read_table(env=None):
+    """The backends to serve, the settings of each model, and where the table
+    came from.
+
+    ROUTER_BACKENDS names a JSON file holding another table: the same fields,
+    as a list of rows, or as {"models": {...}, "backends": [...]} where each
+    model may carry settings of its own. A table this cannot serve raises
+    here, at startup, rather than at the first turn that needs the field.
+    This is a function and not work done at import, so that importing this
+    module cannot exit the process that did it.
     """
     env = os.environ if env is None else env
     whence = env.get("ROUTER_BACKENDS")
     if not whence:
-        return [dict(be) for be in DEFAULT_BACKENDS], "the built-in default"
+        table = [dict(be) for be in DEFAULT_BACKENDS]
+        default_model(table, env, "the built-in default")
+        return table, {}, "the built-in default"
 
-    table = json.loads(Path(whence).read_text())
+    said = json.loads(Path(whence).read_text())
+    table, settings = ((said.get("backends"), said.get("models") or {})
+                       if isinstance(said, dict) else (said, {}))
+    if not isinstance(table, list) or not isinstance(settings, dict):
+        raise SystemExit(f"[router] {whence} holds a list of backends, or an "
+                         f"object with a `backends` list and a `models` "
+                         f"object")
+    check_names(table, whence)
+    default = default_model(table, env, whence)
+    unserved = set(settings) - {be.get("model") for be in table}
+    if unserved:
+        raise SystemExit(f"[router] {whence} has settings for "
+                         f"{', '.join(sorted(unserved))}, which no backend "
+                         f"serves")
+    for model, rows in by_model(table, default).items():
+        check_rows(rows, whence if model is None
+                   else f"{whence} for model {model}", env)
+    return table, settings, whence
+
+
+# One part of a path: the name of a model other than the default names its
+# folder in the store.
+MODEL_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+
+
+def check_names(table, whence):
+    """Refuse two backends of one name, a model name that cannot be a folder,
+    and a table where some rows name a model and others do not."""
+    names = [be.get("name") for be in table if isinstance(be, dict)]
+    twice = sorted({name for name in names if names.count(name) > 1})
+    if twice:
+        raise SystemExit(f"[router] {whence} names {', '.join(twice)} twice")
+    models = [be.get("model") for be in table if isinstance(be, dict)]
+    for model in models:
+        if model is not None and not (isinstance(model, str)
+                                      and MODEL_NAME_RE.fullmatch(model)
+                                      and ".." not in model):
+            raise SystemExit(f"[router] {whence} has model {model!r}. A model "
+                             f"name is letters, numbers, '.', '_' and '-', "
+                             f"starts with a letter or a number and holds no "
+                             f"'..', because it names a folder in the store")
+    if None in models and any(model is not None for model in models):
+        raise SystemExit(f"[router] {whence} names a model on some backends "
+                         f"and not on others. Name one on every backend")
+
+
+def models_in(table, env=None):
+    """The models a checked table serves, the default first, and the
+    default. One model that no row names is [None], None."""
+    env = os.environ if env is None else env
+    default = default_model(table, env, "the table")
+    return list(by_model(table, default)), default
+
+
+def default_model(table, env, whence):
+    """The model a request for no served model goes to, or None when no row
+    names a model.
+
+    DEFAULT_MODEL names it. The launch scripts read the same setting to put
+    the slot files of every other model in a folder of its own, so it must be
+    set when the table names two models, and must be one of them."""
+    models = list(dict.fromkeys(be.get("model") for be in table))
+    said = (env.get("DEFAULT_MODEL") or "").strip() or None
+    if models in ([], [None]):
+        if said:
+            raise SystemExit(f"[router] DEFAULT_MODEL is {said}, but no "
+                             f"backend in {whence} names a model")
+        return None
+    if said is None and len(models) > 1:
+        raise SystemExit(f"[router] {whence} names {len(models)} models: "
+                         f"{', '.join(models)}. Set DEFAULT_MODEL to the one "
+                         f"that a request for any other name goes to")
+    if said is not None and said not in models:
+        raise SystemExit(f"[router] DEFAULT_MODEL is {said}, which no "
+                         f"backend in {whence} serves: {', '.join(models)}")
+    return said or models[0]
+
+
+def by_model(table, default):
+    """The rows of each model, the default first. One unnamed model is
+    keyed None."""
+    groups = {default: []}
+    for be in table:
+        groups.setdefault(be.get("model"), []).append(be)
+    return groups
+
+
+def check_rows(table, whence, env):
+    """Refuse the rows of one model when some turn could not be served on
+    them."""
     for be in table:
         short = {"name", "url", "pref", "prefill", "generate", "node"} - set(be)
         if short:
@@ -58,7 +157,6 @@ def read_backend_table(env=None):
         raise SystemExit("[router] the handoff is off, which keeps every turn "
                          "on the backend that read it, so every backend has "
                          "to generate every path")
-    return table, whence
 
 
 def prefills(be, path=None):

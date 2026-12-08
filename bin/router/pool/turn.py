@@ -113,6 +113,15 @@ def read_timings(answer):
             "cache_n": usage.get("cache_read_input_tokens")}
 
 
+def model_fields(served, asked):
+    """The request event's model fields: the model that served, and the one
+    asked for when it was another. A router that names no model writes
+    neither, as it did before it knew of models."""
+    if served is None:
+        return {}
+    return {"model": served, "asked_model": asked if asked != served else None}
+
+
 def name_conversation(ask):
     """Which conversation this turn belongs to, and how the router knew it.
 
@@ -204,7 +213,7 @@ class Turn:
         if once:
             conv, conv_source = once_key(), "once"
         short = short_key(conv) if conv else None
-        # This model's template refuses a late system message. A typed body is
+        # Some templates refuse a late system message. A typed body is
         # built by the handler, and always in order, so asking would parse the
         # whole state again to learn nothing.
         body = ask.body if ask.plan else hoist_system(ask.body)
@@ -389,7 +398,8 @@ class Turn:
                 readers_on_node=readers,
                 waited_on=waited_on,
                 reasoning_effort=effort,
-                asked_effort=asked_effort)
+                asked_effort=asked_effort,
+                **model_fields(pool.model, (ask.plan or asked or {}).get("model")))
             read = {"read_prompt_n": read_stats.get("read_prompt_n"),
                     "read_cache_n": read_stats.get("read_cache_n")}
             pool.note_request(conv, be, ask.path, took, waited, started,

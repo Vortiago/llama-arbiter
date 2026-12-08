@@ -1,0 +1,193 @@
+"""The models this router serves: one pool for each, and which pool a request
+goes to."""
+
+import json, time
+from .pool.pool import Pool
+from .settings import model_tuning
+from .store.files import Store
+
+GIB = 1024 ** 3
+
+
+def build_models(table, settings, default, *, tuning, run, block_dir=None,
+                 events=None, capture_dir=None, watch=True):
+    """One pool for each model of a checked table, each with its own store
+    and tuning. The default model keeps the store's own directories."""
+    pools = {}
+    for model in [default] + [be.get("model") for be in table]:
+        if model in pools:
+            continue
+        store = store_for(model, default, run, block_dir)
+        if model is not None and model == default:
+            store.claim(model)
+        elif model is not None:
+            # The launch scripts make it too. Either may start first, and a
+            # save into a folder that is not there fails.
+            store.slots.mkdir(parents=True, exist_ok=True)
+        pools[model] = Pool([be for be in table if be.get("model") == model],
+                            store=store,
+                            tuning=model_tuning(tuning, settings.get(model) or {},
+                                                model),
+                            events=events, capture_dir=capture_dir,
+                            watch=watch, model=model)
+    return Models(pools, default)
+
+
+def store_for(model, default, run, block_dir=None):
+    """The store of one model. Every model but the default has a folder of
+    its own name, which its backends' --slot-save-path must name too
+    (bin/common.sh)."""
+    return Store(run, block_dir, model if model != default else None)
+
+
+class Models:
+    """One pool for each model, and the default model.
+
+    Nothing crosses from one pool to another: each has its own backends,
+    pins, openings, queue and store. So a copy of one model is never offered
+    to a backend of another, and never deleted because another refused it.
+    One model that the table does not name is keyed None, and behaves as the
+    router did before it knew of models.
+    """
+
+    def __init__(self, pools, default):
+        """`pools` maps each model to its pool, the default first."""
+        self.pools = dict(pools)
+        self.default = default
+
+    @classmethod
+    def of(cls, pool):
+        """The one pool of a router that serves one model."""
+        return cls({pool.model: pool}, pool.model)
+
+    @property
+    def default_pool(self):
+        return self.pools[self.default]
+
+    @property
+    def named(self):
+        """True when the table names the models it serves."""
+        return self.default is not None
+
+    def select(self, asked):
+        """The pool of the model a request asked for. A name no pool serves
+        goes to the default model: clients send names of their own, and
+        must keep working. A served model whose backends are all down is
+        still its own pool, so the request gets that pool's answer."""
+        return self.pools.get(asked) or self.default_pool
+
+    def select_for(self, body, plan=None):
+        """The pool a request body selects. With one model nothing is
+        parsed: a turn's body is megabytes."""
+        if len(self.pools) == 1:
+            return self.default_pool
+        return self.select(asked_model(body, plan))
+
+    def turn(self, ask, client):
+        """Run one turn on the pool its body selects."""
+        return self.select_for(ask.body, ask.plan).turn(ask, client)
+
+    def backends(self):
+        """Every backend of every model, the default model's first."""
+        return [be for pool in self.pools.values() for be in pool.backends]
+
+    def status(self):
+        """What /router/json reports. One model reports as one pool always
+        has. Several report the default model's status, with every model's
+        backends, turns and files in its lists, each row naming its model,
+        and one entry for each model in `models`."""
+        if len(self.pools) == 1:
+            return self.default_pool.status()
+        parts = {model: pool.status() for model, pool in self.pools.items()}
+        merged = dict(parts[self.default])
+        for key in MERGED_LISTS:
+            merged[key] = [dict(item, model=model)
+                           for model, part in parts.items()
+                           for item in part.get(key) or ()]
+        for key in MERGED_COUNTS:
+            merged[key] = sum(part.get(key) or 0 for part in parts.values())
+        merged["flow"] = {which: [row for part in parts.values()
+                                  for row in part["flow"][which]]
+                          for which in ("live", "log")}
+        history = dict(merged["history"])
+        history["backends"] = {name: series for part in parts.values()
+                               for name, series in
+                               part["history"]["backends"].items()}
+        merged["history"] = history
+        merged["models"] = [{"name": model, "default": model == self.default,
+                             "backends": [row["name"]
+                                          for row in part["backends"]],
+                             "up": any(row["up"] for row in part["backends"]),
+                             "disk": part["disk"], "openings": part["openings"]}
+                            for model, part in parts.items()]
+        return merged
+
+    def adopt(self):
+        """Take over what the last run left in each model's store."""
+        for pool in self.pools.values():
+            pool.adopt()
+
+    def drain_parks(self, timeout):
+        """Wait for the copies each pool's worker holds, under one clock.
+        True when every one landed."""
+        stop = time.time() + timeout
+        return all([pool.drain_parks(max(0.0, stop - time.time()))
+                    for pool in self.pools.values()])
+
+    def park_all(self, timeout, budget):
+        """Copy every live cache to disk at shutdown. `budget` is one wall
+        clock over every model: the stop script waits for the router once."""
+        stop = time.time() + budget
+        parked = 0
+        for pool in self.pools.values():
+            left = stop - time.time()
+            if left <= 0:
+                print(f"[router] out of time before model {pool.model}",
+                      flush=True)
+                break
+            parked += pool.park_all(timeout=timeout, budget=left)
+        return parked
+
+    def save_pins(self):
+        """Write each model's pin map. Returns the pins written."""
+        return sum(pool.save_pins() or 0 for pool in self.pools.values())
+
+    def budgets(self):
+        """One line for each model's disk budgets, and their sum: two models
+        each take their whole budget of the same disk."""
+        rows = [(pool.model, pool.tuning.park_budget, pool.tuning.block_budget)
+                for pool in self.pools.values()]
+        said = [f"{model}: copies {park / GIB:.0f} GiB, openings "
+                f"{block / GIB:.0f} GiB" for model, park, block in rows]
+        said.append(f"all: copies {sum(r[1] for r in rows) / GIB:.0f} GiB, "
+                    f"openings {sum(r[2] for r in rows) / GIB:.0f} GiB")
+        return "; ".join(said)
+
+    def holding(self, name):
+        """The pool that holds the backend of this name, or None."""
+        return next((pool for pool in self.pools.values()
+                     if any(be["name"] == name for be in pool.backends)),
+                    None)
+
+
+# The status lists that hold one row for each backend, turn or file. With
+# several models each row is kept and names its model.
+MERGED_LISTS = ("backends", "slots_hold", "cache_choices", "waiting_detail",
+                "recent_files", "recent_requests")
+
+# The status counts that add up over the models.
+MERGED_COUNTS = ("waiting", "waiting_to_generate", "pinned_conversations",
+                 "saved_prompts")
+
+
+def asked_model(body, plan=None):
+    """The `model` field a request names, or None."""
+    if plan is not None:
+        said = plan.get("model")
+    else:
+        try:
+            fields = json.loads(body)
+        except Exception:
+            return None
+        said = fields.get("model") if isinstance(fields, dict) else None
+    return said if isinstance(said, str) else None
