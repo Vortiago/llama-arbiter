@@ -99,11 +99,6 @@
 #   STRICT     cpu-generate.sh: 1 pins one thread to each cpu of CPUSET.
 #              Default 0. STRICT=1 needs CPUSET. A cpu-prefill.sh row is
 #              always strict.
-#   LLAMA_KV_ROWS_DISABLE  1 on a CPU reader row. core/0050 (#33007) reads
-#              the QSA selection through row lists on any 1-slot backend. On
-#              the card that saves 230 MiB of VRAM; on a CPU reader it reads
-#              5.1% slower. Set, the reader runs the graph rel8 ran. A copy
-#              still moves between the two: the KV layout is the same.
 #   PIN_BATCH  1 pins the batch pool the same way. Without it only the
 #              single-token pool is pinned, and where the batch pool runs
 #              depends on what the server ran first. Default 0.
