@@ -130,11 +130,20 @@ The router writes the level into the model template's `reasoning_effort`:
 | `high`, `xhigh`, `max`, or no level | its default, the highest level |
 | `none` (openai routes) | thinking off |
 
+A template that refuses a level answers every turn that asks for it with
+HTTP 400. `EFFORT_MAP` gives such a template another level, as
+`level=level` pairs, comma separated: `EFFORT_MAP="medium=high"`. The
+router writes the level the map gives as it stands, and leaves a level the
+map does not name to the table above. A request with no effort stays with
+no effort. A value the router cannot read stops it at start.
+
 A `reasoning_effort` that the client sets in `chat_template_kwargs` wins on
-`/v1/messages`. The template writes the effort into the first system line,
-so sessions of a different effort share no opening and no copy. The
-request event records the effort in effect as `reasoning_effort`, and
-`tools/effort-report.py` compares sessions by it.
+`/v1/messages`, and the map does not change it. The template writes the
+effort into the first system line, so sessions of a different effort share
+no opening and no copy. The request event records the effort in effect as
+`reasoning_effort`, and the level the client asked for as `asked_effort`
+when the map changed it. `tools/effort-report.py` compares sessions by
+both.
 
 A client that wants a hard cap on its thinking sends the API's own
 `thinking: {"type": "enabled", "budget_tokens": N}`, which the router

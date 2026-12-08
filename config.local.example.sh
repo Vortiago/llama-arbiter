@@ -217,6 +217,12 @@
 # patches/slot-state-carries-checkpoints.patch).
 # export HANDOFF=1
 
+# The effort level the template gets for a level a client asks for, as
+# level=level pairs, comma separated. Set it for a template that refuses a
+# level the router writes: a level the map does not name is unchanged. Empty
+# by default. A value the router cannot read stops it at start.
+# export EFFORT_MAP=medium=high
+
 # One json line per cache decision, in a dated file. CACHE_LOG=0 turns it
 # off. CACHE_LOG_DIR moves it off run/. tools/cache-report.py reads them.
 # export CACHE_LOG=1

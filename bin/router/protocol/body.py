@@ -286,64 +286,82 @@ def template_route(path):
 TEMPLATE_EFFORTS = ("low", "medium")
 
 
-def with_template_effort(body, path):
+def with_template_effort(body, path, effort_map=()):
     """The body with the API's effort field set as the template's
-    reasoning_effort, and the effort in effect: "low", "medium", None for
-    the template's default, or "none" where a client turned thinking off.
+    reasoning_effort, the effort in effect, and the level the client asked
+    for when effort_map changed it, else None. The effort in effect is
+    "low", "medium", a level effort_map gives, None for the template's
+    default, or "none" where a client turned thinking off.
 
     On /v1/messages the field is output_config.effort, which the server
     does not read: the router writes it into chat_template_kwargs, which
-    it does. low and medium map to themselves, and every higher level to
-    the default, which needs no setting. A reasoning_effort the client set
-    in chat_template_kwargs wins. The template writes the effort into the
-    first system line, so this runs before anything reads the prompt:
-    prompt_cuts keys every cut on chat_template_kwargs.
+    it does. A level effort_map names becomes the level it gives, written as
+    it stands. Otherwise low and medium map to themselves, and every higher
+    level to the default, which needs no setting. A reasoning_effort the
+    client set in chat_template_kwargs wins, unmapped. The template writes
+    the effort into the first system line, so this runs before anything
+    reads the prompt: prompt_cuts keys every cut on chat_template_kwargs.
 
     The other routes are openai_effort's."""
     try:
         fields = json.loads(body)
     except ValueError:
-        return body, None
+        return body, None, None
     if not isinstance(fields, dict):
-        return body, None
+        return body, None, None
     template = fields.get("chat_template_kwargs")
     template = dict(template) if isinstance(template, dict) else {}
     if "/messages" not in (path or ""):
-        return openai_effort(body, fields, template)
+        return openai_effort(body, fields, template, effort_map)
     if "reasoning_effort" in template:
-        return body, in_effect(template.get("reasoning_effort"))
+        return body, in_effect(template.get("reasoning_effort")), None
     output = fields.get("output_config")
-    level = in_effect(output.get("effort") if isinstance(output, dict)
-                      else None)
+    asked = output.get("effort") if isinstance(output, dict) else None
+    mapped = mapped_level(asked, effort_map)
+    level = mapped or in_effect(asked)
     if level is None:
-        return body, None
+        return body, None, None
     template["reasoning_effort"] = level
     fields["chat_template_kwargs"] = template
-    return json.dumps(fields).encode(), level
+    return json.dumps(fields).encode(), level, asked_if_mapped(asked, mapped)
 
 
-def openai_effort(body, fields, template):
+def openai_effort(body, fields, template, effort_map):
     """with_template_effort for the routes where the server reads a
     top-level reasoning_effort itself. It sets the template's from it, over
     any chat_template_kwargs, and "none" turns the thinking off
     (server-common.cpp). The router keys its cuts on chat_template_kwargs
     alone, so it moves the field there as the server will use it, and the
     cuts name the prompt the server renders."""
-    level = fields.get("reasoning_effort")
-    if not isinstance(level, str) or not level:
-        return body, in_effect(template.get("reasoning_effort"))
+    asked = fields.get("reasoning_effort")
+    if not isinstance(asked, str) or not asked:
+        return body, in_effect(template.get("reasoning_effort")), None
     del fields["reasoning_effort"]
     template.pop("reasoning_effort", None)
+    mapped = mapped_level(asked, effort_map)
+    level = mapped or ("none" if asked == "none" else in_effect(asked))
     if level == "none":
         template["enable_thinking"] = False
-    elif in_effect(level):
+    elif level:
         template["reasoning_effort"] = level
     if template:
         fields["chat_template_kwargs"] = template
     else:
         fields.pop("chat_template_kwargs", None)
-    return json.dumps(fields).encode(), (
-        "none" if level == "none" else in_effect(level))
+    return json.dumps(fields).encode(), level, asked_if_mapped(asked, mapped)
+
+
+def mapped_level(asked, effort_map):
+    """The level effort_map gives a requested level, or None when it names
+    no such level."""
+    if not isinstance(asked, str):
+        return None
+    return dict(effort_map).get(asked)
+
+
+def asked_if_mapped(asked, mapped):
+    """The level asked, when the map gave the template another one."""
+    return asked if mapped not in (None, asked) else None
 
 
 def in_effect(level):
