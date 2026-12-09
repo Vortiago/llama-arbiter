@@ -39,6 +39,10 @@ case $DRAFT_TYPE in
   *) echo "${0##*/}: DRAFT_TYPE must be mtp or dflash2, got '$DRAFT_TYPE'" >&2; exit 1 ;;
 esac
 
+# The model's name. Each backend reports it with its role after it (--alias),
+# and the router hands that to the clients. Set it with the model files.
+MODEL_NAME=${MODEL_NAME:-qwen3.8-flash-next}
+
 # Override these in config.local.sh for a model with other filenames.
 MODEL_Q8=${MODEL_Q8:-$MODELS/Q8_0/Qwen3.8-Flash-Next-Q8_0-00001-of-00006.gguf}
 MODEL_Q6=${MODEL_Q6:-$MODELS/UD-Q6_K_XL/Qwen3.8-Flash-Next-UD-Q6_K_XL-00001-of-00006.gguf}

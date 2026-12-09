@@ -19,7 +19,7 @@ else
 fi
 mapfile -t MTP_ARGS < <(draft_args "$DRAFT")
 SERVER=$SERVER_MTP
-ALIAS=qwen3.8-flash-next-mtp-cpu
+ALIAS=$MODEL_NAME-mtp-cpu
 
 # core/0050 (#33007) reads the QSA selection through K/V row lists on any
 # 1-slot backend. On the card that saves 230 MiB of VRAM; on a CPU reader it

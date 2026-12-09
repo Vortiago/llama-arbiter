@@ -137,5 +137,26 @@ class KvRows(unittest.TestCase):
         self.assertIn("kv_rows_disable=unset", out)
 
 
+class ModelName(unittest.TestCase):
+    """MODEL_NAME is the model's name for the machine. Every backend reports it as its alias with
+    the role after it, and the router hands that alias to the clients. A second model must not
+    report the first one's name, or its results look like the other model's."""
+
+    SCRIPTS = (("qwen-mtp.sh", "-mtp"), ("qwen-mtp-cpu.sh", "-mtp-cpu"),
+               ("cpu-generate.sh", "-mtp-generate"), ("cpu-prefill.sh", "-mtp-prefill"))
+
+    def test_the_default_name_is_qwen38(self):
+        for script, role in self.SCRIPTS:
+            code, out, err = launch(script)
+            self.assertEqual(code, 0, (script, err))
+            self.assertIn(f"--alias qwen3.8-flash-next{role} ", out, script)
+
+    def test_model_name_names_every_backend(self):
+        for script, role in self.SCRIPTS:
+            code, out, err = launch(script, MODEL_NAME="qwen4-35b-a3b")
+            self.assertEqual(code, 0, (script, err))
+            self.assertIn(f"--alias qwen4-35b-a3b{role} ", out, script)
+
+
 if __name__ == "__main__":
     unittest.main()

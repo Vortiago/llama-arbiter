@@ -42,6 +42,7 @@
 # LLAMA_NUMA_MIRROR in the gpu row, because both name the model's layers and
 # files. Build BACKENDS in double quotes so the row can use a variable.
 # Qwen4 on koishi: MODELS=.../qwen4 (Q8_0/, MTP/, DFlash2/, mmproj-F16.gguf),
+# MODEL_NAME=qwen4-35b-a3b, so the backends report the model they run.
 # PRIME_SKIP='*00002-of-00002.gguf', N_CPU_MOE=38 at CTX 262144, DRAFT_TYPE=mtp
 # (its DFlash2 draft is no faster than Qwen3.8). run/exp/qwen4-rel9 has the sweep.
 
