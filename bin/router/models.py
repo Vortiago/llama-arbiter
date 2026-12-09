@@ -13,12 +13,13 @@ def build_models(table, settings, default, *, tuning, run, block_dir=None,
                  events=None, capture_dir=None, watch=True):
     """One pool for each model of a checked table, each with its own store
     and tuning. The default model keeps the store's own directories."""
+    models = list(dict.fromkeys([default] + [be.get("model") for be in table]))
     pools = {}
-    for model in [default] + [be.get("model") for be in table]:
-        if model in pools:
-            continue
+    for model in models:
         store = store_for(model, default, run, block_dir)
         if model is not None and model == default:
+            if len(models) > 1:
+                refuse_unmarked_copies(store, model)
             store.claim(model)
         elif model is not None:
             # The launch scripts make it too. Either may start first, and a
@@ -31,6 +32,20 @@ def build_models(table, settings, default, *, tuning, run, block_dir=None,
                             events=events, capture_dir=capture_dir,
                             watch=watch, model=model)
     return Models(pools, default)
+
+
+def refuse_unmarked_copies(store, default):
+    """Stop when copies with no mark lie where the default model reads. A
+    router that named no model left them, and nothing says which model made
+    them. A default model that did not make them refuses each one, and the
+    router deletes each copy a backend refuses."""
+    if store.marked() is None and store.holds_copies():
+        raise SystemExit(
+            f"[router] {store.slots} holds copies from a router that named "
+            f"no model, and the table names several. If {default} made "
+            f"them, write {default} into {store.mark}. Otherwise set "
+            f"DEFAULT_MODEL to the model that made them, or move the copies "
+            f"away. Then start again")
 
 
 def store_for(model, default, run, block_dir=None):

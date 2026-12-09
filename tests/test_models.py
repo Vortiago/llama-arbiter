@@ -320,6 +320,56 @@ class TheDefaultModelOwnsTheOldFiles(unittest.TestCase):
         self.assertFalse((root / "slots" / "default-model").exists())
 
 
+class TwoModelsOverOldCopies(unittest.TestCase):
+    """Copies a router that named no model left carry no model. With two
+    models named, the router cannot tell whose they are, and a default
+    that did not make them refuses each one, which deletes it. So the
+    first such start stops until the operator says whose they are."""
+
+    TABLE = [row("a0", "alpha"), row("b0", "beta")]
+
+    def start(self, root, default="alpha"):
+        return router.build_models(self.TABLE, {}, default,
+                                   tuning=router.Tuning(), run=root,
+                                   watch=False)
+
+    def old_copy(self, root):
+        (root / "slots").mkdir(parents=True)
+        (root / "slots" / "old.park").write_bytes(b"x")
+
+    def test_the_first_start_stops_and_keeps_the_copies(self):
+        root = Room.make(self)
+        self.old_copy(root)
+        with self.assertRaises(SystemExit) as said:
+            self.start(root, default="beta")
+        message = str(said.exception)
+        self.assertIn(str(root / "slots" / "default-model"), message)
+        self.assertIn("beta", message)
+        self.assertTrue((root / "slots" / "old.park").exists())
+        self.assertFalse((root / "slots" / "default-model").exists())
+
+    def test_a_mark_the_operator_wrote_lets_it_start(self):
+        root = Room.make(self)
+        self.old_copy(root)
+        (root / "slots" / "default-model").write_text("alpha\n")
+        self.assertEqual(self.start(root).default, "alpha")
+        self.assertTrue((root / "slots" / "old.park").exists())
+
+    def test_no_old_copies_needs_no_word(self):
+        root = Room.make(self)
+        self.start(root)
+        self.assertEqual(
+            (root / "slots" / "default-model").read_text().strip(), "alpha")
+
+    def test_one_named_model_marks_the_old_copies_as_its_own(self):
+        root = Room.make(self)
+        self.old_copy(root)
+        router.build_models([row("a0", "alpha")], {}, "alpha",
+                            tuning=router.Tuning(), run=root, watch=False)
+        self.assertEqual(
+            (root / "slots" / "default-model").read_text().strip(), "alpha")
+
+
 class SelectingAModel(unittest.TestCase):
     """The request's `model` field picks the pool. A name no pool serves goes
     to the default, because clients send names of their own."""

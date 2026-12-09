@@ -52,11 +52,7 @@ class Store:
         files a router that named no model left are that model's. Stops the
         router when the mark names another model, whose backends would refuse
         these files, and each refusal deletes one."""
-        mark = self.slots / DEFAULT_MARK
-        try:
-            marked = mark.read_text().strip()
-        except FileNotFoundError:
-            marked = None
+        marked = self.marked()
         if marked and marked != model:
             raise SystemExit(
                 f"[router] the files in {self.slots} belong to model "
@@ -65,7 +61,23 @@ class Store:
                 f"away and start again")
         if not marked:
             self.slots.mkdir(parents=True, exist_ok=True)
-            mark.write_text(model + "\n")
+            self.mark.write_text(model + "\n")
+
+    @property
+    def mark(self):
+        """The file that names the model these files belong to."""
+        return self.slots / DEFAULT_MARK
+
+    def marked(self):
+        """The model the mark names, or None when there is no mark."""
+        try:
+            return self.mark.read_text().strip() or None
+        except FileNotFoundError:
+            return None
+
+    def holds_copies(self):
+        """True when a copy or an opening is in the slot directory."""
+        return any(self.slots.glob("*.park"))
 
     def size(self, name):
         """Bytes in one slot file, or 0 when it is gone."""
