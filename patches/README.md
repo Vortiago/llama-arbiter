@@ -232,7 +232,7 @@ between the two pins, so it applies as it is.
 The series was checked on `dd3417bdc` with the server patches here plus
 `anthropic-reports-generation` (a server patch that comes with its own
 change), core without `core/0050`, I1 and Q1. The check ran CPU only, against
-plain `dd3417bdc`, on a 35B-A3B model of the newer family at Q8_0:
+plain `dd3417bdc`, on a model of the newer family at Q8_0:
 
 - `test-backend-ops -b CPU` passes 27800 of 27800 cases.
 - At a context of 512, over 20 chunks of wikitext: KLD 0.0205, same top

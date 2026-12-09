@@ -17,13 +17,11 @@
 # Where llama-server is. Default: the patched llama.cpp that tools/get-llama.sh
 # builds under the checkout. patches/README.md says what the patches do and why.
 # SERVER_MTP=/opt/llama.cpp/build/bin/llama-server
-# koishi builds the pin in a second worktree, llama.cpp-pin, so the old fork
-# kept running while it built: DIR=$PWD/llama.cpp-pin LLAMA_REF= CUDA=1
-# CMAKE_ARGS=-DCMAKE_CUDA_ARCHITECTURES=86 tools/get-llama.sh. Its
-# SERVER_MTP points at the newest release worktree (llama.cpp-rel811), built
-# the same way from the current patches/ with CPU_OPTIONAL="I1 Q1"; the one
-# before it (llama.cpp-rel8) stays for a rollback and as the baseline of open experiments. llama.cpp-pin stays
-# at the commit the experiments in docs/GPU-FOLLOWUPS.md measure against.
+# A new build can go in its own directory while the old one keeps serving:
+# DIR=$PWD/llama.cpp-<release> CPU_OPTIONAL="I1 Q1" tools/get-llama.sh builds
+# patches/ on the pin in patches/llama-ref. Point SERVER_MTP at it, and keep
+# the one before it for a rollback. A slot file saved on ee4671584 restores
+# on dd3417bdc, and the other way round.
 
 # A different model. MODELS only moves the directory, so a model with another
 # name needs these too. DRAFT is the draft model, of the kind DRAFT_TYPE
