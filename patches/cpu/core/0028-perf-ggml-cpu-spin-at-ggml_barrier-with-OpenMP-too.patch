@@ -1,4 +1,4 @@
-From 4ff5af458e764779028c316aaf2f95d4f5df5d0d Mon Sep 17 00:00:00 2001
+From 52f9fad9ed8956c9cfeaec502db2ecebd24204c7 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Wed, 7 Oct 2026 20:28:45 +0200
 Subject: [PATCH] perf(ggml-cpu): spin at ggml_barrier with OpenMP too

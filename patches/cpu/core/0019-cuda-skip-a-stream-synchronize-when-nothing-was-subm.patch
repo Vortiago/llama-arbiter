@@ -1,4 +1,4 @@
-From d970f95a0f38eb01ce1c37e8e17f4d4ef97ae138 Mon Sep 17 00:00:00 2001
+From c09ac2855254ee5259a664fdd2100f4c9bcce2bb Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Wed, 7 Oct 2026 12:46:27 +0200
 Subject: [PATCH] cuda: skip a stream synchronize when nothing was submitted
@@ -20,10 +20,10 @@ Claude-Session: https://claude.ai/code/session_01C6MCJC4HTKxvuGjKjqDuqQ
  2 files changed, 20 insertions(+), 1 deletion(-)
 
 diff --git a/ggml/src/ggml-cuda/common.cuh b/ggml/src/ggml-cuda/common.cuh
-index 08b0d07e9..1fa9c749b 100644
+index 811a8b444..d4ef6a8b7 100644
 --- a/ggml/src/ggml-cuda/common.cuh
 +++ b/ggml/src/ggml-cuda/common.cuh
-@@ -1444,7 +1444,10 @@ struct ggml_backend_cuda_context {
+@@ -1471,7 +1471,10 @@ struct ggml_backend_cuda_context {
      std::string name;
      cudaEvent_t copy_event = nullptr;
  
@@ -34,7 +34,7 @@ index 08b0d07e9..1fa9c749b 100644
      cublasHandle_t cublas_handles[GGML_CUDA_MAX_DEVICES][GGML_CUDA_MAX_STREAMS] = {};
      void * cublas_workspaces[GGML_CUDA_MAX_DEVICES][GGML_CUDA_MAX_STREAMS] = {};
      size_t cublas_workspace_sizes[GGML_CUDA_MAX_DEVICES] = {};
-@@ -1452,6 +1455,7 @@ struct ggml_backend_cuda_context {
+@@ -1479,6 +1482,7 @@ struct ggml_backend_cuda_context {
      cublasLtHandle_t cublaslt_handles[GGML_CUDA_MAX_DEVICES] = {};
  #endif
  
@@ -42,7 +42,7 @@ index 08b0d07e9..1fa9c749b 100644
      int curr_stream_no = 0;
  
  #ifdef USE_CUDA_GRAPH
-@@ -1479,7 +1483,9 @@ struct ggml_backend_cuda_context {
+@@ -1506,7 +1510,9 @@ struct ggml_backend_cuda_context {
  
      ~ggml_backend_cuda_context();
  
@@ -52,7 +52,7 @@ index 08b0d07e9..1fa9c749b 100644
          if (streams[device][stream] == nullptr) {
              ggml_cuda_set_device(device);
              CUDA_CHECK(cudaStreamCreateWithFlags(&streams[device][stream], cudaStreamNonBlocking));
-@@ -1489,9 +1495,22 @@ struct ggml_backend_cuda_context {
+@@ -1516,9 +1522,22 @@ struct ggml_backend_cuda_context {
  
      cudaStream_t stream() { return stream(device, curr_stream_no); }
  
@@ -76,10 +76,10 @@ index 08b0d07e9..1fa9c749b 100644
              ggml_cuda_set_device(device);
              CUBLAS_CHECK(cublasCreate(&cublas_handles[device][curr_stream_no]));
 diff --git a/ggml/src/ggml-cuda/ggml-cuda.cu b/ggml/src/ggml-cuda/ggml-cuda.cu
-index 21a3b8964..a37ad0213 100644
+index c94ed7c31..0e74e7bf9 100644
 --- a/ggml/src/ggml-cuda/ggml-cuda.cu
 +++ b/ggml/src/ggml-cuda/ggml-cuda.cu
-@@ -3079,7 +3079,7 @@ static bool ggml_backend_cuda_cpy_tensor_async(ggml_backend_t backend_src, ggml_
+@@ -3107,7 +3107,7 @@ static bool ggml_backend_cuda_cpy_tensor_async(ggml_backend_t backend_src, ggml_
  static void ggml_backend_cuda_synchronize(ggml_backend_t backend) {
      ggml_backend_cuda_context * cuda_ctx = (ggml_backend_cuda_context *)backend->context;
  

@@ -1,4 +1,4 @@
-From 2e146c9a68b7eb805c8df3e104dcc500202976d8 Mon Sep 17 00:00:00 2001
+From bc1d24b28e65ce075811a4a40c971e04375ef9f4 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Wed, 7 Oct 2026 19:20:17 +0200
 Subject: [PATCH] perf(ggml-cuda): one warp a row pair for MMVQ at small K
@@ -22,10 +22,10 @@ Claude-Session: https://claude.ai/code/session_01C6MCJC4HTKxvuGjKjqDuqQ
  2 files changed, 122 insertions(+)
 
 diff --git a/ggml/src/ggml-cuda/mmvq.cu b/ggml/src/ggml-cuda/mmvq.cu
-index 74f78e489..cd5ad217a 100644
+index c12c722cc..86dddb213 100644
 --- a/ggml/src/ggml-cuda/mmvq.cu
 +++ b/ggml/src/ggml-cuda/mmvq.cu
-@@ -982,6 +982,90 @@ static __global__ void mul_mat_vec_q(
+@@ -1003,6 +1003,90 @@ static __global__ void mul_mat_vec_q(
      }
  }
  
@@ -116,7 +116,7 @@ index 74f78e489..cd5ad217a 100644
  // Dedicated MoE multi-token kernel.
  // Grid: (ceil(nrows_x / c_rows_per_block), nchannels_dst)
  // Block: (warp_size, ncols_dst) - each warp handles one token independently.
-@@ -1314,6 +1398,33 @@ static void mul_mat_vec_q_switch_ncols_dst(
+@@ -1343,6 +1427,33 @@ static void mul_mat_vec_q_switch_ncols_dst(
          return idle * 8 <= iters_wide * 2;
      };
  
@@ -151,11 +151,11 @@ index 74f78e489..cd5ad217a 100644
          // Multi-token MUL_MAT_ID path - dedicated MoE kernel
          mul_mat_vec_q_moe_launch<type>(
 diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
-index 5a0947e3b..748aa2b38 100644
+index b7e50321b..4f349590c 100644
 --- a/tests/test-backend-ops.cpp
 +++ b/tests/test-backend-ops.cpp
-@@ -14591,6 +14591,17 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
-             test_cases.emplace_back(new test_mul_mat_id_shared(type, n));
+@@ -14788,6 +14788,17 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+             test_cases.emplace_back(new test_mul_mat_id_shared(type, n, true));
          }
      }
 +    // quantized matrices with K of one K-loop trip for a block-wide MMVQ (up to 1024 for Q8_0), odd row counts

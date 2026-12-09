@@ -1,4 +1,4 @@
-From e9cd849b8e9792c6d183eeaf6a1603a81b1232a0 Mon Sep 17 00:00:00 2001
+From ff028408823cf6096842e8f5b0d6963c9792df7f Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Thu, 3 Dec 2026 18:06:33 +0100
 Subject: [PATCH] speculative: DFlash2 drafts picked with a copy of the
@@ -112,7 +112,7 @@ index 03659f3c0..61fea5662 100644
  
  // optionally call once at the beginning of a new generation
 diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
-index f016b64ae..4dd9a36b6 100644
+index df2c7db0f..01a15efe2 100644
 --- a/tests/CMakeLists.txt
 +++ b/tests/CMakeLists.txt
 @@ -185,6 +185,7 @@ if (NOT WIN32 OR NOT BUILD_SHARED_LIBS)

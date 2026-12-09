@@ -1,4 +1,4 @@
-From e71dd6934bfe69eeac9618fc04073abc365ada10 Mon Sep 17 00:00:00 2001
+From 3e99c1e42f60696a8941f0ea4b8c9ee7457075fb Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Wed, 7 Oct 2026 17:51:14 +0200
 Subject: [PATCH] perf(ggml-cuda): read the indexer keys once for the batches
@@ -18,7 +18,7 @@ Claude-Session: https://claude.ai/code/session_01C6MCJC4HTKxvuGjKjqDuqQ
  1 file changed, 74 insertions(+), 63 deletions(-)
 
 diff --git a/ggml/src/ggml-cuda/lightning-indexer.cu b/ggml/src/ggml-cuda/lightning-indexer.cu
-index b5a5b1491..4b2ef3eb0 100644
+index adff1e0af..9dd324c93 100644
 --- a/ggml/src/ggml-cuda/lightning-indexer.cu
 +++ b/ggml/src/ggml-cuda/lightning-indexer.cu
 @@ -4,6 +4,8 @@
@@ -210,7 +210,7 @@ index b5a5b1491..4b2ef3eb0 100644
      if (n_embd == 128 && n_head == 64) {
          if ((turing_mma_available(cc) || amd_mfma_available(cc) || amd_wmma_available(cc)) && k->type != GGML_TYPE_F32 && k->type != GGML_TYPE_BF16) {
              constexpr int K_VECS_PER_BLOCK = 32;
-@@ -574,7 +585,7 @@ void ggml_cuda_lightning_indexer(ggml_backend_cuda_context & ctx, ggml_tensor *
+@@ -575,7 +586,7 @@ void ggml_cuda_lightning_indexer(ggml_backend_cuda_context & ctx, ggml_tensor *
  
              dim3 block(32, WARPS_PER_BLOCK);
              int num_kv_blocks = (n_kv + (K_VECS_PER_BLOCK) - 1) / (K_VECS_PER_BLOCK);
@@ -219,7 +219,7 @@ index b5a5b1491..4b2ef3eb0 100644
  
              LIGHTNING_INDEXER_CASE(lightning_indexer_kernel_vec, 128, 64, k, GGML_TYPE_F16)
              LIGHTNING_INDEXER_CASE(lightning_indexer_kernel_vec, 128, 64, k, GGML_TYPE_Q4_0)
-@@ -610,7 +621,7 @@ void ggml_cuda_lightning_indexer(ggml_backend_cuda_context & ctx, ggml_tensor *
+@@ -613,7 +624,7 @@ void ggml_cuda_lightning_indexer(ggml_backend_cuda_context & ctx, ggml_tensor *
  
              dim3 block(32, WARPS_PER_BLOCK);
              int num_kv_blocks = (n_kv + (K_VECS_PER_BLOCK) - 1) / (K_VECS_PER_BLOCK);
@@ -228,7 +228,7 @@ index b5a5b1491..4b2ef3eb0 100644
  
              LIGHTNING_INDEXER_CASE(lightning_indexer_kernel_vec, 128, 32, k, GGML_TYPE_F16)
              LIGHTNING_INDEXER_CASE(lightning_indexer_kernel_vec, 128, 32, k, GGML_TYPE_Q4_0)
-@@ -646,7 +657,7 @@ void ggml_cuda_lightning_indexer(ggml_backend_cuda_context & ctx, ggml_tensor *
+@@ -651,7 +662,7 @@ void ggml_cuda_lightning_indexer(ggml_backend_cuda_context & ctx, ggml_tensor *
  
              dim3 block(32, WARPS_PER_BLOCK);
              int num_kv_blocks = (n_kv + (K_VECS_PER_BLOCK) - 1) / (K_VECS_PER_BLOCK);
@@ -237,7 +237,7 @@ index b5a5b1491..4b2ef3eb0 100644
  
              LIGHTNING_INDEXER_CASE(lightning_indexer_kernel_vec, 128, 16, k, GGML_TYPE_F16)
              LIGHTNING_INDEXER_CASE(lightning_indexer_kernel_vec, 128, 16, k, GGML_TYPE_Q4_0)
-@@ -685,7 +696,7 @@ void ggml_cuda_lightning_indexer(ggml_backend_cuda_context & ctx, ggml_tensor *
+@@ -692,7 +703,7 @@ void ggml_cuda_lightning_indexer(ggml_backend_cuda_context & ctx, ggml_tensor *
  
          dim3 block(32, WARPS_PER_BLOCK);
          int num_kv_blocks = (n_kv + (K_VECS_PER_BLOCK) - 1) / (K_VECS_PER_BLOCK);

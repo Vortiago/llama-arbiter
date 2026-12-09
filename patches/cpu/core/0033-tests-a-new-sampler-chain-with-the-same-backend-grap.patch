@@ -1,4 +1,4 @@
-From 32154ebd48edb59c9469c891f31dfcf4d0da3cad Mon Sep 17 00:00:00 2001
+From 1465724698597fd030f0ce865d51289002899e93 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Thu, 8 Oct 2026 09:44:24 +0200
 Subject: [PATCH] tests: a new sampler chain with the same backend graph does

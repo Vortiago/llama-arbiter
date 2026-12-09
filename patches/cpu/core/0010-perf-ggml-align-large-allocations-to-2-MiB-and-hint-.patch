@@ -1,4 +1,4 @@
-From 8236f8d73c0103d88b3f6edd01dd957b5f467ef0 Mon Sep 17 00:00:00 2001
+From c71da6ea6eabf7d5229f00455afb286e890f3766 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Mon, 5 Oct 2026 15:47:52 +0200
 Subject: [PATCH] perf(ggml): align large allocations to 2 MiB and hint
@@ -43,7 +43,7 @@ Claude-Session: https://claude.ai/code/session_01PSPFwkoM7cKXVVQWfzQpjs
  1 file changed, 29 insertions(+)
 
 diff --git a/ggml/src/ggml.c b/ggml/src/ggml.c
-index 01bb6d069..c4cc71f7a 100644
+index dff1f3197..be1af5424 100644
 --- a/ggml/src/ggml.c
 +++ b/ggml/src/ggml.c
 @@ -38,6 +38,10 @@

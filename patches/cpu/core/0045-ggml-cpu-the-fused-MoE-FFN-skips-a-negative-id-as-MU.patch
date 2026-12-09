@@ -1,4 +1,4 @@
-From 07cbe211aaeecb5724fc4d27f53af9b4f142e7a9 Mon Sep 17 00:00:00 2001
+From 91b214a97a0e51e4852b4ce55a0447acf470ee35 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Tue, 13 Oct 2026 23:52:47 +0200
 Subject: [PATCH] ggml-cpu: the fused MoE FFN skips a negative id, as

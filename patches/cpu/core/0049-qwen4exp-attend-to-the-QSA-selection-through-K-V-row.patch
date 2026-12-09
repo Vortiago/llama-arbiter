@@ -1,4 +1,4 @@
-From 4c9bdcb33666e9b903a49a532cc4daed93c62605 Mon Sep 17 00:00:00 2001
+From 178ce9708baafa3393b5d988e6256a660373e144 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Wed, 18 Nov 2026 13:22:02 +0800
 Subject: [PATCH] qwen4exp : attend to the QSA selection through K/V row lists
@@ -50,7 +50,7 @@ index 998cdfe32..04fe40b5f 100644
  
  #define GGML_RPC_MAX_SERVERS       16
 diff --git a/ggml/include/ggml.h b/ggml/include/ggml.h
-index 5ddfac509..f4117c4d9 100644
+index a223d69f5..0573473fc 100644
 --- a/ggml/include/ggml.h
 +++ b/ggml/include/ggml.h
 @@ -415,6 +415,7 @@ extern "C" {
@@ -143,7 +143,7 @@ index 8c5482597..becebbc45 100644
                  n_tasks = n_threads;
              } break;
 diff --git a/ggml/src/ggml-cpu/ops.cpp b/ggml/src/ggml-cpu/ops.cpp
-index f42c703fe..2434be0d4 100644
+index ff82806f2..faed045c1 100644
 --- a/ggml/src/ggml-cpu/ops.cpp
 +++ b/ggml/src/ggml-cpu/ops.cpp
 @@ -12626,6 +12626,175 @@ void ggml_compute_forward_top_k_mask(
@@ -335,12 +335,12 @@ index 2c96bce25..ffd9c184a 100644
  void ggml_compute_forward_map_custom2(const struct ggml_compute_params * params, struct ggml_tensor * dst);
  void ggml_compute_forward_map_custom3(const struct ggml_compute_params * params, struct ggml_tensor * dst);
 diff --git a/ggml/src/ggml-cuda/ggml-cuda.cu b/ggml/src/ggml-cuda/ggml-cuda.cu
-index 05a183af5..bf57433a5 100644
+index 51ccdcba8..0ef94cacc 100644
 --- a/ggml/src/ggml-cuda/ggml-cuda.cu
 +++ b/ggml/src/ggml-cuda/ggml-cuda.cu
-@@ -2943,6 +2943,9 @@ static bool ggml_cuda_compute_forward(ggml_backend_cuda_context & ctx, struct gg
-         case GGML_OP_TOP_K_MASK:
-             ggml_cuda_op_top_k_mask(ctx, dst);
+@@ -2971,6 +2971,9 @@ static bool ggml_cuda_compute_forward(ggml_backend_cuda_context & ctx, struct gg
+                 return false;
+             }
              break;
 +        case GGML_OP_TOP_K_ROWS:
 +            ggml_cuda_op_top_k_rows(ctx, dst);
@@ -348,7 +348,7 @@ index 05a183af5..bf57433a5 100644
          default:
              return false;
      }
-@@ -4779,6 +4782,8 @@ static bool ggml_backend_cuda_device_supports_op(ggml_backend_dev_t dev, const g
+@@ -4812,6 +4815,8 @@ static bool ggml_backend_cuda_device_supports_op(ggml_backend_dev_t dev, const g
  #else
              return true;
  #endif // defined(GGML_USE_HIP) || defined(GGML_USE_MUSA)
@@ -639,7 +639,7 @@ index 930d6667b..2c1401690 100644
 +
 +void ggml_cuda_op_top_k_rows(ggml_backend_cuda_context & ctx, ggml_tensor * dst);
 diff --git a/ggml/src/ggml.c b/ggml/src/ggml.c
-index c4cc71f7a..7f852db54 100644
+index be1af5424..9af13a92e 100644
 --- a/ggml/src/ggml.c
 +++ b/ggml/src/ggml.c
 @@ -1128,6 +1128,7 @@ static const char * GGML_OP_NAME[GGML_OP_COUNT] = {
@@ -676,7 +676,7 @@ index c4cc71f7a..7f852db54 100644
  
  static_assert(GGML_OP_POOL_COUNT == 2, "GGML_OP_POOL_COUNT != 2");
  
-@@ -6896,6 +6898,67 @@ struct ggml_tensor * ggml_top_k_mask(
+@@ -6905,6 +6907,67 @@ struct ggml_tensor * ggml_top_k_mask(
      return result;
  }
  
@@ -745,7 +745,7 @@ index c4cc71f7a..7f852db54 100644
  
  struct ggml_hash_set ggml_hash_set_new(size_t size) {
 diff --git a/src/llama-context.cpp b/src/llama-context.cpp
-index ece525aa4..75d886054 100644
+index bf3262d7f..2040f98a2 100644
 --- a/src/llama-context.cpp
 +++ b/src/llama-context.cpp
 @@ -363,7 +363,9 @@ llama_context::llama_context(
@@ -830,10 +830,10 @@ index 8e6b88641..bd21f679d 100644
  
          ggml_tensor * build_layer_attn_linear(
 diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
-index 7aaea5334..7f66f92e9 100644
+index a075aa227..26af4ab4d 100644
 --- a/src/models/qwen4exp.cpp
 +++ b/src/models/qwen4exp.cpp
-@@ -747,10 +747,31 @@ public:
+@@ -759,10 +759,31 @@ public:
          // the scatter mask shape follows n_kv
          res &= n_kv              == idx->get_n_kv();
          res &= n_new             == mctx->get_n_kpool_new();
@@ -865,7 +865,7 @@ index 7aaea5334..7f66f92e9 100644
      ggml_tensor * k_idxs        = nullptr; // I64 [n_tokens]
      ggml_tensor * pool_cells    = nullptr; // I32 [n_pool]         cell caching each block's pooled key
      ggml_tensor * pool_idxs     = nullptr; // I32 [kpool, n_pool]  member cells per block, n_kv sentinel for the padded blocks
-@@ -766,6 +787,7 @@ public:
+@@ -778,6 +799,7 @@ public:
      uint32_t n_new = 0; // padded to a stable bound, never below 1
      uint32_t n_sel = 0;
      uint32_t n_kv  = 0;
@@ -873,7 +873,7 @@ index 7aaea5334..7f66f92e9 100644
  };
  
  llama_model_qwen4exp::llm_graph_input_kpool * llama_model_qwen4exp::graph::build_inp_kpool(const llama_memory_hybrid_idx_context * mctx_hyb) {
-@@ -797,6 +819,7 @@ llama_model_qwen4exp::llm_graph_input_kpool * llama_model_qwen4exp::graph::build
+@@ -809,6 +831,7 @@ llama_model_qwen4exp::llm_graph_input_kpool * llama_model_qwen4exp::graph::build
      inp->n_new = mctx_hyb->get_n_kpool_new();
      // the top blocks plus the tail
      inp->n_sel = kpool*std::min<uint32_t>(n_pool, hparams.indexer_top_k / kpool) + kpool - 1;
@@ -881,7 +881,7 @@ index 7aaea5334..7f66f92e9 100644
  
      inp->new_pool_idxs = ggml_new_tensor_2d(ctx0, GGML_TYPE_I32, kpool, inp->n_new);
      ggml_set_input(inp->new_pool_idxs);
-@@ -818,6 +841,7 @@ ggml_tensor * llama_model_qwen4exp::graph::build_qsa_sel(
+@@ -830,6 +853,7 @@ ggml_tensor * llama_model_qwen4exp::graph::build_qsa_sel(
          llm_graph_input_kpool *                 inp_kpool,
          ggml_tensor *                           cur,
          ggml_tensor *                           inp_pos,
@@ -889,7 +889,7 @@ index 7aaea5334..7f66f92e9 100644
          int                                     il) {
      const llama_kv_cache_context * mctx_idx = mctx_hyb->get_idx();
  
-@@ -886,6 +910,27 @@ ggml_tensor * llama_model_qwen4exp::graph::build_qsa_sel(
+@@ -898,6 +922,27 @@ ggml_tensor * llama_model_qwen4exp::graph::build_qsa_sel(
  
      // keep the cells of the live picked pools and the tail, -inf elsewhere
      // all retained cells are in the token's sequence, so the kq_mask is not needed
@@ -917,7 +917,7 @@ index 7aaea5334..7f66f92e9 100644
      if (cparams.fused_top_k_mask) {
          GGML_ASSERT(kpool*n_top_pool + inp_kpool->tail_idxs->ne[0] == inp_kpool->n_sel);
  
-@@ -957,6 +1002,7 @@ ggml_tensor * llama_model_qwen4exp::graph::build_attn_qsa(
+@@ -969,6 +1014,7 @@ ggml_tensor * llama_model_qwen4exp::graph::build_attn_qsa(
          ggml_tensor *             k_cur,
          ggml_tensor *             v_cur,
          ggml_tensor *             sel,
@@ -925,7 +925,7 @@ index 7aaea5334..7f66f92e9 100644
          int64_t                   n_sel,
          float                     kq_scale,
          int                       il) {
-@@ -993,13 +1039,32 @@ ggml_tensor * llama_model_qwen4exp::graph::build_attn_qsa(
+@@ -1005,13 +1051,32 @@ ggml_tensor * llama_model_qwen4exp::graph::build_attn_qsa(
      ggml_tensor * k = mctx_cur->get_k(ctx0, il);
      ggml_tensor * v = mctx_cur->get_v(ctx0, il);
  
@@ -964,7 +964,7 @@ index 7aaea5334..7f66f92e9 100644
      cb(cur, "kqv_out", il);
  
      // the rotation is its own inverse, so undo it on the value side of the output
-@@ -1023,7 +1088,8 @@ ggml_tensor * llama_model_qwen4exp::graph::build_layer_attn(
+@@ -1035,7 +1100,8 @@ ggml_tensor * llama_model_qwen4exp::graph::build_layer_attn(
      // indexer reads the same block input as q/k/v; no cache or no ratio means dense
      const bool qsa = inp_kpool != nullptr && hparams.dsv4_compress_ratios[il] > 0;
  
@@ -974,7 +974,7 @@ index 7aaea5334..7f66f92e9 100644
  
      // Qwen3Next uses a single Q projection that outputs query + gate
      ggml_tensor * Qcur_full = build_lora_mm(model.layers[il].wq, cur); // [ (n_embd_head * 2) * n_head, n_tokens ]
-@@ -1067,7 +1133,7 @@ ggml_tensor * llama_model_qwen4exp::graph::build_layer_attn(
+@@ -1079,7 +1145,7 @@ ggml_tensor * llama_model_qwen4exp::graph::build_layer_attn(
      const float kq_scale = hparams.f_attention_scale == 0.0f ? 1.0f / sqrtf(float(n_embd_head)) : hparams.f_attention_scale;
  
      if (sel) {
@@ -984,10 +984,10 @@ index 7aaea5334..7f66f92e9 100644
          cur = build_attn(inp,
                      nullptr, nullptr,
 diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
-index 2c090322a..9f50f4b76 100644
+index e3c34aff6..2c8e4ddaf 100644
 --- a/tests/test-backend-ops.cpp
 +++ b/tests/test-backend-ops.cpp
-@@ -11748,6 +11748,54 @@ struct test_top_k_mask : public test_case {
+@@ -11855,6 +11855,54 @@ struct test_top_k_mask : public test_case {
      }
  };
  
@@ -1042,7 +1042,7 @@ index 2c090322a..9f50f4b76 100644
  // Deserializable generic test case
  struct input_tensor {
      ggml_type type;
-@@ -12663,6 +12711,32 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+@@ -12781,6 +12829,32 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
      test_cases.emplace_back(new test_dsv4_hc_post(2560, 1, true, true));
      test_cases.emplace_back(new test_dsv4_hc_post(2560, 64, true, true));
  
@@ -1075,7 +1075,7 @@ index 2c090322a..9f50f4b76 100644
      // glu ops
      for (ggml_type type : {GGML_TYPE_F16, GGML_TYPE_F32, GGML_TYPE_BF16}) {
          for (int v : {0, 1}) {
-@@ -15575,6 +15649,12 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+@@ -15817,6 +15891,12 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
              test_cases.emplace_back(new test_flash_attn_ext_kv_rows(128, 4, 4, 5000, 512, 2, n_slices, type_KV));
          }
      }

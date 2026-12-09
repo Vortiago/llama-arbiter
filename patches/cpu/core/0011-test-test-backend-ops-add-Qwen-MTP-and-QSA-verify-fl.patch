@@ -1,4 +1,4 @@
-From 288323ce6f77a8371d4f7d4ebf2f34ebaf5970e0 Mon Sep 17 00:00:00 2001
+From 1170a82d90bc105445dae1a96ada9d9c84bd8240 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Mon, 5 Oct 2026 15:47:52 +0200
 Subject: [PATCH] test(test-backend-ops): add Qwen MTP and QSA verify flash
@@ -31,10 +31,10 @@ Claude-Session: https://claude.ai/code/session_01PSPFwkoM7cKXVVQWfzQpjs
  1 file changed, 15 insertions(+)
 
 diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
-index cd4091b15..34ea3bd44 100644
+index 382519b27..f5b1ae076 100644
 --- a/tests/test-backend-ops.cpp
 +++ b/tests/test-backend-ops.cpp
-@@ -15362,6 +15362,14 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+@@ -15610,6 +15610,14 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
  
      // Qwen QSA: 256/256, gqa 12, budget 2048.
      test_cases.emplace_back(new test_flash_attn_ext(256, 256, 2, {12, 1}, 8192, 1, true, false, 0, 0, GGML_PREC_F32, GGML_TYPE_F16, GGML_TYPE_F16, {0, 1, 2, 3}, true, false, 2048));
@@ -49,7 +49,7 @@ index cd4091b15..34ea3bd44 100644
      // quantized cache, deep enough to take the sparse path
      test_cases.emplace_back(new test_flash_attn_ext(256, 256, 2, {12, 1}, 32768, 1, true, false, 0, 0, GGML_PREC_F32, GGML_TYPE_Q8_0, GGML_TYPE_Q8_0, {0, 1, 2, 3}, true, false, 2048));
      test_cases.emplace_back(new test_flash_attn_ext(256, 256, 2, {12, 1}, 32768, 1, true, false, 0, 0, GGML_PREC_F32, GGML_TYPE_Q4_0, GGML_TYPE_Q4_0, {0, 1, 2, 3}, true, false, 2048));
-@@ -16320,6 +16328,13 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
+@@ -16603,6 +16611,13 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
          test_cases.emplace_back(new test_flash_attn_ext(256, 256, 2, {12, 1}, kv, 1, true, false, 0, 0, GGML_PREC_F32, GGML_TYPE_Q8_0, GGML_TYPE_Q8_0, {0, 1, 2, 3}, true, false, 0));
      }
  

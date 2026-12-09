@@ -1,8 +1,10 @@
 # Patches to llama.cpp
 
 Two sets of patches change llama.cpp for this router. Both are made against
-ggml-org master `ee4671584` (2 Dec 2026), the commit that `llama-ref` names.
-The series before it, on `8e1642198`, is in git history at `44ed6ca`.
+ggml-org master `dd3417bdc` (7 Dec 2026), the commit that `llama-ref` names.
+It is the first pin that loads a newer model family: its tokenizer is
+upstream #33626. The series on `ee4671584` is in git history at `eb04539`,
+and the series on `8e1642198` at `44ed6ca`.
 
 - The server patches in this directory change `llama-server`. One of them
   is required.
@@ -19,7 +21,7 @@ top of the one before it, and an optional set applies only on top of core.
 ## The server patches
 
 Each server patch is a separate change, so that each one can be read on its
-own and offered upstream on its own. Each applies to `ee4671584` on its own.
+own and offered upstream on its own. Each applies to `dd3417bdc` on its own.
 
 One of them is required: the router does not work without
 `slots-report-the-prompt-size`. It also needs two features that were patches
@@ -166,10 +168,10 @@ later patches added the GPU layout's scheduler and CUDA changes. The
 measurements in the table are from the base each patch was made on, not from
 rel8; `docs/GPU-FOLLOWUPS.md` has rel8's own A/B.
 
-- **Core**, in `cpu/core/`, is 51 patches. It applies by default. Every change in it gives the same bits as the base, except U4 and
-  core/0050. U4 changes the order in which batch-1 decode attention sums, so
-  its output is numerically close, not the same. core/0050 (upstream #33007)
-  changes how the QSA selection is read: KLD 0.011 against rel8. core/0051
+- **Core**, in `cpu/core/`, is 50 patches. It applies by default. Every change in it gives the same bits as the base, except U4 and
+  core/0049. U4 changes the order in which batch-1 decode attention sums, so
+  its output is numerically close, not the same. core/0049 (upstream #33007)
+  changes how the QSA selection is read: KLD 0.011 against rel8. core/0050
   changes only which tokens the draft proposes after an image; the target
   checks each one, so the output is the same.
 - **Optional**, in `cpu/optional/<name>/`, is one directory for each change
@@ -202,6 +204,54 @@ Upstream has these now, so rel8 uses upstream's version. Numbers are rel7's.
 - `core/0043` (CPU split as a host function): replaced by 0044 already;
   ported as one commit.
 - `core/0047`, `0052` (CUDA radix top-k): upstream's radix top-k.
+
+### Dropped on dd3417bdc
+
+The move from `ee4671584` to `dd3417bdc` dropped one patch, and the core
+numbers from 0022 on moved down by one.
+
+- `core/0022` of `ee4671584` (CUDA `concat` of a non-contiguous source, one
+  thread per element): upstream #33389 does the same for a row of up to 128
+  elements, the size of the DeltaNet conv-state row at decode.
+
+Five patches needed a port. Each one conflicted with an upstream change beside
+it, not with its own logic:
+
+- `core/0016`, `0017`, `0018` and `0049`: both sides added lines in the same
+  place, and the port keeps both.
+- `core/0042` (`GGML_OP_STATS`): upstream's MoE cache can now upload an
+  expert range itself. The counters count only the range that the plain copy
+  uploads.
+
+`core/0050` (DFlash fills the draft cache up to the target's position) was
+`core/0051` on `ee4671584`. Upstream has no change to `common/speculative.cpp`
+between the two pins, so it applies as it is.
+
+### The gate on dd3417bdc
+
+The series was checked on `dd3417bdc` with the server patches here plus
+`anthropic-reports-generation` (a server patch that comes with its own
+change), core without `core/0050`, I1 and Q1. The check ran CPU only, against
+plain `dd3417bdc`, on a model of the newer family at Q8_0:
+
+- `test-backend-ops -b CPU` passes 27800 of 27800 cases.
+- At a context of 512, over 20 chunks of wikitext: KLD 0.0205, same top
+  token 94.4%, PPL ratio 0.9989 ± 0.0037. Stack4 gives the same on the model
+  the table below measures, where I1 and Q1 account for it.
+- At a context of 8192, over 2 chunks, which reaches the QSA selection above
+  2048 tokens: KLD 0.0166, same top token 94.9%, PPL ratio 1.0037 ± 0.0025.
+- At temperature 0, greedy replies part from upstream after 59 and 70
+  tokens. U4, I1 and Q1 all change the output a little, so a greedy reply
+  can part. The MTP draft and the DFlash2 draft both draft and have tokens
+  accepted.
+- A slot state saved on `ee4671584` restores on `dd3417bdc`, and one saved
+  on `dd3417bdc` restores on `ee4671584`: 5727 tokens and their
+  checkpoints, and the next turn reads only its new tokens.
+
+Core alone has not been measured on the newer family. The gated tree and a
+tree of this directory differ in two places only: `anthropic-reports-generation`,
+which this directory does not hold, and `core/0050`, which touches only
+`common/speculative.cpp`.
 
 ### What each one does
 
@@ -241,25 +291,24 @@ and 12.2% on tg128, so a smaller single-run change is not a result.
 | `core/0019` | | upstream #29796 rebased: on one device, a stream synchronize returns at once when nothing was submitted since the last one. | no gain alone on koishi | exact |
 | `core/0020` | N3 | The scheduler queues a copy from a backend's own buffer into host memory on that backend's stream, and waits once before the split computes. The host-to-card half is gone: upstream's `fast_async_host_input` (#30685) queues those copies now. | with 0019, a 4-token verify step about 2% faster on koishi (both halves, on rel7) | exact. Tested on one card only |
 | `core/0021` | | `test-backend-ops` cases for the GPU verify path at the model's shapes: GDN with 3 value heads per q/k head, the dense Q8_0 weights, the indexer at kv 256, 8192 and 32768. | | tests only |
-| `core/0022` | | CUDA `concat` of a non-contiguous source runs one thread per element; one 256-thread block per row left 249 threads idle. The DeltaNet conv-state concat went 25.5 to 2.6 us a call. | koishi: 945 to 97 us of card time a verify step, below the 1-3 ms spread end to end | exact (a copy) |
-| `core/0023` | | The CUDA vector lightning indexer reads its keys once for all the batches of a block (Strata #187). | kv 32768 (about 128K context): 190 to 115 us; the same at short context | exact |
-| `core/0024` to `0028` | N4 | CUDA, for a 4-token verify step: up to 4 MMVQ products of one input run as one launch on one q8_1 quantization (0024); MMF uses 16-row tiles for matrices of few row tiles, so the router runs 32 blocks, not 16 (0025); a warp per row pair for MMVQ at K of 1024 or less (0026); 0027 drops perf cases that timed the wrong node; qwen4exp builds the hyper-connection inject product where it is made, so all 96 down+inject pairs fuse (0028). | koishi: card kernel time a verify step 23.26 to 20.92 ms; verify step 111.3 to 108.7 ms mean (clean A/B) | exact: the logits of a 4-token run are bit-identical; MUL_MAT 2127 OK |
-| `core/0029` to `0031` | N5 | `ggml_barrier` spins on an atomic with OpenMP too (0029): under `OMP_WAIT_POLICY=PASSIVE` every `omp barrier` slept in the kernel, and 34% of a CPU verify step's thread time was barrier wait. Idle workers still sleep between graphs. Below 64 routed rows, gate, up, SWIGLU, the Q8_0 quantize and down run as one op with 3 barriers instead of 7, threads taking row blocks from a counter (0030), 128/256-row blocks (0031). | koishi: CPU verify step 313 to 261 ms (-15%), CPU prompt about -7%, GPU verify step 118 to 110 ms (-6%). Two busy instances on one node: both faster (about 367 to 330 ms) | exact: PPL identical at ub 512 and 4, CPU and GPU runs |
-| `core/0032`, `0033` | G1 | The dist sampler picks by the Gumbel-max trick, its noise a hash of (seed, accepted count, token id), and the MTP drafter picks with a copy of the target's sampler chain, so a draft and the target agree more often when sampling (Strata #1281). dist runs on the CPU, after the backend's top-k. 0033 updates `test-backend-sampler`. | koishi, temperature 1.0: generate 20.61 to 22.10 tok/s (+7.2%, rounds 2-4 of 4, order alternated), acceptance 0.555 to 0.611; temperature 0 unchanged | the output distribution is the same; a fixed seed gives other text than before. Greedy output byte-identical |
-| `core/0034` to `0036` | G2 | `set_sampler()` stores a key of the chain's backend sampling graph per sequence and no longer asks for a reserve; `sched_reserve()` runs only when the keys differ from the last reserve. With `--backend-sampling` every request re-reserved, because the slot reset detaches the sampler and the next request attaches a new chain with the same graph. | koishi, on top of 0032-0033: time to first token of a plain request 876 / 894 to 824 / 837 ms (-52, -57 ms); reserves per 10 requests 10 to 1 | identical outputs; `test-backend-sampler` passes on GPU and CPU |
-| `core/0037` | | A backend bound to both sockets reads each expert from a copy of the model files on its own socket (`LLAMA_NUMA_MIRROR`). | koishi, gpu backend on both sockets against node 0 alone: generate +10.9%, prompt +29% | exact (the same bytes from another file) |
-| `core/0038`, `0039` | | A CUDA graph is keyed by its first node and the shapes of its first and last node, so it survives a prompt. Upstream still keys by the first node only. | about 30 ms a request (with the dropped 0042, on rel7) | exact |
-| `core/0040` | | The CPU split between two GPU splits is computed after the next GPU split is queued behind a host gate on the card, which the host opens when the CPU split is done. One commit since rel8: rel7's 0043 (a host-function step) and 0044, which replaced it. The gated split's host inputs must take upstream's fast copy path; they are waited for with an event at the end of the call. | +1.0% generate on rel3 | exact |
-| `core/0041`, `0042` | | `LLAMA_MOE_SPLIT=n`: a prefill ubatch's routed experts are split between the card and the CPU; the experts merged on the card are pinned. | gpu prompt +37% with `GGML_CUDA_REGISTER_HOST=1` | KLD 0.045, same top 89.1% (calibration line 0.047) |
-| `core/0043` | | `GGML_OP_STATS=1` counts scheduler splits, copies, syncs, CUDA graph replays and gate waits, with a report at request end and in /metrics. | off by default | exact |
-| `core/0044` | | The server times each generate step in parts (gap, prep, yield, draft, ckpt, decode, sync, spec, sample, emit) and sends `gen_steps` and `gen_<part>_ms` / `_per_step_ms` in `timings`. | about 12 clock reads a step | exact |
-| `core/0045` | | A split with a custom op is never computed behind a host gate: the op can call into the card, and a whole-device sync then waits on the gated stream (a hang with `LLAMA_MOE_SPLIT`). | prefill ubatches with the split lose the overlap; decode keeps it | exact |
-| `core/0046` | | The fused CPU MoE FFN skips an expert id of -1 and zeroes its row, as `MUL_MAT_ID` does. `LLAMA_MOE_SPLIT` below 7 aborted at a verify step. | | exact (fused against unfused, bit for bit) |
-| `core/0047` | | The AVX-512 Q8_0 multi-column dot (0018) puts two expert rows in one 512-bit register, so 4 tokens of one expert also use port 5. | koishi gpu backend, 4 alternating rounds, greedy: generate code 30.93-31.15 to 33.60-34.02 tok/s, prose 27.46-27.69 to 29.88-30.11 (+8.7 to +8.8%); prompt unchanged. CPU-only verify step: no change (the union there is larger and bandwidth-bound) | bit-exact (108.8M outputs, 1-16 tokens, fused and lone MUL_MAT_ID); PPL identical |
-| `core/0048` | | DFlash2 picks each drafted token from its 16 candidates with a copy of the target's sampler chain, as the MTP draft does (core/0034-0038). The copy draws the same Gumbel noise as the verify row, so a draft matches the target's pick whenever that pick is a candidate. Upstream's default greedy pick and its probabilistic pick (#30663) draw no such noise. | koishi gpu0_0, rel8, DFlash2 n-max 3, production sampling at temperature 1, depth-bench in 2 windows each: acceptance 36%/37% (probabilistic) to 36%/43% at 64k/127k, the same as its own temperature 0 (39%/42%); 127k 25.7 to 27.8 tok/s, 64k unchanged. MTP in the same windows: 29.1/30.4 and 29.0/30.6 | lossless: the target still samples every token; `tests/test-spec-pick.cpp` |
-| `core/0049` | | Upstream #33537 (author LLLeix): the DFlash draft graph computes only the output rows it uses, so the reserved buffer is smaller. | koishi gpu0_0, ctx 230000, DFlash2 n-max 3: 424 MiB more VRAM free after a generate (1905 against 1481) | lossless: greedy text equal to rel8 on 4 prompts, same draft counts |
-| `core/0050` | | Upstream #33007 (author Aman Gupta): QSA attends to its selection through K/V row lists. It turns the row lists on for every 1-slot backend. `LLAMA_KV_ROWS_DISABLE=1` turns them off and gives back rel8's graph. | koishi gpu0_0: 230 MiB more VRAM free, so ctx 262144 fits with 1141 MiB free; generate ms/step unchanged at 64k/127k. CPU readers: cold read of 14.7k tokens -5.1% (44.46 to 42.18 tok/s); with `LLAMA_KV_ROWS_DISABLE=1` the loss is gone; reader generate unchanged | KLD 0.011, same top token 96.1%, PPL ratio 1.0014 ± 0.0010 at 32768 x 2 |
-| `core/0051` | | DFlash fills its draft cache up to the target's position with zero features. An M-RoPE image moves the target's position on by its span, and #28587 skips the image in the draft, so the next batch failed with `failed to process speculative batch` (upstream issue #27408; PR #30220 closed unreviewed). A draft state restored behind the target left the same hole, and every later turn of that conversation failed. | koishi: an image request on a CPU test server with DFlash2: HTTP 500 before, 200 after, with drafts accepted on both turns (35/79, 43/57). No change on text: the fill runs only when there is a hole. |
+| `core/0022` | | The CUDA vector lightning indexer reads its keys once for all the batches of a block (Strata #187). | kv 32768 (about 128K context): 190 to 115 us; the same at short context | exact |
+| `core/0023` to `0027` | N4 | CUDA, for a 4-token verify step: up to 4 MMVQ products of one input run as one launch on one q8_1 quantization (0023); MMF uses 16-row tiles for matrices of few row tiles, so the router runs 32 blocks, not 16 (0024); a warp per row pair for MMVQ at K of 1024 or less (0025); 0026 drops perf cases that timed the wrong node; qwen4exp builds the hyper-connection inject product where it is made, so all 96 down+inject pairs fuse (0027). | koishi: card kernel time a verify step 23.26 to 20.92 ms; verify step 111.3 to 108.7 ms mean (clean A/B) | exact: the logits of a 4-token run are bit-identical; MUL_MAT 2127 OK |
+| `core/0028` to `0030` | N5 | `ggml_barrier` spins on an atomic with OpenMP too (0028): under `OMP_WAIT_POLICY=PASSIVE` every `omp barrier` slept in the kernel, and 34% of a CPU verify step's thread time was barrier wait. Idle workers still sleep between graphs. Below 64 routed rows, gate, up, SWIGLU, the Q8_0 quantize and down run as one op with 3 barriers instead of 7, threads taking row blocks from a counter (0029), 128/256-row blocks (0030). | koishi: CPU verify step 313 to 261 ms (-15%), CPU prompt about -7%, GPU verify step 118 to 110 ms (-6%). Two busy instances on one node: both faster (about 367 to 330 ms) | exact: PPL identical at ub 512 and 4, CPU and GPU runs |
+| `core/0031`, `0032` | G1 | The dist sampler picks by the Gumbel-max trick, its noise a hash of (seed, accepted count, token id), and the MTP drafter picks with a copy of the target's sampler chain, so a draft and the target agree more often when sampling (Strata #1281). dist runs on the CPU, after the backend's top-k. 0032 updates `test-backend-sampler`. | koishi, temperature 1.0: generate 20.61 to 22.10 tok/s (+7.2%, rounds 2-4 of 4, order alternated), acceptance 0.555 to 0.611; temperature 0 unchanged | the output distribution is the same; a fixed seed gives other text than before. Greedy output byte-identical |
+| `core/0033` to `0035` | G2 | `set_sampler()` stores a key of the chain's backend sampling graph per sequence and no longer asks for a reserve; `sched_reserve()` runs only when the keys differ from the last reserve. With `--backend-sampling` every request re-reserved, because the slot reset detaches the sampler and the next request attaches a new chain with the same graph. | koishi, on top of 0031-0032: time to first token of a plain request 876 / 894 to 824 / 837 ms (-52, -57 ms); reserves per 10 requests 10 to 1 | identical outputs; `test-backend-sampler` passes on GPU and CPU |
+| `core/0036` | | A backend bound to both sockets reads each expert from a copy of the model files on its own socket (`LLAMA_NUMA_MIRROR`). | koishi, gpu backend on both sockets against node 0 alone: generate +10.9%, prompt +29% | exact (the same bytes from another file) |
+| `core/0037`, `0038` | | A CUDA graph is keyed by its first node and the shapes of its first and last node, so it survives a prompt. Upstream still keys by the first node only. | about 30 ms a request (with the dropped 0042, on rel7) | exact |
+| `core/0039` | | The CPU split between two GPU splits is computed after the next GPU split is queued behind a host gate on the card, which the host opens when the CPU split is done. One commit since rel8: rel7's 0043 (a host-function step) and 0044, which replaced it. The gated split's host inputs must take upstream's fast copy path; they are waited for with an event at the end of the call. | +1.0% generate on rel3 | exact |
+| `core/0040`, `0041` | | `LLAMA_MOE_SPLIT=n`: a prefill ubatch's routed experts are split between the card and the CPU; the experts merged on the card are pinned. | gpu prompt +37% with `GGML_CUDA_REGISTER_HOST=1` | KLD 0.045, same top 89.1% (calibration line 0.047) |
+| `core/0042` | | `GGML_OP_STATS=1` counts scheduler splits, copies, syncs, CUDA graph replays and gate waits, with a report at request end and in /metrics. | off by default | exact |
+| `core/0043` | | The server times each generate step in parts (gap, prep, yield, draft, ckpt, decode, sync, spec, sample, emit) and sends `gen_steps` and `gen_<part>_ms` / `_per_step_ms` in `timings`. | about 12 clock reads a step | exact |
+| `core/0044` | | A split with a custom op is never computed behind a host gate: the op can call into the card, and a whole-device sync then waits on the gated stream (a hang with `LLAMA_MOE_SPLIT`). | prefill ubatches with the split lose the overlap; decode keeps it | exact |
+| `core/0045` | | The fused CPU MoE FFN skips an expert id of -1 and zeroes its row, as `MUL_MAT_ID` does. `LLAMA_MOE_SPLIT` below 7 aborted at a verify step. | | exact (fused against unfused, bit for bit) |
+| `core/0046` | | The AVX-512 Q8_0 multi-column dot (0018) puts two expert rows in one 512-bit register, so 4 tokens of one expert also use port 5. | koishi gpu backend, 4 alternating rounds, greedy: generate code 30.93-31.15 to 33.60-34.02 tok/s, prose 27.46-27.69 to 29.88-30.11 (+8.7 to +8.8%); prompt unchanged. CPU-only verify step: no change (the union there is larger and bandwidth-bound) | bit-exact (108.8M outputs, 1-16 tokens, fused and lone MUL_MAT_ID); PPL identical |
+| `core/0047` | | DFlash2 picks each drafted token from its 16 candidates with a copy of the target's sampler chain, as the MTP draft does (core/0031-0035). The copy draws the same Gumbel noise as the verify row, so a draft matches the target's pick whenever that pick is a candidate. Upstream's default greedy pick and its probabilistic pick (#30663) draw no such noise. | koishi gpu0_0, rel8, DFlash2 n-max 3, production sampling at temperature 1, depth-bench in 2 windows each: acceptance 36%/37% (probabilistic) to 36%/43% at 64k/127k, the same as its own temperature 0 (39%/42%); 127k 25.7 to 27.8 tok/s, 64k unchanged. MTP in the same windows: 29.1/30.4 and 29.0/30.6 | lossless: the target still samples every token; `tests/test-spec-pick.cpp` |
+| `core/0048` | | Upstream #33537 (author LLLeix): the DFlash draft graph computes only the output rows it uses, so the reserved buffer is smaller. | koishi gpu0_0, ctx 230000, DFlash2 n-max 3: 424 MiB more VRAM free after a generate (1905 against 1481) | lossless: greedy text equal to rel8 on 4 prompts, same draft counts |
+| `core/0049` | | Upstream #33007 (author Aman Gupta): QSA attends to its selection through K/V row lists. It turns the row lists on for every 1-slot backend. `LLAMA_KV_ROWS_DISABLE=1` turns them off and gives back rel8's graph. | koishi gpu0_0: 230 MiB more VRAM free, so ctx 262144 fits with 1141 MiB free; generate ms/step unchanged at 64k/127k. CPU readers: cold read of 14.7k tokens -5.1% (44.46 to 42.18 tok/s); with `LLAMA_KV_ROWS_DISABLE=1` the loss is gone; reader generate unchanged | KLD 0.011, same top token 96.1%, PPL ratio 1.0014 ± 0.0010 at 32768 x 2 |
+| `core/0050` | | DFlash fills its draft cache up to the target's position with zero features. An M-RoPE image moves the target's position on by its span, and #28587 skips the image in the draft, so the next batch failed with `failed to process speculative batch` (upstream issue #27408; PR #30220 closed unreviewed). A draft state restored behind the target left the same hole, and every later turn of that conversation failed. | koishi: an image request on a CPU test server with DFlash2: HTTP 500 before, 200 after, with drafts accepted on both turns (35/79, 43/57). No change on text: the fill runs only when there is a hole. |
 | `optional/I1/0001, 0002` | I1 | A SIMD sigmoid, which the gated `dsv4_hc_pre` now uses row by row. | *paired* on stack2: pp512 +2.4%, 8k prefill +1.7% | at most 1.2e-7 per op. KLD 0.020, same top token 96.0%, PPL ratio 0.9972 ± 0.0037 at 512 |
 | `optional/Q1/0001, 0002` | Q1 | `ggml_argsort_top_k` passes k as a hint, and the CPU kernel sorts only the top k of a row. The MoE router sorted 512 ids to read 10. | *paired* on stack2: generate +0.9 to +3.2%, tg128 +1.3% | bit-exact (1047 cases). KLD 0.002, same top token 99.5%, PPL ratio 0.9984 ± 0.0015 at 512 |
 
