@@ -119,6 +119,8 @@ class Models:
             merged[key] = [dict(item, model=model)
                            for model, part in parts.items()
                            for item in part.get(key) or ()]
+        for key in NEWEST_FIRST:
+            merged[key].sort(key=lambda row: row.get("at") or 0, reverse=True)
         for key in MERGED_COUNTS:
             merged[key] = sum(part.get(key) or 0 for part in parts.values())
         merged["flow"] = {which: [row for part in parts.values()
@@ -189,6 +191,9 @@ class Models:
 # several models each row is kept and names its model.
 MERGED_LISTS = ("backends", "slots_hold", "cache_choices", "waiting_detail",
                 "recent_files", "recent_requests")
+
+# The merged lists the dashboard shows newest first, as each pool keeps them.
+NEWEST_FIRST = ("recent_files", "recent_requests")
 
 # The status counts that add up over the models.
 MERGED_COUNTS = ("waiting", "waiting_to_generate", "pinned_conversations",

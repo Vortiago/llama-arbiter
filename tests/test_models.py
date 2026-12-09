@@ -423,6 +423,20 @@ class SelectingAModel(unittest.TestCase):
         self.assertIn("alpha: copies 256 GiB", said)
         self.assertIn("all: copies 512 GiB, openings 128 GiB", said)
 
+    def test_the_merged_recent_lists_are_newest_first(self):
+        """Each pool keeps its own newest first. Merged by model, a busy
+        default model's old rows came before the other model's new ones."""
+        models = self.models()
+        for model, ats in (("alpha", (3, 1)), ("beta", (4, 2))):
+            pool = models.pools[model]
+            for at in reversed(ats):
+                pool.recent_requests.appendleft({"conv": model, "at": at})
+                pool.recent.appendleft({"did": "parked", "at": at})
+        status = models.status()
+        for key in ("recent_requests", "recent_files"):
+            self.assertEqual([row["at"] for row in status[key]], [4, 3, 2, 1],
+                             key)
+
 
 class Recorder:
     """An event log that keeps what it is given, for a test to read."""
