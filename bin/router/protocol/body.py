@@ -297,8 +297,9 @@ def with_template_effort(body, path, effort_map=()):
     it into chat_template_kwargs, where prompt_cuts reads it. The server
     copies output_config.effort over that, and refuses a level the template
     does not know, so a level effort_map names replaces the field as well,
-    written as it stands. Otherwise low and medium map to themselves, and every higher
-    level to the default, which needs no setting. A reasoning_effort the
+    written as it stands. Each pair applies once, to the level asked.
+    Otherwise low and medium map to themselves, and every higher level to
+    the default, which needs no setting. A reasoning_effort the
     client set in chat_template_kwargs wins, unmapped. The template writes
     the effort into the first system line, so this runs before anything
     reads the prompt: prompt_cuts keys every cut on chat_template_kwargs.
