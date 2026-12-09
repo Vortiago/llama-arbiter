@@ -34,6 +34,16 @@
 # DRAFT=$MODELS/my-draft.gguf
 # DRAFT2=$MODELS2/my-draft.gguf
 # MMPROJ=$MODELS/mmproj-F16.gguf      # vision. VISION=0 starts without it.
+#
+# Two models on one box, a switch between them (koishi, 9 Dec 2026: Qwen4-35B-A3B
+# on llama.cpp-rel9 against Qwen3.8-Flash-Next). Give each model its own RUN and
+# BLOCK_DIR: a saved slot or opening only loads on the model that made it. Also
+# set PRIME_SKIP to the shards not worth reading at start, and N_CPU_MOE and
+# LLAMA_NUMA_MIRROR in the gpu row, because both name the model's layers and
+# files. Build BACKENDS in double quotes so the row can use a variable.
+# Qwen4 on koishi: MODELS=.../qwen4 (Q8_0/, MTP/, DFlash2/, mmproj-F16.gguf),
+# PRIME_SKIP='*00002-of-00002.gguf', N_CPU_MOE=38 at CTX 262144, DRAFT_TYPE=mtp
+# (its DFlash2 draft is no faster than Qwen3.8). run/exp/qwen4-rel9 has the sweep.
 
 # The draft kind, the same on every backend: a slot file carries the draft's
 # state, and a backend with another kind drops it. mtp (default) or dflash2.
