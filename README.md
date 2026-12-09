@@ -310,13 +310,22 @@ another. A router with one model needs none of this, and behaves as before.
 - `config.local.example.sh` shows a table for two models, and the settings
   that each model may set for itself.
 
-Do not make a new model the default at the first start that names models.
-That start marks the files already in `RUN/slots` as the default model's,
-and they are copies of the model that ran before. A backend of another model
-refuses each of them, and the router deletes each one it refuses. Make the
-model that ran before the default. A router with one unnamed model writes no
-mark. A later start with another `DEFAULT_MODEL` stops and says how to go on:
-set the old default back, or move the files away.
+The default model owns the files in `RUN/slots`, and the file
+`RUN/slots/default-model` names it. A backend of another model refuses a
+copy, and the router deletes each copy a backend refuses. So:
+
+- The first start that names two models over copies with no mark stops. No
+  file says which model made them. If the default model made them, write its
+  name into `RUN/slots/default-model` and start again. Otherwise set
+  `DEFAULT_MODEL` to the model that made them, or move the copies away.
+- The first start that names one model, or finds no copies, writes the mark.
+- A later start with another `DEFAULT_MODEL` stops and says how to go on: set
+  the old default back, or move the files away.
+- A router with one unnamed model writes no mark.
+
+A model name is letters, numbers, `.`, `_` and `-`. It is not
+`default-model`, does not end in `.park`, `.json` or `.new`, and does not
+differ from another model's name by case alone.
 
 Two models at once cost memory. These rules hold on any machine:
 
