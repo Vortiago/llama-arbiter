@@ -160,6 +160,49 @@ result builders.
 `tests/live/` covers it. Without the patch the router falls back to the older
 readout: llama.cpp ignores a field it does not know.
 
+### anthropic-reports-generation.patch
+
+Not required. Without it a `/v1/messages` turn still reports its generation
+numbers, but not how much of the reply was thinking.
+
+Upstream puts the `timings` object of the OpenAI route on the final
+`message_delta` event of a stream and on a reply that does not stream, and
+`core/0043` adds the step timings to it. The patch adds two fields that no
+route reports:
+
+- `usage.output_tokens_details.thinking_tokens` counts the emitted tokens
+  between the thinking tags. The rest of `output_tokens` is the answer and the
+  tags. With a budget it can be more than the budget: after the budget, the
+  sampler lets a thought finish its last UTF-8 character.
+- `timings.reasoning_budget_hit` is true when the reasoning budget sampler
+  forced a token in this reply.
+
+The server counts the thinking tokens in `process_token`, which every emitted
+token passes once. A rejected draft token never gets there. A budget sampler
+with no budget follows the tags, outside every sampler chain, so it cannot
+change a sampled token. The other choice was a budget sampler always on in the
+chain. `common_sampler_init` turns backend sampling off for a chain that holds
+one, so that choice would change how every request samples.
+
+Verified on `ee4671584` with the server patches and core, on a tiny random
+model with the Qwen3.5 vocabulary and the Qwen3.5 chat template, through the
+real server binary on a bench port. Each request asks for 48 tokens:
+
+| request | `output_tokens` | `thinking_tokens` | `reasoning_budget_hit` |
+|---|---|---|---|
+| no budget, reply and stream | 48 | 48 (no end tag) | false |
+| `budget_tokens: 8`, reply and stream | 48 | 8, or 9 (see below) | true |
+
+With the same model as a draft model, which drafted 132 to 134 tokens for
+each request and had all but one rejected, the counts are 48 and 8 with the
+same flags. Of 80 budget 8 streams with the server trace on, 79 counted 8 and
+one counted 9. The trace of that one says `budget exhausted, waiting for
+UTF-8 completion`: its eighth thinking token ended inside a UTF-8 character,
+and the sampler let the ninth finish it. The router removes `timings` before
+the client sees an event.
+
+The patch applies to `dd3417bdc` as it is. The gate below ran with it.
+
 ## The CPU speed patches
 
 The patches are branch `rel/8` (core) and `rel/8-opt` (core, I1 and Q1) in
@@ -229,9 +272,8 @@ between the two pins, so it applies as it is.
 
 ### The gate on dd3417bdc
 
-The series was checked on `dd3417bdc` with the server patches here plus
-`anthropic-reports-generation` (a server patch that comes with its own
-change), core without `core/0050`, I1 and Q1. The check ran CPU only, against
+The series was checked on `dd3417bdc` with the server patches here, core
+without `core/0050`, I1 and Q1. The check ran CPU only, against
 plain `dd3417bdc`, on a model of the newer family at Q8_0:
 
 - `test-backend-ops -b CPU` passes 27800 of 27800 cases.
@@ -249,8 +291,7 @@ plain `dd3417bdc`, on a model of the newer family at Q8_0:
   checkpoints, and the next turn reads only its new tokens.
 
 Core alone has not been measured on the newer family. The gated tree and a
-tree of this directory differ in two places only: `anthropic-reports-generation`,
-which this directory does not hold, and `core/0050`, which touches only
+tree of this directory differ only in `core/0050`, which touches only
 `common/speculative.cpp`.
 
 ### What each one does
