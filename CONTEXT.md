@@ -42,12 +42,32 @@ _Avoid_: migration, transfer, failover
 ## Where the work runs
 
 **Backend**:
-One `llama-server` process. Each one prefills, generates, or does both.
+One `llama-server` process. Each one prefills, generates, or does both, and
+serves one model.
 _Avoid_: instance, server, worker, node
+
+**Model**:
+The weights a backend serves, by the name the backend reports for itself. A
+request asks for one in its `model` field. A router with one model needs no
+name for it.
+_Avoid_: engine, checkpoint, weights as a name for the model
+
+**Default model**:
+The model a request goes to when it asks for no model the router serves.
+Clients send names of their own, so most requests go here. `DEFAULT_MODEL`
+names it, and its files keep the store's own directories.
+_Avoid_: fallback, primary
+
+**Pool**:
+The backends of one model, and what the router keeps for them: the pins, the
+openings, the generate queue and the store. A turn, a copy or an opening
+never moves from one pool to another. One model is one pool.
+_Avoid_: cluster, fleet, group
 
 **Generator**:
 The backend a turn moves to after another backend reads its prompt: one of
-the backends of the best pref that generate and come before the reader.
+the backends of its pool, of the best pref, that generate and come before the
+reader.
 Generators of one pref are peers, and a turn takes whichever has a free
 slot. It may prefill as well.
 _Avoid_: writer, responder
@@ -105,7 +125,9 @@ conversations diverge.
 _Avoid_: tier, class, category
 
 **Store**:
-Everything one run keeps on disk: the parked copies, the openings, and the two
-files that say what they are. A caller names a file. Where it lives is the
-store's business.
+Everything one run keeps on disk for one model: the parked copies, the
+openings, and the two files that say what they are. A caller names a file.
+Where it lives is the store's business. The default model's store is the run's
+slot and block directories. Every other model's store is a folder of its name
+in each.
 _Avoid_: disk, filesystem, storage, or slot directory, as a name for the store

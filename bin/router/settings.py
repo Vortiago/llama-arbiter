@@ -1,7 +1,7 @@
 """The numbers this router was tuned to."""
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 def handoff_on(env=None):
     """Whether a turn may move to another backend.
@@ -11,6 +11,27 @@ def handoff_on(env=None):
     left to generate on."""
     env = os.environ if env is None else env
     return env.get("HANDOFF", "1") == "1"
+
+
+EFFORT_MAP_FORM = "level=level pairs, comma separated, as medium=high"
+
+
+def parse_effort_map(text):
+    """EFFORT_MAP as pairs: an effort level a client asks for, and the level
+    the template gets for it. Nothing set is no map.
+
+    A value this cannot read stops the router at start. Skipped, the level
+    it meant to map reaches a template that refuses it on every turn."""
+    if not text or not text.strip():
+        return ()
+    pairs = {}
+    for item in text.split(","):
+        asked, sign, given = (part.strip() for part in item.partition("="))
+        if not (sign and asked and given) or "=" in given or asked in pairs:
+            raise SystemExit(f"[router] EFFORT_MAP expects {EFFORT_MAP_FORM}, "
+                             f"found {item.strip()!r} in {text!r}")
+        pairs[asked] = given
+    return tuple(pairs.items())
 
 
 @dataclass(frozen=True)
@@ -114,6 +135,12 @@ class Tuning:
     flow_log: int = 150               # stage transitions the flow view replays
     capture_keep: int = 24            # bodies kept per conversation
 
+    # -- the template
+    # Pairs of an effort level a client asks for and the level the template
+    # gets, for a template that refuses some level. Pairs, not a dict: a
+    # frozen dataclass hashes its fields.
+    effort_map: tuple = ()
+
     # -- telemetry
     cache_log: bool = True            # one JSON line per cache decision
     sample_every: int = 30            # polls between `sample` events: one
@@ -121,7 +148,7 @@ class Tuning:
 
     @classmethod
     def from_env(cls, env=None):
-        """The five settings a machine overrides. Everything else is measured,
+        """The settings a machine overrides. Everything else is measured,
         and changing it means changing this file."""
         env = os.environ if env is None else env
         return cls(
@@ -129,4 +156,34 @@ class Tuning:
             park_min_tokens=int(env.get("PARK_MIN_TOKENS") or 1024),
             block_budget=int(float(env.get("BLOCK_BUDGET_GB") or 64) * 1024 ** 3),
             handoff=handoff_on(env),
+            effort_map=parse_effort_map(env.get("EFFORT_MAP")),
             cache_log=env.get("CACHE_LOG", "1") == "1")
+
+
+# The settings a model in the backend table may set for itself, and the field
+# of Tuning each one becomes. A model without one takes the global value.
+MODEL_SETTINGS = {
+    "effort_map": ("effort_map", parse_effort_map),
+    "park_budget_gb": ("park_budget", lambda gb: int(float(gb) * 1024 ** 3)),
+    "block_budget_gb": ("block_budget", lambda gb: int(float(gb) * 1024 ** 3)),
+    "park_min_tokens": ("park_min_tokens", int),
+    "park_floor_mib": ("park_floor", lambda mib: int(float(mib) * 1024 ** 2)),
+}
+
+
+def model_tuning(tuning, said, model):
+    """The tuning of one model: the global tuning with what the model's
+    entry in the backend table sets. A setting this does not know stops the
+    router at start: ignored, a misspelt one would leave the global value
+    with no word said."""
+    unknown = sorted(set(said) - set(MODEL_SETTINGS))
+    if unknown:
+        raise SystemExit(f"[router] model {model} sets {', '.join(unknown)}, "
+                         f"which is none of {', '.join(MODEL_SETTINGS)}")
+    try:
+        changes = {MODEL_SETTINGS[key][0]: MODEL_SETTINGS[key][1](value)
+                   for key, value in said.items()}
+    except (TypeError, ValueError) as err:
+        raise SystemExit(f"[router] model {model} has a setting this cannot "
+                         f"read: {err}")
+    return replace(tuning, **changes)

@@ -3,6 +3,7 @@
 import hmac, http.client, http.server, json, os, select, socket, threading, time
 from pathlib import Path
 from ..identity import client_facts, client_kind, session_key, short_key
+from ..models import Models
 from ..pool.turn import Ask
 from ..protocol.body import request_shape
 from ..protocol.splice import (AnthropicSplice, OaiUsageSplice, read_oai,
@@ -43,6 +44,11 @@ PASSED = frozenset({
     "/tokenize", "/detokenize", "/apply-template",
     "/v1/messages/count_tokens", "/v1/messages/apply-template",
 })
+
+
+# The paths that list the models. With models named in the table the router
+# answers them itself: one backend knows only its own model.
+MODEL_LISTS = frozenset({"/models", "/v1/models"})
 
 
 # The anthropic error types a turn can end in, by status, where one is not
@@ -94,7 +100,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path.rstrip("/") == "/router/json":
-            return self._send(200, json.dumps(self.server.pool.status(), indent=2).encode())
+            return self._send(200, json.dumps(self._models().status(), indent=2).encode())
         if self.command == "GET" and self.path.split("?")[0] in ("", "/", "/router"):
             # The backends serve their own web ui at the root. /router needs
             # the trailing slash so relative urls resolve under /router/.
@@ -111,15 +117,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return
                 if self.command != "POST":
                     return self._error(405, "post to reset the rates")
-                self.server.pool.reset_rates(True)
+                for pool in self._models().pools.values():
+                    pool.reset_rates(True)
                 return self._send(200, json.dumps(
-                    {"rates_since": self.server.pool.rates_since}).encode())
+                    {"rates_since": self._models().default_pool.rates_since}).encode())
             if rest.startswith("config/"):
                 return self._config(rest[len("config/"):])
             return self._static(rest or "index.html")
         self._route()
 
     do_POST = do_DELETE = do_GET
+
+    def _models(self):
+        """The models behind this port. A server given only `pool` serves
+        that pool as its one model."""
+        return self.server.models or Models.of(self.server.pool)
 
     def _control(self):
         """The shared secret that guards the endpoints which change the pool.
@@ -141,11 +153,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return
         if self.command != "POST":
             return self._error(405, "post to drain or resume a backend")
+        pool = self._models().holding(name)
+        if pool is None:
+            return self._error(404, f"no backend called {name}")
         if what == "resume":
-            done = self.server.pool.resume(name)
+            done = pool.resume(name)
             return (self._send(200, json.dumps({"backend": name, "serving": True}).encode())
                     if done else self._error(404, f"no backend called {name}"))
-        report = self.server.pool.drain(name)
+        report = pool.drain(name)
         if report is None:
             return self._error(404, f"no backend called {name}")
         # A drain that gave up, or whose saves failed, left caches only in
@@ -165,9 +180,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
         host = host_only(self.headers.get("Host"))
         if not host or kind not in CONFIG_FILES:
             return self._error(404, "no such config")
-        with self.server.pool.cv:
-            up = [be for be in self.server.pool.backends if be["up"]]
-            model = next((be["model"] for be in up if be["model"]), "qwen")
+        # The default model: a client that names it reaches it, and a name
+        # no model serves goes there too.
+        pool = self._models().default_pool
+        with pool.cv:
+            up = [be for be in pool.backends if be["up"]]
+            model = pool.model or next((be["model"] for be in up if be["model"]),
+                                       "qwen")
             n_ctx = min([be["n_ctx"] for be in up if be["n_ctx"]], default=150000)
         config = client_config(kind, host, model, n_ctx,
                                self.server.provider)
@@ -240,7 +259,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         previous = None
         try:
             while True:
-                payload = json.dumps(self.server.pool.status())
+                payload = json.dumps(self._models().status())
                 if payload != previous:
                     self.wfile.write(f"data: {payload}\n\n".encode())
                     self.wfile.flush()
@@ -250,9 +269,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             pass                                   # the viewer closed the tab
 
     def _pool_props(self, path):
-        """Answer /props and /slots for the whole pool. One backend's answer
-        makes the router look like a one-slot server."""
-        live = [be for be in self.server.pool.backends if be["up"]]
+        """Answer /props for the default model's pool and /slots for every
+        backend. One backend's answer makes the router look like a one-slot
+        server."""
+        models = self._models()
+        everyone = models.backends() if path == "/slots" else models.default_pool.backends
+        live = [be for be in everyone if be["up"]]
         if not live:
             return self._error(503, "no backend is up")
 
@@ -374,9 +396,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
             # An allowlist, see passed_paths.
             if path not in self.server.passed:
                 return self._error(404, f"this router does not serve {path}")
-            be = next((b for b in self.server.pool.backends if b["up"]), None)
+            models = self._models()
+            if models.named and path in MODEL_LISTS:
+                return self._send(200, json.dumps(self._model_list(models)).encode())
+            # The tokenizer paths differ between models, so a body that
+            # names a model reaches one of its backends.
+            pool = models.select_for(body)
+            be = next((b for b in pool.backends if b["up"]), None)
             if not be:
-                return self._error(503, "no backend is up")
+                return self._error(503, "no backend is up"
+                                   + (f" for model {pool.model}" if pool.model else ""))
             return self._forward(be, body)
 
         # A typed question becomes an ordinary chat body: the rubric and
@@ -395,8 +424,25 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     systemone_body(plan, plan["questions"][0])).encode()
             except Refused as err:
                 return self._error(400, str(err))
-        self.server.pool.turn(
+        self._models().turn(
             Ask(path, body, session_key(self.headers), plan, sent), self)
+
+    def _model_list(self, models):
+        """/v1/models for every model the table names, the default first.
+        Each entry is what one of its backends says of itself. A model with
+        no backend up is listed with the standard fields alone: the status
+        page says that it is down."""
+        listed = []
+        for model, pool in models.pools.items():
+            up = next((be for be in pool.backends if be["up"]), None)
+            said = pool.link.models(up, timeout=5) if up else None
+            entry = next((dict(item) for item in (said or {}).get("data") or ()
+                          if isinstance(item, dict)), None)
+            entry = entry or {"object": "model", "created": 0,
+                              "owned_by": "llama-arbiter"}
+            entry["id"] = model
+            listed.append(entry)
+        return {"object": "list", "data": listed}
 
     # -- the client a turn answers. See pool/turn.py for what each one owes.
 

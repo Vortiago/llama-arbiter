@@ -18,7 +18,7 @@
 /** @typedef {{ name: string, up: boolean, draining?: boolean,
  *              prefill?: boolean | string[], generate?: boolean | string[], slots: number,
  *              busy: number, served: number, active: number, n_ctx: number, model?: string,
- *              node?: number | null, config?: Config,
+ *              down_reason?: string | null, node?: number | null, config?: Config,
  *              stats?: Stats, slots_detail?: Slot[], cache?: Cache }} Backend */
 /** @typedef {{ did: string, name: string, at: number, backend: string, slot: number,
  *              bytes: number }} FileEvent */
@@ -62,7 +62,9 @@
  *              since: number | null, changed: number | null, at?: number,
  *              kind?: string | null }} FlowRow */
 /** @typedef {{ live: FlowRow[], log: FlowRow[] }} Flow */
-/** @typedef {{ backends?: Backend[], waiting?: number, waiting_to_generate?: number,
+/** One model the router serves. Absent when it serves one model it was not told the name of.
+ * @typedef {{ name: string, default: boolean, backends: string[], up: boolean }} Model */
+/** @typedef {{ models?: Model[], backends?: Backend[], waiting?: number, waiting_to_generate?: number,
  *              waiting_detail?: Waiter[], flow?: Flow,
  *              pinned_conversations?: number, saved_prompts?: number, recent_files?: FileEvent[],
  *              recent_requests?: Request[], history?: ServerHistory, machine?: Machine,
@@ -86,6 +88,10 @@ export const backendsOf = (status) => status.backends || [];
 
 /** @param {Backend} be */
 export const slotsOf = (be) => be.slots_detail || [];
+
+/** The model a backend row names, or null when the router serves one model: there is nothing to tell apart.
+ * @param {Status} status @param {Backend} be */
+export const modelOf = (status, be) => ((status.models || []).length > 1 ? be.model || null : null);
 
 /** Every slot key on the page is built here, so keys from any source read alike.
  * @param {{ backend: string | null, slot: number | null }} r */

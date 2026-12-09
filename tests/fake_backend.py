@@ -561,7 +561,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         with be.lock:
             be.requests.append({"method": self.command, "path": path,
                                 "query": f"?{query}" if query else "",
-                                "at": time.time()})
+                                "body": raw, "at": time.time()})
         if path == "/v1/messages" and self._body(raw).get("stream"):
             return self._messages_stream(be, self._body(raw))
         if path in ("/v1/chat/completions", "/chat/completions") \

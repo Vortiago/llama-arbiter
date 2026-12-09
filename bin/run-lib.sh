@@ -34,6 +34,14 @@ wait_for() { # wait_for <port> <name> <seconds> [path]
   echo "$name did not start within ${limit}s" >&2; return 1
 }
 
+# row_wins <name>: show the row values that won over config.local.sh, which
+# common.sh writes to the backend's log. Before rows named a model, the
+# config won.
+row_wins() {
+  grep -h ': row value .* wins over ' "$RUN/$1.log" >&2 2>/dev/null
+  return 0
+}
+
 # The one place a backend starts. The trailing arguments are the VAR=value
 # words from its row in the BACKENDS table.
 start_backend() { # start_backend <name> <port> <script> [VAR=value ...]
@@ -43,9 +51,14 @@ start_backend() { # start_backend <name> <port> <script> [VAR=value ...]
   keep_log "$name"
   # `env`, not prefix assignments: a prefix assignment on a shell function
   # stays set for every later call.
-  env PORT="$port" "$@" nohup "$ROOT/bin/$script" > "$RUN/$name.log" 2>&1 &
+  # BACKEND_ROW too: common.sh sets the row again after config.local.sh, so
+  # the row wins over the config file.
+  env PORT="$port" BACKEND_ROW="$*" "$@" nohup "$ROOT/bin/$script" > "$RUN/$name.log" 2>&1 &
   echo $! > "$RUN/$name.pid"
-  wait_for "$port" "$name" 2400 || return 1
+  local ready=0
+  wait_for "$port" "$name" 2400 && ready=1
+  row_wins "$name"
+  (( ready )) || return 1
   echo "    took $((SECONDS - began))s"
 }
 

@@ -11,9 +11,9 @@ source "$(dirname "$0")/common.sh"
 # uploaded. A card on a faster link may want this back at 32.
 export GGML_OP_OFFLOAD_MIN_BATCH=${GGML_OP_OFFLOAD_MIN_BATCH:-1000000}
 
-MODEL=$MODEL_Q8
+MODEL=${MODEL:-$MODEL_Q8}
 SERVER=$SERVER_MTP
-ALIAS=qwen3.8-flash-next-mtp
+ALIAS=${ALIAS:-qwen3.8-flash-next-mtp}
 
 mapfile -t VISION_ARGS < <(vision_args "$MMPROJ")
 

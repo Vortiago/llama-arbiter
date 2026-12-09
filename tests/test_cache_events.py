@@ -506,6 +506,13 @@ class TheEffortReportComparesEfforts(unittest.TestCase):
         self.assertIn("tool calls 3  tool errors 1", out)
         self.assertIn("turns cut at the budget 50.0% of 2", out)
 
+    def test_a_mapped_effort_is_apart_from_the_one_asked(self):
+        out = self.run_tool([self.turn("a", "s1", "high"),
+                             self.turn("b", "s2", "high",
+                                       asked_effort="medium")])
+        self.assertIn("== effort high ==", out)
+        self.assertIn("== effort high, asked medium ==", out)
+
     def test_outcomes_are_counted_by_session(self):
         out = self.run_tool([self.turn("a", "s1", "medium"),
                              self.turn("a/sub", "s1", "medium"),

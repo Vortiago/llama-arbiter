@@ -130,11 +130,24 @@ The router writes the level into the model template's `reasoning_effort`:
 | `high`, `xhigh`, `max`, or no level | its default, the highest level |
 | `none` (openai routes) | thinking off |
 
+A template that refuses a level answers every turn that asks for it with
+HTTP 400. `EFFORT_MAP` gives such a template another level, as
+`level=level` pairs, comma separated: `EFFORT_MAP="medium=high"`. The
+router writes the level the map gives as it stands, and leaves a level the
+map does not name to the table above. Each pair applies once, to the level
+the client asked: with `medium=high,high=xhigh`, `medium` becomes `high`
+and `high` becomes `xhigh`. On `/v1/messages` the mapped level replaces
+`output_config.effort` too, because the server copies that field over the
+template's level. A request with no effort stays with no effort. A value
+the router cannot read stops it at start.
+
 A `reasoning_effort` that the client sets in `chat_template_kwargs` wins on
-`/v1/messages`. The template writes the effort into the first system line,
-so sessions of a different effort share no opening and no copy. The
-request event records the effort in effect as `reasoning_effort`, and
-`tools/effort-report.py` compares sessions by it.
+`/v1/messages`, and the map does not change it. The template writes the
+effort into the first system line, so sessions of a different effort share
+no opening and no copy. The request event records the effort in effect as
+`reasoning_effort`, and the level the client asked for as `asked_effort`
+when the map changed it. `tools/effort-report.py` compares sessions by
+both.
 
 A client that wants a hard cap on its thinking sends the API's own
 `thinking: {"type": "enabled", "budget_tokens": N}`, which the router
@@ -223,8 +236,8 @@ file, and every launch script reads it first. Set what differs on your machine:
 - where a run writes (`RUN`)
 
 Check `CTX` first. The default of 150000 fits 16 GiB of VRAM at f16 KV. Every
-backend must use the same number, because a conversation that outgrows one
-backend can never move back to it.
+backend of one model must use the same number, because a conversation that
+outgrows one backend can never move back to it.
 
 By default the router starts one `llama-server` on :8080. That instance both
 prefills and generates. A single instance needs no further configuration.
@@ -271,6 +284,68 @@ localhost only. The router is the public port. It serves the two chat APIs and
 a short list of endpoints that a client asks about itself, and it refuses the
 rest. `PASS_THROUGH` adds to that list. Do not put a backend on a public
 address.
+
+## Two models
+
+The router can serve two models or more from one checkout. Each model has its
+own pool: its own backends, conversations, openings, generate queue and
+store. A turn, a parked copy or an opening never moves from one model to
+another. A router with one model needs none of this, and behaves as before.
+
+- Each row of `BACKENDS` sets its model: `MODEL`, `ALIAS`, `DRAFT`,
+  `DRAFT_TYPE`, `CTX` and the sampling. `ALIAS` is the model's name. Every
+  row needs `ALIAS`, the default model's rows too: each launch script has an
+  alias of its own. A row that sets `MODEL` also sets `DRAFT` (or
+  `DRAFT_TYPE=none`) and `MMPROJ` (or `VISION=0`). Only a row sets `MODEL`,
+  `ALIAS`, `TEMP`, `TOP_P`, `TOP_K` and `MIN_P`: the shell and
+  `config.local.sh` do not.
+- A row value wins over the same name in `config.local.sh`. Before rows
+  named a model, the config won. The start and restart scripts print each
+  row value that wins over a different value in the config.
+- Each row of the JSON table names its `model`, the same name. The router
+  keeps a backend out of service while it reports another name, and the
+  dashboard says why.
+- `DEFAULT_MODEL` names the model that a request goes to when its `model`
+  field names no model the router serves. Clients send names of their own,
+  so most requests go there.
+- A request for a model whose backends are all down gets the same answer as
+  today. The router never sends it to another model.
+- `/v1/models` lists every model. `/tokenize`, `/apply-template` and
+  `/v1/messages/count_tokens` go to a backend of the model the body names.
+- `config.local.example.sh` shows a table for two models, and the settings
+  that each model may set for itself.
+
+The default model owns the files in `RUN/slots`, and the file
+`RUN/slots/default-model` names it. A backend of another model refuses a
+copy, and the router deletes each copy a backend refuses. So:
+
+- The first start that names two models over copies with no mark stops. No
+  file says which model made them. If the default model made them, write its
+  name into `RUN/slots/default-model` and start again. Otherwise set
+  `DEFAULT_MODEL` to the model that made them, or move the copies away.
+- The first start that names one model, or finds no copies, writes the mark.
+- A later start with another `DEFAULT_MODEL` stops and says how to go on: set
+  the old default back, or move the files away.
+- A router with one unnamed model writes no mark.
+
+A model name is letters, numbers, `.`, `_` and `-`. It is not
+`default-model`, does not end in `.park`, `.json` or `.new`, and does not
+differ from another model's name by case alone.
+
+Two models at once cost memory. These rules hold on any machine:
+
+- Each backend keeps its own memory: its KV cache, its draft and its compute
+  buffers. A second model adds its backends' memory to the first model's.
+- The weights of one model are mapped once and shared by every backend of
+  that model, through the page cache. Two models need room for both sets of
+  weights.
+- When both sets do not fit in RAM, the kernel's page cache decides which
+  weights stay. The model that is used less loses its pages first, and its
+  next turn reads them from disk again. Nothing in the router starts or stops
+  a model on demand.
+- Each model spends its own disk budgets, so the disk must hold the sum.
+- The rule that keeps two reads off one socket counts the readers of one
+  model only. Readers of two models on one socket can slow each other.
 
 ## Tests
 

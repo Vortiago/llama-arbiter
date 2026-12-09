@@ -715,6 +715,34 @@ class TheEffortFieldSetsTheTemplate(unittest.TestCase):
                 for line in path.read_text().splitlines()]
         row = [r for r in rows if r["event"] == "request"][-1]
         self.assertEqual(row["reasoning_effort"], "medium")
+        self.assertNotIn("asked_effort", row)
+
+    def test_a_mapped_turn_records_the_level_asked_and_the_level_given(self):
+        for asked, given in (("medium", "high"), ("high", "xhigh")):
+            row, sent = self.mapped_turn(asked)
+            self.assertEqual((row["reasoning_effort"], row["asked_effort"]),
+                             (given, asked))
+            self.assertEqual(sent["chat_template_kwargs"],
+                             {"reasoning_effort": given})
+            self.assertEqual(sent["output_config"], {"effort": given})
+
+    def mapped_turn(self, asked):
+        """One turn at an asked level under the map medium=high,high=xhigh:
+        its request event and the body the backend got."""
+        where = tempfile.mkdtemp(prefix="router-events-")
+        self.addCleanup(shutil.rmtree, where, ignore_errors=True)
+        log = router.EventLog(directory=where, on=True)
+        pool = one_backend(events=log, tuning=replace(
+            SANDBOX.tuning, effort_map=(("medium", "high"), ("high", "xhigh"))))
+        client = FakeClient()
+        pool.turn(router.Ask("/v1/messages", anthropic_prompt(
+            10, output_config={"effort": asked}), "c1"), client)
+        log.flush()
+        rows = [json.loads(line)
+                for path in Path(where).glob("cache-events-*.jsonl")
+                for line in path.read_text().splitlines()]
+        return ([r for r in rows if r["event"] == "request"][-1],
+                json.loads(client.sent))
 
     def test_two_turns_of_another_effort_share_no_cut(self):
         """The effort must be in the body before the turn reads its cuts:

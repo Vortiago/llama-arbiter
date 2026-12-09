@@ -35,10 +35,11 @@
 # DRAFT2=$MODELS2/my-draft.gguf
 # MMPROJ=$MODELS/mmproj-F16.gguf      # vision. VISION=0 starts without it.
 
-# The draft kind, the same on every backend: a slot file carries the draft's
-# state, and a backend with another kind drops it. mtp (default) or dflash2.
-# dflash2 needs a llama.cpp with upstream #30927 (rel8 or newer). It costs
-# less VRAM than mtp, which can go to CTX, and generates a little slower.
+# The draft kind, the same on every backend of one model: a slot file carries
+# the draft's state, and a backend with another kind drops it. mtp (default),
+# dflash2, or none for a model with no draft. dflash2 needs a llama.cpp with
+# upstream #30927 (rel8 or newer). It costs less VRAM than mtp, which can go
+# to CTX, and generates a little slower.
 # export DRAFT_TYPE=dflash2
 
 # tools/ab-all.sh restarts every backend with SERVER_MTP_AB, CTX_AB or
@@ -60,8 +61,8 @@
 # TOOLS_CONTAINER=llama-tools
 # MCP_CONFIG=/srv/llama-tools/mcp-servers.json
 
-# Context per slot. Every backend must use the same number: a conversation
-# that outgrew one can never move back to it. 150000 needs about 15.3 GiB of
+# Context per slot. Every backend of one model must use the same number: a
+# conversation that outgrew one can never move back to it. 150000 needs about 15.3 GiB of
 # VRAM at f16 KV, about 36.5 KiB a token. Size it to your own card;
 # docs/LAYOUT.md has the measurements. NGL and N_CPU_MOE divide the model
 # between card and RAM. A lower N_CPU_MOE keeps more experts on the card and
@@ -172,6 +173,43 @@
 # generated 10.9% faster and read prompts 29% faster than on node 0 alone.
 # export ROUTER_BACKENDS=$ROOT/backends.local.json
 
+# Two models side by side. A row of BACKENDS sets the model its backend
+# serves: MODEL (the weights file), ALIAS (the model's name, which a client
+# sends and the backend reports), DRAFT and DRAFT_TYPE, CTX, and the sampling
+# as TEMP, TOP_P, TOP_K and MIN_P. Every row needs ALIAS, the default
+# model's rows too. A row that sets MODEL also sets DRAFT (or
+# DRAFT_TYPE=none) and MMPROJ (or VISION=0). A value the row sets wins over
+# the same name in this file. Row values are not expanded: write whole paths.
+# The names here are examples.
+#
+# export DEFAULT_MODEL=alpha
+# BACKENDS='
+# a0 8080 qwen-mtp.sh     ALIAS=alpha
+# b0 8084 cpu-generate.sh ALIAS=beta MODEL=/srv/models/beta-Q8_0.gguf DRAFT_TYPE=none VISION=0 CTX=65536 CPUSET=0-15
+# '
+#
+# In the JSON every row names its model, and DEFAULT_MODEL must be one of
+# them. A request whose `model` field names a model goes to that model's
+# backends. Any other name goes to DEFAULT_MODEL. The router refuses a table
+# where some rows name a model and others do not, and checks each model's
+# rows as a table of their own. The object form carries settings for each
+# model: effort_map, park_budget_gb, block_budget_gb, park_min_tokens and
+# park_floor_mib. A model without one takes the global value.
+#
+#   {"models": {"beta": {"effort_map": "medium=high", "park_budget_gb": 64}},
+#    "backends": [
+#     {"name": "a0", "url": "http://127.0.0.1:8080", "pref": 0,
+#      "prefill": true, "generate": true, "node": 0, "model": "alpha"},
+#     {"name": "b0", "url": "http://127.0.0.1:8084", "pref": 0,
+#      "prefill": true, "generate": true, "node": 0, "model": "beta"}]}
+#
+# The default model keeps RUN/slots and BLOCK_DIR. Every other model keeps
+# its files in a folder of its name in each. Make the model that ran before
+# the default at the first start that names models: that start marks the
+# files already there as the default model's, and another model's backends
+# refuse them, which deletes them. A later start with another DEFAULT_MODEL
+# stops and says how to go on.
+
 # The provider id in a generated client config. It names the machine, not
 # the model: one client can reach two of these. Default: the hostname.
 # export PROVIDER=myhost
@@ -185,6 +223,8 @@
 # conversation in RUN/slots, 0.2 to 5.4 GB each at ctx 150000 and up to
 # about 8.5 GB at ctx 262144. When full, the least recently used goes, which
 # costs a full re-read. Default 256. koishi: 144, for 16 full conversations.
+# Each model spends its own budget, so with two models the disk must hold the
+# sum. The router prints each budget and the sum at start.
 # export PARK_BUDGET_GB=256
 
 # Disk the saved openings may take, in GB. Size it to the disk BLOCK_DIR is
@@ -216,6 +256,13 @@
 # cannot carry a slot's checkpoints across a restore (see
 # patches/slot-state-carries-checkpoints.patch).
 # export HANDOFF=1
+
+# The effort level the template gets for a level a client asks for, as
+# level=level pairs, comma separated. Set it for a template that refuses a
+# level the router writes: a level the map does not name is unchanged. Empty
+# by default. A value the router cannot read stops it at start. With two
+# models, it applies to each model that sets no effort_map of its own.
+# export EFFORT_MAP=medium=high
 
 # One json line per cache decision, in a dated file. CACHE_LOG=0 turns it
 # off. CACHE_LOG_DIR moves it off run/. tools/cache-report.py reads them.

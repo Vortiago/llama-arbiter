@@ -5,6 +5,14 @@ from pathlib import Path
 from collections import OrderedDict
 from ..identity import SHELF_MARKS
 
+# The file in the default model's slot directory that names that model.
+DEFAULT_MARK = "default-model"
+
+# The endings of the files a store keeps: copies and openings, the pin and
+# opening maps, and a map while it is written.
+STORE_SUFFIXES = (".park", ".json", ".new")
+
+
 class Store:
     """Everything one run keeps on disk: the parked copies, the openings,
     the two maps that say what they are, and the backend logs.
@@ -14,21 +22,62 @@ class Store:
     pointed at a live router's run/slots.
     """
 
-    def __init__(self, run_dir, block_dir=None):
+    def __init__(self, run_dir, block_dir=None, model=None):
+        """`model` names a model other than the default, whose files live in
+        a folder of that name under each directory. The default model, or
+        the one model of a table that names none, keeps the directories
+        themselves."""
         self.run = Path(run_dir)
         # A backend writes here under --slot-save-path, so bin/common.sh
-        # must name the same directory.
+        # must name the same directory. llama-server refuses a slot file
+        # name with a folder in it, so a model's folder is its backends'
+        # whole --slot-save-path.
         self.slots = self.run / "slots"
         # Openings go on the faster disk where there are two, under
         # block_budget. Parked copies stay under the run directory, under
         # park_budget.
         self.blocks = Path(block_dir) if block_dir else self.run / "blocks"
+        if model:
+            self.slots, self.blocks = self.slots / model, self.blocks / model
         self._settles = queue.SimpleQueue()
         self._settler = None
         self._settler_lock = threading.Lock()
 
     def __repr__(self):
         return f"Store({str(self.run)!r}, {str(self.blocks)!r})"
+
+    def claim(self, model):
+        """Mark the files in this store as the default model's. The first
+        start that names a model writes the mark and deletes nothing: the
+        files a router that named no model left are that model's. Stops the
+        router when the mark names another model, whose backends would refuse
+        these files, and each refusal deletes one."""
+        marked = self.marked()
+        if marked and marked != model:
+            raise SystemExit(
+                f"[router] the files in {self.slots} belong to model "
+                f"{marked}, but DEFAULT_MODEL is {model}. Set DEFAULT_MODEL "
+                f"back to {marked}, or move {self.slots} and {self.blocks} "
+                f"away and start again")
+        if not marked:
+            self.slots.mkdir(parents=True, exist_ok=True)
+            self.mark.write_text(model + "\n")
+
+    @property
+    def mark(self):
+        """The file that names the model these files belong to."""
+        return self.slots / DEFAULT_MARK
+
+    def marked(self):
+        """The model the mark names, or None when there is no mark."""
+        try:
+            return self.mark.read_text().strip() or None
+        except FileNotFoundError:
+            return None
+
+    def holds_copies(self):
+        """True when a copy or an opening is in the slot directory."""
+        return any(self.slots.glob("*.park"))
 
     def size(self, name):
         """Bytes in one slot file, or 0 when it is gone."""

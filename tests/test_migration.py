@@ -1378,7 +1378,7 @@ class TheAnthropicEffortSetsTheTemplate(unittest.TestCase):
 
     def effort(self, fields):
         body = json.dumps(fields).encode()
-        sent, effort = router.with_template_effort(body, self.PATH)
+        sent, effort, _ = router.with_template_effort(body, self.PATH)
         return body, sent, effort
 
     def test_low_and_medium_reach_the_template(self):
@@ -1417,7 +1417,7 @@ class TheOpenaiEffortAgreesWithTheServer(unittest.TestCase):
     PATH = "/v1/chat/completions"
 
     def effort(self, fields):
-        sent, effort = router.with_template_effort(
+        sent, effort, _ = router.with_template_effort(
             json.dumps(fields).encode(), self.PATH)
         return json.loads(sent), effort
 
@@ -1456,6 +1456,106 @@ class TheOpenaiEffortAgreesWithTheServer(unittest.TestCase):
         self.assertEqual(router.prompt_cuts(top)[0],
                          router.prompt_cuts(kwarg)[0])
 
+
+
+class AnEffortMapGivesTheTemplateALevelItKnows(unittest.TestCase):
+    """EFFORT_MAP turns a level the client asks for into the level the
+    template gets, for a template that refuses the level asked. The map's
+    level is written as it stands, and the turn reports what was asked."""
+
+    # Two pairs where the level one gives is the level the other asks for:
+    # each level maps once, and no pair chains into the next.
+    MAP = (("medium", "high"), ("high", "xhigh"))
+
+    def effort(self, path, fields, effort_map=MAP):
+        body = json.dumps(fields).encode()
+        sent, effort, asked = router.with_template_effort(body, path,
+                                                          effort_map)
+        return body, sent, effort, asked
+
+    def test_a_mapped_level_reaches_the_template_once(self):
+        _, sent, effort, asked = self.effort(
+            "/v1/messages", {"output_config": {"effort": "medium"}})
+        fields = json.loads(sent)
+        self.assertEqual(fields["chat_template_kwargs"],
+                         {"reasoning_effort": "high"})
+        self.assertEqual(fields["output_config"], {"effort": "high"})
+        self.assertEqual((effort, asked), ("high", "medium"))
+
+    def test_the_templates_default_level_is_mapped_too(self):
+        """Without a map, high is the template's default and needs no
+        setting. A map that names it sets both fields the server reads."""
+        _, sent, effort, asked = self.effort(
+            "/v1/messages", {"output_config": {"effort": "high"}})
+        fields = json.loads(sent)
+        self.assertEqual(fields["chat_template_kwargs"],
+                         {"reasoning_effort": "xhigh"})
+        self.assertEqual(fields["output_config"], {"effort": "xhigh"})
+        self.assertEqual((effort, asked), ("xhigh", "high"))
+
+    def test_a_mapped_level_replaces_the_level_the_server_reads(self):
+        """The server copies output_config.effort over the template's
+        level, and answers a level the template refuses with HTTP 400."""
+        _, sent, _, _ = self.effort(
+            "/v1/messages", {"output_config": {"effort": "medium",
+                                               "format": "text"}})
+        self.assertEqual(json.loads(sent)["output_config"],
+                         {"effort": "high", "format": "text"})
+
+    def test_the_openai_route_maps_each_level_once(self):
+        for asked_level, given in (("medium", "high"), ("high", "xhigh")):
+            _, sent, effort, asked = self.effort(
+                "/v1/chat/completions", {"reasoning_effort": asked_level})
+            fields = json.loads(sent)
+            self.assertNotIn("reasoning_effort", fields)
+            self.assertEqual(fields["chat_template_kwargs"],
+                             {"reasoning_effort": given})
+            self.assertEqual((effort, asked), (given, asked_level))
+
+    def test_a_pair_of_one_level_still_writes_the_level(self):
+        _, sent, effort, asked = self.effort(
+            "/v1/messages", {"output_config": {"effort": "high"}},
+            (("high", "high"),))
+        self.assertEqual(json.loads(sent)["chat_template_kwargs"],
+                         {"reasoning_effort": "high"})
+        self.assertEqual((effort, asked), ("high", None))
+
+    def test_a_level_the_map_does_not_name_is_unchanged(self):
+        _, sent, effort, asked = self.effort(
+            "/v1/messages", {"output_config": {"effort": "low"}})
+        self.assertEqual(json.loads(sent)["chat_template_kwargs"],
+                         {"reasoning_effort": "low"})
+        self.assertEqual((effort, asked), ("low", None))
+
+    def test_no_effort_stays_no_effort(self):
+        for path in ("/v1/messages", "/v1/chat/completions"):
+            body, sent, effort, asked = self.effort(path, {"messages": []})
+            self.assertIs(sent, body, path)
+            self.assertEqual((effort, asked), (None, None), path)
+
+
+class TheEffortMapSetting(unittest.TestCase):
+    """EFFORT_MAP is read once, at start. A value it cannot read stops the
+    router there, so a typo never leaves a template refusing every turn."""
+
+    def test_reads_pairs_comma_separated(self):
+        tuning = router.Tuning.from_env({"EFFORT_MAP": "medium=high, low=low"})
+        self.assertEqual(tuning.effort_map,
+                         (("medium", "high"), ("low", "low")))
+
+    def test_unset_is_no_map(self):
+        self.assertEqual(router.Tuning.from_env({}).effort_map, ())
+        self.assertEqual(router.Tuning.from_env(
+            {"EFFORT_MAP": " "}).effort_map, ())
+
+    def test_a_bad_value_stops_the_router_naming_the_form_and_the_value(self):
+        for value in ("medium", "medium=", "=high", "medium=high,",
+                      "medium=high=xhigh", "medium=high,medium=low"):
+            with self.assertRaises(SystemExit) as stopped:
+                router.Tuning.from_env({"EFFORT_MAP": value})
+            said = str(stopped.exception)
+            self.assertIn("level=level", said, value)
+            self.assertIn(repr(value), said, value)
 
 class TheToolErrorsATurnReports(unittest.TestCase):
     """A turn reports the results of the tool calls of the reply before
