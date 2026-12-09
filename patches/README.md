@@ -227,6 +227,32 @@ it, not with its own logic:
 `core/0051` on `ee4671584`. Upstream has no change to `common/speculative.cpp`
 between the two pins, so it applies as it is.
 
+### The gate on dd3417bdc
+
+The series was checked on `dd3417bdc` with the server patches here plus
+`anthropic-reports-generation` (a server patch that comes with its own
+change), core without `core/0050`, I1 and Q1. The check ran CPU only, against
+plain `dd3417bdc`, on a 35B-A3B model of the newer family at Q8_0:
+
+- `test-backend-ops -b CPU` passes 27800 of 27800 cases.
+- At a context of 512, over 20 chunks of wikitext: KLD 0.0205, same top
+  token 94.4%, PPL ratio 0.9989 ± 0.0037. Stack4 gives the same on the model
+  the table below measures, where I1 and Q1 account for it.
+- At a context of 8192, over 2 chunks, which reaches the QSA selection above
+  2048 tokens: KLD 0.0166, same top token 94.9%, PPL ratio 1.0037 ± 0.0025.
+- At temperature 0, greedy replies part from upstream after 59 and 70
+  tokens. U4, I1 and Q1 all change the output a little, so a greedy reply
+  can part. The MTP draft and the DFlash2 draft both draft and have tokens
+  accepted.
+- A slot state saved on `ee4671584` restores on `dd3417bdc`, and one saved
+  on `dd3417bdc` restores on `ee4671584`: 5727 tokens and their
+  checkpoints, and the next turn reads only its new tokens.
+
+Core alone has not been measured on the newer family. The gated tree and a
+tree of this directory differ in two places only: `anthropic-reports-generation`,
+which this directory does not hold, and `core/0050`, which touches only
+`common/speculative.cpp`.
+
 ### What each one does
 
 The machine is one EPYC 7502P with 32 cores and no GPU, and the model is
