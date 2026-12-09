@@ -377,6 +377,10 @@ class TwoModelsBehindOnePort(EndToEnd):
     A turn goes to the model it names, and nothing it leaves reaches the
     other model."""
 
+    # Two maps that give one asked level two different levels.
+    SETTINGS = {"alpha": {"effort_map": "medium=high"},
+                "beta": {"effort_map": "medium=low"}}
+
     def setUp(self):
         super().setUp()
         self.events = Recorder()
@@ -387,8 +391,9 @@ class TwoModelsBehindOnePort(EndToEnd):
                                 store=self.alpha_store), model="alpha"),
                  dict(self.stub("b0", 0, model="beta",
                                 store=self.beta_store), model="beta")]
-        self.models = router.build_models(table, {}, "alpha", tuning=tuning,
-                                          run=self.root, events=self.events)
+        self.models = router.build_models(table, self.SETTINGS, "alpha",
+                                          tuning=tuning, run=self.root,
+                                          events=self.events)
         self.pools.extend(self.models.pools.values())
         self.assertTrue(wait_for(lambda: all(
             be["up"] for be in self.models.backends())))
@@ -403,8 +408,8 @@ class TwoModelsBehindOnePort(EndToEnd):
         self.servers.append((server, thread))
         return f"http://127.0.0.1:{server.server_address[1]}"
 
-    def ask(self, model, conv="c1", text="hello"):
-        body = json.dumps({"model": model, "prompt_cache_key": conv,
+    def ask(self, model, conv="c1", text="hello", **extra):
+        body = json.dumps({"model": model, "prompt_cache_key": conv, **extra,
                            "messages": [{"role": "user", "content": text}]})
         request = urllib.request.Request(
             self.url + "/v1/chat/completions", data=body.encode(),
@@ -448,6 +453,44 @@ class TwoModelsBehindOnePort(EndToEnd):
         self.assertTrue((self.alpha_store.slots / "shared.park").exists())
         self.assertTrue((self.beta_store.slots / "shared.park").exists())
         self.assertEqual(self.a0.restores + self.b0.restores, [])
+
+    def test_a_refused_copy_is_deleted_in_its_own_models_folder_only(self):
+        """One conversation has a copy under each model. The beta backend
+        refuses its copy, and the router deletes that copy alone."""
+        self.ask("alpha", conv="shared")
+        self.ask("beta", conv="shared")
+        wait_for(lambda: all(not pool.turns
+                             for pool in self.models.pools.values()))
+        self.models.park_all(timeout=5, budget=10)
+        self.assertTrue(self.models.drain_parks(10))
+        beta = self.models.pools["beta"]
+        with beta.cv:
+            beta.forget_slots("b0")       # as after a restart of b0
+        self.b0.fail_restore = True
+        self.ask("beta", conv="shared")
+        self.assertFalse((self.beta_store.slots / "shared.park").exists())
+        self.assertTrue((self.alpha_store.slots / "shared.park").exists())
+        self.assertEqual(self.models.pools["alpha"].pins["shared"]["parked"],
+                         "shared.park")
+
+    def test_each_model_maps_the_effort_with_its_own_map(self):
+        for model in ("alpha", "beta"):
+            self.ask(model, conv=model, reasoning_effort="medium")
+        levels = {name: {json.loads(r["body"])["chat_template_kwargs"]
+                         ["reasoning_effort"]
+                         for r in stub.requests
+                         if r["path"] == "/v1/chat/completions"}
+                  for name, stub in (("alpha", self.a0), ("beta", self.b0))}
+        self.assertEqual(levels, {"alpha": {"high"}, "beta": {"low"}})
+        self.assertEqual({row["model"]: row["asked_effort"]
+                          for row in self.requests_of(2)},
+                         {"alpha": "medium", "beta": "medium"})
+
+    def requests_of(self, count):
+        """The request events, once `count` turns have written theirs."""
+        wait_for(lambda: len([row for row in self.events.rows
+                              if row["event"] == "request"]) >= count)
+        return [row for row in self.events.rows if row["event"] == "request"]
 
     def test_a_model_with_no_backend_up_gets_no_other_model(self):
         """A fault stays visible: a request for a served model whose backends
