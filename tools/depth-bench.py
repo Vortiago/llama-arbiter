@@ -18,7 +18,7 @@ run/slots. The tool checks that each saved file is in DIR and stops if not.
 
 The two builds of an A/B write different text, so tok/s alone mixes speed
 with acceptance. Compare ms per step and the slopes. The gen_* fields come
-from core/0044 (server step timings); a build without them gives tok/s only.
+from core/0043 (server step timings); a build without them gives tok/s only.
 No dependencies.
 """
 import argparse, importlib.util, json, pathlib, sys, time

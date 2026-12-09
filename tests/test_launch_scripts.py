@@ -5,11 +5,15 @@ its arguments, so no model loads and no server starts.
 """
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 BIN = Path(__file__).resolve().parent.parent / "bin"
+sys.path.insert(0, str(BIN))
+
+import router
 
 FAKE_SERVER = '#!/bin/sh\necho "nice=$(nice) $* kv_rows_disable=${LLAMA_KV_ROWS_DISABLE-unset}"\n'
 
@@ -19,19 +23,25 @@ def niceness_after(increment):
     return f"nice={min(os.nice(0) + increment, 19)} "
 
 
-def launch(script, **row):
-    """Run a launch script with a row's variables. Return the exit code, stdout and stderr."""
+def launch(script, config="", shell=None, **row):
+    """Run a launch script with a row's variables, as start_backend hands them
+    over, `config` as the machine's config.local.sh, and `shell` as what the
+    caller's shell exports. Return the exit code, stdout and stderr."""
+    row.setdefault("BACKEND_ROW", " ".join(f"{name}={value}"
+                                           for name, value in row.items()))
     with tempfile.TemporaryDirectory() as tmp:
         server = Path(tmp) / "llama-server"
         server.write_text(FAKE_SERVER)
         server.chmod(0o755)
-        # An empty config, so the machine's config.local.sh cannot override the row.
-        config = Path(tmp) / "config.local.sh"
-        config.write_text("")
-        env = {"PATH": os.environ["PATH"], "HOME": tmp, "RUN": tmp, "CONFIG_LOCAL": str(config),
+        # Not the machine's config.local.sh, so nothing there can override the row.
+        config_file = Path(tmp) / "config.local.sh"
+        config_file.write_text(config)
+        env = {"PATH": os.environ["PATH"], "HOME": tmp, "RUN": tmp,
+               "CONFIG_LOCAL": str(config_file),
                "SERVER_MTP": str(server),
                "MODEL_Q8": str(server), "MODEL2_Q8": str(server), "DRAFT": "draft.gguf", "NUMA_MODE": "off", "PRIME": "0",
-               "VISION": "0", "PORT": "8282", "THREADS": "12", **row}
+               "VISION": "0", "PORT": "8282", "THREADS": "12", **(shell or {}),
+               **row}
         done = subprocess.run(["bash", str(BIN / script)], env=env, capture_output=True,
                               text=True, timeout=30)
         return done.returncode, done.stdout, done.stderr
@@ -94,7 +104,7 @@ class Reader(unittest.TestCase):
 
 
 class Draft(unittest.TestCase):
-    """DRAFT_TYPE is one setting for the machine: a slot file carries the draft's state, and a
+    """DRAFT_TYPE is one setting for each model: a slot file carries the draft's state, and a
     backend with another draft type drops it, so a moved conversation would draft from nothing."""
 
     def test_the_default_is_the_mtp_draft(self):
@@ -117,7 +127,7 @@ class Draft(unittest.TestCase):
     def test_an_unknown_draft_type_is_refused(self):
         code, _, err = launch("qwen-mtp.sh", DRAFT_TYPE="eagle")
         self.assertNotEqual(code, 0)
-        self.assertIn("DRAFT_TYPE must be mtp or dflash2, got 'eagle'", err)
+        self.assertIn("DRAFT_TYPE must be mtp, dflash2 or none, got 'eagle'", err)
 
 
 
@@ -135,6 +145,180 @@ class KvRows(unittest.TestCase):
         code, out, _ = launch("qwen-mtp.sh")
         self.assertEqual(code, 0)
         self.assertIn("kv_rows_disable=unset", out)
+
+
+# A file that exists: launch() refuses a model that is not there.
+STAND_IN_MODEL = str(BIN / "common.sh")
+
+
+def flag(out, name):
+    """The value that follows one flag on the command line."""
+    words = flags_of(out)
+    return words[words.index(name) + 1]
+
+
+class ARowNamesItsModel(unittest.TestCase):
+    """A row sets the model, its alias, its draft, its context and its
+    sampling, so two models run side by side from one checkout."""
+
+    def test_the_model_settings_of_a_row_reach_the_command_line(self):
+        code, out, err = launch("qwen-mtp.sh", MODEL=STAND_IN_MODEL, ALIAS="beta",
+                                CTX="32768", TEMP="0.7", TOP_P="0.8", TOP_K="40",
+                                MIN_P="0.05")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(flag(out, "--model"), STAND_IN_MODEL)
+        self.assertEqual(flag(out, "--alias"), "beta")
+        self.assertEqual(flag(out, "--ctx-size"), "32768")
+        self.assertIn("--temp 0.7 --top-p 0.8 --top-k 40 --min-p 0.05", out)
+
+    def test_a_row_without_them_runs_as_before(self):
+        code, out, err = launch("qwen-mtp.sh")
+        self.assertEqual(code, 0, err)
+        self.assertIn("--temp 1.0 --top-p 0.95 --top-k 20 --min-p 0.0", out)
+
+    def test_no_draft_leaves_the_draft_flags_out(self):
+        code, out, err = launch("qwen-mtp.sh", DRAFT_TYPE="none")
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("--model-draft", out)
+        self.assertNotIn("--spec-type", out)
+
+    def test_every_script_takes_the_model_and_the_alias(self):
+        for script in ("qwen-mtp.sh", "qwen-mtp-cpu.sh", "cpu-generate.sh",
+                       "cpu-prefill.sh"):
+            code, out, err = launch(script, MODEL=STAND_IN_MODEL, ALIAS="beta")
+            self.assertEqual(code, 0, f"{script}: {err}")
+            self.assertEqual(flag(out, "--model"), STAND_IN_MODEL, script)
+            self.assertEqual(flag(out, "--alias"), "beta", script)
+
+
+    def test_a_row_that_sets_its_model_keeps_its_draft_on_any_node(self):
+        code, out, err = launch("qwen-mtp-cpu.sh", NODE="1", MODEL=STAND_IN_MODEL,
+                                DRAFT="/w/beta-draft.gguf", DRAFT2="/w/other.gguf")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(flag(out, "--model"), STAND_IN_MODEL)
+        self.assertEqual(flag(out, "--model-draft"), "/w/beta-draft.gguf")
+
+    def test_the_shell_and_the_config_set_no_row_setting(self):
+        """Before rows named a model, every script set these itself. A TEMP
+        the shell exports for its temporary files must not reach --temp."""
+        shell = {"MODEL": "/elsewhere.gguf", "ALIAS": "mine", "TEMP": "/tmp",
+                 "TOP_P": "x", "TOP_K": "x", "MIN_P": "x"}
+        config = "".join(f"{name}={value}\n" for name, value in shell.items())
+        for source in ({"shell": shell}, {"config": config}):
+            with self.subTest(source=list(source)):
+                code, out, err = launch("qwen-mtp.sh", **source)
+                self.assertEqual(code, 0, err)
+                self.assertNotEqual(flag(out, "--model"), "/elsewhere.gguf")
+                self.assertEqual(flag(out, "--alias"), "qwen3.8-flash-next-mtp")
+                self.assertIn("--temp 1.0 --top-p 0.95 --top-k 20 --min-p 0.0",
+                              out)
+
+    def test_a_row_that_sets_its_model_and_no_draft_is_refused(self):
+        code, _, err = launch("qwen-mtp.sh", MODEL=STAND_IN_MODEL, DRAFT="")
+        self.assertNotEqual(code, 0)
+        self.assertIn("sets DRAFT too, or DRAFT_TYPE=none", err)
+
+
+class TheSlotFolderIsTheRouters(unittest.TestCase):
+    """The router reads a model's slot files where its backends write them.
+    Both sides take the folder from the row's alias and DEFAULT_MODEL."""
+
+    def slot_path(self, **row):
+        with tempfile.TemporaryDirectory() as run:
+            code, out, err = launch("qwen-mtp.sh", RUN=run, **row)
+            self.assertEqual(code, 0, err)
+            return Path(flag(out, "--slot-save-path")).relative_to(run)
+
+    def folder(self, model, default):
+        return router.store_for(model, default, Path("run")).slots.relative_to("run")
+
+    def test_another_model_writes_in_the_folder_the_router_reads(self):
+        self.assertEqual(self.slot_path(ALIAS="beta", DEFAULT_MODEL="alpha"),
+                         self.folder("beta", "alpha"))
+
+    def test_the_default_model_writes_where_it_always_did(self):
+        self.assertEqual(self.slot_path(ALIAS="alpha", DEFAULT_MODEL="alpha"),
+                         self.folder("alpha", "alpha"))
+
+    def test_no_default_model_writes_where_it_always_did(self):
+        self.assertEqual(self.slot_path(), self.folder(None, None))
+
+    def test_an_alias_that_cannot_be_a_folder_is_refused(self):
+        code, _, err = launch("qwen-mtp.sh", ALIAS="a/b", DEFAULT_MODEL="alpha")
+        self.assertNotEqual(code, 0)
+        self.assertIn("ALIAS", err)
+
+
+class TheRowWinsOverTheConfigFile(unittest.TestCase):
+    """The row is the more specific source: a value it sets beats the same
+    name in config.local.sh. start_backend hands the row over in
+    BACKEND_ROW, and common.sh sets it again after it reads the config."""
+
+    def test_a_row_value_beats_the_config_file(self):
+        code, out, err = launch("qwen-mtp.sh", config="export CTX=150000\n",
+                                CTX="32768", BACKEND_ROW="CTX=32768")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(flag(out, "--ctx-size"), "32768")
+
+    def test_the_config_file_still_sets_what_the_row_does_not(self):
+        code, out, err = launch("qwen-mtp.sh", config="export CTX=150000\n",
+                                BACKEND_ROW="ALIAS=beta")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(flag(out, "--ctx-size"), "150000")
+        self.assertEqual(flag(out, "--alias"), "beta")
+
+    def test_start_backend_hands_the_row_over(self):
+        """start-all.sh starts every row through start_backend."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "bin").mkdir()
+            probe = root / "bin" / "probe.sh"
+            probe.write_text('#!/bin/sh\necho "$BACKEND_ROW" > "$RUN/row"\n')
+            probe.chmod(0o755)
+            env = {"PATH": os.environ["PATH"], "HOME": tmp, "RUN": tmp,
+                   "ROOT": tmp}
+            subprocess.run(["bash", "-c", f'source "{BIN}/run-lib.sh"; '
+                            'start_backend b0 1 probe.sh CTX=32768 ALIAS=beta'],
+                           env=env, capture_output=True, text=True, timeout=30)
+            self.assertEqual((root / "row").read_text().strip(),
+                             "CTX=32768 ALIAS=beta")
+
+    def test_a_row_value_over_the_config_file_is_said(self):
+        """Before rows named a model, the config file won."""
+        code, _, err = launch("qwen-mtp.sh", config="CTX=150000\n", CTX="32768")
+        self.assertEqual(code, 0, err)
+        self.assertIn("row value CTX=32768 wins over CTX=150000", err)
+
+    def test_a_row_value_the_config_file_does_not_change_is_not_said(self):
+        for config in ("", "CTX=${CTX:-150000}\n", "CTX=32768\n"):
+            with self.subTest(config=config):
+                code, _, err = launch("qwen-mtp.sh", config=config,
+                                      CTX="32768", THREADS="12")
+                self.assertEqual(code, 0, err)
+                self.assertNotIn("wins over", err)
+
+    def test_start_backend_shows_what_the_row_won(self):
+        """A launch script's own output goes to the backend's log."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "bin").mkdir()
+            probe = root / "bin" / "probe.sh"
+            probe.write_text('#!/bin/sh\n'
+                             'echo "probe.sh: row value CTX=1 wins over CTX=2'
+                             ' from the config" >&2\n')
+            probe.chmod(0o755)
+            env = {"PATH": os.environ["PATH"], "HOME": tmp, "RUN": tmp,
+                   "ROOT": tmp}
+            done = subprocess.run(["bash", "-c", f'source "{BIN}/run-lib.sh"; '
+                                   'start_backend b0 1 probe.sh CTX=1'],
+                                  env=env, capture_output=True, text=True,
+                                  timeout=30)
+            self.assertIn("row value CTX=1 wins over CTX=2", done.stderr)
+
+    def test_a_row_word_that_is_no_assignment_is_refused(self):
+        code, _, err = launch("qwen-mtp.sh", BACKEND_ROW="CTX=1 not-a-name=2")
+        self.assertNotEqual(code, 0)
+        self.assertIn("not-a-name=2", err)
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-From 1defcd987355bc350be7c82473ff1d3649b76135 Mon Sep 17 00:00:00 2001
+From 71b41f04f7a73d96c1e6153bf013c803fc168ba1 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Thu, 8 Oct 2026 10:43:52 +0200
 Subject: [PATCH] llama: re-reserve only when the backend sampling graph
@@ -29,7 +29,7 @@ Claude-Session: https://claude.ai/code/session_01C6MCJC4HTKxvuGjKjqDuqQ
  4 files changed, 66 insertions(+), 12 deletions(-)
 
 diff --git a/src/llama-context.cpp b/src/llama-context.cpp
-index d4ae57705..4bd602fb7 100644
+index 19bbc622e..2d4715271 100644
 --- a/src/llama-context.cpp
 +++ b/src/llama-context.cpp
 @@ -767,11 +767,13 @@ void llama_context::sched_new(const sched_params & params) {

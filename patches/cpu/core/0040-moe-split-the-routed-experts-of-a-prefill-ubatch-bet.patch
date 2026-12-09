@@ -1,4 +1,4 @@
-From 746e5fdd357a3ae395cd69aace99243124c3bdc9 Mon Sep 17 00:00:00 2001
+From b72ec4433cfd9cc59ee6110ec988b4fc67f37459 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Thu, 8 Oct 2026 09:17:06 +0200
 Subject: [PATCH] moe: split the routed experts of a prefill ubatch between the
@@ -584,7 +584,7 @@ index 000000000..750b4494f
 +// The second waits for the card and returns moe_cpu plus the card's weighted sum.
 +ggml_tensor * llama_moe_split_end(ggml_context * ctx, ggml_tensor * moe_cpu, ggml_tensor * ids_cpu, ggml_tensor * cur);
 diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
-index 56a4b53ff..73d10cdef 100644
+index 4527afa66..0dadfcca2 100644
 --- a/tests/CMakeLists.txt
 +++ b/tests/CMakeLists.txt
 @@ -190,6 +190,7 @@ if (NOT WIN32 OR NOT BUILD_SHARED_LIBS)

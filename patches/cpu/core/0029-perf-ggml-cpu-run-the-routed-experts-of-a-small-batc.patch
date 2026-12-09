@@ -1,4 +1,4 @@
-From 8a759fa20e32717b5c9f0733d5b39d3908549361 Mon Sep 17 00:00:00 2001
+From 2bd79cda158831b41cc5e7dbb274013e8d0a9dab Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Wed, 7 Oct 2026 20:28:45 +0200
 Subject: [PATCH] perf(ggml-cpu): run the routed experts of a small batch as

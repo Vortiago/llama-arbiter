@@ -27,7 +27,7 @@ The modules, in the order a turn meets them:
 """
 
 from .backends import (DEFAULT_BACKENDS, by_place, generates, prefills,
-                       read_backend_table)
+                       models_in, read_backend_table, read_table)
 from .identity import (SHELF_MARKS, client_facts, client_kind, conversation_id,
                        copy_is_current, file_safe, last_used, prompt_key,
                        session_key, short_key, worth_keeping)
@@ -57,7 +57,7 @@ from .protocol.systemone import (SYSTEMONE, SYSTEMONE_LETTERS,
                                  systemone_says)
 from .protocol.sse import (ANTHROPIC_PING, PING, anthropic, opening_event,
                            ping_for, read_event, sse_event, wants_ping)
-from .settings import Tuning
+from .settings import MODEL_SETTINGS, Tuning, model_tuning
 from .sizing import (HEADER_B64, VISION, image_size, image_tokens, images_in,
                      request_cost, token_estimate)
 from .store.backendlog import CacheWatch, cache_event, read_config, read_vision
@@ -69,6 +69,8 @@ from .web.config import CONFIG_FILES, client_config, default_provider, host_only
 from .web.handler import (DROP_HEADERS, INFERENCE, MIME, PASSED, WEB, Handler,
                           on_the_page, passed_paths)
 from .web.server import Server, Stamped
+from .models import Models, asked_model, build_models, store_for
+from .pool.turn import model_fields
 
 __all__ = ["ANTHROPIC_PING", "AnthropicSplice", "Ask", "CONFIG_FILES",
     "CacheWatch", "DEFAULT_BACKENDS", "DROP_HEADERS", "EventLog", "Flow",
@@ -88,6 +90,7 @@ __all__ = ["ANTHROPIC_PING", "AnthropicSplice", "Ask", "CONFIG_FILES",
     "noul_criteria", "on_the_page", "opening_event", "opening_key",
     "parse_cpulist", "passed_paths", "per_second", "ping_for", "prefills",
     "prompt_cuts", "prompt_key", "read_backend_table", "read_config",
+    "read_table", "models_in", "model_tuning", "MODEL_SETTINGS",
     "read_event", "read_nodes", "read_oai", "read_only", "read_vision",
     "tool_errors", "reply_facts", "with_template_effort",
     "take_timings",
@@ -97,4 +100,5 @@ __all__ = ["ANTHROPIC_PING", "AnthropicSplice", "Ask", "CONFIG_FILES",
     "systemone_read", "systemone_says", "template_route", "text_of",
     "timing_fields", "token_estimate", "trim_openings", "wants_ping",
     "wants_stream", "wants_usage", "with_cache_write", "with_usage", "without_ignored",
-    "worth_keeping"]
+    "worth_keeping", "Models", "asked_model", "build_models", "store_for",
+    "model_fields"]

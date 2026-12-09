@@ -1,4 +1,4 @@
-From 4eb2d29e0412fa04d02a7073ff5e6cddb98a2320 Mon Sep 17 00:00:00 2001
+From 3170180133f2c0d01ad109c0b51975009102b21f Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Wed, 2 Dec 2026 22:46:39 +0100
 Subject: [PATCH] ggml-cuda: key a CUDA graph also by its last node's shape
@@ -20,10 +20,10 @@ Claude-Session: https://claude.ai/code/session_01C6MCJC4HTKxvuGjKjqDuqQ
  2 files changed, 8 insertions(+), 7 deletions(-)
 
 diff --git a/ggml/src/ggml-cuda/common.cuh b/ggml/src/ggml-cuda/common.cuh
-index c33008c03..275953134 100644
+index 0727bff78..9bdafe4dd 100644
 --- a/ggml/src/ggml-cuda/common.cuh
 +++ b/ggml/src/ggml-cuda/common.cuh
-@@ -1437,12 +1437,12 @@ struct ggml_tensor_extra_gpu {
+@@ -1464,12 +1464,12 @@ struct ggml_tensor_extra_gpu {
  #define USE_CUDA_GRAPH
  #endif
  
@@ -40,7 +40,7 @@ index c33008c03..275953134 100644
  
      bool operator==(const ggml_cuda_graph_key & other) const {
          return node == other.node && memcmp(ne, other.ne, sizeof(ne)) == 0;
-@@ -1452,8 +1452,8 @@ struct ggml_cuda_graph_key {
+@@ -1479,8 +1479,8 @@ struct ggml_cuda_graph_key {
  struct ggml_cuda_graph_key_hash {
      size_t operator()(const ggml_cuda_graph_key & key) const {
          size_t h = std::hash<const void *>()(key.node);
@@ -52,10 +52,10 @@ index c33008c03..275953134 100644
          return h;
      }
 diff --git a/ggml/src/ggml-cuda/ggml-cuda.cu b/ggml/src/ggml-cuda/ggml-cuda.cu
-index 47cfc3488..2f1f9769c 100644
+index c341b91c7..eb3b58f18 100644
 --- a/ggml/src/ggml-cuda/ggml-cuda.cu
 +++ b/ggml/src/ggml-cuda/ggml-cuda.cu
-@@ -3126,7 +3126,8 @@ static bool ggml_cuda_graph_check_compability(ggml_cgraph * cgraph) {
+@@ -3154,7 +3154,8 @@ static bool ggml_cuda_graph_check_compability(ggml_cgraph * cgraph) {
  static ggml_cuda_graph_key ggml_cuda_graph_get_key(ggml_cgraph * cgraph) {
      ggml_cuda_graph_key key;
      key.node = cgraph->nodes[0];

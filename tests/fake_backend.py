@@ -561,7 +561,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         with be.lock:
             be.requests.append({"method": self.command, "path": path,
                                 "query": f"?{query}" if query else "",
-                                "at": time.time()})
+                                "body": raw, "at": time.time()})
         if path == "/v1/messages" and self._body(raw).get("stream"):
             return self._messages_stream(be, self._body(raw))
         if path in ("/v1/chat/completions", "/chat/completions") \
@@ -809,7 +809,10 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         with be.lock:
             be.chats.append({"slot": slot.id, "cached": cached, "read": read,
                              "key": body.get("prompt_cache_key"),
-                             "probe": is_probe(body)})
+                             "probe": is_probe(body),
+                             # The whole body, so a replay can prove what
+                             # reached the backend.
+                             "body": body})
         return cached, read
 
     def _chat(self, be, body):

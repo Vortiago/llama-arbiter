@@ -1,4 +1,4 @@
-From 187200c746300ce38e8e36a9f4503f7aac1eaa7e Mon Sep 17 00:00:00 2001
+From caf2918f29212a69e0022ce9828b35526a76528d Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Thu, 8 Oct 2026 08:23:41 +0200
 Subject: [PATCH] perf(ggml-cpu): read the experts from a copy local to each
@@ -313,10 +313,10 @@ index 62592b16b..d75693ed8 100644
          return;
      }
 diff --git a/ggml/src/ggml-cpu/ggml-cpu.cpp b/ggml/src/ggml-cpu/ggml-cpu.cpp
-index e40195b0e..febe7bcee 100644
+index c251c6b7e..9e2d50355 100644
 --- a/ggml/src/ggml-cpu/ggml-cpu.cpp
 +++ b/ggml/src/ggml-cpu/ggml-cpu.cpp
-@@ -763,6 +763,12 @@ static void * ggml_backend_cpu_get_proc_address(ggml_backend_reg_t reg, const ch
+@@ -767,6 +767,12 @@ static void * ggml_backend_cpu_get_proc_address(ggml_backend_reg_t reg, const ch
      if (strcmp(name, "ggml_backend_cpu_is_numa") == 0) {
          return (void *)ggml_is_numa;
      }
@@ -330,7 +330,7 @@ index e40195b0e..febe7bcee 100644
          return (void *)ggml_backend_cpu_set_use_ref;
      }
 diff --git a/src/llama-mmap.cpp b/src/llama-mmap.cpp
-index 02e4ede7c..9c73b9564 100644
+index 5f158b6af..708c76762 100644
 --- a/src/llama-mmap.cpp
 +++ b/src/llama-mmap.cpp
 @@ -3,12 +3,16 @@
@@ -350,7 +350,7 @@ index 02e4ede7c..9c73b9564 100644
  
  #ifdef __has_include
      #if __has_include(<unistd.h>)
-@@ -701,10 +705,123 @@ static llama_mmap::ranges ranges_complement(llama_mmap::ranges ranges, size_t li
+@@ -703,10 +707,123 @@ static llama_mmap::ranges ranges_complement(llama_mmap::ranges ranges, size_t li
  }
  #endif
  
@@ -474,7 +474,7 @@ index 02e4ede7c..9c73b9564 100644
      impl(struct llama_file * file, size_t prefetch, bool numa, const llama_mmap::ranges & lazy_ranges) {
          size = file->size();
          int fd = file->file_id();
-@@ -752,6 +869,8 @@ struct llama_mmap::impl {
+@@ -754,6 +871,8 @@ struct llama_mmap::impl {
          }
  
          mapped_fragments.emplace_back(0, file->size());
@@ -483,7 +483,7 @@ index 02e4ede7c..9c73b9564 100644
      }
  
      static void align_range(size_t * first, size_t * last, size_t page_size) {
-@@ -800,9 +919,12 @@ struct llama_mmap::impl {
+@@ -802,9 +921,12 @@ struct llama_mmap::impl {
              }
          }
          mapped_fragments = std::move(new_mapped_fragments);

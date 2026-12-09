@@ -1,4 +1,4 @@
-From d1129085093f0568b9362005577fe930a26582fc Mon Sep 17 00:00:00 2001
+From aa73b08c3e1efbfe33ef8745a1bf981d90482a0e Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Mon, 5 Oct 2026 15:41:53 +0200
 Subject: [PATCH] perf(ggml-cpu): run Q8_0 MUL_MAT_ID experts through

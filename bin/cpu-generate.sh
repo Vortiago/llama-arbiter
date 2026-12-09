@@ -15,8 +15,8 @@ set -euo pipefail
 source "$(dirname "$0")/common.sh"
 
 SERVER=$SERVER_MTP
-MODEL=$MODEL_Q8
-ALIAS=qwen3.8-flash-next-mtp-generate
+MODEL=${MODEL:-$MODEL_Q8}
+ALIAS=${ALIAS:-qwen3.8-flash-next-mtp-generate}
 
 mapfile -t VISION_ARGS < <(vision_args "$MMPROJ")
 mapfile -t TOOLS_ARGS  < <(tools_args)

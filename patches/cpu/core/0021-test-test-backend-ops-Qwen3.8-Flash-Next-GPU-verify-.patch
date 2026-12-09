@@ -1,4 +1,4 @@
-From 40dd640dc72669e43fe689670d448ef3b3d62c41 Mon Sep 17 00:00:00 2001
+From a13390e098ed96d4b314fb8dbaeac34ab09a682d Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Wed, 7 Oct 2026 16:13:53 +0200
 Subject: [PATCH] test(test-backend-ops): Qwen3.8-Flash-Next GPU verify cases
@@ -18,10 +18,10 @@ Claude-Session: https://claude.ai/code/session_01C6MCJC4HTKxvuGjKjqDuqQ
  1 file changed, 24 insertions(+)
 
 diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
-index 0d6c85963..470ffead3 100644
+index c4877ae9b..809a650c6 100644
 --- a/tests/test-backend-ops.cpp
 +++ b/tests/test-backend-ops.cpp
-@@ -16058,6 +16058,10 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+@@ -16321,6 +16321,10 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
              test_cases.emplace_back(new test_gated_delta_net(GGML_TYPE_F32, h, s, 37, 1, 1, false, true,  false, false, false, false, /*g_min=*/-0.05f));
          }
      }
@@ -32,7 +32,7 @@ index 0d6c85963..470ffead3 100644
  
      // gdn + cache cpy fusion
      test_cases.emplace_back(new test_gated_delta_net_cache_fusion(GGML_TYPE_F32, 4, 32,   2, 1));
-@@ -16159,6 +16163,23 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
+@@ -16424,6 +16428,23 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
          test_cases.emplace_back(new test_mul_mat_id(GGML_TYPE_Q8_0, GGML_TYPE_F32, 512, 10, false, 2560, n,  640));
      }
  
@@ -56,7 +56,7 @@ index 0d6c85963..470ffead3 100644
      // SWIGLU at a 27B-class FFN width, fused [gate|up] vs split operands
      // note: same bytes either way, so a backend that indexes them differently shows it here
      for (ggml_type type : {GGML_TYPE_F16, GGML_TYPE_F32, GGML_TYPE_BF16}) {
-@@ -16829,6 +16850,9 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
+@@ -17134,6 +17155,9 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
      for (int n : { 1, 2, 4 }) {
          test_cases.emplace_back(new test_gated_delta_net(GGML_TYPE_F32, 16, 128, n, 1, 3));
      }

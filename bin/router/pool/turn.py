@@ -113,6 +113,15 @@ def read_timings(answer):
             "cache_n": usage.get("cache_read_input_tokens")}
 
 
+def model_fields(served, asked):
+    """The request event's model fields: the model that served, and the one
+    asked for when it was another. A router that names no model writes
+    neither, as it did before it knew of models."""
+    if served is None:
+        return {}
+    return {"model": served, "asked_model": asked if asked != served else None}
+
+
 def name_conversation(ask):
     """Which conversation this turn belongs to, and how the router knew it.
 
@@ -204,7 +213,7 @@ class Turn:
         if once:
             conv, conv_source = once_key(), "once"
         short = short_key(conv) if conv else None
-        # This model's template refuses a late system message. A typed body is
+        # Some templates refuse a late system message. A typed body is
         # built by the handler, and always in order, so asking would parse the
         # whole state again to learn nothing.
         body = ask.body if ask.plan else hoist_system(ask.body)
@@ -215,8 +224,9 @@ class Turn:
                               client=client.kind, path=ask.path)
         # Before anything reads the prompt: the effort changes its first
         # line, so the cuts and the read pass must see it.
-        body, effort = ((body, None) if ask.plan
-                        else with_template_effort(body, ask.path))
+        body, effort, asked_effort = (
+            (body, None, None) if ask.plan
+            else with_template_effort(body, ask.path, pool.tuning.effort_map))
         cuts, messages, system, tools = prompt_cuts(body, pool.tuning)
         # Read here, from the parse prompt_cuts already made.
         errors = tool_errors(messages)
@@ -387,7 +397,9 @@ class Turn:
                 handoff_s=round(handoff_s, 2) if handoff_s is not None else None,
                 readers_on_node=readers,
                 waited_on=waited_on,
-                reasoning_effort=effort)
+                reasoning_effort=effort,
+                asked_effort=asked_effort,
+                **model_fields(pool.model, (ask.plan or asked or {}).get("model")))
             read = {"read_prompt_n": read_stats.get("read_prompt_n"),
                     "read_cache_n": read_stats.get("read_cache_n")}
             pool.note_request(conv, be, ask.path, took, waited, started,

@@ -1,4 +1,4 @@
-From 63b0233bbb73a97cb78c1fef225cc5a229eb36f5 Mon Sep 17 00:00:00 2001
+From 029a8fd83c056e6858d14a1d0ab26cb9f2264c48 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Wed, 7 Oct 2026 11:54:58 +0200
 Subject: [PATCH] test(test-backend-ops): Qwen3.8-Flash-Next expert perf cases,
@@ -11,17 +11,18 @@ GGML_TEST_THREADS sets the CPU backend's threads. The default of half the
 hardware threads spans both sockets of a two-node machine, where a backend
 runs on one.
 ---
- tests/test-backend-ops.cpp | 12 +++++++++++-
- 1 file changed, 11 insertions(+), 1 deletion(-)
+ tests/test-backend-ops.cpp | 13 ++++++++++++-
+ 1 file changed, 12 insertions(+), 1 deletion(-)
 
 diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
-index b48223b9d..0d6c85963 100644
+index b1a1684f0..c4877ae9b 100644
 --- a/tests/test-backend-ops.cpp
 +++ b/tests/test-backend-ops.cpp
-@@ -16151,6 +16151,14 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
-     // Qwen3.8-Flash-Next pooled indexer prefill.
+@@ -16415,6 +16415,15 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
      test_cases.emplace_back(new test_lightning_indexer(128, 4, 1088, 1024, 1, 1, GGML_TYPE_F32));
      test_cases.emplace_back(new test_lightning_indexer(128, 4, 1088, 1024, 1, 1, GGML_TYPE_Q4_0));
+     test_cases.emplace_back(new test_lightning_indexer(128, 4, 1088, 1024, 1, 1, GGML_TYPE_F8_E4M3));
++
 +    // Qwen3.8-Flash-Next experts at Q8_0: 512 of them, 10 used a token. gate and
 +    // up are 2560 -> 640, down is 640 -> 2560. 1 token is a plain decode, 4 an
 +    // MTP verify at n-max 3, 512 a prefill ubatch.
@@ -33,7 +34,7 @@ index b48223b9d..0d6c85963 100644
      // SWIGLU at a 27B-class FFN width, fused [gate|up] vs split operands
      // note: same bytes either way, so a backend that indexes them differently shows it here
      for (ggml_type type : {GGML_TYPE_F16, GGML_TYPE_F32, GGML_TYPE_BF16}) {
-@@ -17508,7 +17516,9 @@ int main(int argc, char ** argv) {
+@@ -17812,7 +17821,9 @@ int main(int argc, char ** argv) {
          ggml_backend_reg_t reg = ggml_backend_dev_backend_reg(dev);
          auto ggml_backend_set_n_threads_fn = (ggml_backend_set_n_threads_t) ggml_backend_reg_get_proc_address(reg, "ggml_backend_set_n_threads");
          if (ggml_backend_set_n_threads_fn) {

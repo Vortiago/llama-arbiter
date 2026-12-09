@@ -1,4 +1,4 @@
-From 5c9e6356376c8e140bee7ae8c5ab28262de52306 Mon Sep 17 00:00:00 2001
+From bf1813baf6536061247beb85f28ade531697286f Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Tue, 13 Oct 2026 23:52:47 +0200
 Subject: [PATCH] ggml-backend: do not compute a split with a custom op behind
@@ -41,7 +41,7 @@ Claude-Session: https://claude.ai/code/session_01C6MCJC4HTKxvuGjKjqDuqQ
  create mode 100644 tests/test-backend-sched-gate.cpp
 
 diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
-index f8629768f..8d8fc06a9 100644
+index d300ae900..024dbcd9d 100644
 --- a/ggml/src/ggml-backend.cpp
 +++ b/ggml/src/ggml-backend.cpp
 @@ -2365,6 +2365,14 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
@@ -60,10 +60,10 @@ index f8629768f..8d8fc06a9 100644
          for (int input_id = 0; input_id < split->n_inputs; input_id++) {
              struct ggml_tensor * input = split->inputs[input_id];
 diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
-index add77f57f..f016b64ae 100644
+index 2b4105efd..df2c7db0f 100644
 --- a/tests/CMakeLists.txt
 +++ b/tests/CMakeLists.txt
-@@ -446,6 +446,9 @@ if (NOT LLAMA_USE_SYSTEM_GGML)
+@@ -448,6 +448,9 @@ if (NOT LLAMA_USE_SYSTEM_GGML)
  
      # Needs non-public ggml{,-backend}-impl.h
      llama_build_and_test(test-alloc.cpp  LABEL "behavior backend"  LINK ggml)

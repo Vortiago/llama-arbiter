@@ -42,6 +42,10 @@ class Link:
     def slots(self, be, timeout=None):
         return self._get(be["url"] + "/slots", timeout)
 
+    def models(self, be, timeout=None):
+        """What /v1/models answers: the model this backend serves."""
+        return self._get(be["url"] + "/v1/models", timeout)
+
     def metrics(self, be, timeout=None):
         """The text /metrics answers, not json: the caller parses it."""
         return self._get(be["url"] + "/metrics", timeout, raw=True)

@@ -1,4 +1,4 @@
-From 447e71c7dc4dcdfda2bc68c76f29be4486b78d0d Mon Sep 17 00:00:00 2001
+From c3ac5287dcb52d53121a37474d494c1f4f5325aa Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Mon, 5 Oct 2026 16:40:42 +0200
 Subject: [PATCH] perf(ggml-cpu): log the sparse prefill union per token group
@@ -24,7 +24,7 @@ Claude-Session: https://claude.ai/code/session_01PSPFwkoM7cKXVVQWfzQpjs
  1 file changed, 23 insertions(+)
 
 diff --git a/ggml/src/ggml-cpu/ops.cpp b/ggml/src/ggml-cpu/ops.cpp
-index 5533771d7..eb589dc57 100644
+index bb7495f25..6b6a7a7e6 100644
 --- a/ggml/src/ggml-cpu/ops.cpp
 +++ b/ggml/src/ggml-cpu/ops.cpp
 @@ -9843,6 +9843,25 @@ static bool ggml_fa_sparse_lists_fit(const int32_t * counts, int64_t n_lists) {

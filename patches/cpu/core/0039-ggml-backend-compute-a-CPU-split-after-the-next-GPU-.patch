@@ -1,4 +1,4 @@
-From 8de68e4ec1e76447fa2536bb2402406f65dc8fb7 Mon Sep 17 00:00:00 2001
+From 851df7d3d03fa7bf5b9ae74f2d9e3bd06f93a7e7 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Wed, 2 Dec 2026 22:49:51 +0100
 Subject: [PATCH] ggml-backend: compute a CPU split after the next GPU split is
@@ -93,7 +93,7 @@ index 815488f88..b3835d019 100644
  
  bool ggml_backend_is_meta(ggml_backend_t backend) {
 diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
-index 7b1d1b19a..5d338a425 100644
+index 20b841ade..57c02d8fe 100644
 --- a/ggml/src/ggml-backend.cpp
 +++ b/ggml/src/ggml-backend.cpp
 @@ -1229,6 +1229,10 @@ struct ggml_backend_sched {
@@ -342,7 +342,7 @@ index 91f835af3..b7414da62 100644
  
  /**
 diff --git a/ggml/src/ggml-cpu/ggml-cpu.cpp b/ggml/src/ggml-cpu/ggml-cpu.cpp
-index febe7bcee..c8938cc66 100644
+index 9e2d50355..6a671fc0f 100644
 --- a/ggml/src/ggml-cpu/ggml-cpu.cpp
 +++ b/ggml/src/ggml-cpu/ggml-cpu.cpp
 @@ -207,6 +207,8 @@ static const struct ggml_backend_i ggml_backend_cpu_i = {
@@ -355,10 +355,10 @@ index febe7bcee..c8938cc66 100644
  
  static ggml_guid_t ggml_backend_cpu_guid(void) {
 diff --git a/ggml/src/ggml-cuda/common.cuh b/ggml/src/ggml-cuda/common.cuh
-index 275953134..c7381be81 100644
+index 9bdafe4dd..baa660f48 100644
 --- a/ggml/src/ggml-cuda/common.cuh
 +++ b/ggml/src/ggml-cuda/common.cuh
-@@ -1468,6 +1468,11 @@ struct ggml_backend_cuda_context {
+@@ -1495,6 +1495,11 @@ struct ggml_backend_cuda_context {
      std::string name;
      cudaEvent_t copy_event = nullptr;
  
@@ -371,10 +371,10 @@ index 275953134..c7381be81 100644
      cudaStream_t streams[GGML_CUDA_MAX_DEVICES][GGML_CUDA_MAX_STREAMS] = {};
      bool stream_used[GGML_CUDA_MAX_DEVICES][GGML_CUDA_MAX_STREAMS] = {};
 diff --git a/ggml/src/ggml-cuda/ggml-cuda.cu b/ggml/src/ggml-cuda/ggml-cuda.cu
-index 2f1f9769c..b94ec4c9a 100644
+index eb3b58f18..d59c594fb 100644
 --- a/ggml/src/ggml-cuda/ggml-cuda.cu
 +++ b/ggml/src/ggml-cuda/ggml-cuda.cu
-@@ -998,6 +998,9 @@ ggml_backend_cuda_context::~ggml_backend_cuda_context() {
+@@ -1005,6 +1005,9 @@ ggml_backend_cuda_context::~ggml_backend_cuda_context() {
      if (copy_event != nullptr) {
          CUDA_CHECK(cudaEventDestroy(copy_event));
      }
@@ -384,7 +384,7 @@ index 2f1f9769c..b94ec4c9a 100644
      for (int i = 0; i < GGML_CUDA_MAX_DEVICES; ++i) {
          for (int j = 0; j < GGML_CUDA_MAX_STREAMS; ++j) {
              if (streams[i][j] != nullptr) {
-@@ -3866,6 +3869,80 @@ static void ggml_backend_cuda_graph_optimize(ggml_backend_t backend, ggml_cgraph
+@@ -3894,6 +3897,80 @@ static void ggml_backend_cuda_graph_optimize(ggml_backend_t backend, ggml_cgraph
      }
  }
  
@@ -465,7 +465,7 @@ index 2f1f9769c..b94ec4c9a 100644
  static const ggml_backend_i ggml_backend_cuda_interface = {
      /* .get_name                = */ ggml_backend_cuda_get_name,
      /* .free                    = */ ggml_backend_cuda_free,
-@@ -3883,6 +3960,8 @@ static const ggml_backend_i ggml_backend_cuda_interface = {
+@@ -3911,6 +3988,8 @@ static const ggml_backend_i ggml_backend_cuda_interface = {
      /* .event_record            = */ ggml_backend_cuda_event_record,
      /* .event_wait              = */ ggml_backend_cuda_event_wait,
      /* .graph_optimize          = */ ggml_backend_cuda_graph_optimize,
@@ -488,7 +488,7 @@ index 2e5c6de7a..198dec7de 100644
  
  static const char * ggml_backend_et_device_get_name(ggml_backend_dev_t dev) {
 diff --git a/ggml/src/ggml-hexagon/ggml-hexagon.cpp b/ggml/src/ggml-hexagon/ggml-hexagon.cpp
-index ddbd35a9e..9a911d825 100644
+index 24dccfa91..02226d7a2 100644
 --- a/ggml/src/ggml-hexagon/ggml-hexagon.cpp
 +++ b/ggml/src/ggml-hexagon/ggml-hexagon.cpp
 @@ -3166,6 +3166,8 @@ static struct ggml_backend_i hexagon_backend_i = {
@@ -527,10 +527,10 @@ index bcd70c797..3576513ec 100644
  
  static ggml_guid_t ggml_backend_metal_guid(void) {
 diff --git a/ggml/src/ggml-opencl/ggml-opencl.cpp b/ggml/src/ggml-opencl/ggml-opencl.cpp
-index 635dcc011..dbf30f12b 100644
+index 4b2d222af..e07bc2ba0 100644
 --- a/ggml/src/ggml-opencl/ggml-opencl.cpp
 +++ b/ggml/src/ggml-opencl/ggml-opencl.cpp
-@@ -13383,6 +13383,8 @@ static ggml_backend_i ggml_backend_opencl_i = {
+@@ -1796,6 +1796,8 @@ static ggml_backend_i ggml_backend_opencl_i = {
      /* .event_record            = */ NULL,
      /* .event_wait              = */ NULL,
      /* .graph_optimize          = */ NULL,
@@ -540,10 +540,10 @@ index 635dcc011..dbf30f12b 100644
  
  ggml_backend_t ggml_backend_opencl_init(void) {
 diff --git a/ggml/src/ggml-openvino/ggml-openvino.cpp b/ggml/src/ggml-openvino/ggml-openvino.cpp
-index def89208a..3465f4e74 100644
+index 848db4e08..e25cb5939 100644
 --- a/ggml/src/ggml-openvino/ggml-openvino.cpp
 +++ b/ggml/src/ggml-openvino/ggml-openvino.cpp
-@@ -1330,6 +1330,8 @@ static const ggml_backend_i ggml_backend_openvino_interface = {
+@@ -1589,6 +1589,8 @@ static const ggml_backend_i ggml_backend_openvino_interface = {
      /* .event_record            = */ NULL,
      /* .event_wait              = */ NULL,
      /* .graph_optimize          = */ NULL,
@@ -553,10 +553,10 @@ index def89208a..3465f4e74 100644
  
  int ggml_backend_openvino_get_device_count() {
 diff --git a/ggml/src/ggml-rpc/ggml-rpc.cpp b/ggml/src/ggml-rpc/ggml-rpc.cpp
-index 92796e6c0..2b3de458b 100644
+index fe1a60268..9a70e5941 100644
 --- a/ggml/src/ggml-rpc/ggml-rpc.cpp
 +++ b/ggml/src/ggml-rpc/ggml-rpc.cpp
-@@ -1393,6 +1393,8 @@ static ggml_backend_i ggml_backend_rpc_interface = {
+@@ -1398,6 +1398,8 @@ static ggml_backend_i ggml_backend_rpc_interface = {
      /* .event_record            = */ ggml_backend_rpc_event_record,
      /* .event_wait              = */ ggml_backend_rpc_event_wait,
      /* .graph_optimize          = */ NULL,
@@ -566,10 +566,10 @@ index 92796e6c0..2b3de458b 100644
  
  ggml_backend_buffer_type_t ggml_backend_rpc_buffer_type(const char * endpoint, uint32_t device) {
 diff --git a/ggml/src/ggml-sycl/ggml-sycl.cpp b/ggml/src/ggml-sycl/ggml-sycl.cpp
-index 6fd21909a..a213651f0 100644
+index f586a3360..22884e82b 100644
 --- a/ggml/src/ggml-sycl/ggml-sycl.cpp
 +++ b/ggml/src/ggml-sycl/ggml-sycl.cpp
-@@ -7319,6 +7319,8 @@ static ggml_backend_i ggml_backend_sycl_interface = {
+@@ -7339,6 +7339,8 @@ static ggml_backend_i ggml_backend_sycl_interface = {
      /* .event_record            = */ ggml_backend_sycl_event_record,
      /* .event_wait              = */ ggml_backend_sycl_event_wait,
      /* .graph_optimize          = */ ggml_backend_sycl_graph_optimize,
@@ -592,10 +592,10 @@ index 996c57e35..64f379155 100644
  
  static ggml_guid_t ggml_backend_remoting_guid() {
 diff --git a/ggml/src/ggml-vulkan/ggml-vulkan.cpp b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
-index e80fb170d..75032e6a9 100644
+index c5cf921c1..89a004dca 100644
 --- a/ggml/src/ggml-vulkan/ggml-vulkan.cpp
 +++ b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
-@@ -17238,6 +17238,8 @@ static ggml_backend_i ggml_backend_vk_interface = {
+@@ -17448,6 +17448,8 @@ static ggml_backend_i ggml_backend_vk_interface = {
      /* .event_record            = */ ggml_backend_vk_event_record,
      /* .event_wait              = */ ggml_backend_vk_event_wait,
      /* .graph_optimize          = */ ggml_vk_graph_optimize,
@@ -644,10 +644,10 @@ index 05bf41d99..c674a3400 100644
  
  static ggml_guid_t ggml_backend_zendnn_guid(void) {
 diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
-index 46fd38d5f..56a4b53ff 100644
+index 906600858..4527afa66 100644
 --- a/tests/CMakeLists.txt
 +++ b/tests/CMakeLists.txt
-@@ -444,6 +444,8 @@ if (NOT LLAMA_USE_SYSTEM_GGML)
+@@ -446,6 +446,8 @@ if (NOT LLAMA_USE_SYSTEM_GGML)
      llama_build_and_test(test-alloc.cpp  LABEL "behavior backend"  LINK ggml)
  endif()
  
