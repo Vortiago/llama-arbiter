@@ -114,7 +114,7 @@ def prepared(recorded, max_new, seed, slot, as_router):
     recorded. The slot, the cache, the seed and the cap are added."""
     raw = json.dumps(recorded).encode()
     if as_router:
-        raw, _ = with_template_effort(hoist_system(raw), "/v1/messages")
+        raw, _, _ = with_template_effort(hoist_system(raw), "/v1/messages")
     body = json.loads(raw)
     cap = body.get("max_tokens")
     if max_new is not None:
