@@ -293,11 +293,13 @@ def with_template_effort(body, path, effort_map=()):
     "low", "medium", a level effort_map gives, None for the template's
     default, or "none" where a client turned thinking off.
 
-    On /v1/messages the field is output_config.effort, which the server
-    does not read: the router writes it into chat_template_kwargs, which
-    it does. A level effort_map names becomes the level it gives, written as
-    it stands. Otherwise low and medium map to themselves, and every higher
-    level to the default, which needs no setting. A reasoning_effort the
+    On /v1/messages the field is output_config.effort. The router writes
+    it into chat_template_kwargs, where prompt_cuts reads it. The server
+    copies output_config.effort over that, and refuses a level the template
+    does not know, so a level effort_map names replaces the field as well,
+    written as it stands. Each pair applies once, to the level asked.
+    Otherwise low and medium map to themselves, and every higher level to
+    the default, which needs no setting. A reasoning_effort the
     client set in chat_template_kwargs wins, unmapped. The template writes
     the effort into the first system line, so this runs before anything
     reads the prompt: prompt_cuts keys every cut on chat_template_kwargs.
@@ -323,6 +325,8 @@ def with_template_effort(body, path, effort_map=()):
         return body, None, None
     template["reasoning_effort"] = level
     fields["chat_template_kwargs"] = template
+    if mapped:
+        fields["output_config"] = {**output, "effort": mapped}
     return json.dumps(fields).encode(), level, asked_if_mapped(asked, mapped)
 
 

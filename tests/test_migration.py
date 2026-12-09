@@ -1463,35 +1463,59 @@ class AnEffortMapGivesTheTemplateALevelItKnows(unittest.TestCase):
     template gets, for a template that refuses the level asked. The map's
     level is written as it stands, and the turn reports what was asked."""
 
-    MAP = (("medium", "high"), ("high", "high"))
+    # Two pairs where the level one gives is the level the other asks for:
+    # each level maps once, and no pair chains into the next.
+    MAP = (("medium", "high"), ("high", "xhigh"))
 
-    def effort(self, path, fields):
+    def effort(self, path, fields, effort_map=MAP):
         body = json.dumps(fields).encode()
         sent, effort, asked = router.with_template_effort(body, path,
-                                                          self.MAP)
+                                                          effort_map)
         return body, sent, effort, asked
 
-    def test_a_mapped_level_reaches_the_template_as_the_map_says(self):
+    def test_a_mapped_level_reaches_the_template_once(self):
         _, sent, effort, asked = self.effort(
             "/v1/messages", {"output_config": {"effort": "medium"}})
-        self.assertEqual(json.loads(sent)["chat_template_kwargs"],
-                         {"reasoning_effort": "high"})
-        self.assertEqual((effort, asked), ("high", "medium"))
-
-    def test_the_openai_route_maps_the_level_too(self):
-        _, sent, effort, asked = self.effort(
-            "/v1/chat/completions", {"reasoning_effort": "medium"})
         fields = json.loads(sent)
-        self.assertNotIn("reasoning_effort", fields)
         self.assertEqual(fields["chat_template_kwargs"],
                          {"reasoning_effort": "high"})
+        self.assertEqual(fields["output_config"], {"effort": "high"})
         self.assertEqual((effort, asked), ("high", "medium"))
 
-    def test_a_pair_of_one_level_writes_a_level_the_router_drops(self):
-        """Without the map, high is the template's default and needs no
-        setting."""
+    def test_the_templates_default_level_is_mapped_too(self):
+        """Without a map, high is the template's default and needs no
+        setting. A map that names it sets both fields the server reads."""
         _, sent, effort, asked = self.effort(
             "/v1/messages", {"output_config": {"effort": "high"}})
+        fields = json.loads(sent)
+        self.assertEqual(fields["chat_template_kwargs"],
+                         {"reasoning_effort": "xhigh"})
+        self.assertEqual(fields["output_config"], {"effort": "xhigh"})
+        self.assertEqual((effort, asked), ("xhigh", "high"))
+
+    def test_a_mapped_level_replaces_the_level_the_server_reads(self):
+        """The server copies output_config.effort over the template's
+        level, and answers a level the template refuses with HTTP 400."""
+        _, sent, _, _ = self.effort(
+            "/v1/messages", {"output_config": {"effort": "medium",
+                                               "format": "text"}})
+        self.assertEqual(json.loads(sent)["output_config"],
+                         {"effort": "high", "format": "text"})
+
+    def test_the_openai_route_maps_each_level_once(self):
+        for asked_level, given in (("medium", "high"), ("high", "xhigh")):
+            _, sent, effort, asked = self.effort(
+                "/v1/chat/completions", {"reasoning_effort": asked_level})
+            fields = json.loads(sent)
+            self.assertNotIn("reasoning_effort", fields)
+            self.assertEqual(fields["chat_template_kwargs"],
+                             {"reasoning_effort": given})
+            self.assertEqual((effort, asked), (given, asked_level))
+
+    def test_a_pair_of_one_level_still_writes_the_level(self):
+        _, sent, effort, asked = self.effort(
+            "/v1/messages", {"output_config": {"effort": "high"}},
+            (("high", "high"),))
         self.assertEqual(json.loads(sent)["chat_template_kwargs"],
                          {"reasoning_effort": "high"})
         self.assertEqual((effort, asked), ("high", None))

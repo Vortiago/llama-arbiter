@@ -134,8 +134,12 @@ A template that refuses a level answers every turn that asks for it with
 HTTP 400. `EFFORT_MAP` gives such a template another level, as
 `level=level` pairs, comma separated: `EFFORT_MAP="medium=high"`. The
 router writes the level the map gives as it stands, and leaves a level the
-map does not name to the table above. A request with no effort stays with
-no effort. A value the router cannot read stops it at start.
+map does not name to the table above. Each pair applies once, to the level
+the client asked: with `medium=high,high=xhigh`, `medium` becomes `high`
+and `high` becomes `xhigh`. On `/v1/messages` the mapped level replaces
+`output_config.effort` too, because the server copies that field over the
+template's level. A request with no effort stays with no effort. A value
+the router cannot read stops it at start.
 
 A `reasoning_effort` that the client sets in `chat_template_kwargs` wins on
 `/v1/messages`, and the map does not change it. The template writes the
