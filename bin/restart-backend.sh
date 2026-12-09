@@ -97,6 +97,7 @@ for _ in $(seq 480); do
   kill -0 "$started" 2>/dev/null || break
   sleep 5
 done
+row_wins "$name"
 if [[ $up != 1 ]]; then
   echo "$name did not come up. See $RUN/$name.log" >&2
   echo "it is still drained, so nothing is being sent to it" >&2

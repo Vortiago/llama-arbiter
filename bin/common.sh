@@ -10,17 +10,36 @@ ROOT=${ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}
 # Per-machine settings. Not tracked. See config.local.example.sh.
 # CONFIG_LOCAL names another file; the tests use it to read no machine config.
 CONFIG_LOCAL=${CONFIG_LOCAL:-$ROOT/config.local.sh}
-[[ -f $CONFIG_LOCAL ]] && source "$CONFIG_LOCAL"
 
 # The row wins over the config file: it is the more specific of the two. The
 # start and restart scripts hand the row's VAR=value words over in
-# BACKEND_ROW, and they are set again here, after the config has run.
+# BACKEND_ROW, and in the environment, where the last word of a name wins.
+# They are set again here, after the config has run.
+declare -A row_value=()
 for word in ${BACKEND_ROW:-}; do
   [[ $word =~ ^[A-Za-z_][A-Za-z0-9_]*= ]] ||
     { echo "${0##*/}: a row holds VAR=value words, got '$word'" >&2; exit 1; }
+  name=${word%%=*}
+  row_value[$name]=${!name-}
+done
+[[ -f $CONFIG_LOCAL ]] && source "$CONFIG_LOCAL"
+
+# Before rows named a model the config won, so each row value the config
+# changes is said. start_backend shows the line.
+for name in "${!row_value[@]}"; do
+  [[ ${!name-} == "${row_value[$name]}" ]] ||
+    echo "${0##*/}: row value $name=${row_value[$name]} wins over $name=${!name-} from $CONFIG_LOCAL" >&2
+done
+
+# Only a row sets these. Before rows named a model every script set them
+# itself, so one from the shell or the config changes no backend: a shell
+# may export TEMP for its temporary files.
+unset MODEL ALIAS TEMP TOP_P TOP_K MIN_P
+
+for word in ${BACKEND_ROW:-}; do
   export "${word?}"
 done
-unset word
+unset word name row_value
 
 # The router reads DEFAULT_MODEL too, and refuses a table that names no model
 # beside it. Unexported, the backends would save in their own folders while
