@@ -8,6 +8,10 @@ from ..identity import SHELF_MARKS
 # The file in the default model's slot directory that names that model.
 DEFAULT_MARK = "default-model"
 
+# The endings of the files a store keeps: copies and openings, the pin and
+# opening maps, and a map while it is written.
+STORE_SUFFIXES = (".park", ".json", ".new")
+
 
 class Store:
     """Everything one run keeps on disk: the parked copies, the openings,

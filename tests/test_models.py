@@ -90,6 +90,24 @@ class ABackendBelongsToAModel(TableCase):
                 self.assertIsInstance(said, str)
                 self.assertIn("folder", said)
 
+    def test_a_model_name_the_store_uses_for_a_file_is_refused(self):
+        """The folder of a model sits beside the default model's files."""
+        for name in ("default-model", "pins.json", "openings.json",
+                     "base-x.park", "pins.json.new"):
+            with self.subTest(name=name):
+                said = self.read([row("a0", "alpha"), row("b0", name)],
+                                 DEFAULT_MODEL="alpha")
+                self.assertIsInstance(said, str)
+                self.assertIn(repr(name), said)
+
+    def test_two_model_names_that_differ_only_by_case_are_refused(self):
+        """On a disk that ignores case the two folders are one."""
+        said = self.read([row("a0", "alpha"), row("b0", "Beta"),
+                          row("b1", "beta")], DEFAULT_MODEL="alpha")
+        self.assertIsInstance(said, str)
+        self.assertIn("Beta", said)
+        self.assertIn("case", said)
+
     def test_two_backends_of_one_name_are_refused(self):
         said = self.read([row("a0", "alpha"), row("a0", "beta")],
                          DEFAULT_MODEL="alpha")

@@ -3,6 +3,7 @@
 import json, os, re
 from pathlib import Path
 from .settings import handoff_on
+from .store.files import DEFAULT_MARK, STORE_SUFFIXES
 
 # A prefill is compute bound for tens of minutes. A generation is memory
 # bound for seconds. A turn moves forward in `pref` to the first instance
@@ -72,16 +73,40 @@ def check_names(table, whence):
         raise SystemExit(f"[router] {whence} names {', '.join(twice)} twice")
     models = [be.get("model") for be in table if isinstance(be, dict)]
     for model in models:
-        if model is not None and not (isinstance(model, str)
-                                      and MODEL_NAME_RE.fullmatch(model)
-                                      and ".." not in model):
-            raise SystemExit(f"[router] {whence} has model {model!r}. A model "
-                             f"name is letters, numbers, '.', '_' and '-', "
-                             f"starts with a letter or a number and holds no "
-                             f"'..', because it names a folder in the store")
+        if model is not None:
+            check_model_name(model, whence)
     if None in models and any(model is not None for model in models):
         raise SystemExit(f"[router] {whence} names a model on some backends "
                          f"and not on others. Name one on every backend")
+    check_case(models, whence)
+
+
+def check_model_name(model, whence):
+    """Refuse a model name that cannot be a folder beside the default model's
+    files."""
+    if not (isinstance(model, str) and MODEL_NAME_RE.fullmatch(model)
+            and ".." not in model):
+        raise SystemExit(f"[router] {whence} has model {model!r}. A model "
+                         f"name is letters, numbers, '.', '_' and '-', "
+                         f"starts with a letter or a number and holds no "
+                         f"'..', because it names a folder in the store")
+    if model == DEFAULT_MARK or model.endswith(STORE_SUFFIXES):
+        raise SystemExit(f"[router] {whence} has model {model!r}, which is "
+                         f"the name of a file in the store. A model name is "
+                         f"not {DEFAULT_MARK} and does not end in "
+                         f"{', '.join(STORE_SUFFIXES)}")
+
+
+def check_case(models, whence):
+    """Refuse two model names that differ only by case: on a disk that
+    ignores case their two folders are one."""
+    named = sorted({model for model in models if model is not None})
+    folded = [model.casefold() for model in named]
+    clash = [model for model, fold in zip(named, folded)
+             if folded.count(fold) > 1]
+    if clash:
+        raise SystemExit(f"[router] {whence} has models "
+                         f"{', '.join(clash)}, which differ only by case")
 
 
 def models_in(table, env=None):
