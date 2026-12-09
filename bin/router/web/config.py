@@ -46,7 +46,7 @@ def client_config(kind, host, model, n_ctx, provider=None):
             "provider": {
                 provider: {
                     "npm": "@ai-sdk/openai-compatible",
-                    "name": f"Qwen3.8 Flash Next ({provider})",
+                    "name": f"{model} ({provider})",
                     "options": {
                         "baseURL": f"{base}/v1",
                         # Names the session in every request.
@@ -58,7 +58,7 @@ def client_config(kind, host, model, n_ctx, provider=None):
                     },
                     "models": {
                         model: {
-                            "name": "Qwen3.8 Flash Next (MTP)",
+                            "name": model,
                             "reasoning": True,
                             "attachment": True,
                             "modalities": {
@@ -82,7 +82,7 @@ def client_config(kind, host, model, n_ctx, provider=None):
                 # Gateway discovery keeps only ids that contain "claude" or
                 # "anthropic".
                 "ANTHROPIC_CUSTOM_MODEL_OPTION": model,
-                "ANTHROPIC_CUSTOM_MODEL_OPTION_NAME": "Qwen3.8 Flash Next (MTP)",
+                "ANTHROPIC_CUSTOM_MODEL_OPTION_NAME": model,
                 # A tier left unset names a Claude model this backend lacks.
                 # Background work uses the haiku tier.
                 "ANTHROPIC_DEFAULT_OPUS_MODEL": model,
