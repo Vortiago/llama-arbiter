@@ -296,7 +296,12 @@ another. A router with one model needs none of this, and behaves as before.
   `DRAFT_TYPE`, `CTX` and the sampling. `ALIAS` is the model's name. Every
   row needs `ALIAS`, the default model's rows too: each launch script has an
   alias of its own. A row that sets `MODEL` also sets `DRAFT` (or
-  `DRAFT_TYPE=none`) and `MMPROJ` (or `VISION=0`).
+  `DRAFT_TYPE=none`) and `MMPROJ` (or `VISION=0`). Only a row sets `MODEL`,
+  `ALIAS`, `TEMP`, `TOP_P`, `TOP_K` and `MIN_P`: the shell and
+  `config.local.sh` do not.
+- A row value wins over the same name in `config.local.sh`. Before rows
+  named a model, the config won. The start and restart scripts print each
+  row value that wins over a different value in the config.
 - Each row of the JSON table names its `model`, the same name. The router
   keeps a backend out of service while it reports another name, and the
   dashboard says why.
