@@ -6,6 +6,9 @@ ROOT=${ROOT:-$(cd "$(dirname "$0")" && pwd)}
 # script. Take only RUN from it, in a subshell.
 RUN=${RUN:-$( (source "${CONFIG_LOCAL:-$ROOT/config.local.sh}" >/dev/null 2>&1; echo "${RUN:-}") )}
 RUN=${RUN:-$ROOT/run}
+# With several models the router keeps its pid in ROUTER_RUN (bin/run-lib.sh).
+ROUTER_RUN=${ROUTER_RUN:-$( (source "${CONFIG_LOCAL:-$ROOT/config.local.sh}" >/dev/null 2>&1; echo "${ROUTER_RUN:-}") )}
+ROUTER_RUN=${ROUTER_RUN:-$RUN}
 shopt -s nullglob
 
 # Every pid file, not a fixed list. A backend started by hand, or from an
@@ -28,8 +31,11 @@ ours() {
 # The router stops first, while the backends are still up. It copies every
 # live cache to disk, and no conversation re-reads its prompt after a restart.
 # The copy takes time. The router gets 90 s, a backend 30 s.
-for name in router "${others[@]}"; do
+# WITH_ROUTER=0: the backends only, for a model swap (bin/swap-model.sh).
+procs=("${others[@]}"); [[ ${WITH_ROUTER:-1} == 1 ]] && procs=(router "${procs[@]}")
+for name in "${procs[@]}"; do
   file=$RUN/$name.pid
+  [[ $name == router ]] && file=$ROUTER_RUN/router.pid
   [[ -f $file ]] || continue
   pid=$(cat "$file")
   patience=30
@@ -46,15 +52,4 @@ for name in router "${others[@]}"; do
   fi
   rm -f "$file"
 done
-# The gate, last, unless a swap (bin/swap-model.sh) is what stops this model.
-GATE_RUN=${GATE_RUN:-$ROOT/run-gate}
-if [[ ${KEEP_GATE:-0} != 1 && -f $GATE_RUN/gate.pid ]]; then
-  pid=$(cat "$GATE_RUN/gate.pid")
-  if kill -0 "$pid" 2>/dev/null && tr '\0' ' ' < "/proc/$pid/cmdline" | grep -q -- "-m gate"; then
-    echo "stopping gate"
-    kill "$pid"
-    for _ in $(seq 10); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
-  fi
-  rm -f "$GATE_RUN/gate.pid"
-fi
 echo "stopped"

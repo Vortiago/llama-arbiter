@@ -178,6 +178,7 @@ class Pool:
         self.park_jobs = queue.Queue()
         self.parker = None
         self.stopping = False         # set by stop_parks, and never unset
+        self.closed = False           # set by close: the watch loop ends
         if watch:
             threading.Thread(target=self._watch, daemon=True).start()
 
@@ -561,7 +562,7 @@ class Pool:
     def _watch(self):
         """Check each backend. Read its slot count, context size and
         counters."""
-        while True:
+        while not self.closed:
             for be in self.backends:
                 try:
                     props = self.link.props(be)
@@ -2281,6 +2282,13 @@ class Pool:
                                                name="park", daemon=True)
                 self.parker.start()
         return True
+
+    def close(self):
+        """Retire this pool: a model swap leaves it for another model's.
+        The watch loop ends at its next round, and the park worker once the
+        copies it has are written."""
+        self.closed = True
+        self.stop_parks()
 
     def stop_parks(self):
         """End the park worker once the copies it has are written.

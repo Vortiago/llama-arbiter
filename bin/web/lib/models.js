@@ -1,18 +1,18 @@
 // @ts-check
-// The model gate's line in the header: the model that holds the card, the
-// requests waiting for the other one, a swap in progress. The gate (bin/gate)
-// answers /gate/json; a router without a gate answers 404 and the line stays
-// hidden.
+// The header line for several models (bin/router/models.py): the model that
+// holds the card, the requests waiting for another one, a swap in progress.
+// A router with one model answers /router/models with 404, and the line
+// stays hidden.
 
 /** @typedef {{ from: string, to: string, ok: boolean, seconds: number, at: string, error: string | null }} Swap */
 /** @typedef {{ loaded: string, models: Record<string, string>, swapping: boolean,
  *   swap_to: string | null, waiting: Record<string, number>,
  *   oldest_wait: Record<string, number>, running: number, max_wait: number,
- *   swaps: Swap[] }} GateStatus */
+ *   swaps: Swap[] }} ModelStatus */
 
-/** @param {GateStatus | null} s
+/** @param {ModelStatus | null} s
  * @returns {{ text: string, title: string, busy: boolean } | null} */
-export function gateLine(s) {
+export function modelLine(s) {
   if (!s) return null;
   const id = (/** @type {string} */ name) => s.models[name] ?? name;
   const waits = Object.keys(s.models)
@@ -28,18 +28,18 @@ export function gateLine(s) {
   return { text, title, busy: s.swapping };
 }
 
-/** Fill `<span id="model">` from /gate/json every two seconds. */
-export function wireGate() {
+/** Fill `<span id="model">` from /router/models every two seconds. */
+export function wireModels() {
   const el = document.getElementById("model");
   if (!el) return;
   const tick = async () => {
-    /** @type {GateStatus | null} */
+    /** @type {ModelStatus | null} */
     let s = null;
     try {
-      const r = await fetch("/gate/json", { cache: "no-store" });
+      const r = await fetch("/router/models", { cache: "no-store" });
       if (r.ok) s = await r.json();
-    } catch { /* the gate is down or absent: hide the line */ }
-    const line = gateLine(s);
+    } catch { /* the router is down: hide the line */ }
+    const line = modelLine(s);
     el.hidden = !line;
     if (line) {
       el.textContent = line.text;

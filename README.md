@@ -274,22 +274,22 @@ address.
 
 ## Two models on one card
 
-Set `MODEL_SETS` to two model sets (config.local.example.sh) and `start-all.sh`
-puts the gate (`bin/gate`) on the public port, in front of the router.
+Set `MODEL_SETS` to two model sets (config.local.example.sh). The router then
+serves both, one on the card at a time (`bin/router/models.py`).
 
 - `/v1/models` lists every model. The loaded one has `"status": {"value": "loaded"}`.
 - A request names its model in `"model"`: the model id, the id without `-mtp`,
   or the model set. A request with no known model goes to the loaded one.
-- A request for the other model waits. The gate swaps when the loaded model
+- A request for the other model waits. The router swaps when the loaded model
   has no request running, or when that request has waited `SWAP_MAX_WAIT`
   seconds: then the loaded model takes no new requests until the swap. One
   swap serves every request waiting for that model.
-- A swap (`bin/swap-model.sh`) stops the loaded model's router and gpu
-  instance, which parks the conversations into that model's `RUN`, and starts
-  the other. Both models' weights stay in the page cache. On koishi a swap
-  takes about 20 s to Qwen3.8 and about 15 s to Qwen4.
+- A swap parks the loaded model's conversations into its `RUN`, restarts the
+  backends on the other model (`bin/swap-model.sh`) and moves to a pool on
+  that model's `RUN` and `BLOCK_DIR`. The router stays up. Both models' weights
+  stay in the page cache.
 - The dashboard header names the loaded model, the queue for the other and a
-  swap in progress. `/gate/json` has the same, and the last swaps.
+  swap in progress. `/router/models` has the same, and the last swaps.
 
 ## Tests
 

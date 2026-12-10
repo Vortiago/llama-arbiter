@@ -35,6 +35,15 @@ INFERENCE = {
 }
 
 
+def model_named(body):
+    """The "model" a JSON request body names, or None."""
+    try:
+        request = json.loads(body)
+    except ValueError:
+        return None
+    return request.get("model") if isinstance(request, dict) else None
+
+
 # An allowlist. The backends run with --agent, which is shell and file
 # access with no key. A path not named here must never be reachable from
 # the public port. PASS_THROUGH adds to it, comma separated.
@@ -93,6 +102,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         pass                                   # the router prints its own line
 
     def do_GET(self):
+        if self.path.rstrip("/") == "/router/models":
+            if self.server.models is None:
+                return self._error(404, "this router serves one model")
+            return self._send(200, json.dumps(self.server.models.status()).encode())
         if self.path.rstrip("/") == "/router/json":
             return self._send(200, json.dumps(self.server.pool.status(), indent=2).encode())
         if self.command == "GET" and self.path.split("?")[0] in ("", "/", "/router"):
@@ -364,6 +377,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
         if self.command == "GET" and path in ("/props", "/slots"):
             return self._pool_props(path)
+        models = self.server.models
+        if models and self.command == "GET" and path in ("/models", "/v1/models"):
+            return self._send(200, json.dumps(models.model_list()).encode())
 
         # Both chat apis are POST only. A bodiless GET took a slot, parked
         # every cache on the backend and restored gigabytes before the
@@ -384,6 +400,20 @@ class Handler(http.server.BaseHTTPRequestHandler):
         # first question, so that both phases send the same prompt. Reading
         # the state alone cost the first question a full re-read on
         # production: 351 tokens of a state of 348.
+        if models is None:
+            return self._turn(path, body)
+        # Several models: the request waits until the one it names is on
+        # the card (router/models.py). The pool is read after that, because a
+        # swap points the server at the other model's pool.
+        error = models.enter(models.model_set(model_named(body)))
+        if error:
+            return self._error(503, error)
+        try:
+            return self._turn(path, body)
+        finally:
+            models.leave()
+
+    def _turn(self, path, body):
         plan, sent = None, None
         if path == SYSTEMONE:
             try:

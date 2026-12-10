@@ -163,27 +163,28 @@ if __name__ == "__main__":
 
 
 class SwapModel(unittest.TestCase):
-    """bin/swap-model.sh, the gate's swap, against stub stop-all.sh and start-all.sh."""
+    """bin/swap-model.sh, the router's swap, against stub stop-all.sh and start-all.sh."""
 
     def run_swap(self, stop_rc=0, start_rc=0):
         with tempfile.TemporaryDirectory() as tmp:
             log = Path(tmp) / "calls"
             for name, rc in (("stop-all.sh", stop_rc), ("start-all.sh", start_rc)):
                 stub = Path(tmp) / name
-                stub.write_text(f'#!/bin/sh\necho "{name} MODEL_SET=$MODEL_SET KEEP_GATE=${{KEEP_GATE-}}'
+                stub.write_text(f'#!/bin/sh\necho "{name} RUN=${{RUN-}} MODEL_SET=$MODEL_SET WITH_ROUTER=${{WITH_ROUTER-}}'
                                 f' PLACE_COPIES=${{PLACE_COPIES-}} PRIME=${{PRIME-}}" >> {log}\nexit {rc}\n')
                 stub.chmod(0o755)
-            env = {"PATH": os.environ["PATH"], "HOME": tmp, "ROOT": tmp}
+            # RUN from the router's environment must not reach the scripts.
+            env = {"PATH": os.environ["PATH"], "HOME": tmp, "ROOT": tmp, "RUN": "/old/run"}
             done = subprocess.run(["bash", str(BIN / "swap-model.sh"), "qwen4", "qwen38"],
                                   env=env, capture_output=True, text=True, timeout=30)
             calls = log.read_text().splitlines() if log.exists() else []
             return done.returncode, calls
 
-    def test_stops_the_old_stack_keeping_the_gate_then_starts_the_new_in_place(self):
+    def test_restarts_the_backends_only_on_the_new_model_in_place(self):
         code, calls = self.run_swap()
         self.assertEqual(code, 0)
-        self.assertEqual(calls, ["stop-all.sh MODEL_SET=qwen4 KEEP_GATE=1 PLACE_COPIES= PRIME=",
-                                 "start-all.sh MODEL_SET=qwen38 KEEP_GATE= PLACE_COPIES=0 PRIME=0"])
+        self.assertEqual(calls, ["stop-all.sh RUN= MODEL_SET=qwen4 WITH_ROUTER=0 PLACE_COPIES= PRIME=",
+                                 "start-all.sh RUN= MODEL_SET=qwen38 WITH_ROUTER=0 PLACE_COPIES=0 PRIME=0"])
 
     def test_a_failed_start_fails_the_swap(self):
         code, calls = self.run_swap(start_rc=1)

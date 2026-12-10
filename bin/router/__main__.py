@@ -1,8 +1,9 @@
 """Read the environment once, wire the router, and serve."""
 
-import argparse, os, signal, socket, sys, threading, time
+import argparse, json, os, signal, socket, subprocess, sys, threading, time
 from pathlib import Path
 from .backends import read_backend_table
+from .models import Models
 from .pool.pool import Pool
 from .settings import Tuning
 from .store.events import EventLog
@@ -30,6 +31,64 @@ def build(env=None):
     return pool, whence
 
 
+def park_everything(pool):
+    """Copy every live cache out, before the backends go away: at shutdown
+    and before a model swap. A cache only exists in a slot."""
+    # The worker's copy first. park_all skips a record being copied.
+    began = time.time()
+    if not pool.drain_parks(pool.tuning.park_all_timeout):
+        print("[router] a copy on the worker did not land in time", flush=True)
+    parked = pool.park_all(timeout=pool.tuning.park_all_timeout,
+                           budget=max(1.0, pool.tuning.park_all_budget
+                                      - (time.time() - began)))
+    kept = pool.save_pins()
+    print(f"[router] parked {parked} conversation(s), wrote {kept} pin(s)",
+          flush=True)
+    pool.events.flush()
+
+
+def model_swapper(server, env):
+    """The Models for ROUTER_MODELS, or None for one model.
+
+    ROUTER_MODELS is JSON: {model set: {"id", "run", "block_dir"}}, written
+    by bin/run-lib.sh from MODEL_SETS. MODEL_SET is the one up now. A swap
+    parks the loaded model's conversations, runs SWAP_CMD OLD NEW to restart
+    the backends on the new model, and points the server at a Pool built on
+    the new model's RUN and BLOCK_DIR."""
+    if not env.get("ROUTER_MODELS"):
+        return None
+    sets = json.loads(env["ROUTER_MODELS"])
+    state = env.get("MODEL_STATE")
+
+    def record(name):
+        if state:
+            Path(state).write_text(name + "\n")
+
+    def swap(old, new):
+        pool = server.pool
+        park_everything(pool)
+        pool.close()
+        done = subprocess.run([env["SWAP_CMD"], old, new])
+        if done.returncode != 0:
+            raise RuntimeError(f"{env['SWAP_CMD']} {old} {new} exited with {done.returncode}")
+        fresh, _ = build(dict(env, RUN=sets[new]["run"], BLOCK_DIR=sets[new]["block_dir"]))
+        # The dashboard's last ten minutes go on across the swap.
+        fresh.history, fresh.machine = pool.history, pool.machine
+        fresh.adopt()
+        stop = time.time() + 120
+        while not all(be["up"] for be in fresh.backends):
+            if time.time() > stop:
+                fresh.close()
+                raise RuntimeError(f"the {new} backends did not come up")
+            time.sleep(0.2)
+        server.pool = fresh
+        record(new)
+
+    record(env["MODEL_SET"])
+    return Models({name: m["id"] for name, m in sets.items()}, loaded=env["MODEL_SET"],
+                  swap=swap, max_wait=float(env.get("SWAP_MAX_WAIT") or 300))
+
+
 if __name__ == "__main__":
     sys.stdout = Stamped(sys.stdout)
     sys.stderr = Stamped(sys.stderr)
@@ -40,39 +99,29 @@ if __name__ == "__main__":
     Server.address_family = socket.AF_INET6 if ":" in args.host else socket.AF_INET
     POOL, BACKENDS_FROM = build()
     POOL.adopt()
+    server = Server((args.host, args.port), Handler)
+    server.pool = POOL
+    server.models = model_swapper(server, os.environ)
 
     stopping = threading.Event()
 
     def shut_down(signum, frame):
-        """Copy every live cache out before the backends go away. A cache
-        only exists in a slot."""
         if stopping.is_set():
             sys.exit(1)           # a second signal means stop arguing
         stopping.set()
         print("[router] stopping, parking caches", flush=True)
-        # The worker's copy first. park_all skips a record being copied, and
-        # sys.exit kills the daemon worker mid-copy.
-        began = time.time()
-        if not POOL.drain_parks(POOL.tuning.park_all_timeout):
-            print("[router] a copy on the worker did not land in time",
-                  flush=True)
-        parked = POOL.park_all(timeout=POOL.tuning.park_all_timeout,
-                               budget=max(1.0, POOL.tuning.park_all_budget
-                                          - (time.time() - began)))
-        kept = POOL.save_pins()
-        print(f"[router] parked {parked} conversation(s), wrote {kept} pin(s)",
-              flush=True)
-        # sys.exit drops what the daemon writer still holds.
-        POOL.events.flush()
+        # sys.exit kills the daemon worker mid-copy, so park first.
+        park_everything(server.pool)
         sys.exit(0)
 
     signal.signal(signal.SIGTERM, shut_down)
     signal.signal(signal.SIGINT, shut_down)
     print(f"[router] {len(POOL.backends)} backend(s) from {BACKENDS_FROM}: "
           f"{', '.join(b['name'] for b in POOL.backends)}", flush=True)
+    if server.models:
+        print(f"[router] models {server.models.models}, loaded {server.models.loaded}",
+              flush=True)
     print(f"[router] listening on {args.host}:{args.port}", flush=True)
-    server = Server((args.host, args.port), Handler)
-    server.pool = POOL
     server.passed = passed_paths()
     server.control_key = os.environ.get("ROUTER_CONTROL_KEY")
     if not server.control_key:

@@ -4,18 +4,20 @@
 
 RUN=${RUN:-$ROOT/run}
 ROUTER_PORT=${ROUTER_PORT:-8090}
-# The gate (bin/gate) when MODEL_SETS names more than one model. It outlives
-# every model's RUN, so it keeps its own.
-GATE_RUN=${GATE_RUN:-$ROOT/run-gate}
-GATE_PORT=${GATE_PORT:-8090}
-gated() { (( $(wc -w <<< "${MODEL_SETS:-}") > 1 )); }
-if gated; then PUBLIC_PORT=$GATE_PORT; else PUBLIC_PORT=$ROUTER_PORT; fi
+# The router outlives a model swap, so with several models its pid and log
+# live in ROUTER_RUN, not in the model's RUN.
+ROUTER_RUN=${ROUTER_RUN:-$RUN}
+several_models() { (( $(wc -w <<< "${MODEL_SETS:-}") > 1 )); }
 
 # Keep the last run's log. A restart is when it is needed, and the tools that
 # read these logs read whole files.
-keep_log() { [[ -f $RUN/$1.log ]] && mv -f "$RUN/$1.log" "$RUN/$1.log.prev"; return 0; }
+keep_log() { local d; d=$(pid_dir "$1"); [[ -f $d/$1.log ]] && mv -f "$d/$1.log" "$d/$1.log.prev"; return 0; }
 
-alive() { [[ -f $RUN/$1.pid ]] && kill -0 "$(cat "$RUN/$1.pid")" 2>/dev/null; }
+# Where a process keeps its pid and log: the router in ROUTER_RUN, a backend
+# in its model's RUN.
+pid_dir() { if [[ $1 == router ]]; then echo "${ROUTER_RUN:-$RUN}"; else echo "$RUN"; fi; }
+
+alive() { local d; d=$(pid_dir "$1"); [[ -f $d/$1.pid ]] && kill -0 "$(cat "$d/$1.pid")" 2>/dev/null; }
 
 # Is this pid still what we started? A pid file goes stale when anyone starts
 # a server by hand, and Linux reuses pids.
@@ -63,10 +65,16 @@ start_router() {
   # directory it sits in, in front of whatever the operator already set:
   # `python3 bin/router.py` inherited that, and overwriting it here took it
   # away from the router alone, while the backends kept it.
-  PYTHONPATH="$ROOT/bin${PYTHONPATH:+:$PYTHONPATH}" \
+  mkdir -p "$ROUTER_RUN"
+  local models=()
+  # Several models: the router swaps them on the card (bin/router/models.py).
+  several_models && models=(ROUTER_MODELS="$(router_models)" MODEL_SET="$MODEL_SET"
+    MODEL_STATE="$ROUTER_RUN/loaded" SWAP_CMD="$ROOT/bin/swap-model.sh"
+    SWAP_MAX_WAIT="${SWAP_MAX_WAIT:-300}")
+  env "${models[@]}" PYTHONPATH="$ROOT/bin${PYTHONPATH:+:$PYTHONPATH}" \
         nohup python3 -m router --host "${ROUTER_HOST:-::}" \
-        --port "$ROUTER_PORT" > "$RUN/router.log" 2>&1 &
-  echo $! > "$RUN/router.pid"
+        --port "$ROUTER_PORT" > "$ROUTER_RUN/router.log" 2>&1 &
+  echo $! > "$ROUTER_RUN/router.pid"
   wait_for "$ROUTER_PORT" router 60 /router/json
 }
 
@@ -134,36 +142,19 @@ place_copies() { # place_copies [node ...]
 }
 
 # config.local.sh exports the loaded model's settings (RUN, MODELS,
-# MODEL_NAME, ...). The gate and its swaps must not inherit them: a swap
-# sources config.local.sh again with the other MODEL_SET.
+# MODEL_NAME, ...). A lookup for another model must not inherit them.
 clean_env() { env -i PATH="$PATH" HOME="$HOME" USER="${USER:-}" LANG="${LANG:-C.UTF-8}" "$@"; }
 
-gate_alive() { [[ -f $GATE_RUN/gate.pid ]] && kill -0 "$(cat "$GATE_RUN/gate.pid")" 2>/dev/null; }
-
-# The one place the gate starts. Each model set's id is the alias its backend
-# reports, read from config.local.sh with that MODEL_SET. A swap runs
-# start-all.sh with the gate up: then there is nothing to do.
-start_gate() {
-  gate_alive && return 0
-  mkdir -p "$GATE_RUN"
-  local args=() set id
+# ROUTER_MODELS for the router, as JSON: each model set's id (the alias its
+# backend reports), RUN and BLOCK_DIR, read from config.local.sh with that
+# MODEL_SET.
+router_models() {
+  local set
   for set in $MODEL_SETS; do
-    id=$(clean_env MODEL_SET="$set" bash -c 'source "$1/bin/common.sh" >/dev/null 2>&1; echo "$MODEL_NAME-mtp"' _ "$ROOT")
-    args+=(--model "$set=$id")
-  done
-  [[ -f $GATE_RUN/gate.log ]] && mv -f "$GATE_RUN/gate.log" "$GATE_RUN/gate.log.prev"
-  echo "starting gate..."
-  clean_env PYTHONPATH="$ROOT/bin" \
-        nohup python3 -m gate --host "${GATE_HOST:-::}" --port "$GATE_PORT" \
-        --upstream "http://127.0.0.1:$ROUTER_PORT" --loaded "$MODEL_SET" \
-        --swap-cmd "$ROOT/bin/swap-model.sh" --max-wait "${SWAP_MAX_WAIT:-300}" \
-        --state "$GATE_RUN/loaded" "${args[@]}" > "$GATE_RUN/gate.log" 2>&1 &
-  echo $! > "$GATE_RUN/gate.pid"
-  local waited=0
-  until curl -sf "http://127.0.0.1:$GATE_PORT/gate/json" >/dev/null 2>&1; do
-    gate_alive || { echo "gate stopped. See $GATE_RUN/gate.log" >&2; return 1; }
-    (( waited++ < 30 )) || { echo "gate did not start within 30s" >&2; return 1; }
-    sleep 1
-  done
-  echo "  gate ready on :$GATE_PORT"
+    clean_env MODEL_SET="$set" bash -c 'source "$1/bin/common.sh" >/dev/null 2>&1
+      printf "%s\t%s\t%s\t%s\n" "$MODEL_SET" "$MODEL_NAME-mtp" "${RUN:-$1/run}" "${BLOCK_DIR:-}"' _ "$ROOT"
+  done | python3 -c '
+import json, sys
+rows = [line.rstrip("\n").split("\t") for line in sys.stdin if line.strip()]
+print(json.dumps({s: {"id": i, "run": r, "block_dir": b or None} for s, i, r, b in rows}))'
 }

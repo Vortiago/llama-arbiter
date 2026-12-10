@@ -13,6 +13,9 @@ class Server(http.server.ThreadingHTTPServer):
     # in the module so that two servers in one process cannot share them by
     # accident.
     pool = None
+    # router/models.py when several models take turns on the card; None for
+    # one model.
+    models = None
     passed = PASSED
     provider = None
     # The shared secret the control endpoints need, or None. None leaves them

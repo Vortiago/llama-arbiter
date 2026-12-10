@@ -7,7 +7,10 @@ source "$ROOT/bin/common.sh"
 mkdir -p "$RUN"
 source "$ROOT/bin/run-lib.sh"
 
-for name in $(backend_names) router; do
+# WITH_ROUTER=0: the backends only. A model swap (bin/swap-model.sh) runs
+# this while the router stays up.
+procs=$(backend_names); [[ ${WITH_ROUTER:-1} == 1 ]] && procs+=" router"
+for name in $procs; do
   alive "$name" && { echo "$name is already running. Run ./stop-all.sh first." >&2; exit 1; }
 done
 
@@ -52,14 +55,9 @@ while read -r name port script rest; do
   fi
 done < <(backend_rows)
 
+[[ ${WITH_ROUTER:-1} == 1 ]] || exit 0
 echo "starting router..."
 start_router
-
-# More than one model in MODEL_SETS: the gate takes the public port and swaps
-# the model on the card (bin/gate). A swap runs this script with the gate up.
-if gated; then
-  start_gate
-fi
 
 # `|| true`: neither command is needed to serve, and under `set -e` a missing
 # one must not end the script here.
@@ -69,7 +67,7 @@ tailnet=$(tailscale ip -4 2>/dev/null | head -1 || true)
 echo
 echo "ready. Send requests to:"
 if [[ -n $tailnet ]]; then
-  echo "  http://$tailnet:$PUBLIC_PORT   (tailscale)"
+  echo "  http://$tailnet:$ROUTER_PORT   (tailscale)"
 fi
-echo "  http://${lan:-127.0.0.1}:$PUBLIC_PORT   (lan)"
-echo "  dashboard: http://${tailnet:-${lan:-127.0.0.1}}:$PUBLIC_PORT/router"
+echo "  http://${lan:-127.0.0.1}:$ROUTER_PORT   (lan)"
+echo "  dashboard: http://${tailnet:-${lan:-127.0.0.1}}:$ROUTER_PORT/router"

@@ -13,7 +13,7 @@ import { views } from "./views/registry.js";
 import { loadCSS, every } from "./lib/templates.js";
 import { withTransition } from "./lib/render.js";
 import { wireTheme, wireErrorBar } from "./lib/chrome.js";
-import { wireGate } from "./lib/gate.js";
+import { wireModels } from "./lib/models.js";
 
 const stage = /** @type {HTMLElement} */ (document.getElementById("stage"));
 
@@ -112,7 +112,7 @@ function syncNav(id) {
 // Page chrome: theme toggle and error bar (lib/chrome.js).
 wireTheme();
 wireErrorBar();
-wireGate();
+wireModels();
 
 window.addEventListener("hashchange", () => switchView(viewIdFromHash()));
 switchView(viewIdFromHash());
