@@ -45,6 +45,11 @@
 # MODEL_NAME=qwen4-35b-a3b, so the backends report the model they run.
 # PRIME_SKIP='*00002-of-00002.gguf', N_CPU_MOE=38 at CTX 262144, DRAFT_TYPE=mtp
 # (its DFlash2 draft is no faster than Qwen3.8). run/exp/qwen4-rel9 has the sweep.
+# koishi runs Qwen4 on llama.cpp-rel91 (10 Dec 2026): rel9 plus the fused-MoE input
+# fix, and GOMP_SPINCOUNT=30000 in the gpu row only. The gpu backend computes each
+# CPU expert layer as its own graph, so its threads would otherwise sleep and be
+# woken 38 times a step: +15% generate alone, +10% while the readers read, the
+# readers unchanged (run/exp/spin-ab). The readers keep the default 0.
 
 # The draft kind, the same on every backend: a slot file carries the draft's
 # state, and a backend with another kind drops it. mtp (default) or dflash2.
