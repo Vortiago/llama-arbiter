@@ -3,6 +3,7 @@
 import hmac, http.client, http.server, json, os, select, socket, threading, time
 from pathlib import Path
 from ..identity import client_facts, client_kind, session_key, short_key
+from ..card import SwapFailed
 from ..models import Models
 from ..pool.turn import Ask
 from ..protocol.body import request_shape
@@ -424,8 +425,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     systemone_body(plan, plan["questions"][0])).encode()
             except Refused as err:
                 return self._error(400, str(err))
-        self._models().turn(
-            Ask(path, body, session_key(self.headers), plan, sent), self)
+        try:
+            self._models().turn(
+                Ask(path, body, session_key(self.headers), plan, sent), self)
+        except SwapFailed as err:
+            self._error(503, str(err))
 
     def _model_list(self, models):
         """/v1/models for every model the table names, the default first.
@@ -441,6 +445,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             entry = entry or {"object": "model", "created": 0,
                               "owned_by": "llama-arbiter"}
             entry["id"] = model
+            if models.card:
+                # As llama-server's own router mode says it.
+                entry["status"] = {"value": "loaded" if model == models.card.loaded
+                                   else "unloaded"}
             listed.append(entry)
         return {"object": "list", "data": listed}
 

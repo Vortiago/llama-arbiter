@@ -69,6 +69,9 @@ class Models:
         """`pools` maps each model to its pool, the default first."""
         self.pools = dict(pools)
         self.default = default
+        # The Card when the models take turns on one card (CARD_TURNS=1),
+        # else None: every model's backends serve at once.
+        self.card = None
 
     @classmethod
     def of(cls, pool):
@@ -99,8 +102,18 @@ class Models:
         return self.select(asked_model(body, plan))
 
     def turn(self, ask, client):
-        """Run one turn on the pool its body selects."""
-        return self.select_for(ask.body, ask.plan).turn(ask, client)
+        """Run one turn on the pool its body selects. With a card, wait for
+        that model's turn on it, and run a request that names no served
+        model on the model loaded now. Raises SwapFailed (router/card.py)
+        when the swap this turn waited for failed."""
+        if self.card is None:
+            return self.select_for(ask.body, ask.plan).turn(ask, client)
+        said = asked_model(ask.body, ask.plan)
+        model = self.card.enter(said if said in self.pools else None)
+        try:
+            return self.pools[model].turn(ask, client)
+        finally:
+            self.card.leave()
 
     def backends(self):
         """Every backend of every model, the default model's first."""
@@ -137,6 +150,8 @@ class Models:
                              "up": any(row["up"] for row in part["backends"]),
                              "disk": part["disk"], "openings": part["openings"]}
                             for model, part in parts.items()]
+        if self.card:
+            merged["card"] = self.card.status()
         return merged
 
     def adopt(self):

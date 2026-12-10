@@ -1,0 +1,131 @@
+"""The router with a Card in front of two models' pools: a request for the
+model off the card swaps, /v1/models says which model is loaded, and the
+status carries the card.
+
+Both stub backends stay up: the swap here only records its call. What a real
+swap does to the backends is bin/swap-model.sh's (test_launch_scripts.py).
+"""
+import json
+import sys
+import threading
+import unittest
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "bin"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import router
+import test_end_to_end
+from router.card import Card
+from test_end_to_end import EndToEnd, wait_for
+from test_card import Recorder
+
+
+class TwoModels(EndToEnd):
+    """Two models, each on its own stub backend, and a Card with alpha
+    loaded. The tests are in the subclasses."""
+
+    def setUp(self):
+        super().setUp()
+        tuning = test_end_to_end.SANDBOX.tuning
+        table = [dict(self.stub("a0", 0, model="alpha",
+                                store=router.store_for("alpha", "alpha", self.root)),
+                      model="alpha"),
+                 dict(self.stub("b0", 0, model="beta",
+                                store=router.store_for("beta", "alpha", self.root)),
+                      model="beta")]
+        self.models = router.build_models(table, {}, "alpha", tuning=tuning,
+                                          run=self.root, events=Recorder())
+        self.pools.extend(self.models.pools.values())
+        self.assertTrue(wait_for(lambda: all(be["up"] for be in self.models.backends())))
+        self.swaps = []
+        self.failing = None
+
+        def swap(old, new):
+            self.swaps.append((old, new))
+            if new == self.failing:
+                raise RuntimeError(f"{new} did not start")
+
+        self.models.card = Card(list(self.models.pools), "alpha", swap)
+        server = router.Server(("127.0.0.1", 0), router.Handler)
+        server.pool = self.models.default_pool
+        server.models = self.models
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.servers.append((server, thread))
+        self.url = f"http://127.0.0.1:{server.server_address[1]}"
+
+    def get(self, path):
+        with urllib.request.urlopen(self.url + path, timeout=10) as reply:
+            return json.load(reply)
+
+    def ask(self, model):
+        body = {"messages": [{"role": "user", "content": "hello"}], "max_tokens": 2}
+        if model:
+            body["model"] = model
+        request = urllib.request.Request(
+            self.url + "/v1/chat/completions", data=json.dumps(body).encode(),
+            headers={"Content-Type": "application/json"}, method="POST")
+        try:
+            with urllib.request.urlopen(request, timeout=30) as reply:
+                return reply.status
+        except urllib.error.HTTPError as err:
+            return err.code
+
+
+class CardInFrontOfTwoModels(TwoModels):
+
+    def test_v1_models_says_which_model_is_loaded(self):
+        for path in ("/v1/models", "/models"):
+            got = {m["id"]: m["status"]["value"] for m in self.get(path)["data"]}
+            self.assertEqual(got, {"alpha": "loaded", "beta": "unloaded"})
+
+    def test_the_loaded_model_and_any_other_name_answer_without_a_swap(self):
+        for model in ("alpha", None, "a-client-name"):
+            self.assertEqual(self.ask(model), 200)
+        self.assertEqual(self.swaps, [])
+        self.assertEqual((len(self.a0.answers), len(self.b0.answers)), (3, 0))
+
+    def test_the_other_model_swaps_and_answers_there(self):
+        self.assertEqual(self.ask("beta"), 200)
+        self.assertEqual(self.swaps, [("alpha", "beta")])
+        self.assertEqual((len(self.a0.answers), len(self.b0.answers)), (0, 1))
+        # Now beta holds the card: a name it does not know stays there.
+        self.assertEqual(self.ask("a-client-name"), 200)
+        self.assertEqual(len(self.b0.answers), 2)
+
+    def test_a_failed_swap_answers_503(self):
+        self.failing = "beta"
+        self.assertEqual(self.ask("beta"), 503)
+        self.assertEqual(self.swaps, [("alpha", "beta"), ("beta", "alpha")])
+
+    def test_the_status_carries_the_card(self):
+        self.ask("beta")
+        card = self.get("/router/json")["card"]
+        self.assertEqual((card["loaded"], card["swap_to"]), ("beta", None))
+        self.assertEqual(card["models"], ["alpha", "beta"])
+
+
+class WithoutACard(TwoModels):
+    """CARD_TURNS off: both models serve at once, as before."""
+
+    def setUp(self):
+        super().setUp()
+        self.models.card = None
+
+    def test_v1_models_has_no_load_state(self):
+        for m in self.get("/v1/models")["data"]:
+            self.assertNotIn("status", m)
+
+    def test_each_model_answers_without_a_swap(self):
+        self.assertEqual(self.ask("beta"), 200)
+        self.assertEqual(self.swaps, [])
+
+    def test_the_status_has_no_card(self):
+        self.assertNotIn("card", self.get("/router/json"))
+
+
+if __name__ == "__main__":
+    unittest.main()
