@@ -334,6 +334,15 @@ class StopAll(unittest.TestCase):
     def test_model_sets_names_the_models_to_stop(self):
         self.assertEqual(self.stop(MODEL_SETS="qwen38"), ["qwen38"])
 
+    def test_a_model_whose_config_sets_no_run_uses_the_default_run(self):
+        # The config's RUN for the loaded model must not leak into the other's.
+        (self.tmp / "config.local.sh").write_text(
+            f'MODEL_SETS="qwen4 qwen38"\nMODEL_SET=${{MODEL_SET:-qwen4}}\n'
+            f'[[ $MODEL_SET == qwen4 ]] && RUN={self.tmp}/run-qwen4\n')
+        (self.tmp / "run").mkdir()
+        (self.tmp / "run-qwen38" / "gpu0_0.pid").rename(self.tmp / "run" / "gpu0_0.pid")
+        self.assertEqual(self.stop(MODEL_SETS="qwen38", ROOT=str(self.tmp)), ["qwen38"])
+
 
 class RouterModels(unittest.TestCase):
     """bin/run-lib.sh router_models: what the router learns of each model."""

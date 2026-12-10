@@ -3,8 +3,13 @@
 set -uo pipefail
 ROOT=${ROOT:-$(cd "$(dirname "$0")" && pwd)}
 # Do not source the launch config here: a broken setting must not stop this
-# script. Take only single settings from it, in a subshell.
-config() { (source "${CONFIG_LOCAL:-$ROOT/config.local.sh}" >/dev/null 2>&1; eval "echo \"\${$1:-}\""); }
+# script. Take only single settings from it: config NAME [MODEL_SET], in a
+# clean environment, so this script's own RUN cannot leak into another model's.
+config() {
+  env -i PATH="$PATH" HOME="$HOME" ROOT="$ROOT" CONFIG_LOCAL="${CONFIG_LOCAL:-}" \
+      MODEL_SET="${2:-${MODEL_SET:-}}" bash -c \
+    'source "${CONFIG_LOCAL:-$ROOT/config.local.sh}" >/dev/null 2>&1; echo "${!1:-}"' _ "$1"
+}
 RUN=${RUN:-$(config RUN)}
 RUN=${RUN:-$ROOT/run}
 # With several models the router keeps its pid in ROUTER_RUN (bin/run-lib.sh).
@@ -19,7 +24,7 @@ runs=("$RUN")
 sets=${MODEL_SETS-$(config MODEL_SETS)}
 if [[ -n $sets ]]; then
   runs=()
-  for set in $sets; do runs+=("$(export MODEL_SET=$set; config RUN)"); done
+  for set in $sets; do runs+=("$(config RUN "$set")"); done
 fi
 
 # Every pid file, not a fixed list. A backend started by hand, or from an
