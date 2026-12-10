@@ -155,10 +155,13 @@ SAMPLING=(--temp "${TEMP:-1.0}" --top-p "${TOP_P:-0.95}" --top-k "${TOP_K:-20}"
           --min-p "${MIN_P:-0.0}")
 # draft_args <draft-file>: the speculative flags, empty for DRAFT_TYPE=none.
 # 3 drafted tokens for both draft types: a verify step runs at most 4 tokens
-# fast (QSA).
+# fast (QSA). DRAFT=none: no draft file. The MTP draft then uses the head
+# inside the model, if the model holds one (Qwen4 does). A separate file put
+# the same tensors on the card again.
 draft_args() {
   [[ $DRAFT_TYPE == none ]] && return 0
-  printf '%s\n' --model-draft "$1" --spec-type "draft-$DRAFT_TYPE" --spec-draft-n-max 3
+  [[ $1 == none ]] || printf '%s\n' --model-draft "$1"
+  printf '%s\n' --spec-type "draft-$DRAFT_TYPE" --spec-draft-n-max 3
 }
 mapfile -t MTP_ARGS < <(draft_args "$DRAFT")
 

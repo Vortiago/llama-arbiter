@@ -124,6 +124,14 @@ class Draft(unittest.TestCase):
                           " --spec-type draft-dflash2 --spec-draft-n-max 3", out, script)
             self.assertNotIn("draft-mtp", out, script)
 
+    def test_draft_none_drafts_with_the_mtp_head_inside_the_model(self):
+        # Qwen4's own GGUF holds the MTP head. A separate MTP file loaded the
+        # same 32 tensors onto the card a second time: 1388 MiB.
+        code, out, _ = launch("qwen-mtp.sh", DRAFT="none")
+        self.assertEqual(code, 0)
+        self.assertIn("--spec-type draft-mtp --spec-draft-n-max 3", out)
+        self.assertNotIn("--model-draft", out)
+
     def test_an_unknown_draft_type_is_refused(self):
         code, _, err = launch("qwen-mtp.sh", DRAFT_TYPE="eagle")
         self.assertNotEqual(code, 0)
