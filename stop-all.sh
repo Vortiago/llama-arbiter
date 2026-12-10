@@ -3,20 +3,32 @@
 set -uo pipefail
 ROOT=${ROOT:-$(cd "$(dirname "$0")" && pwd)}
 # Do not source the launch config here: a broken setting must not stop this
-# script. Take only RUN from it, in a subshell.
-RUN=${RUN:-$( (source "${CONFIG_LOCAL:-$ROOT/config.local.sh}" >/dev/null 2>&1; echo "${RUN:-}") )}
+# script. Take only single settings from it, in a subshell.
+config() { (source "${CONFIG_LOCAL:-$ROOT/config.local.sh}" >/dev/null 2>&1; eval "echo \"\${$1:-}\""); }
+RUN=${RUN:-$(config RUN)}
 RUN=${RUN:-$ROOT/run}
 # With several models the router keeps its pid in ROUTER_RUN (bin/run-lib.sh).
-ROUTER_RUN=${ROUTER_RUN:-$( (source "${CONFIG_LOCAL:-$ROOT/config.local.sh}" >/dev/null 2>&1; echo "${ROUTER_RUN:-}") )}
+ROUTER_RUN=${ROUTER_RUN:-$(config ROUTER_RUN)}
 ROUTER_RUN=${ROUTER_RUN:-$RUN}
 shopt -s nullglob
 
+# Every model's backends: a model swap (bin/swap-model.sh) leaves the other
+# model's processes alive, checkpointed. Each model keeps its pid files in its
+# own RUN. MODEL_SETS from the environment limits the stop to those models.
+runs=("$RUN")
+sets=${MODEL_SETS-$(config MODEL_SETS)}
+if [[ -n $sets ]]; then
+  runs=()
+  for set in $sets; do runs+=("$(export MODEL_SET=$set; config RUN)"); done
+fi
+
 # Every pid file, not a fixed list. A backend started by hand, or from an
 # older table, must stop too.
-others=()
-for file in "$RUN"/*.pid; do
-  name=${file##*/}; name=${name%.pid}
-  [[ $name == router ]] || others+=("$name")
+files=()
+for run in "${runs[@]}"; do
+  for file in "${run:-$ROOT/run}"/*.pid; do
+    [[ ${file##*/} == router.pid ]] || files+=("$file")
+  done
 done
 
 # Check /proc before a kill. A pid file goes stale when anyone starts a backend
@@ -32,10 +44,9 @@ ours() {
 # live cache to disk, and no conversation re-reads its prompt after a restart.
 # The copy takes time. The router gets 90 s, a backend 30 s.
 # WITH_ROUTER=0: the backends only, for a model swap (bin/swap-model.sh).
-procs=("${others[@]}"); [[ ${WITH_ROUTER:-1} == 1 ]] && procs=(router "${procs[@]}")
-for name in "${procs[@]}"; do
-  file=$RUN/$name.pid
-  [[ $name == router ]] && file=$ROUTER_RUN/router.pid
+[[ ${WITH_ROUTER:-1} == 1 ]] && files=("$ROUTER_RUN/router.pid" "${files[@]}")
+for file in "${files[@]}"; do
+  name=${file##*/}; name=${name%.pid}
   [[ -f $file ]] || continue
   pid=$(cat "$file")
   patience=30
