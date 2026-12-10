@@ -28,7 +28,9 @@ MIN_GEN = 16
 
 # A sample row is long (machine gauges, cache totals). It starts
 # {"ts":...,"event":"sample","seconds":...}: take those two, parse nothing else.
-SAMPLE = re.compile(r'^\{"ts":([0-9.]+),"event":"sample","seconds":([0-9.]+)')
+SAMPLE = re.compile(r'^\{"ts":\s*([0-9.]+),\s*"event":\s*"sample",\s*"seconds":\s*([0-9.]+)')
+# Which rows to parse. The event name is a quoted value, whatever the spacing.
+KIND = re.compile(r'"event":\s*"(sample|request|swap)"')
 
 
 def percentiles(values):
@@ -80,11 +82,14 @@ class ModelStats:
             return
         self.offsets[path] = start + end
         for raw in chunk[:end].decode("utf-8", "replace").splitlines():
-            if '"event":"sample"' in raw:
+            kind = KIND.search(raw)
+            if not kind:
+                continue
+            if kind[1] == "sample":
                 m = SAMPLE.match(raw)
                 if m:
                     self.samples[model].append((float(m[1]), float(m[2])))
-            elif '"event":"request"' in raw or '"event":"swap"' in raw:
+            else:
                 try:
                     row = json.loads(raw)
                 except ValueError:

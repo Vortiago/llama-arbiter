@@ -109,6 +109,13 @@ class Stats(unittest.TestCase):
             f.write("\n")
         self.assertEqual(self.model(self.stats.summary("hour", now=NOW), "qwen4")["totals"]["requests"], 2)
 
+    def test_reads_json_with_any_spacing(self):
+        path = self.dirs["qwen4"] / f"cache-events-{DAY}.jsonl"
+        path.write_text(json.dumps(request(NOW + 1, gen=1)) + "\n"
+                        + json.dumps({"ts": NOW + 30, "event": "sample", "seconds": 60.0}) + "\n")
+        q4 = self.model(self.stats.summary("hour", now=NOW), "qwen4")
+        self.assertEqual((q4["totals"]["requests"], q4["totals"]["card_s"]), (1, 60.0))
+
     def test_counts_requests_per_client(self):
         self.write("qwen4", [request(NOW + 1, client="curl"), request(NOW + 2, client="curl"),
                              request(NOW + 3)])
