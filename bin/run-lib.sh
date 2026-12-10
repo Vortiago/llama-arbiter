@@ -133,6 +133,11 @@ place_copies() { # place_copies [node ...]
   for pid in "${pids[@]}"; do wait "$pid" || true; done
 }
 
+# config.local.sh exports the loaded model's settings (RUN, MODELS,
+# MODEL_NAME, ...). The gate and its swaps must not inherit them: a swap
+# sources config.local.sh again with the other MODEL_SET.
+clean_env() { env -i PATH="$PATH" HOME="$HOME" USER="${USER:-}" LANG="${LANG:-C.UTF-8}" "$@"; }
+
 gate_alive() { [[ -f $GATE_RUN/gate.pid ]] && kill -0 "$(cat "$GATE_RUN/gate.pid")" 2>/dev/null; }
 
 # The one place the gate starts. Each model set's id is the alias its backend
@@ -143,12 +148,12 @@ start_gate() {
   mkdir -p "$GATE_RUN"
   local args=() set id
   for set in $MODEL_SETS; do
-    id=$(MODEL_SET=$set bash -c 'source "$1/bin/common.sh" >/dev/null 2>&1; echo "$MODEL_NAME-mtp"' _ "$ROOT")
+    id=$(clean_env MODEL_SET="$set" bash -c 'source "$1/bin/common.sh" >/dev/null 2>&1; echo "$MODEL_NAME-mtp"' _ "$ROOT")
     args+=(--model "$set=$id")
   done
   [[ -f $GATE_RUN/gate.log ]] && mv -f "$GATE_RUN/gate.log" "$GATE_RUN/gate.log.prev"
   echo "starting gate..."
-  PYTHONPATH="$ROOT/bin${PYTHONPATH:+:$PYTHONPATH}" \
+  clean_env PYTHONPATH="$ROOT/bin" \
         nohup python3 -m gate --host "${GATE_HOST:-::}" --port "$GATE_PORT" \
         --upstream "http://127.0.0.1:$ROUTER_PORT" --loaded "$MODEL_SET" \
         --swap-cmd "$ROOT/bin/swap-model.sh" --max-wait "${SWAP_MAX_WAIT:-300}" \
