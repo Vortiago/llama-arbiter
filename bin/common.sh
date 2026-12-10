@@ -112,9 +112,12 @@ export GOMP_SPINCOUNT=${GOMP_SPINCOUNT:-0}
 
 SAMPLING=(--temp 1.0 --top-p 0.95 --top-k 20 --min-p 0.0)
 # draft_args <draft-file>: the speculative flags. 3 drafted tokens for both
-# draft types: a verify step runs at most 4 tokens fast (QSA).
+# draft types: a verify step runs at most 4 tokens fast (QSA). DRAFT=none: no
+# draft file. The MTP draft then uses the head inside the model, if the model
+# holds one (Qwen4 does). A separate file put the same tensors on the card again.
 draft_args() {
-  printf '%s\n' --model-draft "$1" --spec-type "draft-$DRAFT_TYPE" --spec-draft-n-max 3
+  [[ $1 == none ]] || printf '%s\n' --model-draft "$1"
+  printf '%s\n' --spec-type "draft-$DRAFT_TYPE" --spec-draft-n-max 3
 }
 mapfile -t MTP_ARGS < <(draft_args "$DRAFT")
 
