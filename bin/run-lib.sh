@@ -62,6 +62,80 @@ start_backend() { # start_backend <name> <port> <script> [VAR=value ...]
   echo "    took $((SECONDS - began))s"
 }
 
+# row_model <VAR=value ...>: the model a row serves, its ALIAS, or nothing for
+# a table that names no model.
+row_model() {
+  local word model=
+  for word in "$@"; do [[ $word == ALIAS=* ]] && model=${word#ALIAS=}; done
+  echo "$model"
+}
+
+# start_backends [model]: start the rows of one model, or every row, in table
+# order. One at a time: each backend reads its weights to warm its page cache,
+# and a second instance on the same socket maps what the first one read.
+# Stops at the first backend that does not come up.
+start_backends() {
+  local want=${1-} name port script rest
+  while read -r name port script rest; do
+    [[ -n $name ]] || continue
+    # shellcheck disable=SC2086  # rest is a list of VAR=value words, by design
+    [[ -z $want || $(row_model $rest) == "$want" ]] || continue
+    # shellcheck disable=SC2086
+    start_backend "$name" "$port" "$script" $rest || return 1
+    # A backend that turns the prefill split on pays a one-time expert pin on
+    # its first split. Do it now, before the readers start and take the memory
+    # bus. Set WARM_MOE_SPLIT=0 to skip it and let the first prompt pay instead.
+    if [[ ${WARM_MOE_SPLIT:-1} == 1 && $rest =~ LLAMA_MOE_SPLIT=([1-9][0-9]*) ]]; then
+      warm_moe_split "$port"
+    fi
+  done < <(backend_rows)
+}
+
+# stop_backend <name> [patience]: stop one backend by its pid file. The launch
+# scripts exec, so the pid is the server itself, and it needs time to release
+# its memory: `patience` seconds (30), then SIGKILL. Check /proc before each
+# kill: a pid file goes stale when anyone starts a backend by hand, and Linux
+# reuses pids.
+stop_backend() {
+  local name=$1 patience=${2:-30} file=$RUN/$1.pid pid
+  [[ -f $file ]] || return 0
+  pid=$(cat "$file")
+  if [[ -n $pid ]] && kill -0 "$pid" 2>/dev/null && ours "$pid"; then
+    echo "stopping $name"
+    kill "$pid" 2>/dev/null
+    for _ in $(seq "$patience"); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
+    kill -0 "$pid" 2>/dev/null && ours "$pid" && kill -9 "$pid" 2>/dev/null
+  elif [[ -n $pid ]] && kill -0 "$pid" 2>/dev/null; then
+    echo "$name: pid $pid is something else now, leaving it alone" >&2
+  fi
+  rm -f "$file"
+  return 0
+}
+
+# stop_backends <model>: stop the rows of one model.
+stop_backends() {
+  local name port script rest
+  while read -r name port script rest; do
+    [[ -n $name ]] || continue
+    # shellcheck disable=SC2086
+    [[ $(row_model $rest) == "$1" ]] && stop_backend "$name"
+  done < <(backend_rows)
+  return 0
+}
+
+# card_model: with CARD_TURNS=1, the model whose backends start: the one the
+# router loaded last (RUN/card-loaded), or DEFAULT_MODEL when no row serves
+# that one. The router reads the same file (card_for in router/__main__.py).
+card_model() {
+  local model name port script rest
+  model=$(cat "$RUN/card-loaded" 2>/dev/null || true)
+  while read -r name port script rest; do
+    # shellcheck disable=SC2086
+    [[ -n $model && $(row_model $rest) == "$model" ]] && { echo "$model"; return 0; }
+  done < <(backend_rows)
+  echo "${DEFAULT_MODEL:-}"
+}
+
 # The one place the router starts. Source common.sh first: it reads
 # config.local.sh, which exports ROUTER_BACKENDS.
 start_router() {

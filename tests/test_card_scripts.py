@@ -1,0 +1,132 @@
+"""The launch side of card turns (bin/run-lib.sh): which rows a model owns,
+which rows start-all.sh and bin/swap-model.sh start and stop, and how one
+backend stops.
+
+start_backend and stop_backend are replaced by stubs that print their call,
+so no backend starts. stop_backend itself runs against a process that looks
+like a backend.
+"""
+import os
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+BIN = Path(__file__).resolve().parent.parent / "bin"
+
+TABLE = """
+a0 8080 qwen-mtp.sh ALIAS=alpha CTX=1
+b0 8081 qwen-mtp.sh CTX=2 ALIAS=beta
+b1 8082 cpu-generate.sh ALIAS=beta
+"""
+
+STUBS = ('start_backend() { echo "start $1 $2 $3 ${*:4}"; }; '
+         'stop_backend() { echo "stop $1"; }; ')
+
+
+def run_lib(script, run, **env):
+    """Source run-lib.sh with BACKENDS above, the stubs, then `script`.
+    Returns (exit code, stdout lines, stderr)."""
+    done = subprocess.run(
+        ["bash", "-c", f'source "{BIN}/run-lib.sh"; '
+         'backend_rows() { printf "%s\\n" "$BACKENDS" | sed "/^$/d"; }; '
+         + STUBS + script],
+        env={"PATH": os.environ["PATH"], "HOME": str(run), "RUN": str(run),
+             "ROOT": str(BIN.parent), "BACKENDS": TABLE, **env},
+        capture_output=True, text=True, timeout=30)
+    return done.returncode, done.stdout.splitlines(), done.stderr
+
+
+class Rows(unittest.TestCase):
+
+    def setUp(self):
+        self.run_dir = Path(tempfile.mkdtemp(prefix="card-scripts-"))
+        self.addCleanup(subprocess.run, ["rm", "-rf", str(self.run_dir)])
+
+    def test_a_rows_model_is_its_alias(self):
+        _, out, _ = run_lib('row_model CTX=1 ALIAS=beta; row_model CTX=1', self.run_dir)
+        self.assertEqual(out, ["beta", ""])
+
+    def test_start_backends_starts_the_rows_of_one_model(self):
+        code, out, err = run_lib("start_backends beta", self.run_dir)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(out, ["start b0 8081 qwen-mtp.sh CTX=2 ALIAS=beta",
+                               "start b1 8082 cpu-generate.sh ALIAS=beta"])
+
+    def test_start_backends_with_no_model_starts_every_row(self):
+        _, out, _ = run_lib("start_backends", self.run_dir)
+        self.assertEqual([line.split()[1] for line in out], ["a0", "b0", "b1"])
+
+    def test_a_failed_start_stops_start_backends(self):
+        code, out, _ = run_lib('start_backend() { echo "start $1"; return 1; }; start_backends beta',
+                               self.run_dir)
+        self.assertNotEqual(code, 0)
+        self.assertEqual(out, ["start b0"])
+
+    def test_stop_backends_stops_the_rows_of_one_model(self):
+        _, out, _ = run_lib("stop_backends beta", self.run_dir)
+        self.assertEqual(out, ["stop b0", "stop b1"])
+
+    def test_the_card_model_is_the_one_last_loaded(self):
+        (self.run_dir / "card-loaded").write_text("beta\n")
+        _, out, _ = run_lib("card_model", self.run_dir, DEFAULT_MODEL="alpha")
+        self.assertEqual(out, ["beta"])
+
+    def test_the_card_model_is_the_default_when_none_was_loaded(self):
+        _, out, _ = run_lib("card_model", self.run_dir, DEFAULT_MODEL="alpha")
+        self.assertEqual(out, ["alpha"])
+
+    def test_a_loaded_model_no_row_serves_gives_the_default(self):
+        (self.run_dir / "card-loaded").write_text("gone\n")
+        _, out, _ = run_lib("card_model", self.run_dir, DEFAULT_MODEL="alpha")
+        self.assertEqual(out, ["alpha"])
+
+
+def fake_backend(test):
+    """A process that looks like a backend to `ours`. Not a child of the
+    test: a killed child stays a zombie that kill -0 still sees."""
+    out = subprocess.run(["bash", "-c", "(exec -a llama-server sleep 60) >/dev/null 2>&1 & echo $!"],
+                         capture_output=True, text=True, check=True)
+    pid = int(out.stdout)
+    test.addCleanup(lambda: subprocess.run(["kill", "-9", str(pid)], capture_output=True))
+    return pid
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+
+
+class StopBackend(unittest.TestCase):
+
+    def setUp(self):
+        self.run_dir = Path(tempfile.mkdtemp(prefix="card-stop-"))
+        self.addCleanup(subprocess.run, ["rm", "-rf", str(self.run_dir)])
+
+    def stop(self, name):
+        return subprocess.run(["bash", "-c", f'source "{BIN}/run-lib.sh"; stop_backend {name}'],
+                              env={"PATH": os.environ["PATH"], "RUN": str(self.run_dir),
+                                   "ROOT": str(BIN.parent)},
+                              capture_output=True, text=True, timeout=60)
+
+    def test_stops_the_backend_and_removes_its_pid_file(self):
+        pid = fake_backend(self)
+        (self.run_dir / "b0.pid").write_text(f"{pid}\n")
+        self.stop("b0")
+        self.assertFalse(alive(pid))
+        self.assertFalse((self.run_dir / "b0.pid").exists())
+
+    def test_leaves_a_pid_that_is_something_else_now(self):
+        other = subprocess.Popen(["sleep", "60"])
+        self.addCleanup(other.kill)
+        (self.run_dir / "b0.pid").write_text(f"{other.pid}\n")
+        done = self.stop("b0")
+        self.assertIsNone(other.poll())
+        self.assertIn("something else", done.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
