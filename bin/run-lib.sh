@@ -4,6 +4,12 @@
 
 RUN=${RUN:-$ROOT/run}
 ROUTER_PORT=${ROUTER_PORT:-8090}
+# The gate (bin/gate) when MODEL_SETS names more than one model. It outlives
+# every model's RUN, so it keeps its own.
+GATE_RUN=${GATE_RUN:-$ROOT/run-gate}
+GATE_PORT=${GATE_PORT:-8090}
+gated() { (( $(wc -w <<< "${MODEL_SETS:-}") > 1 )); }
+if gated; then PUBLIC_PORT=$GATE_PORT; else PUBLIC_PORT=$ROUTER_PORT; fi
 
 # Keep the last run's log. A restart is when it is needed, and the tools that
 # read these logs read whole files.
@@ -29,7 +35,7 @@ wait_for() { # wait_for <port> <name> <seconds> [path]
   while (( waited < limit )); do
     alive "$name" || { echo "$name stopped. See $RUN/$name.log" >&2; return 1; }
     curl -sf "http://127.0.0.1:$port$path" >/dev/null 2>&1 && { echo "  $name ready on :$port"; return 0; }
-    sleep 3; waited=$((waited + 3))
+    sleep 1; waited=$((waited + 1))
   done
   echo "$name did not start within ${limit}s" >&2; return 1
 }
@@ -125,4 +131,34 @@ place_copies() { # place_copies [node ...]
     pids+=($!)
   done
   for pid in "${pids[@]}"; do wait "$pid" || true; done
+}
+
+gate_alive() { [[ -f $GATE_RUN/gate.pid ]] && kill -0 "$(cat "$GATE_RUN/gate.pid")" 2>/dev/null; }
+
+# The one place the gate starts. Each model set's id is the alias its backend
+# reports, read from config.local.sh with that MODEL_SET. A swap runs
+# start-all.sh with the gate up: then there is nothing to do.
+start_gate() {
+  gate_alive && return 0
+  mkdir -p "$GATE_RUN"
+  local args=() set id
+  for set in $MODEL_SETS; do
+    id=$(MODEL_SET=$set bash -c 'source "$1/bin/common.sh" >/dev/null 2>&1; echo "$MODEL_NAME-mtp"' _ "$ROOT")
+    args+=(--model "$set=$id")
+  done
+  [[ -f $GATE_RUN/gate.log ]] && mv -f "$GATE_RUN/gate.log" "$GATE_RUN/gate.log.prev"
+  echo "starting gate..."
+  PYTHONPATH="$ROOT/bin${PYTHONPATH:+:$PYTHONPATH}" \
+        nohup python3 -m gate --host "${GATE_HOST:-::}" --port "$GATE_PORT" \
+        --upstream "http://127.0.0.1:$ROUTER_PORT" --loaded "$MODEL_SET" \
+        --swap-cmd "$ROOT/bin/swap-model.sh" --max-wait "${SWAP_MAX_WAIT:-300}" \
+        --state "$GATE_RUN/loaded" "${args[@]}" > "$GATE_RUN/gate.log" 2>&1 &
+  echo $! > "$GATE_RUN/gate.pid"
+  local waited=0
+  until curl -sf "http://127.0.0.1:$GATE_PORT/gate/json" >/dev/null 2>&1; do
+    gate_alive || { echo "gate stopped. See $GATE_RUN/gate.log" >&2; return 1; }
+    (( waited++ < 30 )) || { echo "gate did not start within 30s" >&2; return 1; }
+    sleep 1
+  done
+  echo "  gate ready on :$GATE_PORT"
 }

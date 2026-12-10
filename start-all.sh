@@ -29,10 +29,11 @@ print(f"  dropped cache for {count} model files")
 PYEOF
 }
 
-echo "dropping stale page cache..."
-drop_cache "$MODELS/*/*.gguf" "$MODELS2/*/*.gguf"
-
+# PLACE_COPIES=0 (a model swap, bin/swap-model.sh) keeps the cache: the copies
+# are already on their nodes, and dropping them would read them all again.
 if [[ ${PLACE_COPIES:-1} == 1 ]]; then
+  echo "dropping stale page cache..."
+  drop_cache "$MODELS/*/*.gguf" "$MODELS2/*/*.gguf"
   place_copies
 fi
 
@@ -54,6 +55,12 @@ done < <(backend_rows)
 echo "starting router..."
 start_router
 
+# More than one model in MODEL_SETS: the gate takes the public port and swaps
+# the model on the card (bin/gate). A swap runs this script with the gate up.
+if gated; then
+  start_gate
+fi
+
 # `|| true`: neither command is needed to serve, and under `set -e` a missing
 # one must not end the script here.
 lan=$(hostname -I 2>/dev/null | awk '{print $1}' || true)
@@ -62,7 +69,7 @@ tailnet=$(tailscale ip -4 2>/dev/null | head -1 || true)
 echo
 echo "ready. Send requests to:"
 if [[ -n $tailnet ]]; then
-  echo "  http://$tailnet:$ROUTER_PORT   (tailscale)"
+  echo "  http://$tailnet:$PUBLIC_PORT   (tailscale)"
 fi
-echo "  http://${lan:-127.0.0.1}:$ROUTER_PORT   (lan)"
-echo "  dashboard: http://${tailnet:-${lan:-127.0.0.1}}:$ROUTER_PORT/router"
+echo "  http://${lan:-127.0.0.1}:$PUBLIC_PORT   (lan)"
+echo "  dashboard: http://${tailnet:-${lan:-127.0.0.1}}:$PUBLIC_PORT/router"

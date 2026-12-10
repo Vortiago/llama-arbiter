@@ -46,4 +46,15 @@ for name in router "${others[@]}"; do
   fi
   rm -f "$file"
 done
+# The gate, last, unless a swap (bin/swap-model.sh) is what stops this model.
+GATE_RUN=${GATE_RUN:-$ROOT/run-gate}
+if [[ ${KEEP_GATE:-0} != 1 && -f $GATE_RUN/gate.pid ]]; then
+  pid=$(cat "$GATE_RUN/gate.pid")
+  if kill -0 "$pid" 2>/dev/null && tr '\0' ' ' < "/proc/$pid/cmdline" | grep -q -- "-m gate"; then
+    echo "stopping gate"
+    kill "$pid"
+    for _ in $(seq 10); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
+  fi
+  rm -f "$GATE_RUN/gate.pid"
+fi
 echo "stopped"
