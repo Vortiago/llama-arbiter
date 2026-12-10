@@ -272,6 +272,25 @@ a short list of endpoints that a client asks about itself, and it refuses the
 rest. `PASS_THROUGH` adds to that list. Do not put a backend on a public
 address.
 
+## Two models on one card
+
+Set `MODEL_SETS` to two model sets (config.local.example.sh) and `start-all.sh`
+puts the gate (`bin/gate`) on the public port, in front of the router.
+
+- `/v1/models` lists every model. The loaded one has `"status": {"value": "loaded"}`.
+- A request names its model in `"model"`: the model id, the id without `-mtp`,
+  or the model set. A request with no known model goes to the loaded one.
+- A request for the other model waits. The gate swaps when the loaded model
+  has no request running, or when that request has waited `SWAP_MAX_WAIT`
+  seconds: then the loaded model takes no new requests until the swap. One
+  swap serves every request waiting for that model.
+- A swap (`bin/swap-model.sh`) stops the loaded model's router and gpu
+  instance, which parks the conversations into that model's `RUN`, and starts
+  the other. Both models' weights stay in the page cache. On koishi a swap
+  takes about 20 s to Qwen3.8 and about 15 s to Qwen4.
+- The dashboard header names the loaded model, the queue for the other and a
+  swap in progress. `/gate/json` has the same, and the last swaps.
+
 ## Tests
 
     python3 -m unittest discover -s tests -p "test_*.py"

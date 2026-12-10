@@ -220,6 +220,22 @@
 # ROUTER_PORT=8090
 # ROUTER_HOST=::
 
+# Two or more models that take turns on the card. Each model set is one
+# MODEL_SET of this file, with its own RUN and BLOCK_DIR (see "Two models on
+# one box" above). With more than one here, start-all.sh starts the gate
+# (bin/gate) on GATE_PORT after the router: it lists every model on
+# /v1/models, reads each request's "model" and swaps the stack on the card
+# with bin/swap-model.sh. Put the router behind it on localhost. Read MODEL_SET
+# from run-gate/loaded, so every script acts on the model that is up.
+# A request for a model that is not loaded waits until the loaded one has no
+# request running, or SWAP_MAX_WAIT seconds (default 300) at most.
+# MODEL_SET=${MODEL_SET:-$(cat "$ROOT/run-gate/loaded" 2>/dev/null || echo qwen4)}
+# MODEL_SETS="qwen4 qwen38"
+# ROUTER_PORT=8091
+# ROUTER_HOST=127.0.0.1
+# GATE_PORT=8090
+# SWAP_MAX_WAIT=300
+
 # Shared secret for the router's control endpoints. The router reads it to
 # gate /router/drain, /router/resume and /router/reset-rates, and
 # bin/restart-backend.sh sends it. Unset, those endpoints are open, for a box
