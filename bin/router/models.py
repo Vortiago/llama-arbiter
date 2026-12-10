@@ -20,14 +20,16 @@ import time
 
 
 class Models:
-    def __init__(self, models, loaded, swap, max_wait=300.0):
+    def __init__(self, models, loaded, swap, max_wait=300.0, on_swap=None):
         """models: model set -> model id, as the backend reports it.
-        swap(old, new) loads the new model and raises if it did not come up."""
+        swap(old, new) loads the new model and raises if it did not come up.
+        on_swap(record) gets each swap's record, for the event log."""
         if loaded not in models:
             raise ValueError(f"loaded model {loaded!r} is not one of {sorted(models)}")
         self.models = dict(models)
         self.loaded = loaded
         self.swap = swap
+        self.on_swap = on_swap
         self.max_wait = float(max_wait)
         self.cv = threading.Condition()
         self.running = 0
@@ -109,12 +111,19 @@ class Models:
             self.failed.pop(new, None)
         else:
             self.failed[new] = (time.monotonic(), error)
-        self.swaps.append({"from": old, "to": new, "ok": error is None,
-                           "seconds": round(time.monotonic() - started, 2),
-                           "at": time.strftime("%Y-%m-%d %H:%M:%S"), "error": error})
+        now = time.monotonic()
+        waiting = self.waiting[new]       # the requests this swap was for
+        record = {"from": old, "to": new, "ok": error is None,
+                  "seconds": round(now - started, 2),
+                  "waiters": len(waiting),
+                  "oldest_wait": round(now - waiting[0], 2) if waiting else 0.0,
+                  "at": time.strftime("%Y-%m-%d %H:%M:%S"), "error": error}
+        self.swaps.append(record)
         print(f"[router] swap {old} -> {new}: "
               + ("done" if error is None else error)
-              + f" in {self.swaps[-1]['seconds']} s", flush=True)
+              + f" in {record['seconds']} s", flush=True)
+        if self.on_swap:
+            self.on_swap(dict(record))
         self.cv.notify_all()
 
     def status(self):

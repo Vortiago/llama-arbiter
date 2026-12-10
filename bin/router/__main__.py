@@ -86,9 +86,14 @@ def model_swapper(server, env):
         server.pool = fresh
         record(new)
 
+    def logged(swap_record):
+        # Into the log of the model now loaded: the models view reads it.
+        server.pool.events.write("swap", **{k: v for k, v in swap_record.items() if k != "at"})
+
     record(env["MODEL_SET"])
     return Models({name: m["id"] for name, m in sets.items()}, loaded=env["MODEL_SET"],
-                  swap=swap, max_wait=float(env.get("SWAP_MAX_WAIT") or 300))
+                  swap=swap, max_wait=float(env.get("SWAP_MAX_WAIT") or 300),
+                  on_swap=logged)
 
 
 if __name__ == "__main__":

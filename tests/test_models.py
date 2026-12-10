@@ -115,6 +115,24 @@ class Scheduler(unittest.TestCase):
         self.assertEqual((last["from"], last["to"], last["ok"]), ("qwen4", "qwen38", True))
         self.assertGreaterEqual(last["seconds"], 0.05)
 
+    def test_each_swap_is_reported_with_the_requests_it_kept_waiting(self):
+        reported = []
+        self.models.on_swap = reported.append
+        hold = threading.Event()
+        slow, _ = self.work("qwen4", hold)
+        self.assertTrue(wait_for(lambda: self.status()["running"] == 1))
+        others = [self.work("qwen38") for _ in range(2)]
+        self.assertTrue(wait_for(lambda: self.status()["waiting"]["qwen38"] == 2))
+        time.sleep(0.2)
+        hold.set()
+        for t, _ in others:
+            t.join(5)
+        self.assertEqual(len(reported), 1)
+        r = reported[0]
+        self.assertEqual((r["from"], r["to"], r["ok"], r["waiters"]), ("qwen4", "qwen38", True, 2))
+        self.assertGreaterEqual(r["oldest_wait"], 0.2)
+        self.assertGreaterEqual(r["oldest_wait"], r["seconds"])
+
     def test_a_failed_swap_answers_its_waiters_and_brings_the_old_model_back(self):
         calls = []
 
@@ -272,6 +290,16 @@ class SwapWiring(EndToEnd):
         self.assertIs(server.pool.history, old.history)
         self.assertEqual(calls.read_text(), "qwen4 qwen38\n")
         self.assertEqual((tmp / "loaded").read_text(), "qwen38\n")
+        # A swap goes into the event log of the model now loaded, which the
+        # models view reads (router/store/stats.py).
+        models.on_swap({"from": "qwen4", "to": "qwen38", "ok": True, "seconds": 1.5,
+                        "waiters": 1, "oldest_wait": 2.0, "at": "x", "error": None})
+        server.pool.events.flush()
+        rows = [json.loads(line) for f in runs["qwen38"].glob("cache-events-*.jsonl")
+                for line in f.read_text().splitlines()]
+        swaps = [r for r in rows if r["event"] == "swap"]
+        self.assertEqual([(s["from"], s["to"], s["seconds"], s["waiters"]) for s in swaps],
+                         [("qwen4", "qwen38", 1.5, 1)])
 
     def test_one_model_needs_no_swapper(self):
         import router.__main__ as main
