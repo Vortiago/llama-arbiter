@@ -41,6 +41,3 @@ __pycache__/
 
 # Design prototypes for a dashboard view. Scratch: nothing imports them.
 bin/web/views/*/proto/
-
-# Tools fetched per machine, such as cuda-checkpoint (it must match the driver).
-tools/bin/

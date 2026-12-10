@@ -3,37 +3,20 @@
 set -uo pipefail
 ROOT=${ROOT:-$(cd "$(dirname "$0")" && pwd)}
 # Do not source the launch config here: a broken setting must not stop this
-# script. Take only single settings from it: config NAME [MODEL_SET], in a
-# clean environment, so this script's own RUN cannot leak into another model's.
-config() {
-  env -i PATH="$PATH" HOME="$HOME" ROOT="$ROOT" CONFIG_LOCAL="${CONFIG_LOCAL:-}" \
-      MODEL_SET="${2:-${MODEL_SET:-}}" bash -c \
-    'source "${CONFIG_LOCAL:-$ROOT/config.local.sh}" >/dev/null 2>&1; echo "${!1:-}"' _ "$1"
-}
-RUN=${RUN:-$(config RUN)}
+# script. Take only RUN from it, in a subshell.
+RUN=${RUN:-$( (source "${CONFIG_LOCAL:-$ROOT/config.local.sh}" >/dev/null 2>&1; echo "${RUN:-}") )}
 RUN=${RUN:-$ROOT/run}
 # With several models the router keeps its pid in ROUTER_RUN (bin/run-lib.sh).
-ROUTER_RUN=${ROUTER_RUN:-$(config ROUTER_RUN)}
+ROUTER_RUN=${ROUTER_RUN:-$( (source "${CONFIG_LOCAL:-$ROOT/config.local.sh}" >/dev/null 2>&1; echo "${ROUTER_RUN:-}") )}
 ROUTER_RUN=${ROUTER_RUN:-$RUN}
 shopt -s nullglob
 
-# Every model's backends: a model swap (bin/swap-model.sh) leaves the other
-# model's processes alive, checkpointed. Each model keeps its pid files in its
-# own RUN. MODEL_SETS from the environment limits the stop to those models.
-runs=("$RUN")
-sets=${MODEL_SETS-$(config MODEL_SETS)}
-if [[ -n $sets ]]; then
-  runs=()
-  for set in $sets; do runs+=("$(config RUN "$set")"); done
-fi
-
 # Every pid file, not a fixed list. A backend started by hand, or from an
 # older table, must stop too.
-files=()
-for run in "${runs[@]}"; do
-  for file in "${run:-$ROOT/run}"/*.pid; do
-    [[ ${file##*/} == router.pid ]] || files+=("$file")
-  done
+others=()
+for file in "$RUN"/*.pid; do
+  name=${file##*/}; name=${name%.pid}
+  [[ $name == router ]] || others+=("$name")
 done
 
 # Check /proc before a kill. A pid file goes stale when anyone starts a backend
@@ -49,9 +32,10 @@ ours() {
 # live cache to disk, and no conversation re-reads its prompt after a restart.
 # The copy takes time. The router gets 90 s, a backend 30 s.
 # WITH_ROUTER=0: the backends only, for a model swap (bin/swap-model.sh).
-[[ ${WITH_ROUTER:-1} == 1 ]] && files=("$ROUTER_RUN/router.pid" "${files[@]}")
-for file in "${files[@]}"; do
-  name=${file##*/}; name=${name%.pid}
+procs=("${others[@]}"); [[ ${WITH_ROUTER:-1} == 1 ]] && procs=(router "${procs[@]}")
+for name in "${procs[@]}"; do
+  file=$RUN/$name.pid
+  [[ $name == router ]] && file=$ROUTER_RUN/router.pid
   [[ -f $file ]] || continue
   pid=$(cat "$file")
   patience=30
