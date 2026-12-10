@@ -18,6 +18,12 @@
        taken, and --accent is the blue a cache in a slot wears. 6.4:1 on
        #ffffff, 7.7:1 on #131722. */
     --typed:     light-dark(#7a3fbd, #c792ea);
+    /* A model's identity in the models view, by its place in the router's
+       list: categorical slots 1 and 2 of the dataviz reference palette,
+       checked for colour blindness on #ffffff and #131722. The light orange
+       is under 3:1, so every chart has a legend and a table beside it. */
+    --model-1:   light-dark(#257de0, #338ced);
+    --model-2:   light-dark(#f47230, #e76624);
     --hatch:     repeating-linear-gradient(135deg, transparent 0 3px, rgba(255, 255, 255, .35) 3px 5px);
     --r: 6px;
     --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
