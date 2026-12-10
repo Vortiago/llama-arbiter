@@ -127,5 +127,50 @@ class WithoutACard(TwoModels):
         self.assertNotIn("card", self.get("/router/json"))
 
 
+class CardWiring(TwoModels):
+    """__main__.card_for: CARD_TURNS builds the Card, and its swap parks the
+    old model's caches, runs SWAP_CMD OLD NEW and records the loaded model."""
+
+    def setUp(self):
+        super().setUp()
+        self.models.card = None
+        self.calls = self.root / "calls"
+        self.cmd = self.root / "swap.sh"
+        self.cmd.write_text(f'#!/bin/sh\necho "$1 $2" >> {self.calls}\n')
+        self.cmd.chmod(0o755)
+        self.env = {"CARD_TURNS": "1", "SWAP_CMD": str(self.cmd), "RUN": str(self.root)}
+
+    def card(self, **env):
+        import router.__main__ as main
+        return main.card_for(self.models, dict(self.env, **env), Recorder())
+
+    def test_without_card_turns_there_is_no_card(self):
+        self.assertIsNone(self.card(CARD_TURNS="0"))
+
+    def test_the_default_model_is_loaded_first(self):
+        self.assertEqual(self.card().loaded, "alpha")
+
+    def test_the_model_loaded_before_a_restart_is_loaded_again(self):
+        (self.root / "card-loaded").write_text("beta\n")
+        self.assertEqual(self.card().loaded, "beta")
+
+    def test_a_swap_parks_runs_the_command_and_records_the_model(self):
+        self.models.card = card = self.card()
+        self.ask("alpha")
+        wait_for(lambda: not self.models.pools["alpha"].turns)
+        card.swap("alpha", "beta")
+        self.assertEqual(self.calls.read_text(), "alpha beta\n")
+        self.assertEqual((self.root / "card-loaded").read_text(), "beta\n")
+        alpha = self.models.pools["alpha"]
+        self.assertTrue(alpha.pins, "the turn left a pin")
+        self.assertTrue(all(pin.get("parked") for pin in alpha.pins.values()),
+                        "every live cache of alpha was parked")
+
+    def test_a_failing_command_fails_the_swap(self):
+        self.cmd.write_text("#!/bin/sh\nexit 3\n")
+        with self.assertRaises(RuntimeError):
+            self.card().swap("alpha", "beta")
+
+
 if __name__ == "__main__":
     unittest.main()
