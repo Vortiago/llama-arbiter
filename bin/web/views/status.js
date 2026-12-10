@@ -64,7 +64,11 @@
 /** @typedef {{ live: FlowRow[], log: FlowRow[] }} Flow */
 /** One model the router serves. Absent when it serves one model it was not told the name of.
  * @typedef {{ name: string, default: boolean, backends: string[], up: boolean }} Model */
-/** @typedef {{ models?: Model[], backends?: Backend[], waiting?: number, waiting_to_generate?: number,
+/** The models that take turns on one card (CARD_TURNS=1): which one holds it,
+ * the swap in progress, and per model the requests waiting and the oldest wait in s.
+ * @typedef {{ models: string[], loaded: string, swap_to: string | null,
+ *             waiting: Record<string, number>, oldest_wait: Record<string, number> }} Card */
+/** @typedef {{ models?: Model[], card?: Card, backends?: Backend[], waiting?: number, waiting_to_generate?: number,
  *              waiting_detail?: Waiter[], flow?: Flow,
  *              pinned_conversations?: number, saved_prompts?: number, recent_files?: FileEvent[],
  *              recent_requests?: Request[], history?: ServerHistory, machine?: Machine,

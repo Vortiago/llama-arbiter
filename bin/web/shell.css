@@ -48,6 +48,8 @@
   }
   header nav a:hover { color: var(--text); }
   header nav a[aria-current] { color: var(--text); border-bottom-color: var(--accent); }
+  .cardline { font-size: .85rem; color: var(--text-dim); white-space: nowrap; }
+  .cardline.busy { color: var(--accent); }
   .live {
     display: inline-block; width: .55rem; height: .55rem; border-radius: 50%;
     background: var(--hairline); transition: background .9s ease-out;
