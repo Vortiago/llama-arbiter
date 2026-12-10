@@ -8,6 +8,7 @@ from .pool.pool import Pool
 from .settings import Tuning
 from .store.events import EventLog
 from .store.files import Store
+from .store.stats import ModelStats
 from .web.handler import Handler, passed_paths
 from .web.server import Server, Stamped
 
@@ -45,6 +46,19 @@ def park_everything(pool):
     print(f"[router] parked {parked} conversation(s), wrote {kept} pin(s)",
           flush=True)
     pool.events.flush()
+
+
+def model_stats(env, pool):
+    """The ModelStats for the models view, or None with the event log off.
+    Each model's pool logs into its own RUN (or CACHE_LOG_DIR), so with
+    several models each one's log is read."""
+    if not pool.events.on:
+        return None
+    if env.get("ROUTER_MODELS"):
+        sets = json.loads(env["ROUTER_MODELS"])
+        return ModelStats({name: env.get("CACHE_LOG_DIR") or m["run"] for name, m in sets.items()},
+                          ids={name: m["id"] for name, m in sets.items()})
+    return ModelStats({env.get("MODEL_SET") or "model": pool.events.directory})
 
 
 def model_swapper(server, env):
@@ -109,6 +123,7 @@ if __name__ == "__main__":
     server = Server((args.host, args.port), Handler)
     server.pool = POOL
     server.models = model_swapper(server, os.environ)
+    server.stats = model_stats(os.environ, POOL)
 
     stopping = threading.Event()
 

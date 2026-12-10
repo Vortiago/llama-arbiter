@@ -16,6 +16,8 @@ class Server(http.server.ThreadingHTTPServer):
     # router/models.py when several models take turns on the card; None for
     # one model.
     models = None
+    # router/store/stats.py for the models view; None with the event log off.
+    stats = None
     passed = PASSED
     provider = None
     # The shared secret the control endpoints need, or None. None leaves them

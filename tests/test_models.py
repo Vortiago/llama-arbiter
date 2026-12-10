@@ -236,6 +236,30 @@ class RouterServesBoth(EndToEnd):
         status, raw = self.request("GET", "/router/models")
         self.assertEqual(json.loads(raw)["loaded"], "qwen38")
 
+    def test_stats_serve_each_models_numbers_for_a_range(self):
+        import tempfile
+        from router.store.stats import ModelStats
+        tmp = Path(tempfile.mkdtemp(prefix="router-stats-"))
+        day = time.strftime("%Y%m%d")
+        for m in MODELS:
+            (tmp / m).mkdir()
+        (tmp / "qwen4" / f"cache-events-{day}.jsonl").write_text(json.dumps(
+            {"ts": time.time(), "event": "request", "read_prompt_n": 10, "gen_n": 2}) + "\n")
+        self.server.stats = ModelStats({m: tmp / m for m in MODELS}, ids=MODELS)
+        status, raw = self.request("GET", "/router/stats?range=hour")
+        self.assertEqual(status, 200)
+        got = {m["name"]: m["totals"]["requests"] for m in json.loads(raw)["models"]}
+        self.assertEqual(got, {"qwen4": 1, "qwen38": 0})
+        status, _ = self.request("GET", "/router/stats?range=year")
+        self.assertEqual(status, 400)
+        status, raw = self.request("GET", "/router/stats")
+        self.assertEqual((status, json.loads(raw)["range"]), (200, "day"))
+
+    def test_without_an_event_log_there_are_no_stats(self):
+        self.server.stats = None
+        status, _ = self.request("GET", "/router/stats")
+        self.assertEqual(status, 404)
+
     def test_without_models_there_is_no_model_state(self):
         self.server.models = None
         status, raw = self.request("GET", "/router/models")
@@ -300,6 +324,29 @@ class SwapWiring(EndToEnd):
         swaps = [r for r in rows if r["event"] == "swap"]
         self.assertEqual([(s["from"], s["to"], s["seconds"], s["waiters"]) for s in swaps],
                          [("qwen4", "qwen38", 1.5, 1)])
+
+    @staticmethod
+    def pool_logging_to(directory, on=True):
+        """What model_stats reads of a pool: its event log."""
+        from types import SimpleNamespace
+        return SimpleNamespace(events=SimpleNamespace(on=on, directory=Path(directory)))
+
+    def test_stats_read_each_models_event_log(self):
+        import router.__main__ as main
+        sets = {m: {"id": MODELS[m], "run": f"/runs/{m}", "block_dir": None} for m in MODELS}
+        stats = main.model_stats({"ROUTER_MODELS": json.dumps(sets)}, self.pool_logging_to("/runs/qwen4"))
+        self.assertEqual({m: str(d) for m, d in stats.directories.items()},
+                         {m: f"/runs/{m}" for m in MODELS})
+        self.assertEqual(stats.ids, MODELS)
+
+    def test_one_model_has_stats_from_its_pool_log(self):
+        import router.__main__ as main
+        stats = main.model_stats({}, self.pool_logging_to("/run"))
+        self.assertEqual(list(stats.directories.values()), [Path("/run")])
+
+    def test_no_event_log_no_stats(self):
+        import router.__main__ as main
+        self.assertIsNone(main.model_stats({}, self.pool_logging_to("/run", on=False)))
 
     def test_one_model_needs_no_swapper(self):
         import router.__main__ as main

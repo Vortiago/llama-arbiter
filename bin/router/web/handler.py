@@ -1,6 +1,6 @@
 """The public port: what it serves and what it refuses."""
 
-import hmac, http.client, http.server, json, os, select, socket, threading, time
+import hmac, http.client, http.server, json, os, select, socket, threading, time, urllib.parse
 from pathlib import Path
 from ..identity import client_facts, client_kind, session_key, short_key
 from ..pool.turn import Ask
@@ -117,6 +117,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             rest = self.path[len("/router/"):].split("?")[0]
             if rest == "events":
                 return self._events()
+            if rest == "stats":
+                return self._stats()
             if rest.startswith("drain/") or rest.startswith("resume/"):
                 return self._service(*rest.split("/", 1))
             if rest == "reset-rates":
@@ -165,6 +167,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
         # slots. Say so, or a script stops a backend that holds live caches.
         ok = report["quiet"] and not report["left"]
         return self._send(200 if ok else 409, json.dumps(report).encode())
+
+    def _stats(self):
+        """Each model's numbers over a range: ?range=hour|day|week|month."""
+        if self.server.stats is None:
+            return self._error(404, "the event log is off, so there are no stats")
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+        try:
+            summary = self.server.stats.summary(query.get("range", ["day"])[0])
+        except ValueError as e:
+            return self._error(400, str(e))
+        return self._send(200, json.dumps(summary).encode())
 
     def _redirect(self, where):
         self.send_response(301)
