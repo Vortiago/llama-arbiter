@@ -208,6 +208,15 @@
 # refuse them, which deletes them. A later start with another DEFAULT_MODEL
 # stops and says how to go on.
 
+# Two models on one card (README.md, "Two models on one card"). The models
+# take turns: start-all.sh starts the rows of the model in RUN/card-loaded
+# (else DEFAULT_MODEL), and the router swaps when a request for the other
+# model waits and the card is idle.
+# export CARD_TURNS=1
+# export SWAP_CMD=$ROOT/bin/swap-model.sh   # run as SWAP_CMD OLD NEW
+# export SWAP_MAX_WAIT=300     # s a request waits before the loaded model takes no new ones
+# export SWAP_UP_TIMEOUT=600   # s a swap waits for the new model's backends
+
 # The provider id in a generated client config. It names the machine, not
 # the model: one client can reach two of these. Default: the hostname.
 # export PROVIDER=myhost

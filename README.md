@@ -341,11 +341,73 @@ Two models at once cost memory. These rules hold on any machine:
   weights.
 - When both sets do not fit in RAM, the kernel's page cache decides which
   weights stay. The model that is used less loses its pages first, and its
-  next turn reads them from disk again. Nothing in the router starts or stops
+  next turn reads them from disk again. Without `CARD_TURNS=1` (below),
+  nothing in the router starts or stops
   a model on demand.
 - Each model spends its own disk budgets, so the disk must hold the sum.
 - The rule that keeps two reads off one socket counts the readers of one
   model only. Readers of two models on one socket can slow each other.
+
+## Two models on one card
+
+When the card holds one model at a time, set `CARD_TURNS=1`. The models then
+take turns on the card. Everything in "Two models" still holds: one table,
+one pool per model, the default model's files in `RUN/slots`.
+
+- The file `RUN/card-loaded` names the model on the card. Without it, or
+  when no row serves the model it names, the model is `DEFAULT_MODEL`.
+- `start-all.sh` starts only the rows of that model. `stop-all.sh` stops
+  every backend.
+- A request for the loaded model runs at once. A request whose `model` names
+  another served model waits in that model's queue. Any other name goes to
+  the loaded model: it does not cause a swap.
+- When no request runs and another model has requests waiting, the router
+  swaps. The model whose oldest request waited longest goes first.
+- When a request has waited `SWAP_MAX_WAIT` seconds (default 300), the
+  loaded model takes no new requests. The router swaps as soon as its
+  running requests finish.
+- A swap:
+  1. parks the old model's conversations;
+  2. runs `SWAP_CMD OLD NEW` (default `bin/swap-model.sh`), which stops the
+     old model's backends and starts the new model's;
+  3. waits until every backend of the new model is up, at most
+     `SWAP_UP_TIMEOUT` seconds (default 600);
+  4. writes the new model into `RUN/card-loaded`.
+- A swap that fails swaps back. The requests that waited for it get 503.
+- `/v1/models` gives each model `status.value`: `loaded` or `unloaded`.
+- The dashboard header names the loaded model, the requests waiting for
+  another model, and a swap in progress. The "models" view shows each model
+  over time, from the event log (`GET /router/stats?range=hour|day|week|month`).
+- The event log has a `swap` event per swap. A `sample` event names its
+  model and how many of its backends were up.
+
+### Moving koishi to one table
+
+Before: Qwen3.8 in `run/` and `/mnt/nvme/qwen-blocks`, Qwen4 in `run-qwen4/`
+and `/mnt/nvme/qwen4-blocks`, the router in `run-router/`, `MODEL_SET` in
+`config.local.sh`. After: one `RUN`, Qwen3.8 the default.
+
+1. Stop everything: `./stop-all.sh` with the old checkout and config. Check
+   that no `llama-server` and no router is left (`pgrep -a llama-server`).
+2. Mark Qwen3.8's files as the default model's:
+   `echo qwen3.8-flash-next-mtp > run/slots/default-model`.
+3. Move Qwen4's files into the folders of its alias:
+   - `mkdir -p run/slots/qwen4-35b-a3b-mtp /mnt/nvme/qwen-blocks/qwen4-35b-a3b-mtp`
+   - `mv run-qwen4/slots/* run/slots/qwen4-35b-a3b-mtp/`
+   - `mv /mnt/nvme/qwen4-blocks/* /mnt/nvme/qwen-blocks/qwen4-35b-a3b-mtp/`
+     (the pins move with the blocks).
+4. Keep the event logs of both: they are per day, so move
+   `run-qwen4/cache-events-*.jsonl` aside and keep `run/`'s. Rows written
+   before this branch carry no `model` field and count as Qwen3.8's in the
+   models view.
+5. Put the proposed config (`config.koishi-card-turns.sh`) in place of
+   `config.local.sh`, and write the JSON table it names.
+6. `echo qwen4-35b-a3b-mtp > run/card-loaded` if Qwen4 should come up
+   first. Then `./start-all.sh`.
+7. Check: `/v1/models` lists both models with their status, and a request
+   for the other model swaps (the router log says `swap A -> B: done`).
+
+`run-qwen4/` and `run-router/` can go once the new setup has run a day.
 
 ## Tests
 
