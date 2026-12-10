@@ -15,6 +15,8 @@ class Server(http.server.ThreadingHTTPServer):
     pool = None
     # The pool of every model, or None for a server given only `pool`.
     models = None
+    # Each model over time (store/stats.py), or None with the event log off.
+    stats = None
     passed = PASSED
     provider = None
     # The shared secret the control endpoints need, or None. None leaves them

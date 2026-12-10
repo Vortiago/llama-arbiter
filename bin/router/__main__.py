@@ -7,6 +7,7 @@ from .card import Card
 from .models import build_models
 from .settings import Tuning
 from .store.events import EventLog
+from .store.stats import ModelStats
 from .web.handler import Handler, passed_paths
 from .web.server import Server, Stamped
 
@@ -129,6 +130,9 @@ if __name__ == "__main__":
     server = Server((args.host, args.port), Handler)
     server.pool = POOL
     server.models = MODELS
+    if POOL.events.on:
+        server.stats = ModelStats(POOL.events, list(MODELS.pools), MODELS.default)
+        server.stats.read_in_background()
     server.passed = passed_paths()
     server.control_key = os.environ.get("ROUTER_CONTROL_KEY")
     if not server.control_key:

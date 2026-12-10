@@ -1,6 +1,7 @@
 """The public port: what it serves and what it refuses."""
 
 import hmac, http.client, http.server, json, os, select, socket, threading, time
+import urllib.parse
 from pathlib import Path
 from ..identity import client_facts, client_kind, session_key, short_key
 from ..card import SwapFailed
@@ -111,6 +112,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             rest = self.path[len("/router/"):].split("?")[0]
             if rest == "events":
                 return self._events()
+            if rest == "stats":
+                return self._stats()
             if rest.startswith("drain/") or rest.startswith("resume/"):
                 return self._service(*rest.split("/", 1))
             if rest == "reset-rates":
@@ -128,6 +131,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self._route()
 
     do_POST = do_DELETE = do_GET
+
+    def _stats(self):
+        """Each model over time, for the models view (store/stats.py)."""
+        if self.server.stats is None:
+            return self._error(404, "the event log is off, so there are no stats")
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+        try:
+            summary = self.server.stats.summary(query.get("range", ["day"])[0])
+        except ValueError as err:
+            return self._error(400, str(err))
+        return self._send(200, json.dumps(summary).encode())
 
     def _models(self):
         """The models behind this port. A server given only `pool` serves
