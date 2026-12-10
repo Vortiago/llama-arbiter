@@ -1,0 +1,182 @@
+"""Models that take turns on one card (router/card.py): which request waits,
+when the swap runs, and what a failed swap answers.
+
+Threads drive the Card with a swap that records its calls. The router cases
+are in test_card_router.py.
+"""
+import sys
+import threading
+import time
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "bin"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from router.card import Card, SwapFailed
+from test_end_to_end import wait_for
+
+MODELS = ["alpha", "beta"]
+
+
+class Recorder:
+    """An event log that keeps what it is given."""
+
+    def __init__(self):
+        self.rows = []
+
+    def write(self, event, **fields):
+        self.rows.append(dict({k: v for k, v in fields.items() if v is not None},
+                              event=event))
+
+
+class Scheduler(unittest.TestCase):
+    max_wait = 30.0
+
+    def setUp(self):
+        self.swaps = []
+        self.events = Recorder()
+        self.card = Card(MODELS, loaded="alpha", swap=self.swap,
+                         max_wait=self.max_wait, events=self.events)
+
+    def swap(self, old, new):
+        self.swaps.append((old, new))
+        time.sleep(0.05)
+
+    def work(self, want, hold=None):
+        """One request for `want` on a thread: enter, wait for `hold`, leave.
+        out["result"] is (error, the model it ran on)."""
+        out = {}
+
+        def run():
+            try:
+                model = self.card.enter(want)
+            except SwapFailed as err:
+                out["result"] = (str(err), None)
+                return
+            out["result"] = (None, model)
+            if hold:
+                hold.wait(10)
+            self.card.leave()
+
+        t = threading.Thread(target=run, daemon=True)
+        t.start()
+        return t, out
+
+    def busy(self):
+        """A request that holds the loaded model until the event is set."""
+        hold = threading.Event()
+        t, _ = self.work("alpha", hold)
+        self.assertTrue(wait_for(lambda: self.card.running == 1))
+        return hold, t
+
+    def test_no_model_named_runs_on_the_loaded_one(self):
+        t, out = self.work(None)
+        t.join(5)
+        self.assertEqual(out["result"], (None, "alpha"))
+        self.assertEqual(self.swaps, [])
+
+    def test_an_unknown_model_is_refused_at_once(self):
+        with self.assertRaises(ValueError):
+            self.card.enter("gamma")
+
+    def test_a_swap_waits_for_running_work_on_the_loaded_model(self):
+        hold, slow = self.busy()
+        other, out = self.work("beta")
+        self.assertTrue(wait_for(lambda: self.card.status()["waiting"]["beta"] == 1))
+        time.sleep(0.1)
+        self.assertEqual(self.swaps, [], "no swap while the loaded model works")
+        hold.set()
+        slow.join(5)
+        other.join(5)
+        self.assertEqual(out["result"], (None, "beta"))
+        self.assertEqual(self.swaps, [("alpha", "beta")])
+
+    def test_one_swap_serves_every_waiting_request_of_a_model(self):
+        hold, slow = self.busy()
+        others = [self.work("beta") for _ in range(3)]
+        self.assertTrue(wait_for(lambda: self.card.status()["waiting"]["beta"] == 3))
+        hold.set()
+        for t, out in others:
+            t.join(5)
+            self.assertEqual(out["result"], (None, "beta"))
+        self.assertEqual(self.swaps, [("alpha", "beta")])
+
+    def test_status_names_the_loaded_model_and_the_queues(self):
+        hold, slow = self.busy()
+        self.work("beta")
+        self.assertTrue(wait_for(lambda: self.card.status()["waiting"]["beta"] == 1))
+        s = self.card.status()
+        self.assertEqual((s["models"], s["loaded"], s["swap_to"]), (MODELS, "alpha", None))
+        self.assertEqual(s["waiting"], {"alpha": 0, "beta": 1})
+        self.assertGreaterEqual(s["oldest_wait"]["beta"], 0)
+        hold.set()
+
+    def test_a_swap_is_an_event_with_its_waiters(self):
+        t, _ = self.work("beta")
+        t.join(5)
+        swap = [r for r in self.events.rows if r["event"] == "swap"][-1]
+        self.assertEqual((swap["from"], swap["to"], swap["ok"], swap["waiters"]),
+                         ("alpha", "beta", True, 1))
+        self.assertGreaterEqual(swap["seconds"], 0.05)
+
+    def test_a_failed_swap_answers_its_waiters_and_brings_the_old_model_back(self):
+        calls = []
+
+        def swap(old, new):
+            calls.append((old, new))
+            if new == "beta":
+                raise RuntimeError("beta did not start")
+
+        self.card.swap = swap
+        t, out = self.work("beta")
+        t.join(5)
+        error, _ = out["result"]
+        self.assertIn("beta did not start", error)
+        self.assertEqual(calls, [("alpha", "beta"), ("beta", "alpha")])
+        self.assertEqual(self.card.loaded, "alpha")
+        swap_row = [r for r in self.events.rows if r["event"] == "swap"][-1]
+        self.assertFalse(swap_row["ok"])
+        self.assertIn("beta did not start", swap_row["error"])
+
+
+class MaxWait(Scheduler):
+    max_wait = 0.5
+
+    def test_the_loaded_model_takes_work_until_the_other_waited_max_wait(self):
+        hold, slow = self.busy()
+        other, other_out = self.work("beta")
+        self.assertTrue(wait_for(lambda: self.card.status()["waiting"]["beta"] == 1))
+        # before max_wait: a new alpha request runs at once
+        early, early_out = self.work("alpha")
+        early.join(2)
+        self.assertEqual(early_out["result"], (None, "alpha"))
+        time.sleep(self.max_wait + 0.2)
+        # after max_wait: a new alpha request waits behind the swap
+        late, late_out = self.work("alpha")
+        time.sleep(0.2)
+        self.assertNotIn("result", late_out, "alpha is closed while beta waits too long")
+        hold.set()
+        for t in (slow, other, late):
+            t.join(5)
+        self.assertEqual(other_out["result"], (None, "beta"))
+        self.assertEqual(late_out["result"], (None, "alpha"))
+        self.assertEqual(self.swaps, [("alpha", "beta"), ("beta", "alpha")])
+
+    def test_max_wait_closes_the_card_without_another_request(self):
+        """The waiter wakes at its own deadline: no other event is needed."""
+        hold, slow = self.busy()
+        other, out = self.work("beta")
+        time.sleep(self.max_wait + 0.2)
+        late, late_out = self.work(None)
+        time.sleep(0.2)
+        self.assertNotIn("result", late_out)
+        hold.set()
+        for t in (slow, other, late):
+            t.join(5)
+        self.assertEqual(out["result"], (None, "beta"))
+        self.assertEqual(late_out["result"], (None, "beta"))
+
+
+if __name__ == "__main__":
+    unittest.main()
