@@ -171,7 +171,7 @@ class SwapModel(unittest.TestCase):
             for name, rc in (("stop-all.sh", stop_rc), ("start-all.sh", start_rc)):
                 stub = Path(tmp) / name
                 stub.write_text(f'#!/bin/sh\necho "{name} MODEL_SET=$MODEL_SET KEEP_GATE=${{KEEP_GATE-}}'
-                                f' PLACE_COPIES=${{PLACE_COPIES-}}" >> {log}\nexit {rc}\n')
+                                f' PLACE_COPIES=${{PLACE_COPIES-}} PRIME=${{PRIME-}}" >> {log}\nexit {rc}\n')
                 stub.chmod(0o755)
             env = {"PATH": os.environ["PATH"], "HOME": tmp, "ROOT": tmp}
             done = subprocess.run(["bash", str(BIN / "swap-model.sh"), "qwen4", "qwen38"],
@@ -182,8 +182,8 @@ class SwapModel(unittest.TestCase):
     def test_stops_the_old_stack_keeping_the_gate_then_starts_the_new_in_place(self):
         code, calls = self.run_swap()
         self.assertEqual(code, 0)
-        self.assertEqual(calls, ["stop-all.sh MODEL_SET=qwen4 KEEP_GATE=1 PLACE_COPIES=",
-                                 "start-all.sh MODEL_SET=qwen38 KEEP_GATE= PLACE_COPIES=0"])
+        self.assertEqual(calls, ["stop-all.sh MODEL_SET=qwen4 KEEP_GATE=1 PLACE_COPIES= PRIME=",
+                                 "start-all.sh MODEL_SET=qwen38 KEEP_GATE= PLACE_COPIES=0 PRIME=0"])
 
     def test_a_failed_start_fails_the_swap(self):
         code, calls = self.run_swap(start_rc=1)
