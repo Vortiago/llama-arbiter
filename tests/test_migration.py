@@ -4082,6 +4082,17 @@ class TheSampleEventKeepsTheLongSeries(unittest.TestCase):
         self.assertIn("machine", got[0])
         self.assertIn("disk", got[0])
 
+    def test_a_sample_names_its_model_and_how_many_backends_were_up(self):
+        """The models view (store/stats.py) counts the time a model was on
+        the card from the samples of its pool with a backend up."""
+        tuning = replace(SANDBOX.tuning, sample_every=1)
+        pool = make_pool([backend("a0", 0), backend("a1", 1)], events=self.log,
+                         tuning=tuning, watch=False, model="alpha")
+        pool.backends[0].update(up=True)
+        pool._sample(100.0)
+        got = self.samples()[-1]
+        self.assertEqual((got["model"], got["up"]), ("alpha", 1))
+
     def test_nothing_before_the_cadence(self):
         tuning = replace(SANDBOX.tuning, sample_every=30)
         pool = make_pool([backend("cpu", 0)], events=self.log, tuning=tuning,

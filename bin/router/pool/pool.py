@@ -704,8 +704,12 @@ class Pool:
                              for k, v in self.sample_charge[name].items()}
             self.sample_charge[name] = self._charge_empty()
         self.sample_delta = {}
+        # model, seconds and up first: the models view reads them from the
+        # head of the row (store/stats.py) and parses nothing else.
         self.events.write(
-            "sample", seconds=round(now - (self.sample_since or now), 1),
+            "sample", model=self.model,
+            seconds=round(now - (self.sample_since or now), 1),
+            up=sum(1 for be in self.backends if be.get("up")),
             machine=self.machine.gauges(self.backends),
             counters=counters,
             cache={be["name"]: dict(be.get("cache") or {})
