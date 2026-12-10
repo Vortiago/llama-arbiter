@@ -16,6 +16,13 @@
   .wrap { overflow-x: auto; }
   .num { text-align: right; }
 
+  /* A table of numbers to compare. */
+  .cmp { border-collapse: collapse; width: auto; font-size: .9rem; }
+  .cmp th, .cmp td { text-align: left; padding: .3rem .7rem; white-space: nowrap; }
+  .cmp thead th { font-size: .78rem; font-weight: 600; color: var(--text-dim); border-bottom: 1px solid var(--hairline); }
+  .cmp th[scope="row"] { font-weight: 400; color: var(--text-dim); }
+  .cmp .num { text-align: right; }
+
   .totals { display: flex; flex-wrap: wrap; gap: 2.4rem; }
   .stat { display: grid; }
   .stat strong { font-size: 1.7rem; line-height: 1.1; }

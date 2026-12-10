@@ -18,6 +18,10 @@
        taken, and --accent is the blue a cache in a slot wears. 6.4:1 on
        #ffffff, 7.7:1 on #131722. */
     --typed:     light-dark(#7a3fbd, #c792ea);
+    /* The models, by their place in the router's list (the models view). Teal
+       and orange are no state colour and not --accent or --typed. */
+    --model-1:   light-dark(#0f7b74, #4fd1c5);
+    --model-2:   light-dark(#b3541e, #f0a35e);
     --hatch:     repeating-linear-gradient(135deg, transparent 0 3px, rgba(255, 255, 255, .35) 3px 5px);
     --r: 6px;
     --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
