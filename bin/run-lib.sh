@@ -143,18 +143,22 @@ place_copies() { # place_copies [node ...]
 
 # config.local.sh exports the loaded model's settings (RUN, MODELS,
 # MODEL_NAME, ...). A lookup for another model must not inherit them.
-clean_env() { env -i PATH="$PATH" HOME="$HOME" USER="${USER:-}" LANG="${LANG:-C.UTF-8}" "$@"; }
+clean_env() { env -i PATH="$PATH" HOME="$HOME" USER="${USER:-}" LANG="${LANG:-C.UTF-8}" \
+                CONFIG_LOCAL="${CONFIG_LOCAL:-}" "$@"; }
 
 # ROUTER_MODELS for the router, as JSON: each model set's id (the alias its
-# backend reports), RUN and BLOCK_DIR, read from config.local.sh with that
-# MODEL_SET.
+# backend reports), RUN, BLOCK_DIR and ROUTER_BACKENDS, read from
+# config.local.sh with that MODEL_SET. Each model has its own backend table:
+# a swap checkpoints the other model's processes, which keep their ports.
 router_models() {
   local set
   for set in $MODEL_SETS; do
     clean_env MODEL_SET="$set" bash -c 'source "$1/bin/common.sh" >/dev/null 2>&1
-      printf "%s\t%s\t%s\t%s\n" "$MODEL_SET" "$MODEL_NAME-mtp" "${RUN:-$1/run}" "${BLOCK_DIR:-}"' _ "$ROOT"
+      printf "%s\t%s\t%s\t%s\t%s\n" "$MODEL_SET" "$MODEL_NAME-mtp" "${RUN:-$1/run}" "${BLOCK_DIR:-}" \
+        "${ROUTER_BACKENDS:-}"' _ "$ROOT"
   done | python3 -c '
 import json, sys
 rows = [line.rstrip("\n").split("\t") for line in sys.stdin if line.strip()]
-print(json.dumps({s: {"id": i, "run": r, "block_dir": b or None} for s, i, r, b in rows}))'
+print(json.dumps({s: {"id": i, "run": r, "block_dir": b or None, "backends": t or None}
+                  for s, i, r, b, t in rows}))'
 }

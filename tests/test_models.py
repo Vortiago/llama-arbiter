@@ -232,9 +232,6 @@ class PoolClose(EndToEnd):
         self.assertTrue(wait_for(lambda: not pool_threads(), patience=5.0))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class SwapWiring(EndToEnd):
     """__main__.model_swapper: a swap parks, runs SWAP_CMD and points the
@@ -279,3 +276,37 @@ class SwapWiring(EndToEnd):
     def test_one_model_needs_no_swapper(self):
         import router.__main__ as main
         self.assertIsNone(main.model_swapper(object(), {}))
+
+    def test_each_model_has_its_own_backend_table(self):
+        # Both models' processes stay alive, so each has its own port.
+        import tempfile
+        import router.__main__ as main
+        q4 = self.stub("gpu0_0", 0, model=MODELS["qwen4"])
+        q38 = self.stub("gpu0_0", 0, model=MODELS["qwen38"])
+        tmp = Path(tempfile.mkdtemp(prefix="router-models-"))
+        tables = {}
+        for m, spec in (("qwen4", q4), ("qwen38", q38)):
+            tables[m] = tmp / f"backends-{m}.json"
+            tables[m].write_text(json.dumps([dict(spec, node=0)]))
+            (tmp / m / "slots").mkdir(parents=True)
+        cmd = tmp / "swap.sh"
+        cmd.write_text("#!/bin/sh\n")
+        cmd.chmod(0o755)
+        env = {"ROUTER_BACKENDS": str(tables["qwen4"]), "RUN": str(tmp / "qwen4"),
+               "SWAP_CMD": str(cmd), "MODEL_SET": "qwen4",
+               "ROUTER_MODELS": json.dumps({m: {"id": MODELS[m], "run": str(tmp / m),
+                                                "block_dir": None, "backends": str(tables[m])}
+                                            for m in MODELS})}
+        old = self.pool([q4])
+
+        class Srv:
+            pool = old
+
+        server = Srv()
+        main.model_swapper(server, env).swap("qwen4", "qwen38")
+        self.pools.append(server.pool)
+        self.assertEqual([be["url"] for be in server.pool.backends], [q38["url"]])
+
+
+if __name__ == "__main__":
+    unittest.main()

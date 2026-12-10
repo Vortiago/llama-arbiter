@@ -50,11 +50,11 @@ def park_everything(pool):
 def model_swapper(server, env):
     """The Models for ROUTER_MODELS, or None for one model.
 
-    ROUTER_MODELS is JSON: {model set: {"id", "run", "block_dir"}}, written
-    by bin/run-lib.sh from MODEL_SETS. MODEL_SET is the one up now. A swap
-    parks the loaded model's conversations, runs SWAP_CMD OLD NEW to restart
-    the backends on the new model, and points the server at a Pool built on
-    the new model's RUN and BLOCK_DIR."""
+    ROUTER_MODELS is JSON: {model set: {"id", "run", "block_dir", "backends"}},
+    written by bin/run-lib.sh from MODEL_SETS. MODEL_SET is the one up now. A
+    swap parks the loaded model's conversations, runs SWAP_CMD OLD NEW to put
+    the new model's backends on the card, and points the server at a Pool
+    built on the new model's RUN, BLOCK_DIR and backend table."""
     if not env.get("ROUTER_MODELS"):
         return None
     sets = json.loads(env["ROUTER_MODELS"])
@@ -71,7 +71,9 @@ def model_swapper(server, env):
         done = subprocess.run([env["SWAP_CMD"], old, new])
         if done.returncode != 0:
             raise RuntimeError(f"{env['SWAP_CMD']} {old} {new} exited with {done.returncode}")
-        fresh, _ = build(dict(env, RUN=sets[new]["run"], BLOCK_DIR=sets[new]["block_dir"]))
+        fresh, _ = build(dict(env, RUN=sets[new]["run"], BLOCK_DIR=sets[new]["block_dir"],
+                              ROUTER_BACKENDS=sets[new].get("backends")
+                              or env.get("ROUTER_BACKENDS", "")))
         # The dashboard's last ten minutes go on across the swap.
         fresh.history, fresh.machine = pool.history, pool.machine
         fresh.adopt()
