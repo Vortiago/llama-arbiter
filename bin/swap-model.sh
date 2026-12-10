@@ -5,10 +5,12 @@
 #
 # The router has parked the old model's conversations already. This stops the
 # old model's backends, which frees the card, and starts the new model's. The
-# router stays up. The new model starts in the
-# placement it already has: both models' weights stay in the page cache, on
-# their nodes, so there is nothing to drop, nothing to place and nothing to
-# prime (PRIME=0 saves about 20 s on Qwen3.8's 117 GiB).
+# router stays up. The new model starts in the placement it already has, so
+# there is nothing to drop, nothing to place and nothing to prime (PRIME=0
+# saves about 20 s on Qwen3.8's 117 GiB). Its weights are read again from
+# disk where they left the page cache: both models mirrored need 424 GiB of
+# 376 GiB RAM. A swap took 22 s when the other model ran recently and 105 s
+# after 4 hours unused (10 Dec 2026).
 set -euo pipefail
 ROOT=${ROOT:-$(cd "$(dirname "$0")/.." && pwd)}
 old=$1 new=$2
