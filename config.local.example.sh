@@ -243,19 +243,18 @@
 # of the new model: 75-100 s for the Qwen models, 23-30 s for Bonsai.
 # koishi's third model, Bonsai 2.5 27B (prism-ml/Ternary-Bonsai-2.5-27B-GGUF),
 # is dense and sits on the card whole. Its KV costs 64 KiB a token at f16.
-# The user allowed q8_0 KV for it alone, as moving the cache off the card
-# killed its speed (1-4 tok/s). It runs the PTQ1_0-mtp file on its own build:
-# rel9.2 + upstream PRs #29672/#29676 (PTQ1_0) + our fix for them (the
-# PTQ1_0 mat-vec ignored our mmvq multi groups: drafts 3.6% accepted, NaNs).
+# It runs the PTQ1_0-mtp file on its own build, llama.cpp-rel92-ptq1: rel9.2
+# + upstream PRs #29672/#29676 (PTQ1_0) + our fix for them (the PTQ1_0
+# mat-vec ignored our mmvq multi groups: drafts 3.6% accepted, NaNs). The
+# patches are cpu/optional/P1.
 #   gpu_bonsai 8082 qwen-mtp.sh ALIAS=bonsai-2.5-27b-mtp MODEL=.../PTQ1_0-mtp.gguf
-#     SERVER_MTP=.../exp-ptq1/build/bin/llama-server DRAFT_TYPE=mtp DRAFT=none
-#     N_CPU_MOE=0 NODE=0 CTX=212992 KV_TYPE=q8_0 ...
+#     SERVER_MTP=.../llama.cpp-rel92-ptq1/build/bin/llama-server DRAFT_TYPE=mtp
+#     DRAFT=none N_CPU_MOE=0 NODE=0 CTX=129024 ...
 # PTQ1_0 holds the same ternary weights as Q2_0 in 5.5 GiB instead of 7.0
-# (KLD 0 against Q2_0), so q8 fits 213k instead of 172k. Generation, q8:
-# 67/47/37/32/23 tok/s at 4k/32k/64k/100k/164k, against Q2_0's
-# 46/37/32/26/22; gen-bench 61-63 against 43. f16 fits 129k (70/57/51/44 to
-# 100k). q8 against f16 over tokens 49k-98k: same top token 99.5%, mean KLD
-# 0.0002 (run/exp/bonsai, 11 Dec 2026).
+# (KLD 0 against Q2_0), so f16 fits 129k instead of 106k: 70/57/51/44 tok/s
+# at 4k/32k/64k/100k, gen-bench 64-70 (Q2_0 f16: 47/42/38/36, 47). The user
+# allowed q8_0 KV for Bonsai alone; q8 fits 213k at 67/47/37/32/23 tok/s
+# to 164k, but koishi keeps f16 (run/exp/bonsai, 11 Dec 2026).
 #
 # koishi sets CARD_TURN=900 (the default): one user switches models by the
 # kind of work, and a swap takes up to 100 s, so long turns beat short waits.
