@@ -226,6 +226,7 @@
 # export CARD_TURNS=1
 # export SWAP_CMD=$ROOT/bin/swap-model.sh   # run as SWAP_CMD OLD NEW
 # export CARD_TURN=900         # s each model keeps the card while others wait
+# export CARD_IDLE=60          # s idle before a model hands the card over early
 # export SWAP_UP_TIMEOUT=600   # s a swap waits for the new model's backends
 #
 # Each model's template knows its own effort levels, and refuses the others.

@@ -33,7 +33,7 @@ import { cardQueue } from "./card.js";
 
 const three = {
   models: ["qwen3.8", "qwen4", "bonsai"], loaded: "qwen3.8", swap_to: null, held: null,
-  running: 1, turn: 900, next: null, closes_in: null,
+  running: 1, turn: 900, idle: 60, next: null, closes_in: null,
   waiting: { "qwen3.8": 0, qwen4: 0, bonsai: 0 }, oldest_wait: { "qwen3.8": 0, qwen4: 0, bonsai: 0 },
 };
 
@@ -50,7 +50,7 @@ test("the queue has a row per model, with its state and its waiting requests", (
 test("the plan names the next model, and when the card goes to it", () => {
   const card = { ...three, next: "qwen4", closes_in: 524.6 };
   assert.equal(cardQueue(card)?.plan,
-    "next: qwen4, when qwen3.8 has no request running (1 now), or when its turn ends in 525 s");
+    "next: qwen4, once qwen3.8 has had nothing running for 60 s (1 running now), or when its turn ends in 525 s");
 });
 
 test("after its turn the loaded model is closed and only its running requests hold the card", () => {

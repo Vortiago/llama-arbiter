@@ -4,7 +4,7 @@
 
     <div class="block" data-slot="cardBlock" hidden>
       <div class="titleline">
-        <h3 class="title" title="The models take turns on the card. A request for a model off the card waits for its turn; each model keeps the card for its turn (CARD_TURN) from when it came on, then hands it to the model whose request has waited longest. A model with nothing to do hands it over at once.">card queue</h3>
+        <h3 class="title" title="The models take turns on the card. A request for a model off the card waits for its turn; each model keeps the card for its turn (CARD_TURN) from when it came on, then hands it to the model whose request has waited longest. During its turn, a model that has had nothing running for CARD_IDLE seconds hands it over early.">card queue</h3>
         <span class="dim" data-slot="cardPlan"></span>
       </div>
       <table class="queue">

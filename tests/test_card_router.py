@@ -48,7 +48,7 @@ class TwoModels(EndToEnd):
             if new == self.failing:
                 raise RuntimeError(f"{new} did not start")
 
-        self.models.card = Card(list(self.models.pools), "alpha", swap)
+        self.models.card = Card(list(self.models.pools), "alpha", swap, idle=0)
         server = router.Server(("127.0.0.1", 0), router.Handler)
         server.pool = self.models.default_pool
         server.models = self.models
@@ -210,6 +210,10 @@ class CardWiring(TwoModels):
     def test_card_turn_sets_the_turn_and_defaults_to_15_minutes(self):
         self.assertEqual(self.card().turn, 900.0)
         self.assertEqual(self.card(CARD_TURN="1200").turn, 1200.0)
+
+    def test_card_idle_sets_the_grace_and_defaults_to_a_minute(self):
+        self.assertEqual(self.card().idle, 60.0)
+        self.assertEqual(self.card(CARD_IDLE="30").idle, 30.0)
 
     def test_the_model_loaded_before_a_restart_is_loaded_again(self):
         (self.root / "card-loaded").write_text("beta\n")

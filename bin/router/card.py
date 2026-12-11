@@ -4,7 +4,10 @@ With CARD_TURNS=1 only one model's backends run at a time: the card holds
 one model. Each model keeps its own pool (router/models.py). A request for
 the loaded model goes on. A request for another model waits:
 
-- The swap runs when the loaded model has no request running.
+- The swap runs when the loaded model has no request running: at once once
+  its turn is over, and during its turn after `idle` seconds with nothing
+  running, since an agent's next request follows its last reply within
+  seconds.
 - Each model has a turn of `turn` seconds from the moment it came onto the
   card. Once its turn is over and another model waits, it takes no new
   request, so its running ones end and the swap comes. A model swapped in
@@ -41,7 +44,7 @@ ALIVE_EVERY = 1.0
 
 
 class Card:
-    def __init__(self, models, loaded, swap, turn=900.0, events=None):
+    def __init__(self, models, loaded, swap, turn=900.0, idle=60.0, events=None):
         """`models` in the router's order. swap(old, new) loads the new model
         and raises if it did not come up."""
         if loaded not in models:
@@ -51,6 +54,8 @@ class Card:
         self.swap = swap
         self.turn = float(turn)
         self.turn_started = time.monotonic()          # when the loaded model came on
+        self.idle = float(idle)
+        self.idle_since = self.turn_started           # when its last request ended
         self.events = events or EventLog(on=False)
         self.cv = threading.Condition()
         self.running = 0
@@ -103,12 +108,17 @@ class Card:
                     if self.swap_to is None and open_ and want in (None, self.loaded):
                         self.running += 1
                         return self.loaded
-                    if self.swap_to is None and self.running == 0 and want == self._next():
+                    handover = (deadline if deadline is None or now >= deadline
+                                else min(deadline, self.idle_since + self.idle))
+                    if (self.swap_to is None and self.running == 0 and want == self._next()
+                            and handover is not None and now >= handover):
                         self._swap_to(want)
                         continue
                     # A notify comes with every change but two: the clock
                     # reaching the deadline, and the client leaving.
                     waits = [w for w in (deadline - now if open_ and deadline else None,
+                                         handover - now if self.running == 0 and handover
+                                         and handover > now else None,
                                          ALIVE_EVERY if alive is not None else None)
                              if w is not None]
                     self.cv.wait(min(waits) if waits else None)
@@ -119,6 +129,8 @@ class Card:
     def leave(self):
         with self.cv:
             self.running -= 1
+            if self.running == 0:
+                self.idle_since = time.monotonic()
             self.cv.notify_all()
 
     def hold(self, model, seconds=1800.0):
@@ -172,7 +184,7 @@ class Card:
         finally:
             self.cv.acquire()
         self.swap_to = None
-        self.turn_started = time.monotonic()
+        self.turn_started = self.idle_since = time.monotonic()
         if error is None:
             self.loaded = new
             self.failed.pop(new, None)
@@ -192,7 +204,7 @@ class Card:
             deadline = self._deadline()
             return {"models": list(self.models), "loaded": self.loaded,
                     "swap_to": self.swap_to, "held": self.held,
-                    "running": self.running, "turn": self.turn,
+                    "running": self.running, "turn": self.turn, "idle": self.idle,
                     "next": self._next(),
                     "closes_in": (None if self.held == self.loaded or deadline is None
                                   else round(max(0.0, deadline - now), 1)),

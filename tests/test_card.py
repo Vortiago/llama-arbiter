@@ -32,12 +32,13 @@ class Recorder:
 
 class Scheduler(unittest.TestCase):
     turn = 30.0
+    idle = 0.0
 
     def setUp(self):
         self.swaps = []
         self.events = Recorder()
         self.card = Card(MODELS, loaded="alpha", swap=self.swap,
-                         turn=self.turn, events=self.events)
+                         turn=self.turn, idle=self.idle, events=self.events)
 
     def swap(self, old, new):
         self.swaps.append((old, new))
@@ -197,7 +198,7 @@ class Turn(Scheduler):
         just swapped in for the requests it came for (11 Dec 2026: Qwen3.8
         swapped in and out in 31 s, its request still waiting)."""
         self.card = Card(["alpha", "beta", "gamma"], loaded="alpha", swap=self.swap,
-                         turn=self.turn, events=self.events)
+                         turn=self.turn, idle=self.idle, events=self.events)
         hold, slow = self.busy()
         first, first_out = self.work("beta")
         self.assertTrue(wait_for(lambda: self.card.status()["waiting"]["beta"] == 1))
@@ -234,6 +235,40 @@ class Turn(Scheduler):
         slow.join(5)
         time.sleep(0.2)
         self.assertEqual(self.swaps, [], "nobody is left to swap for")
+
+
+class IdleGrace(Scheduler):
+    """During its turn a model keeps the card for `idle` seconds after its
+    last request ends: an agent's next request comes a few seconds after
+    the last reply, once its tool has run."""
+    idle = 0.4
+
+    def test_an_idle_model_hands_the_card_over_after_the_grace(self):
+        other, out = self.work("beta")
+        time.sleep(0.2)
+        self.assertEqual(self.swaps, [], "still within the grace")
+        other.join(5)
+        self.assertEqual(out["result"], (None, "beta"))
+        self.assertEqual(self.swaps, [("alpha", "beta")])
+
+    def test_a_follow_up_within_the_grace_runs_without_a_swap(self):
+        first, _ = self.work("alpha")
+        first.join(2)
+        other, out = self.work("beta")
+        time.sleep(0.1)
+        follow, follow_out = self.work("alpha")
+        follow.join(2)
+        self.assertEqual(follow_out["result"], (None, "alpha"))
+        self.assertEqual(self.swaps, [])
+        other.join(5)
+        self.assertEqual(self.swaps, [("alpha", "beta")])
+
+    def test_after_its_turn_there_is_no_grace(self):
+        self.card.turn = 0.1
+        time.sleep(0.2)
+        other, out = self.work("beta")
+        other.join(0.3)
+        self.assertEqual(out.get("result"), (None, "beta"))
 
 
 class Hold(Scheduler):

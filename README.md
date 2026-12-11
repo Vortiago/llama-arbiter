@@ -367,7 +367,9 @@ one pool per model, the default model's files in `RUN/slots`.
   counted from when it came on. When its turn is over and another model has
   requests waiting, it takes no new requests, and the router swaps as soon
   as its running requests finish. A model swapped in always gets its whole
-  turn.
+  turn. During its turn it hands the card over early once it has had
+  nothing running for `CARD_IDLE` seconds (default 60): an agent's next
+  request comes seconds after the last reply.
 - A request waits for its turn with no deadline, as it does for a slot. When
   its client leaves, it leaves the queue.
 - `POST /router/hold/<model>?seconds=N` takes the card for one model at
