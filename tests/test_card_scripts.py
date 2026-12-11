@@ -145,7 +145,7 @@ class StartAll(unittest.TestCase):
         (root / "bin" / "run-lib.sh").write_text(
             'backend_names() { :; }; alive() { return 1; }; place_copies() { echo placed; }; '
             'start_backends() { echo "started ${1-}"; }; start_router() { echo router; }; '
-            'card_model() { echo alpha; }\n')
+            'card_model() { echo alpha; }; drop_ram_copies() { echo dropped ram; }\n')
         done = subprocess.run(["bash", str(root / "start-all.sh")],
                               env={"PATH": os.environ["PATH"], "HOME": str(root), **env},
                               capture_output=True, text=True, timeout=30)
@@ -164,6 +164,10 @@ class StartAll(unittest.TestCase):
         out = self.start_all(PLACE_COPIES="0", CARD_TURNS="1")
         self.assertNotIn("dropped cache", out)
         self.assertIn("started alpha", out)
+
+    def test_start_all_drops_ram_copies_a_crash_left_before_it_starts(self):
+        out = self.start_all(PLACE_COPIES="0", CARD_TURNS="1")
+        self.assertLess(out.index("dropped ram"), out.index("started alpha"))
 
 
 class Swap(unittest.TestCase):
@@ -186,6 +190,48 @@ class Swap(unittest.TestCase):
                               capture_output=True, text=True, timeout=30)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn("PRIME=unset", done.stdout)
+
+
+class RamCopies(unittest.TestCase):
+    """A mirror copy in tmpfs is RAM the kernel cannot evict. It goes when
+    its backend stops, and start-all drops what a crash left."""
+
+    def setUp(self):
+        self.run_dir = Path(tempfile.mkdtemp(prefix="card-ram-"))
+        self.addCleanup(subprocess.run, ["rm", "-rf", str(self.run_dir)])
+        self.ram = Path(tempfile.mkdtemp(prefix="ram-copies-", dir="/dev/shm"))
+        self.addCleanup(subprocess.run, ["rm", "-rf", str(self.ram)])
+        self.disk = Path(tempfile.mkdtemp(prefix="disk-copies-", dir="/var/tmp"))
+        self.addCleanup(subprocess.run, ["rm", "-rf", str(self.disk)])
+        for top in (self.ram, self.disk):
+            (top / "Q8_0").mkdir()
+            (top / "Q8_0" / "m.gguf").write_text("w")
+
+    def rows(self):
+        return (f"a0 8080 qwen-mtp.sh ALIAS=alpha LLAMA_NUMA_MIRROR=1:/m/={self.ram}/\n"
+                f"b0 8081 qwen-mtp.sh ALIAS=beta LLAMA_NUMA_MIRROR=1:/m/={self.disk}/\n")
+
+    def test_stopping_a_model_drops_its_ram_copies(self):
+        code, _, err = run_lib("stop_backends alpha", self.run_dir, BACKENDS=self.rows())
+        self.assertEqual(code, 0, err)
+        self.assertFalse(self.ram.exists())
+
+    def test_a_copy_on_disk_stays(self):
+        run_lib("stop_backends beta", self.run_dir, BACKENDS=self.rows())
+        self.assertTrue((self.disk / "Q8_0" / "m.gguf").exists())
+
+    def test_the_tmpfs_itself_is_never_removed(self):
+        rows = "a0 8080 qwen-mtp.sh ALIAS=alpha LLAMA_NUMA_MIRROR=1:/m/=/dev/shm/\n"
+        code, _, err = run_lib("stop_backends alpha", self.run_dir, BACKENDS=rows)
+        self.assertEqual(code, 0, err)
+        self.assertTrue(Path("/dev/shm").is_dir())
+        self.assertTrue(self.ram.exists())
+
+    def test_drop_ram_copies_drops_every_rows(self):
+        code, _, err = run_lib("drop_ram_copies", self.run_dir, BACKENDS=self.rows())
+        self.assertEqual(code, 0, err)
+        self.assertFalse(self.ram.exists())
+        self.assertTrue(self.disk.exists())
 
 
 if __name__ == "__main__":

@@ -276,29 +276,38 @@ prime() {
   done
   shopt -u nullglob
   (( ${#keep[@]} )) || { echo "${0##*/}: nothing to prime for $MODEL" >&2; return 0; }
-  # Each copy goes onto its own node: the first onto the first of NODE, each
-  # LLAMA_NUMA_MIRROR copy (node:from=to, comma separated) onto its node.
+  # Each copy goes onto its own node: the first onto the first of NODE, then
+  # each LLAMA_NUMA_MIRROR copy (node:from=to, comma separated) onto its node.
   # place-pages.py reads what is not cached and moves what another node holds:
-  # a read alone leaves a page where it was first read. All in parallel.
-  local entry node from to entries=() copies=() pids=()
-  place_on() { # place_on <node> <file ...>
-    local on=$1; shift
+  # a read alone leaves a page where it was first read. A mirror copy that is
+  # missing, such as one in /dev/shm, copy-pages.py makes from the first copy,
+  # once that is placed: else the copy reads its missing pages onto the wrong
+  # node. The mirror copies run in parallel.
+  local entry node from to target entries=() copies=() pids=()
+  on_node() { # on_node <node> <script> <args ...>: run a bin/ script bound to a node
+    local at=$1 script=$2; shift 2
     if [[ $NUMA_MODE != off ]] && command -v numactl >/dev/null; then
-      numactl --cpunodebind="$on" --membind="$on" -- python3 "$ROOT/bin/place-pages.py" "$on" "$@"
+      numactl --cpunodebind="$at" --membind="$at" -- python3 "$ROOT/bin/$script" "$at" "$@"
     else
-      python3 "$ROOT/bin/place-pages.py" "$on" "$@"
-    fi > /dev/null 2>&1 &
-    pids+=($!)
+      python3 "$ROOT/bin/$script" "$at" "$@"
+    fi > /dev/null 2>&1
   }
-  place_on "${NODE%%,*}" "${keep[@]}"
+  on_node "${NODE%%,*}" place-pages.py "${keep[@]}" || true
   IFS=, read -ra entries <<< "${LLAMA_NUMA_MIRROR:-}"
   for entry in "${entries[@]}"; do
     [[ $entry =~ ^([0-9]+):([^=]+)=(.+)$ ]] || continue
     node=${BASH_REMATCH[1]} from=${BASH_REMATCH[2]} to=${BASH_REMATCH[3]} copies=()
     for shard in "${keep[@]}"; do
-      if [[ $shard == "$from"* && -f $to${shard#"$from"} ]]; then copies+=("$to${shard#"$from"}"); fi
+      [[ $shard == "$from"* ]] || continue
+      target=$to${shard#"$from"}
+      if [[ -f $target && $(stat -c %s "$target") == $(stat -c %s "$shard") ]]; then
+        copies+=("$target")
+      else
+        on_node "$node" copy-pages.py "$shard" "$target" &
+        pids+=($!)
+      fi
     done
-    if (( ${#copies[@]} )); then place_on "$node" "${copies[@]}"; fi
+    if (( ${#copies[@]} )); then on_node "$node" place-pages.py "${copies[@]}" & pids+=($!); fi
   done
   for pid in "${pids[@]}"; do wait "$pid" || true; done
   return 0

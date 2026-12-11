@@ -399,5 +399,61 @@ class PlacePages(unittest.TestCase):
             self.assertIn("1024/1024 pages on node 0", done.stdout)
 
 
+class CopyPages(unittest.TestCase):
+    """bin/copy-pages.py makes a RAM copy of a model file: the copy for a
+    node that LLAMA_NUMA_MIRROR names, in /dev/shm, so no second copy sits
+    on disk. Under --membind its pages land on that node."""
+
+    def test_it_copies_the_file_exactly(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src, dst = Path(tmp) / "w.gguf", Path(tmp) / "copy" / "w.gguf"
+            data = os.urandom((5 << 20) + 123)
+            src.write_bytes(data)
+            done = subprocess.run(["python3", str(BIN / "copy-pages.py"), "0", str(src), str(dst)],
+                                  capture_output=True, text=True, timeout=60)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertEqual(dst.read_bytes(), data)
+            self.assertEqual(sorted(p.name for p in dst.parent.iterdir()), ["w.gguf"])
+
+    def test_a_failed_copy_leaves_no_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dst = Path(tmp) / "w.gguf"
+            done = subprocess.run(["python3", str(BIN / "copy-pages.py"), "0",
+                                   str(Path(tmp) / "missing.gguf"), str(dst)],
+                                  capture_output=True, text=True, timeout=60)
+            self.assertNotEqual(done.returncode, 0)
+            self.assertEqual(list(Path(tmp).iterdir()), [])
+
+
+class PrimeMakesMissingCopies(unittest.TestCase):
+
+    def test_a_missing_mirror_copy_is_made_from_the_placed_first_copy(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            (tmp / "models" / "Q8_0").mkdir(parents=True)
+            for n in (1, 2):
+                (tmp / "models" / "Q8_0" / f"m-0000{n}-of-00002.gguf").write_text("w")
+            stubs = tmp / "stubs"
+            stubs.mkdir()
+            (stubs / "numactl").write_text('#!/bin/sh\necho "$@" >> "%s/numactl.log"\n' % tmp)
+            (stubs / "numactl").chmod(0o755)
+            code, _, err = launch(
+                "qwen-mtp.sh", shell={"PATH": f"{stubs}:{os.environ['PATH']}"},
+                PRIME="1", MODEL=str(tmp / "models/Q8_0/m-00001-of-00002.gguf"),
+                NODE="0,1", NUMA_MODE="distribute",
+                LLAMA_NUMA_MIRROR=f"1:{tmp}/models/={tmp}/ram/")
+            self.assertEqual(code, 0, err)
+            log = (tmp / "numactl.log").read_text().splitlines()
+            place = next(i for i, l in enumerate(log) if "place-pages.py 0 " in l)
+            copies = [i for i, l in enumerate(log) if "copy-pages.py 1 " in l]
+            self.assertEqual(len(copies), 2, log)
+            self.assertIn(f"--cpunodebind=1 --membind=1 -- python3 {BIN}/copy-pages.py 1 "
+                          f"{tmp}/models/Q8_0/m-00001-of-00002.gguf {tmp}/ram/Q8_0/m-00001-of-00002.gguf",
+                          log)
+            # After the first copy is placed: a copy read the source's
+            # missing pages onto its own node (11 Dec 2026).
+            self.assertLess(place, min(copies))
+
+
 if __name__ == "__main__":
     unittest.main()

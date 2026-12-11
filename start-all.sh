@@ -38,6 +38,9 @@ if [[ ${PLACE_COPIES:-1} == 1 ]]; then
   place_copies
 fi
 
+# Mirror copies in RAM that a crash left. Nothing runs now.
+drop_ram_copies
+
 # With CARD_TURNS=1 the models take turns on one card: only the loaded
 # model's backends start, and the router swaps (bin/swap-model.sh).
 if [[ ${CARD_TURNS:-0} == 1 ]]; then

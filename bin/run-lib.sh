@@ -118,7 +118,39 @@ stop_backends() {
   while read -r name port script rest; do
     [[ -n $name ]] || continue
     # shellcheck disable=SC2086
-    [[ $(row_model $rest) == "$1" ]] && stop_backend "$name"
+    if [[ $(row_model $rest) == "$1" ]]; then
+      stop_backend "$name"
+      drop_row_ram_copies $rest
+    fi
+  done < <(backend_rows)
+  return 0
+}
+
+# drop_row_ram_copies <VAR=value ...>: remove the row's LLAMA_NUMA_MIRROR
+# copies that are in tmpfs. That is RAM the kernel cannot evict, and prime
+# makes it again at the next start. A copy on disk stays, and so does a
+# tmpfs mount itself: only a folder inside one goes.
+drop_row_ram_copies() {
+  local word entry to entries=()
+  for word in "$@"; do
+    [[ $word == LLAMA_NUMA_MIRROR=* ]] || continue
+    IFS=, read -ra entries <<< "${word#LLAMA_NUMA_MIRROR=}"
+    for entry in "${entries[@]}"; do
+      to=${entry#*=}; to=${to%/}
+      [[ -n $to && -d $to && $(stat -f -c %T "$to") == tmpfs ]] || continue
+      [[ $(stat -c %m "$to") != "$to" ]] || continue
+      rm -rf -- "$to"
+    done
+  done
+}
+
+# drop_ram_copies: every row's. start-all.sh runs it while nothing runs, for
+# the copies a crash left.
+drop_ram_copies() {
+  local name port script rest
+  while read -r name port script rest; do
+    # shellcheck disable=SC2086
+    [[ -n $name ]] && drop_row_ram_copies $rest
   done < <(backend_rows)
   return 0
 }
