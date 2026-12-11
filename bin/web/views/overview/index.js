@@ -10,7 +10,7 @@ import { num, time } from "../../lib/format.js";
 import { subscribe } from "../feed.js";
 import { isStalled, readerBeside, secondsLeft, poolReason, nextFree, backendsOf, slotsOf,
          reuseShare, waitLabel, promptBands, slotKey, workBySlot, workLabel,
-         TAPE_SECONDS, modelOf } from "../status.js";
+         TAPE_SECONDS, modelOf, backendState } from "../status.js";
 
 /** @typedef {import("../status.js").Status} Status */
 /** @typedef {import("../status.js").Backend} Backend */
@@ -19,7 +19,7 @@ import { isStalled, readerBeside, secondsLeft, poolReason, nextFree, backendsOf,
 /** `work` is the router's label for the turn in that slot, or null for an
  * ordinary one.
  * `model` names the backend's model when the router serves more than one.
- * @typedef {{ kind: "backend", be: Backend, model: string | null }
+ * @typedef {{ kind: "backend", be: Backend, model: string | null, state: string }
  *          | { kind: "slot", be: Backend, sl: Slot, work: string | null }} Row */
 
 const MIB = 1024 * 1024;
@@ -119,7 +119,7 @@ function rowsOf(status) {
   const work = workBySlot(status);
   /** @type {Row[]} */ const rows = [];
   for (const be of backendsOf(status)) {
-    rows.push({ kind: "backend", be, model: modelOf(status, be) });
+    rows.push({ kind: "backend", be, model: modelOf(status, be), state: backendState(be, status.card) });
     for (const sl of slotsOf(be)) {
       rows.push({ kind: "slot", be, sl,
                   work: work.get(slotKey({ backend: be.name, slot: sl.id })) || null });
@@ -141,12 +141,12 @@ function create(row) {
 
 /** @param {Element} el @param {Row} row */
 function update(el, row) {
-  if (row.kind === "backend") updateBackend(el, row.be, row.model);
+  if (row.kind === "backend") updateBackend(el, row.be, row.model, row.state);
   else updateSlot(el, row.be, row.sl, row.work);
 }
 
-/** @param {Element} el @param {Backend} be @param {string | null} model */
-function updateBackend(el, be, model) {
+/** @param {Element} el @param {Backend} be @param {string | null} model @param {string} st */
+function updateBackend(el, be, model, st) {
   pick(el, "name").textContent = be.name;
   if (el instanceof HTMLElement) el.title = be.model || "";
   const named = pick(el, "model");
@@ -157,10 +157,11 @@ function updateBackend(el, be, model) {
   flag.textContent = "does not read";
   flag.title = "New conversations go to a backend that prefills. This one only generates.";
   const state = pick(el, "state");
-  const st = !be.up ? "down" : be.draining ? "draining" : "up";
   state.textContent = st;
-  state.className = `phase ${st}`;
+  state.className = `phase ${st.replace(" ", "-")}`;
   state.title = st === "draining" ? "Taking no new requests. Its caches go to disk once its slots finish."
+    : st === "swapped out" ? `Not on the card. A request for ${model || "this model"} swaps it in.`
+    : st === "swapping in" ? "Starting on the card for the requests that wait for it."
     : st === "down" ? be.down_reason || "" : "";
   const active = slotsOf(be).length ? slotsOf(be).filter((s) => s.busy).length : be.active;
   pick(el, "slots").textContent = `${active} / ${be.slots}`;

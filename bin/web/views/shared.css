@@ -38,6 +38,8 @@
   .phase.down, .phase.stalled { background: var(--bad); color: #fff; }
   .phase.idle { background: color-mix(in oklch, var(--text-dim), transparent 80%); }
   .phase.draining { background: transparent; color: var(--busy); border: 1px solid var(--busy); }
+  .phase.swapped-out { background: transparent; color: var(--text-dim); border: 1px dashed var(--text-dim); }
+  .phase.swapping-in { background: transparent; color: var(--accent); border: 1px solid var(--accent); }
   button.small {
     font: inherit; font-size: .78rem; color: var(--text-dim); background: transparent;
     border: 1px solid var(--hairline); border-radius: var(--r); padding: .05rem .5rem; cursor: pointer;

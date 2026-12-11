@@ -282,3 +282,17 @@ export function cacheShort(node) {
 
 /** Slot-seconds by phase, for one bucket of history.
  * @typedef {{ read: number, gen: number, stalled: number, secs: number }} Bucket */
+
+/** What a backend is doing, in the words the dashboard shows. With card turns
+ * (CARD_TURNS=1) only the loaded model's backends run: the others are swapped
+ * out, which is their normal state and not a failure. "down" is kept for a
+ * backend that should answer and does not.
+ * @param {Backend} be @param {Card | undefined} card
+ * @returns {"up" | "draining" | "down" | "swapped out" | "swapping in"} */
+export function backendState(be, card) {
+  if (be.up) return be.draining ? "draining" : "up";
+  if (card && be.model && be.model !== card.loaded) {
+    return card.swap_to === be.model ? "swapping in" : "swapped out";
+  }
+  return "down";
+}

@@ -8,7 +8,7 @@ import { renderRegion } from "../../lib/render.js";
 import { num, time } from "../../lib/format.js";
 import { el } from "../../lib/svg.js";
 import { subscribe } from "../feed.js";
-import { isStalled, contendedRate, cacheShort, backendsOf, slotsOf } from "../status.js";
+import { isStalled, contendedRate, cacheShort, backendsOf, slotsOf, backendState } from "../status.js";
 
 /** @typedef {import("../status.js").Status} Status */
 /** @typedef {import("../status.js").Backend} Backend */
@@ -121,7 +121,7 @@ function buildSplits(status) {
     if (read) parts.push(`${read} reading`);
     if (gen) parts.push(`${gen} generating`);
     if (stalled) parts.push(`${stalled} stalled`);
-    pick(row, "text").textContent = !be.up ? "down" : parts.length ? parts.join(" · ") : "idle";
+    pick(row, "text").textContent = !be.up ? backendState(be, status.card) : parts.length ? parts.join(" · ") : "idle";
     frag.appendChild(row);
   }
   return frag;

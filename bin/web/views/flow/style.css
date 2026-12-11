@@ -107,6 +107,9 @@
   .f-node[data-phase="down"] { color: var(--bad); border-style: dashed;
     border-color: color-mix(in oklch, var(--bad), var(--hairline) 40%);
     background: color-mix(in oklch, var(--surface), var(--f-ground) 65%); }
+  .f-node[data-phase="swapped out"], .f-node[data-phase="swapping in"] { color: var(--text-dim);
+    border-style: dashed; background: color-mix(in oklch, var(--surface), var(--f-ground) 82%); }
+  .f-node[data-phase="swapping in"] { color: var(--accent); }
   .f-node[data-stuck]              { color: var(--bad);  border-color: color-mix(in oklch, var(--bad), var(--hairline) 35%); }
   /* A typed question keeps the phase colour and takes a violet tab across the
      top, so the card reads as a different kind of work before any word does. */

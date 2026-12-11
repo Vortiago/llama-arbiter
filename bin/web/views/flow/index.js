@@ -189,7 +189,7 @@ export default {
         read.style.width = b ? `${(100 * b.read) / b.total}%` : "0%";
         slot(node, { done: b ? `${num(b.reused)} reused · ${num(b.read)} / ${num(b.total)} read` : "" });
       }
-      slot(node, { rate: n.phase === "idle" || n.phase === "down" ? "" : `${n.rate.toFixed(1)} tok/s` });
+      slot(node, { rate: n.phase === "idle" || !["reading", "generating"].includes(n.phase) ? "" : `${n.rate.toFixed(1)} tok/s` });
       // Colour stays in CSS; JS only says how far up each band reaches.
       reconcileList(pick(node, "hist"), n.history, (b) => String(b.i),
         (b) => { const el = document.createElement("i"); band(el, b); return el; }, band);
