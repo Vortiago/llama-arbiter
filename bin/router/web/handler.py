@@ -116,6 +116,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self._stats()
             if rest.startswith("drain/") or rest.startswith("resume/"):
                 return self._service(*rest.split("/", 1))
+            if rest.startswith("hold/") or rest == "release":
+                return self._hold(rest)
             if rest == "reset-rates":
                 if not self._control():
                     return
@@ -182,6 +184,35 @@ class Handler(http.server.BaseHTTPRequestHandler):
         # slots. Say so, or a script stops a backend that holds live caches.
         ok = report["quiet"] and not report["left"]
         return self._send(200 if ok else 409, json.dumps(report).encode())
+
+    def _hold(self, rest):
+        """POST /router/hold/<model>[?seconds=N]: take the card for one model
+        until POST /router/release, or N seconds (default 1800). For a
+        benchmark on a shared card: running turns finish, the others wait."""
+        if not self._control():
+            return
+        if self.command != "POST":
+            return self._error(405, "post to hold or release the card")
+        card = self._models().card
+        if card is None:
+            return self._error(404, "the models do not take turns on a card")
+        if rest == "release":
+            return self._send(200, json.dumps({"released": card.release()}).encode())
+        model = rest[len("hold/"):]
+        if model not in card.models:
+            return self._error(404, f"no model called {model}")
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+        try:
+            seconds = float(query.get("seconds", ["1800"])[0])
+        except ValueError:
+            return self._error(400, "seconds must be a number")
+        try:
+            card.hold(model, seconds)
+        except ValueError as err:
+            return self._error(409, str(err))
+        except SwapFailed as err:
+            return self._error(503, str(err))
+        return self._send(200, json.dumps({"held": model, "seconds": seconds}).encode())
 
     def _redirect(self, where):
         self.send_response(301)

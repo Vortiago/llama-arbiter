@@ -178,5 +178,80 @@ class MaxWait(Scheduler):
         self.assertEqual(late_out["result"], (None, "beta"))
 
 
+class Hold(Scheduler):
+    """POST /router/hold/<model>: a benchmark takes the card for one model,
+    and keeps it until it lets go. Running turns finish first."""
+
+    max_wait = 0.5
+
+    def hold(self, model):
+        out = {}
+
+        def run():
+            out["result"] = self.card.hold(model)
+
+        t = threading.Thread(target=run, daemon=True)
+        t.start()
+        return t, out
+
+    def test_a_hold_closes_the_loaded_model_at_once(self):
+        hold, slow = self.busy()
+        held, held_out = self.hold("beta")
+        self.assertTrue(wait_for(lambda: self.card.status()["waiting"]["beta"] == 1))
+        late, late_out = self.work("alpha")
+        time.sleep(0.2)
+        self.assertNotIn("result", late_out, "no new alpha turn once a hold waits")
+        hold.set()
+        held.join(5)
+        self.assertEqual(held_out["result"], "beta")
+        self.assertEqual(self.swaps, [("alpha", "beta")])
+        self.assertTrue(self.card.release())
+        late.join(5)
+        self.assertEqual(late_out["result"], (None, "alpha"))
+
+    def test_the_held_model_keeps_the_card_past_max_wait(self):
+        held, out = self.hold("beta")
+        held.join(5)
+        other, other_out = self.work("alpha")
+        time.sleep(self.max_wait + 0.2)
+        mine, mine_out = self.work("beta")
+        mine.join(2)
+        self.assertEqual(mine_out["result"], (None, "beta"),
+                         "the held model takes its own requests")
+        self.assertNotIn("result", other_out, "the others wait for the release")
+        self.assertEqual(self.card.status()["held"], "beta")
+        self.assertTrue(self.card.release())
+        other.join(5)
+        self.assertEqual(other_out["result"], (None, "alpha"))
+        self.assertIsNone(self.card.status()["held"])
+
+    def test_a_hold_ends_by_itself_after_its_time(self):
+        """A benchmark that dies must not keep the other models waiting."""
+        self.card.hold("beta", seconds=0.3)
+        self.assertEqual(self.card.status()["held"], "beta")
+        self.assertTrue(wait_for(lambda: self.card.status()["held"] is None))
+        self.assertEqual(self.card.running, 0)
+        self.assertFalse(self.card.release())
+
+    def test_an_old_timer_does_not_end_a_newer_hold(self):
+        self.card.hold("beta", seconds=0.3)
+        self.card.release()
+        self.card.hold("beta", seconds=30)
+        time.sleep(0.5)
+        self.assertEqual(self.card.status()["held"], "beta")
+        self.card.release()
+
+    def test_a_release_without_a_hold_does_nothing(self):
+        self.assertFalse(self.card.release())
+        self.assertEqual(self.card.running, 0)
+
+    def test_a_second_hold_is_refused(self):
+        held, _ = self.hold("alpha")
+        held.join(5)
+        with self.assertRaises(ValueError):
+            self.card.hold("beta")
+        self.card.release()
+
+
 if __name__ == "__main__":
     unittest.main()

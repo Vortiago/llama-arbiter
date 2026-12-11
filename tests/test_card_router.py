@@ -108,6 +108,37 @@ class CardInFrontOfTwoModels(TwoModels):
         self.assertEqual(card["models"], ["alpha", "beta"])
 
 
+    def post(self, path):
+        request = urllib.request.Request(self.url + path, data=b"", method="POST")
+        try:
+            with urllib.request.urlopen(request, timeout=30) as reply:
+                return reply.status, json.load(reply)
+        except urllib.error.HTTPError as err:
+            return err.code, json.load(err)
+
+    def test_a_hold_swaps_and_keeps_the_card_until_the_release(self):
+        code, answer = self.post("/router/hold/beta?seconds=60")
+        self.assertEqual((code, answer["held"]), (200, "beta"))
+        self.assertEqual(self.swaps, [("alpha", "beta")])
+        self.assertEqual(self.get("/router/json")["card"]["held"], "beta")
+        code, answer = self.post("/router/release")
+        self.assertEqual((code, answer["released"]), (200, True))
+        self.assertIsNone(self.get("/router/json")["card"]["held"])
+
+    def test_a_hold_on_an_unknown_model_is_404(self):
+        self.assertEqual(self.post("/router/hold/gamma")[0], 404)
+
+    def test_a_second_hold_is_409(self):
+        self.post("/router/hold/beta")
+        self.assertEqual(self.post("/router/hold/alpha")[0], 409)
+        self.post("/router/release")
+
+    def test_a_hold_is_post_only(self):
+        with self.assertRaises(urllib.error.HTTPError) as err:
+            self.get("/router/hold/beta")
+        self.assertEqual(err.exception.code, 405)
+
+
 class WithoutACard(TwoModels):
     """CARD_TURNS off: both models serve at once, as before."""
 

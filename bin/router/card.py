@@ -10,10 +10,14 @@ the loaded model goes on. A request for another model waits:
 - One swap serves every waiting request of that model.
 - A failed swap answers its waiters with an error and loads the old model
   again.
+- A hold (a benchmark) waits as if it had waited max_wait already, so the
+  loaded model closes at once. Once in, it keeps the card for its model, open
+  to that model's requests, until release().
 
 The swap itself is the caller's (__main__): park the old model's caches,
 stop its backends and start the new model's.
 """
+import bisect
 import threading
 import time
 
@@ -40,6 +44,8 @@ class Card:
         self.waiting = {m: [] for m in self.models}   # arrival times, oldest first
         self.swap_to = None                           # the model a swap is loading
         self.failed = {}                              # model -> (when, message)
+        self.held = None                              # the model a hold keeps
+        self.hold_count = 0                           # holds so far, to time each out
 
     def _deadline(self):
         """When the loaded model closes: the oldest other request reaches
@@ -54,16 +60,17 @@ class Card:
                  if times and m != self.loaded]
         return min(heads)[1] if heads else None
 
-    def enter(self, want=None):
+    def enter(self, want=None, first=False):
         """Wait until `want` (None: any) is loaded and open. Returns the model
         to run on; call leave() after the turn. Raises SwapFailed when the
-        swap this request waited for failed."""
+        swap this request waited for failed. `first`: wait as if max_wait
+        had passed already."""
         if want is not None and want not in self.waiting:
             raise ValueError(f"no model {want!r}")
         with self.cv:
             key = want or self.loaded
-            arrived = time.monotonic()
-            self.waiting[key].append(arrived)
+            arrived = time.monotonic() - (self.max_wait if first else 0.0)
+            bisect.insort(self.waiting[key], arrived)
             try:
                 while True:
                     fail = self.failed.get(want)
@@ -71,7 +78,8 @@ class Card:
                         raise SwapFailed(fail[1])
                     now = time.monotonic()
                     deadline = self._deadline()
-                    open_ = deadline is None or now < deadline
+                    open_ = (self.held == self.loaded or deadline is None
+                             or now < deadline)
                     if self.swap_to is None and open_ and want in (None, self.loaded):
                         self.running += 1
                         return self.loaded
@@ -89,6 +97,38 @@ class Card:
         with self.cv:
             self.running -= 1
             self.cv.notify_all()
+
+    def hold(self, model, seconds=1800.0):
+        """Take the card for `model` and keep it until release(), or until
+        `seconds` pass: a benchmark that dies must not keep the others
+        waiting. Returns once the model is loaded. One hold at a time."""
+        with self.cv:
+            if self.held is not None:
+                raise ValueError(f"the card is held for {self.held} already")
+            self.held = model
+            self.hold_count += 1
+            mine = self.hold_count
+        try:
+            self.enter(model, first=True)
+        except BaseException:
+            with self.cv:
+                self.held = None
+                self.cv.notify_all()
+            raise
+        timer = threading.Timer(seconds, self.release, kwargs={"which": mine})
+        timer.daemon = True
+        timer.start()
+        return model
+
+    def release(self, which=None):
+        """End the hold: any, or only hold number `which`. False when there
+        was none to end."""
+        with self.cv:
+            if self.held is None or which not in (None, self.hold_count):
+                return False
+            self.held = None
+        self.leave()
+        return True
 
     def _swap_to(self, new):
         """Called with the lock held; drops it while the swap runs."""
@@ -126,7 +166,7 @@ class Card:
         with self.cv:
             now = time.monotonic()
             return {"models": list(self.models), "loaded": self.loaded,
-                    "swap_to": self.swap_to,
+                    "swap_to": self.swap_to, "held": self.held,
                     "waiting": {m: len(t) for m, t in self.waiting.items()},
                     "oldest_wait": {m: round(now - t[0], 1) if t else 0
                                     for m, t in self.waiting.items()}}
