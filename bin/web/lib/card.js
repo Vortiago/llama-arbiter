@@ -19,6 +19,37 @@ export function cardLine(card) {
            busy: false };
 }
 
+/** @typedef {{ model: string, state: string, queued: number, oldest: number }} QueueRow */
+
+/** The queue for the models that take turns on the card: a row per model,
+ * and one line on when the card goes to which model (card.next, closes_in).
+ * @param {Card | undefined} card
+ * @returns {{ rows: QueueRow[], plan: string } | null} */
+export function cardQueue(card) {
+  if (!card) return null;
+  const rows = card.models.map((model) => ({
+    model,
+    state: model === card.swap_to ? "swapping in"
+      : model !== card.loaded ? "swapped out"
+      : card.held === model ? "on the card, held" : "on the card",
+    queued: card.waiting[model] ?? 0,
+    oldest: card.oldest_wait[model] ?? 0,
+  }));
+  /** @type {string} */
+  let plan;
+  if (card.swap_to) plan = `swapping ${card.loaded} → ${card.swap_to}`;
+  else if (card.held) plan = `held for ${card.held} (a benchmark): the others wait for its release`;
+  else if (!card.next) plan = `no other model waits: ${card.loaded} keeps the card`;
+  else if (card.closes_in) {
+    plan = `next: ${card.next}, when ${card.loaded} has no request running (${card.running} now), `
+      + `at the latest in ${Math.round(card.closes_in)} s`;
+  } else {
+    plan = `next: ${card.next}, ${card.loaded} takes no new request and swaps when its `
+      + `${card.running} running end`;
+  }
+  return { rows, plan };
+}
+
 /** Fill `<span id="card">` from the live feed. */
 export function wireCard() {
   const el = document.getElementById("card");

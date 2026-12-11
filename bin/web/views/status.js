@@ -67,7 +67,9 @@
 /** The models that take turns on one card (CARD_TURNS=1): which one holds it,
  * the swap in progress, and per model the requests waiting and the oldest wait in s.
  * @typedef {{ models: string[], loaded: string, swap_to: string | null,
- *             waiting: Record<string, number>, oldest_wait: Record<string, number> }} Card */
+ *             waiting: Record<string, number>, oldest_wait: Record<string, number>,
+ *             held?: string | null, running?: number, max_wait?: number,
+ *             next?: string | null, closes_in?: number | null }} Card */
 /** @typedef {{ models?: Model[], card?: Card, backends?: Backend[], waiting?: number, waiting_to_generate?: number,
  *              waiting_detail?: Waiter[], flow?: Flow,
  *              pinned_conversations?: number, saved_prompts?: number, recent_files?: FileEvent[],

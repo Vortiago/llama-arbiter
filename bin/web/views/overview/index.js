@@ -8,6 +8,7 @@ import { loadTemplates, tpl, pick, mount } from "../../lib/templates.js";
 import { renderRegion, reconcileList } from "../../lib/render.js";
 import { num, time } from "../../lib/format.js";
 import { subscribe } from "../feed.js";
+import { cardQueue } from "../../lib/card.js";
 import { isStalled, readerBeside, secondsLeft, poolReason, nextFree, backendsOf, slotsOf,
          reuseShare, waitLabel, promptBands, slotKey, workBySlot, workLabel,
          TAPE_SECONDS, modelOf, backendState } from "../status.js";
@@ -110,6 +111,30 @@ function waitingText(status) {
     : !next.seconds ? `${next.backend} slot ${next.slot}, free`
     : `${next.backend} slot ${next.slot} in ~${secs(next.seconds)}`;
   return `${waiting} · ${poolReason(status)} · next: ${when}`;
+}
+
+/** One row per model on the card queue. @param {import("../../lib/card.js").QueueRow[]} rows */
+function buildQueue(rows) {
+  const frag = new DocumentFragment();
+  for (const r of rows) {
+    const tr = document.createElement("tr");
+    const cell = (/** @type {string} */ text, /** @type {string} */ cls) => {
+      const td = document.createElement("td");
+      td.textContent = text;
+      td.className = cls;
+      tr.appendChild(td);
+      return td;
+    };
+    cell(r.model, "mono");
+    const badge = document.createElement("span");
+    badge.textContent = r.state;
+    badge.className = `phase ${r.state.startsWith("on the card") ? "up" : r.state.replace(/ /g, "-")}`;
+    cell("", "").appendChild(badge);
+    cell(String(r.queued), "num mono");
+    cell(r.queued ? secs(r.oldest) : "", "num mono");
+    frag.appendChild(tr);
+  }
+  return frag;
 }
 
 // ---------------------------------------------------------------- rows
@@ -350,6 +375,9 @@ export default {
     mount(container, tpl("tpl-overview"));
     const root = /** @type {HTMLElement} */ (container.querySelector(".overview"));
     const totals = pick(root, "totals");
+    const cardBlock = pick(root, "cardBlock");
+    const cardPlan = pick(root, "cardPlan");
+    const cardRows = pick(root, "cardRows");
     const waitingWhy = pick(root, "waitingWhy");
     const waiting = pick(root, "waiting");
     const rows = pick(root, "rows");
@@ -361,6 +389,13 @@ export default {
       (status) => {
         // Sign each region with the slice it renders, never the whole payload:
         // the history buckets move every second.
+        const queue = cardQueue(status.card);
+        cardBlock.hidden = !queue;
+        if (queue) {
+          renderRegion(cardPlan, () => document.createTextNode(queue.plan), { sig: `p${queue.plan}` });
+          renderRegion(cardRows, () => buildQueue(queue.rows),
+                       { sig: `c${JSON.stringify(queue.rows.map((r) => [r.model, r.state, r.queued, Math.round(r.oldest)]))}` });
+        }
         const whyText = waitingText(status);
         renderRegion(totals, () => buildTotals(status),
                      { sig: `t${JSON.stringify(totalsOf(status))}` });
