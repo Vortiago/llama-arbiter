@@ -241,16 +241,21 @@
 # frees 1388 MiB, which buys the 300k context with 2 expert layers on the
 # card (run/exp/mtp-self, run/exp/ctx300k). A swap primes both NUMA copies
 # of the new model: 75-100 s for the Qwen models, 23-30 s for Bonsai.
-# koishi's third model, Bonsai 2.5 27B (prism-ml/Ternary-Bonsai-2.5-27B-GGUF,
-# Q2_0-mtp, rel9.2 as is), is dense and sits on the card whole. Its KV costs
-# 64 KiB a token at f16, so f16 fits 106k. The user allowed q8_0 KV for it
-# alone, as moving the cache off the card killed its speed (1-4 tok/s):
-#   gpu_bonsai 8082 qwen-mtp.sh ALIAS=bonsai-2.5-27b-mtp MODEL=.../Q2_0-mtp.gguf
-#     DRAFT_TYPE=mtp DRAFT=none N_CPU_MOE=0 NODE=0 CTX=172032 KV_TYPE=q8_0 ...
-# q8 at 172k: 46/37/32/26/22 tok/s at 4k/32k/64k/100k/164k, against f16's
-# 47/42/38/36 to 100k. q8 against f16 over tokens 49k-98k: same top token
-# 99.5%, mean KLD 0.0002. 188k started and ran out of card memory 10 minutes
-# later (run/exp/bonsai, 11 Dec 2026).
+# koishi's third model, Bonsai 2.5 27B (prism-ml/Ternary-Bonsai-2.5-27B-GGUF),
+# is dense and sits on the card whole. Its KV costs 64 KiB a token at f16.
+# The user allowed q8_0 KV for it alone, as moving the cache off the card
+# killed its speed (1-4 tok/s). It runs the PTQ1_0-mtp file on its own build:
+# rel9.2 + upstream PRs #29672/#29676 (PTQ1_0) + our fix for them (the
+# PTQ1_0 mat-vec ignored our mmvq multi groups: drafts 3.6% accepted, NaNs).
+#   gpu_bonsai 8082 qwen-mtp.sh ALIAS=bonsai-2.5-27b-mtp MODEL=.../PTQ1_0-mtp.gguf
+#     SERVER_MTP=.../exp-ptq1/build/bin/llama-server DRAFT_TYPE=mtp DRAFT=none
+#     N_CPU_MOE=0 NODE=0 CTX=212992 KV_TYPE=q8_0 ...
+# PTQ1_0 holds the same ternary weights as Q2_0 in 5.5 GiB instead of 7.0
+# (KLD 0 against Q2_0), so q8 fits 213k instead of 172k. Generation, q8:
+# 67/47/37/32/23 tok/s at 4k/32k/64k/100k/164k, against Q2_0's
+# 46/37/32/26/22; gen-bench 61-63 against 43. f16 fits 129k (70/57/51/44 to
+# 100k). q8 against f16 over tokens 49k-98k: same top token 99.5%, mean KLD
+# 0.0002 (run/exp/bonsai, 11 Dec 2026).
 #
 # koishi sets CARD_TURN=900 (the default): one user switches models by the
 # kind of work, and a swap takes up to 100 s, so long turns beat short waits.
