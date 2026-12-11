@@ -253,6 +253,12 @@ COMMON=(
   --host "${HOST:-127.0.0.1}"
   --port "$PORT"
 )
+# KV_TYPE, a row value, quantizes the KV cache. Unset, it stays f16. Quantized KV
+# hurt the Qwen models' answers, so their rows leave it alone. A dense model
+# that must fit on the card with its whole cache may set q8_0 as a trial.
+if [[ -n ${KV_TYPE:-} ]]; then
+  COMMON+=(--cache-type-k "$KV_TYPE" --cache-type-v "$KV_TYPE")
+fi
 
 die() { echo "${0##*/}: $*" >&2; exit 1; }
 

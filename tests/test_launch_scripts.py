@@ -183,6 +183,14 @@ class ARowNamesItsModel(unittest.TestCase):
         code, out, err = launch("qwen-mtp.sh")
         self.assertEqual(code, 0, err)
         self.assertIn("--temp 1.0 --top-p 0.95 --top-k 20 --min-p 0.0", out)
+        self.assertNotIn("--cache-type-k", out)
+        self.assertNotIn("--cache-type-v", out)
+
+    def test_a_row_sets_the_kv_cache_type(self):
+        code, out, err = launch("qwen-mtp.sh", KV_TYPE="q8_0")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(flag(out, "--cache-type-k"), "q8_0")
+        self.assertEqual(flag(out, "--cache-type-v"), "q8_0")
 
     def test_no_draft_leaves_the_draft_flags_out(self):
         code, out, err = launch("qwen-mtp.sh", DRAFT_TYPE="none")
