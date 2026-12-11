@@ -292,7 +292,10 @@ prime() {
       python3 "$ROOT/bin/$script" "$at" "$@"
     fi > /dev/null 2>&1
   }
+  local began=$SECONDS
   on_node "${NODE%%,*}" place-pages.py "${keep[@]}" || true
+  echo "${0##*/}: prime placed the first copy on node ${NODE%%,*} in $((SECONDS - began)) s" >&2
+  began=$SECONDS
   IFS=, read -ra entries <<< "${LLAMA_NUMA_MIRROR:-}"
   for entry in "${entries[@]}"; do
     [[ $entry =~ ^([0-9]+):([^=]+)=(.+)$ ]] || continue
@@ -310,6 +313,7 @@ prime() {
     if (( ${#copies[@]} )); then on_node "$node" place-pages.py "${copies[@]}" & pids+=($!); fi
   done
   for pid in "${pids[@]}"; do wait "$pid" || true; done
+  (( ${#entries[@]} )) && echo "${0##*/}: prime made and placed the mirror copies in $((SECONDS - began)) s" >&2
   return 0
 }
 
