@@ -1,4 +1,4 @@
-From deae461bf96cea84c46fcb866e5a05219aae5926 Mon Sep 17 00:00:00 2001
+From 9451176f621e3a18a765bc08cce08fa5da202497 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Wed, 7 Oct 2026 20:56:01 +0200
 Subject: [PATCH] test(test-backend-ops): drop the MUL_MAT_MULTI perf cases
@@ -13,10 +13,10 @@ Claude-Session: https://claude.ai/code/session_01C6MCJC4HTKxvuGjKjqDuqQ
  1 file changed, 9 deletions(-)
 
 diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
-index 4f349590c..e3c34aff6 100644
+index b5eaa668d..1f31a66b3 100644
 --- a/tests/test-backend-ops.cpp
 +++ b/tests/test-backend-ops.cpp
-@@ -16523,15 +16523,6 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
+@@ -17064,15 +17064,6 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
      test_cases.emplace_back(new test_mul_mat(GGML_TYPE_BF16, GGML_TYPE_F32, 512, 4, 2560, {1, 1}, {1, 1}));
      test_cases.emplace_back(new test_mul_mat(GGML_TYPE_BF16, GGML_TYPE_F32, 128, 4, 2560, {1, 1}, {1, 1}));
  

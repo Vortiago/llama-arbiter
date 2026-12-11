@@ -1,4 +1,4 @@
-From 178ce9708baafa3393b5d988e6256a660373e144 Mon Sep 17 00:00:00 2001
+From df337fbbfb14980147bec31c0e805bc6529e0e52 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Wed, 18 Nov 2026 13:22:02 +0800
 Subject: [PATCH] qwen4exp : attend to the QSA selection through K/V row lists
@@ -50,7 +50,7 @@ index 998cdfe32..04fe40b5f 100644
  
  #define GGML_RPC_MAX_SERVERS       16
 diff --git a/ggml/include/ggml.h b/ggml/include/ggml.h
-index a223d69f5..0573473fc 100644
+index f1a3b11b1..c64948556 100644
 --- a/ggml/include/ggml.h
 +++ b/ggml/include/ggml.h
 @@ -415,6 +415,7 @@ extern "C" {
@@ -61,7 +61,7 @@ index a223d69f5..0573473fc 100644
  
          GGML_OP_UNARY,
  
-@@ -2597,6 +2598,34 @@ extern "C" {
+@@ -2598,6 +2599,34 @@ extern "C" {
              struct ggml_tensor  * blocks,
              struct ggml_tensor  * extra);
  
@@ -120,7 +120,7 @@ index b3835d019..0a4307c83 100644
              } break;
              case GGML_OP_UNARY: {
 diff --git a/ggml/src/ggml-cpu/ggml-cpu.c b/ggml/src/ggml-cpu/ggml-cpu.c
-index 8c5482597..becebbc45 100644
+index fbe22a551..719193a57 100644
 --- a/ggml/src/ggml-cpu/ggml-cpu.c
 +++ b/ggml/src/ggml-cpu/ggml-cpu.c
 @@ -2941,6 +2941,10 @@ static void ggml_compute_forward(struct ggml_compute_params * params, struct ggm
@@ -773,7 +773,7 @@ index d1e7e1284..e1c31c879 100644
      bool no_perf;
      bool op_offload;
 diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
-index 9254ca125..0acea5d90 100644
+index 30dd15b10..2927f24bf 100644
 --- a/src/llama-graph.cpp
 +++ b/src/llama-graph.cpp
 @@ -75,7 +75,7 @@ static bool can_reuse_attn_mask(
@@ -830,7 +830,7 @@ index 8e6b88641..bd21f679d 100644
  
          ggml_tensor * build_layer_attn_linear(
 diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
-index a075aa227..26af4ab4d 100644
+index 11ebdbff3..d48aef2b1 100644
 --- a/src/models/qwen4exp.cpp
 +++ b/src/models/qwen4exp.cpp
 @@ -759,10 +759,31 @@ public:
@@ -972,8 +972,8 @@ index a075aa227..26af4ab4d 100644
 +    ggml_tensor * sel_rows = nullptr;
 +    ggml_tensor * sel = qsa ? build_qsa_sel(mctx_hyb, inp_kpool, cur, inp_pos, &sel_rows, il) : nullptr;
  
-     // Qwen3Next uses a single Q projection that outputs query + gate
-     ggml_tensor * Qcur_full = build_lora_mm(model.layers[il].wq, cur); // [ (n_embd_head * 2) * n_head, n_tokens ]
+     // Each query head packs the query and gate together.
+     auto [Qcur_full, Kcur, Vcur] = build_qkv(model.layers[il], cur,
 @@ -1079,7 +1145,7 @@ ggml_tensor * llama_model_qwen4exp::graph::build_layer_attn(
      const float kq_scale = hparams.f_attention_scale == 0.0f ? 1.0f / sqrtf(float(n_embd_head)) : hparams.f_attention_scale;
  
@@ -984,10 +984,10 @@ index a075aa227..26af4ab4d 100644
          cur = build_attn(inp,
                      nullptr, nullptr,
 diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
-index e3c34aff6..2c8e4ddaf 100644
+index 1f31a66b3..42a7ffc73 100644
 --- a/tests/test-backend-ops.cpp
 +++ b/tests/test-backend-ops.cpp
-@@ -11855,6 +11855,54 @@ struct test_top_k_mask : public test_case {
+@@ -12294,6 +12294,54 @@ struct test_top_k_mask : public test_case {
      }
  };
  
@@ -1042,7 +1042,7 @@ index e3c34aff6..2c8e4ddaf 100644
  // Deserializable generic test case
  struct input_tensor {
      ggml_type type;
-@@ -12781,6 +12829,32 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+@@ -13246,6 +13294,32 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
      test_cases.emplace_back(new test_dsv4_hc_post(2560, 1, true, true));
      test_cases.emplace_back(new test_dsv4_hc_post(2560, 64, true, true));
  
@@ -1075,7 +1075,7 @@ index e3c34aff6..2c8e4ddaf 100644
      // glu ops
      for (ggml_type type : {GGML_TYPE_F16, GGML_TYPE_F32, GGML_TYPE_BF16}) {
          for (int v : {0, 1}) {
-@@ -15817,6 +15891,12 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+@@ -16327,6 +16401,12 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
              test_cases.emplace_back(new test_flash_attn_ext_kv_rows(128, 4, 4, 5000, 512, 2, n_slices, type_KV));
          }
      }

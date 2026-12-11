@@ -1,4 +1,4 @@
-From c09ac2855254ee5259a664fdd2100f4c9bcce2bb Mon Sep 17 00:00:00 2001
+From 442e252fd6da2dde06417608543c2c74f35c8f27 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Wed, 7 Oct 2026 12:46:27 +0200
 Subject: [PATCH] cuda: skip a stream synchronize when nothing was submitted

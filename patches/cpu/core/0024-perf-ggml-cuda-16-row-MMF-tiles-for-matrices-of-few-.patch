@@ -1,4 +1,4 @@
-From d66afeddda8d6a6ab002c87d4ce3982f6e4c3976 Mon Sep 17 00:00:00 2001
+From a47cd795a11f9cd68406fe8f1d06936ce867e03d Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Wed, 7 Oct 2026 19:19:27 +0200
 Subject: [PATCH] perf(ggml-cuda): 16-row MMF tiles for matrices of few row
@@ -126,10 +126,10 @@ index 101c247fe..4ead4ff9a 100644
      DECL_MMF_CASE_HELPER(half2, MMF_ROWS_PER_BLOCK_CDNA, ncols_dst) \
      DECL_MMF_CASE_HELPER(nv_bfloat162, MMF_ROWS_PER_BLOCK_CDNA, ncols_dst)
 diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
-index 2b42694a5..b7e50321b 100644
+index 9d6a7947c..6052ad1b8 100644
 --- a/tests/test-backend-ops.cpp
 +++ b/tests/test-backend-ops.cpp
-@@ -14788,6 +14788,14 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+@@ -15288,6 +15288,14 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
              test_cases.emplace_back(new test_mul_mat_id_shared(type, n, true));
          }
      }
@@ -144,7 +144,7 @@ index 2b42694a5..b7e50321b 100644
      for (ggml_type type : { GGML_TYPE_Q4_0, GGML_TYPE_Q4_K, GGML_TYPE_Q8_0 }) {
          for (int64_t n : { 1, 2, 4, 8, 9 }) {
              test_cases.emplace_back(new test_mul_mat_multi(type, 256, n, { 64, 5 }));
-@@ -16499,6 +16507,11 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
+@@ -17040,6 +17048,11 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
          }
      }
  

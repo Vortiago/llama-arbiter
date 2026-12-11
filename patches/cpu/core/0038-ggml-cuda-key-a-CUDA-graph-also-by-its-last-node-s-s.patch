@@ -1,4 +1,4 @@
-From 3170180133f2c0d01ad109c0b51975009102b21f Mon Sep 17 00:00:00 2001
+From c2a41ba0b7645f64923ca648571af9202b13fcfe Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Wed, 2 Dec 2026 22:46:39 +0100
 Subject: [PATCH] ggml-cuda: key a CUDA graph also by its last node's shape
