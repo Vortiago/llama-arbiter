@@ -53,6 +53,8 @@ start_backend() { # start_backend <name> <port> <script> [VAR=value ...]
   # stays set for every later call.
   # BACKEND_ROW too: common.sh sets the row again after config.local.sh, so
   # the row wins over the config file.
+  # stop_backend drops these: stop-all.sh reads no config.
+  ram_dirs "$@" > "$RUN/$name.ram"
   env PORT="$port" BACKEND_ROW="$*" "$@" nohup "$ROOT/bin/$script" > "$RUN/$name.log" 2>&1 &
   echo $! > "$RUN/$name.pid"
   local ready=0
@@ -109,6 +111,7 @@ stop_backend() {
     echo "$name: pid $pid is something else now, leaving it alone" >&2
   fi
   rm -f "$file"
+  drop_recorded_ram_copies "$name"
   return 0
 }
 
@@ -118,39 +121,55 @@ stop_backends() {
   while read -r name port script rest; do
     [[ -n $name ]] || continue
     # shellcheck disable=SC2086
-    if [[ $(row_model $rest) == "$1" ]]; then
-      stop_backend "$name"
-      drop_row_ram_copies $rest
-    fi
+    [[ $(row_model $rest) == "$1" ]] && stop_backend "$name"
   done < <(backend_rows)
   return 0
 }
 
-# drop_row_ram_copies <VAR=value ...>: remove the row's LLAMA_NUMA_MIRROR
-# copies that are in tmpfs. That is RAM the kernel cannot evict, and prime
-# makes it again at the next start. A copy on disk stays, and so does a
-# tmpfs mount itself: only a folder inside one goes.
-drop_row_ram_copies() {
-  local word entry to entries=()
+# ram_dirs <VAR=value ...>: the row's LLAMA_NUMA_MIRROR folders in tmpfs, one
+# a line. Copies there are RAM the kernel cannot evict, which prime makes
+# again at the next start. A folder that does not exist yet counts by the
+# nearest folder above it.
+ram_dirs() {
+  local word entry to up entries=()
   for word in "$@"; do
     [[ $word == LLAMA_NUMA_MIRROR=* ]] || continue
     IFS=, read -ra entries <<< "${word#LLAMA_NUMA_MIRROR=}"
     for entry in "${entries[@]}"; do
       to=${entry#*=}; to=${to%/}
-      [[ -n $to && -d $to && $(stat -f -c %T "$to") == tmpfs ]] || continue
-      [[ $(stat -c %m "$to") != "$to" ]] || continue
-      rm -rf -- "$to"
+      up=$to
+      while [[ -n $up && ! -d $up ]]; do up=${up%/*}; done
+      [[ -n $to && -n $up && $(stat -f -c %T "$up") == tmpfs ]] && echo "$to"
     done
   done
+  return 0
+}
+
+# drop_ram_dir <folder>: remove a folder of RAM copies. Never a tmpfs mount
+# itself, and never a folder on disk.
+drop_ram_dir() {
+  local dir=${1%/}
+  [[ -n $dir && -d $dir && $(stat -f -c %T "$dir") == tmpfs ]] || return 0
+  [[ $(stat -c %m "$dir") != "$dir" ]] || return 0
+  rm -rf -- "$dir"
+}
+
+# drop_recorded_ram_copies <name>: the folders start_backend recorded.
+drop_recorded_ram_copies() {
+  local file=$RUN/$1.ram dir
+  [[ -f $file ]] || return 0
+  while read -r dir; do drop_ram_dir "$dir"; done < "$file"
+  rm -f "$file"
 }
 
 # drop_ram_copies: every row's. start-all.sh runs it while nothing runs, for
 # the copies a crash left.
 drop_ram_copies() {
-  local name port script rest
+  local name port script rest dir
   while read -r name port script rest; do
+    [[ -n $name ]] || continue
     # shellcheck disable=SC2086
-    [[ -n $name ]] && drop_row_ram_copies $rest
+    while read -r dir; do drop_ram_dir "$dir"; done < <(ram_dirs $rest)
   done < <(backend_rows)
   return 0
 }

@@ -291,6 +291,20 @@ class TheRowWinsOverTheConfigFile(unittest.TestCase):
             self.assertEqual((root / "row").read_text().strip(),
                              "CTX=32768 ALIAS=beta")
 
+    def test_start_backend_records_the_rows_ram_copies(self):
+        """stop_backend drops what is recorded. A copy on disk is not."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "bin").mkdir()
+            probe = root / "bin" / "probe.sh"
+            probe.write_text("#!/bin/sh\n")
+            probe.chmod(0o755)
+            env = {"PATH": os.environ["PATH"], "HOME": tmp, "RUN": tmp, "ROOT": tmp}
+            subprocess.run(["bash", "-c", f'source "{BIN}/run-lib.sh"; start_backend b0 1 probe.sh '
+                            'LLAMA_NUMA_MIRROR=1:/m/=/dev/shm/not-yet/x/,2:/m/=/var/tmp/disk/'],
+                           env=env, capture_output=True, text=True, timeout=30)
+            self.assertEqual((root / "b0.ram").read_text().split(), ["/dev/shm/not-yet/x"])
+
     def test_a_row_value_over_the_config_file_is_said(self):
         """Before rows named a model, the config file won."""
         code, _, err = launch("qwen-mtp.sh", config="CTX=150000\n", CTX="32768")

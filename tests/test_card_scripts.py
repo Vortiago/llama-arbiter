@@ -119,6 +119,18 @@ class StopBackend(unittest.TestCase):
         self.assertFalse(alive(pid))
         self.assertFalse((self.run_dir / "b0.pid").exists())
 
+    def test_stopping_drops_the_ram_copies_its_start_recorded(self):
+        # stop-all.sh reads no config, and a box without card turns never
+        # swaps: the record in RUN is what frees the RAM there.
+        ram = Path(tempfile.mkdtemp(prefix="ram-copies-", dir="/dev/shm"))
+        self.addCleanup(subprocess.run, ["rm", "-rf", str(ram)])
+        pid = fake_backend(self)
+        (self.run_dir / "b0.pid").write_text(f"{pid}\n")
+        (self.run_dir / "b0.ram").write_text(f"{ram}\n")
+        self.stop("b0")
+        self.assertFalse(ram.exists())
+        self.assertFalse((self.run_dir / "b0.ram").exists())
+
     def test_leaves_a_pid_that_is_something_else_now(self):
         other = subprocess.Popen(["sleep", "60"])
         self.addCleanup(other.kill)
@@ -193,8 +205,8 @@ class Swap(unittest.TestCase):
 
 
 class RamCopies(unittest.TestCase):
-    """A mirror copy in tmpfs is RAM the kernel cannot evict. It goes when
-    its backend stops, and start-all drops what a crash left."""
+    """A mirror copy in tmpfs is RAM the kernel cannot evict. start-all drops
+    what a crash left, before it starts anything."""
 
     def setUp(self):
         self.run_dir = Path(tempfile.mkdtemp(prefix="card-ram-"))
@@ -211,18 +223,9 @@ class RamCopies(unittest.TestCase):
         return (f"a0 8080 qwen-mtp.sh ALIAS=alpha LLAMA_NUMA_MIRROR=1:/m/={self.ram}/\n"
                 f"b0 8081 qwen-mtp.sh ALIAS=beta LLAMA_NUMA_MIRROR=1:/m/={self.disk}/\n")
 
-    def test_stopping_a_model_drops_its_ram_copies(self):
-        code, _, err = run_lib("stop_backends alpha", self.run_dir, BACKENDS=self.rows())
-        self.assertEqual(code, 0, err)
-        self.assertFalse(self.ram.exists())
-
-    def test_a_copy_on_disk_stays(self):
-        run_lib("stop_backends beta", self.run_dir, BACKENDS=self.rows())
-        self.assertTrue((self.disk / "Q8_0" / "m.gguf").exists())
-
     def test_the_tmpfs_itself_is_never_removed(self):
         rows = "a0 8080 qwen-mtp.sh ALIAS=alpha LLAMA_NUMA_MIRROR=1:/m/=/dev/shm/\n"
-        code, _, err = run_lib("stop_backends alpha", self.run_dir, BACKENDS=rows)
+        code, _, err = run_lib("drop_ram_copies", self.run_dir, BACKENDS=rows)
         self.assertEqual(code, 0, err)
         self.assertTrue(Path("/dev/shm").is_dir())
         self.assertTrue(self.ram.exists())
