@@ -1,4 +1,4 @@
-From 71b41f04f7a73d96c1e6153bf013c803fc168ba1 Mon Sep 17 00:00:00 2001
+From b0cfcd22280aa26cacd5a49433114aca6a1fc732 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Thu, 8 Oct 2026 10:43:52 +0200
 Subject: [PATCH] llama: re-reserve only when the backend sampling graph

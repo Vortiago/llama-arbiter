@@ -1,10 +1,10 @@
 # Patches to llama.cpp
 
 Two sets of patches change llama.cpp for this router. Both are made against
-ggml-org master `dd3417bdc` (7 Dec 2026), the commit that `llama-ref` names.
-It is the first pin that loads a newer model family: its tokenizer is
-upstream #33626. The series on `ee4671584` is in git history at `eb04539`,
-and the series on `8e1642198` at `44ed6ca`.
+ggml-org master `94c8dd337` (9 Dec 2026), the commit that `llama-ref` names.
+Together they give the tree of `rel/9.1`, the build in service on koishi.
+The series on `dd3417bdc` is in git history at `22d206c`, the series on
+`ee4671584` at `eb04539`, and the series on `8e1642198` at `44ed6ca`.
 
 - The server patches in this directory change `llama-server`. One of them
   is required.
@@ -21,7 +21,7 @@ top of the one before it, and an optional set applies only on top of core.
 ## The server patches
 
 Each server patch is a separate change, so that each one can be read on its
-own and offered upstream on its own. Each applies to `dd3417bdc` on its own.
+own and offered upstream on its own. Each applies to `94c8dd337` on its own.
 
 One of them is required: the router does not work without
 `slots-report-the-prompt-size`. It also needs two features that were patches
@@ -173,13 +173,13 @@ token count and no budget flag in the router's rows. To read the patch, run
 
 ## The CPU speed patches
 
-The patches are branch `rel/8` (core) and `rel/8-opt` (core, I1 and Q1) in
-`llama.cpp-rel8`, in two tiers. They began as the CPU stack `perf/stack4`;
+The patches are branch `rel/9.1` in `llama.cpp-rel91`, in two tiers. That
+branch holds core, I1 and Q1. They began as the CPU stack `perf/stack4`;
 later patches added the GPU layout's scheduler and CUDA changes. The
 measurements in the table are from the base each patch was made on, not from
 rel8; `docs/GPU-FOLLOWUPS.md` has rel8's own A/B.
 
-- **Core**, in `cpu/core/`, is 50 patches. It applies by default. Every change in it gives the same bits as the base, except U4 and
+- **Core**, in `cpu/core/`, is 52 patches. It applies by default. Every change in it gives the same bits as the base, except U4 and
   core/0049. U4 changes the order in which batch-1 decode attention sums, so
   its output is numerically close, not the same. core/0049 (upstream #33007)
   changes how the QSA selection is read: KLD 0.011 against rel8. core/0050
@@ -193,7 +193,7 @@ To build with both optional sets, run:
 
     CPU_OPTIONAL="I1 Q1" tools/get-llama.sh
 
-Core plus I1 and Q1 gives the tree of `rel/8-opt` exactly. `tools/README.md`
+The server patches, core, I1 and Q1 give the tree of `rel/9.1` exactly. `tools/README.md`
 says how `get-llama.sh` finds a patch already applied, and how to write
 `cpu/` again from a branch with `tools/export-cpu-patches.sh`.
 
@@ -237,6 +237,23 @@ it, not with its own logic:
 `core/0050` (DFlash fills the draft cache up to the target's position) was
 `core/0051` on `ee4671584`. Upstream has no change to `common/speculative.cpp`
 between the two pins, so it applies as it is.
+
+### Moved to 94c8dd337
+
+The move from `dd3417bdc` to `94c8dd337` dropped no CPU patch. The core numbers
+0001 to 0050 stay the same.
+
+- The four server patches apply to `94c8dd337` as they are. The fifth,
+  `anthropic-reports-generation`, is gone: `rel/9.1` does not hold it.
+- Each core and optional patch changed only its context lines, except
+  `core/0017`: it adds one empty line fewer.
+- `core/0051` and `core/0052` are new.
+- `tools/export-cpu-patches.sh` wrote `cpu/` from `rel/9.1`, with
+  `-o 'I1=sigmoid|dsv4_hc_pre' -o 'Q1=top-k|argsort'`. It checked every
+  combination of the optional sets.
+
+This directory has no gate record for `94c8dd337`. The gate below is the one
+on `dd3417bdc`.
 
 ### The gate on dd3417bdc
 
@@ -318,6 +335,8 @@ and 12.2% on tg128, so a smaller single-run change is not a result.
 | `core/0048` | | Upstream #33537 (author LLLeix): the DFlash draft graph computes only the output rows it uses, so the reserved buffer is smaller. | koishi gpu0_0, ctx 230000, DFlash2 n-max 3: 424 MiB more VRAM free after a generate (1905 against 1481) | lossless: greedy text equal to rel8 on 4 prompts, same draft counts |
 | `core/0049` | | Upstream #33007 (author Aman Gupta): QSA attends to its selection through K/V row lists. It turns the row lists on for every 1-slot backend. `LLAMA_KV_ROWS_DISABLE=1` turns them off and gives back rel8's graph. | koishi gpu0_0: 230 MiB more VRAM free, so ctx 262144 fits with 1141 MiB free; generate ms/step unchanged at 64k/127k. CPU readers: cold read of 14.7k tokens -5.1% (44.46 to 42.18 tok/s); with `LLAMA_KV_ROWS_DISABLE=1` the loss is gone; reader generate unchanged | KLD 0.011, same top token 96.1%, PPL ratio 1.0014 ± 0.0010 at 32768 x 2 |
 | `core/0050` | | DFlash fills its draft cache up to the target's position with zero features. An M-RoPE image moves the target's position on by its span, and #28587 skips the image in the draft, so the next batch failed with `failed to process speculative batch` (upstream issue #27408; PR #30220 closed unreviewed). A draft state restored behind the target left the same hole, and every later turn of that conversation failed. | koishi: an image request on a CPU test server with DFlash2: HTTP 500 before, 200 after, with drafts accepted on both turns (35/79, 43/57). No change on text: the fill runs only when there is a hole. |
+| `core/0051` | | `test-cpu-moe-ffn` checks the fused CPU MoE FFN (core/0029, 0030) against the same ops one by one. It runs the expert shapes of Qwen4-35B-A3B and Qwen3.8-Flash-Next at Q8_0, every token count below 64 routed rows, on 1, 4 and 13 threads. | | tests only |
+| `core/0052` | | Each thread of the fused MoE op quantizes all of the op's input into its own copy. Before, the threads split the quantization and then every thread read all of it, so threads on both sockets wrote each cache line. | from the commit message, not measured here: koishi, 4-token verify step, gpu backend layout, Qwen4-35B-A3B 37.69 / 37.45 to 30.03 / 30.07 ms (-20%), Qwen3.8-Flash-Next 68.01 / 67.65 to 62.23 / 62.21 ms (-8%); CPU only on one node, no change | bit-exact: Q8_0 quantizes each block on its own (`test-cpu-moe-ffn`) |
 | `optional/I1/0001, 0002` | I1 | A SIMD sigmoid, which the gated `dsv4_hc_pre` now uses row by row. | *paired* on stack2: pp512 +2.4%, 8k prefill +1.7% | at most 1.2e-7 per op. KLD 0.020, same top token 96.0%, PPL ratio 0.9972 ± 0.0037 at 512 |
 | `optional/Q1/0001, 0002` | Q1 | `ggml_argsort_top_k` passes k as a hint, and the CPU kernel sorts only the top k of a row. The MoE router sorted 512 ids to read 10. | *paired* on stack2: generate +0.9 to +3.2%, tg128 +1.3% | bit-exact (1047 cases). KLD 0.002, same top token 99.5%, PPL ratio 0.9984 ± 0.0015 at 512 |
 

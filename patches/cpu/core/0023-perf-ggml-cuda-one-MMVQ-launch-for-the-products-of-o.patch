@@ -1,4 +1,4 @@
-From 9dc7c8ee0a13cadc5e79d8d825873bc364392768 Mon Sep 17 00:00:00 2001
+From 4e74abfe05924737f98a047d2d19a343aca3e4ed Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Wed, 7 Oct 2026 19:18:33 +0200
 Subject: [PATCH] perf(ggml-cuda): one MMVQ launch for the products of one src1
@@ -58,7 +58,7 @@ index d4ef6a8b7..b605986b7 100644
  
  struct ggml_cuda_kernel_launch_params {
 diff --git a/ggml/src/ggml-cuda/fusion.cu b/ggml/src/ggml-cuda/fusion.cu
-index 920c00c36..9d28cd369 100644
+index 168b230ae..f0ac39c70 100644
 --- a/ggml/src/ggml-cuda/fusion.cu
 +++ b/ggml/src/ggml-cuda/fusion.cu
 @@ -21,6 +21,8 @@
@@ -119,7 +119,7 @@ index 920c00c36..9d28cd369 100644
  static bool ggml_cuda_match_shared_expert(const ggml_cgraph * graph, int routed_idx, int shared_idx) {
      if (routed_idx + 2 >= graph->n_nodes || shared_idx + 2 >= graph->n_nodes || shared_idx < routed_idx + 3) {
          return false;
-@@ -2502,6 +2546,30 @@ int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgrap
+@@ -3196,6 +3240,30 @@ int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgrap
          return 2;
      }
  
@@ -150,7 +150,7 @@ index 920c00c36..9d28cd369 100644
      return 0;
  }
  
-@@ -2540,6 +2608,48 @@ void ggml_cuda_fusion_add_alloc_deps(ggml_backend_cuda_context * cuda_ctx, ggml_
+@@ -3238,6 +3306,48 @@ void ggml_cuda_fusion_add_alloc_deps(ggml_backend_cuda_context * cuda_ctx, ggml_
              break;
          }
      }
@@ -345,7 +345,7 @@ index b1d560c52..c12c722cc 100644
          GGML_ASSERT( !ids || dst->ne[2] <= get_mmvq_mmid_max_batch(src0->type, cc));
          GGML_ASSERT(  ids || dst->ne[1] == 1);
 diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
-index 809a650c6..2b42694a5 100644
+index d20da506d..9d6a7947c 100644
 --- a/tests/test-backend-ops.cpp
 +++ b/tests/test-backend-ops.cpp
 @@ -556,6 +556,19 @@ static std::string var_to_str(const std::array<T, N> & x) {
@@ -368,7 +368,7 @@ index 809a650c6..2b42694a5 100644
  static std::string var_to_str(ggml_type type) {
      return ggml_type_name(type);
  }
-@@ -7358,6 +7371,46 @@ struct test_mul_mat_id_fusion : public test_case {
+@@ -7793,6 +7806,46 @@ struct test_mul_mat_id_fusion : public test_case {
      }
  };
  
@@ -415,7 +415,7 @@ index 809a650c6..2b42694a5 100644
  struct test_mul_mat_id_shared : public test_case {
      const ggml_type type;
      const int64_t n;
-@@ -14735,6 +14788,13 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+@@ -15235,6 +15288,13 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
              test_cases.emplace_back(new test_mul_mat_id_shared(type, n, true));
          }
      }
@@ -429,7 +429,7 @@ index 809a650c6..2b42694a5 100644
  
      // gpt-oss issue with Vulkan mmq_id
      test_cases.emplace_back(new test_mul_mat_id(GGML_TYPE_MXFP4, GGML_TYPE_F32, 32, 2, false, 2880, 32, 2880));
-@@ -16439,6 +16499,15 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
+@@ -16980,6 +17040,15 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
          }
      }
  

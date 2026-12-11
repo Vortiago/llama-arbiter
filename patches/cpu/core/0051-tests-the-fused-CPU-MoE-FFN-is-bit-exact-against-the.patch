@@ -1,0 +1,161 @@
+From 6f080702e4f23778556cb1aad97edd2b297b54d0 Mon Sep 17 00:00:00 2001
+From: Vortiago <atle@havso.net>
+Date: Wed, 9 Dec 2026 23:23:07 +0100
+Subject: [PATCH] tests: the fused CPU MoE FFN is bit-exact against the ops one
+ by one
+
+ggml_compute_forward_moe_ffn (gate and up MUL_MAT_ID, SWIGLU, down
+MUL_MAT_ID as one op) had no test. test-cpu-moe-ffn runs it at the expert
+shapes of Qwen4-35B-A3B (2048 x 512, 8 used) and Qwen3.8-Flash-Next
+(2560 x 640, 10 used), Q8_0, every token count below the fusion limit of
+64 routed rows, on 1, 4 and 13 threads. The reference is the same graph
+with a second use of the SWIGLU output, which keeps the ops unfused.
+
+The test catches a broken fused op: with the gate/up unit set to 24 rows
+(not a multiple of 16), two Qwen3.8 cases differ.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ tests/CMakeLists.txt       |   1 +
+ tests/test-cpu-moe-ffn.cpp | 120 +++++++++++++++++++++++++++++++++++++
+ 2 files changed, 121 insertions(+)
+ create mode 100644 tests/test-cpu-moe-ffn.cpp
+
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+index 01a15efe2..3208703ef 100644
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -192,6 +192,7 @@ if (NOT WIN32 OR NOT BUILD_SHARED_LIBS)
+     llama_build_and_test(test-llama-grammar.cpp  LABEL behavior  LINK llama)
+     llama_build_and_test(test-batch-alloc.cpp  LABEL behavior  LINK llama)
+     llama_build_and_test(test-moe-split.cpp  LABEL behavior)
++    llama_build_and_test(test-cpu-moe-ffn.cpp  LABEL behavior)
+     llama_build_and_test(test-kv-cache.cpp LABEL behavior)
+     target_include_directories(test-kv-cache PRIVATE ${PROJECT_SOURCE_DIR}/src)
+     llama_build_and_test(test-chat.cpp  LABEL behavior  WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
+diff --git a/tests/test-cpu-moe-ffn.cpp b/tests/test-cpu-moe-ffn.cpp
+new file mode 100644
+index 000000000..ec969f1fc
+--- /dev/null
++++ b/tests/test-cpu-moe-ffn.cpp
+@@ -0,0 +1,120 @@
++// The fused MoE FFN of the CPU backend (ggml_compute_forward_moe_ffn) against the same ops run
++// one by one: gate and up MUL_MAT_ID, SWIGLU, down MUL_MAT_ID. The fused op must be bit-exact.
++#include "ggml.h"
++#include "ggml-cpu.h"
++
++#include <algorithm>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <random>
++#include <vector>
++
++#define CHECK(c) do { if (!(c)) { fprintf(stderr, "%s:%d: CHECK(%s) failed\n", __FILE__, __LINE__, #c); exit(1); } } while (0)
++
++static void fill_q8_0(ggml_tensor * t, std::mt19937 & rng) {
++    std::normal_distribution<float> d(0.0f, 0.02f);
++    std::vector<float> f(ggml_nelements(t));
++    for (float & v : f) {
++        v = d(rng);
++    }
++    const int64_t n_per_row = t->ne[0];
++    ggml_quantize_chunk(t->type, f.data(), t->data, 0, ggml_nrows(t), n_per_row, nullptr);
++}
++
++struct experts {
++    ggml_context * ctx;
++    ggml_tensor * gate, * up, * down;
++};
++
++static experts make_experts(int n_embd, int n_ff, int n_as, std::mt19937 & rng) {
++    ggml_init_params ip = { size_t(3)*n_as*ggml_row_size(GGML_TYPE_Q8_0, n_embd)*n_ff + (size_t(1) << 20), nullptr, false };
++    experts e;
++    e.ctx = ggml_init(ip);
++    CHECK(e.ctx);
++    e.gate = ggml_new_tensor_3d(e.ctx, GGML_TYPE_Q8_0, n_embd, n_ff, n_as);
++    e.up   = ggml_new_tensor_3d(e.ctx, GGML_TYPE_Q8_0, n_embd, n_ff, n_as);
++    e.down = ggml_new_tensor_3d(e.ctx, GGML_TYPE_Q8_0, n_ff, n_embd, n_as);
++    fill_q8_0(e.gate, rng);
++    fill_q8_0(e.up, rng);
++    fill_q8_0(e.down, rng);
++    return e;
++}
++
++// down of one MoE FFN. With keep_glu the SWIGLU output has a second use, so the CPU backend
++// runs the ops one by one.
++static std::vector<float> run(const experts & e, int n_used, int n_tok, int n_threads, bool keep_glu, uint32_t seed) {
++    const int64_t n_embd = e.gate->ne[0];
++    const int     n_as   = (int) e.gate->ne[2];
++    ggml_init_params ip = { size_t(32) << 20, nullptr, false };
++    ggml_context * ctx = ggml_init(ip);
++    CHECK(ctx);
++
++    std::mt19937 rng(seed);
++    ggml_tensor * x = ggml_new_tensor_3d(ctx, GGML_TYPE_F32, n_embd, 1, n_tok);
++    std::normal_distribution<float> d(0.0f, 1.0f);
++    for (int64_t i = 0; i < ggml_nelements(x); i++) {
++        ((float *) x->data)[i] = d(rng);
++    }
++
++    // distinct experts per token, as the router picks them
++    ggml_tensor * ids = ggml_new_tensor_2d(ctx, GGML_TYPE_I32, n_used, n_tok);
++    std::vector<int32_t> perm(n_as);
++    for (int t = 0; t < n_tok; t++) {
++        for (int a = 0; a < n_as; a++) {
++            perm[a] = a;
++        }
++        std::shuffle(perm.begin(), perm.end(), rng);
++        for (int k = 0; k < n_used; k++) {
++            ((int32_t *) ids->data)[t*n_used + k] = perm[k];
++        }
++    }
++
++    ggml_tensor * gate = ggml_mul_mat_id(ctx, e.gate, x, ids);
++    ggml_tensor * up   = ggml_mul_mat_id(ctx, e.up, x, ids);
++    ggml_tensor * glu  = ggml_swiglu_split(ctx, gate, up);
++    ggml_tensor * down = ggml_mul_mat_id(ctx, e.down, glu, ids);
++
++    ggml_cgraph * gf = ggml_new_graph(ctx);
++    ggml_build_forward_expand(gf, down);
++    if (keep_glu) {
++        ggml_build_forward_expand(gf, ggml_scale(ctx, glu, 1.0f));
++    }
++    CHECK(ggml_graph_compute_with_ctx(ctx, gf, n_threads) == GGML_STATUS_SUCCESS);
++
++    std::vector<float> out(ggml_nelements(down));
++    memcpy(out.data(), down->data, ggml_nbytes(down));
++    ggml_free(ctx);
++    return out;
++}
++
++int main() {
++    struct shape { const char * name; int n_embd, n_ff, n_used; };
++    // the experts of Qwen4-35B-A3B and Qwen3.8-Flash-Next, with fewer of them to keep the test small
++    const shape shapes[] = { { "qwen4", 2048, 512, 8 }, { "qwen3.8", 2560, 640, 10 } };
++    const int n_as = 16;
++
++    int n_fail = 0;
++    for (const shape & s : shapes) {
++        std::mt19937 rng(42);
++        const experts e = make_experts(s.n_embd, s.n_ff, n_as, rng);
++        for (int n_tok = 1; n_tok*s.n_used < 64; n_tok++) {
++            for (int n_threads : { 1, 4, 13 }) {
++                const uint32_t seed = 1000*n_tok + n_threads;
++                const std::vector<float> fused = run(e, s.n_used, n_tok, n_threads, false, seed);
++                const std::vector<float> ref   = run(e, s.n_used, n_tok, n_threads, true,  seed);
++                const bool same = fused.size() == ref.size() && memcmp(fused.data(), ref.data(), fused.size()*sizeof(float)) == 0;
++                if (!same) {
++                    fprintf(stderr, "%s: %d tokens, %d threads: the fused op differs from the ops one by one\n", s.name, n_tok, n_threads);
++                    n_fail++;
++                }
++            }
++        }
++        ggml_free(e.ctx);
++    }
++    if (n_fail) {
++        return 1;
++    }
++    printf("test-cpu-moe-ffn: OK\n");
++    return 0;
++}

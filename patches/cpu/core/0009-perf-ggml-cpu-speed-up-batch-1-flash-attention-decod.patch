@@ -1,4 +1,4 @@
-From 68a692900be7fc90c6c8d2880106611fa99f057f Mon Sep 17 00:00:00 2001
+From 5aba223b042aa404aed7700f077f0150fc0e2fc2 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Mon, 5 Oct 2026 15:47:52 +0200
 Subject: [PATCH] perf(ggml-cpu): speed up batch-1 flash attention decode
@@ -68,7 +68,7 @@ index 2c62e6976..ae3658f93 100644
  
  #include <utility>
 diff --git a/ggml/src/ggml-cpu/ggml-cpu.c b/ggml/src/ggml-cpu/ggml-cpu.c
-index 4368be9f7..4a0255529 100644
+index 32db05623..d939a6e04 100644
 --- a/ggml/src/ggml-cpu/ggml-cpu.c
 +++ b/ggml/src/ggml-cpu/ggml-cpu.c
 @@ -3514,9 +3514,10 @@ struct ggml_cplan ggml_graph_plan(

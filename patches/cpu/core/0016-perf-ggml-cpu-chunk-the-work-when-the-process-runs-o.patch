@@ -1,4 +1,4 @@
-From f953b4989a15fe9d8d5e424be4d35774d8f51aa8 Mon Sep 17 00:00:00 2001
+From 800d7263e690d10ed84243fd9499e76b43ffa55d Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Wed, 7 Oct 2026 11:54:58 +0200
 Subject: [PATCH] perf(ggml-cpu): chunk the work when the process runs on one
@@ -48,7 +48,7 @@ index 35aa0c3cf..dfcc2e886 100644
  }
  #endif
 diff --git a/ggml/src/ggml-cpu/ggml-cpu.c b/ggml/src/ggml-cpu/ggml-cpu.c
-index 1bc88f117..d1bb68726 100644
+index a6d1cb5f5..0ec15cccb 100644
 --- a/ggml/src/ggml-cpu/ggml-cpu.c
 +++ b/ggml/src/ggml-cpu/ggml-cpu.c
 @@ -563,6 +563,7 @@ struct ggml_numa_nodes {

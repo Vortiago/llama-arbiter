@@ -1,4 +1,4 @@
-From 851df7d3d03fa7bf5b9ae74f2d9e3bd06f93a7e7 Mon Sep 17 00:00:00 2001
+From 459e162c16397740a67fac1624ba686056816052 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Wed, 2 Dec 2026 22:49:51 +0100
 Subject: [PATCH] ggml-backend: compute a CPU split after the next GPU split is
@@ -93,10 +93,10 @@ index 815488f88..b3835d019 100644
  
  bool ggml_backend_is_meta(ggml_backend_t backend) {
 diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
-index 20b841ade..57c02d8fe 100644
+index 514a002eb..a0b6f1650 100644
 --- a/ggml/src/ggml-backend.cpp
 +++ b/ggml/src/ggml-backend.cpp
-@@ -1229,6 +1229,10 @@ struct ggml_backend_sched {
+@@ -1234,6 +1234,10 @@ struct ggml_backend_sched {
      int cur_copy;
      int next_copy;
      ggml_backend_event_t events[GGML_SCHED_MAX_BACKENDS][GGML_SCHED_MAX_COPIES];
@@ -107,7 +107,7 @@ index 20b841ade..57c02d8fe 100644
      struct ggml_tensor ** graph_inputs;
      int n_graph_inputs;
      int graph_inputs_capacity;
-@@ -2156,6 +2160,16 @@ static bool ggml_backend_sched_is_host_weight(const struct ggml_tensor * t) {
+@@ -2172,6 +2176,16 @@ static bool ggml_backend_sched_is_host_weight(const struct ggml_tensor * t) {
          ggml_backend_buffer_is_host(t->buffer);
  }
  
@@ -124,7 +124,7 @@ index 20b841ade..57c02d8fe 100644
  // returns true if the copy is reading asynchronously from host memory, to safely write to the memory a synchronization on the split backend is then needed
  // sets writes_host[b] if the copy writes host memory in a queued copy on backend b, which the caller must synchronize before the split computes
  static bool ggml_backend_sched_copy_input(ggml_backend_sched_t sched, struct ggml_backend_sched_split * split, struct ggml_tensor * input, bool * writes_host) {
-@@ -2174,11 +2188,7 @@ static bool ggml_backend_sched_copy_input(ggml_backend_sched_t sched, struct ggm
+@@ -2190,11 +2204,7 @@ static bool ggml_backend_sched_copy_input(ggml_backend_sched_t sched, struct ggm
          }
      }
  
@@ -137,7 +137,7 @@ index 20b841ade..57c02d8fe 100644
          ggml_backend_tensor_set_async(split_backend, input_cpy, input->data, 0, ggml_nbytes(input));
          return true;
      }
-@@ -2295,11 +2305,92 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
+@@ -2311,11 +2321,92 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
  
      int prev_backend_id = -1;
  
@@ -230,7 +230,7 @@ index 20b841ade..57c02d8fe 100644
          // ensure the previous split's async work has completed before we start
          // this split, the allocator may have reused buffer regions across splits
          if (split->n_inputs == 0 && prev_backend_id >= 0 && prev_backend_id != split_backend_id) {
-@@ -2324,7 +2415,13 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
+@@ -2340,7 +2431,13 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
          }
          // the host data of async copies can be overwritten by later splits or by the user after this function returns
          if (host_read_pending) {
@@ -245,7 +245,7 @@ index 20b841ade..57c02d8fe 100644
          }
          // after the copies above, which may read host memory reused by the copies of the next split
          // before the weights, whose copy callback may queue large uploads
-@@ -2336,15 +2433,30 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
+@@ -2352,15 +2449,30 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
              }
          }
  
@@ -280,7 +280,7 @@ index 20b841ade..57c02d8fe 100644
                  return ec;
              }
          } else {
-@@ -2389,6 +2501,25 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
+@@ -2405,6 +2517,25 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
          prev_backend_id = split_backend_id;
      }
  
@@ -306,7 +306,7 @@ index 20b841ade..57c02d8fe 100644
      return GGML_STATUS_SUCCESS;
  }
  
-@@ -2478,6 +2609,8 @@ void ggml_backend_sched_free(ggml_backend_sched_t sched) {
+@@ -2494,6 +2625,8 @@ void ggml_backend_sched_free(ggml_backend_sched_t sched) {
              ggml_backend_event_free(sched->events[b][c]);
          }
          ggml_backend_event_free(sched->prefetch_events[b]);
@@ -501,10 +501,10 @@ index 24dccfa91..02226d7a2 100644
  
  static ggml_guid_t ggml_backend_hexagon_guid() {
 diff --git a/ggml/src/ggml-hrx/ggml-hrx.cpp b/ggml/src/ggml-hrx/ggml-hrx.cpp
-index 278cefd7d..5098d8586 100644
+index 9a9f11be0..8eaadf5d6 100644
 --- a/ggml/src/ggml-hrx/ggml-hrx.cpp
 +++ b/ggml/src/ggml-hrx/ggml-hrx.cpp
-@@ -634,6 +634,8 @@ static const ggml_backend_i ggml_backend_hrx_interface = {
+@@ -621,6 +621,8 @@ static const ggml_backend_i ggml_backend_hrx_interface = {
      /* .event_record        = */ ggml_backend_hrx_event_record,
      /* .event_wait          = */ ggml_backend_hrx_event_wait,
      /* .graph_optimize      = */ nullptr,
@@ -540,10 +540,10 @@ index 4b2d222af..e07bc2ba0 100644
  
  ggml_backend_t ggml_backend_opencl_init(void) {
 diff --git a/ggml/src/ggml-openvino/ggml-openvino.cpp b/ggml/src/ggml-openvino/ggml-openvino.cpp
-index 848db4e08..e25cb5939 100644
+index d1a8c71fb..13f1222ee 100644
 --- a/ggml/src/ggml-openvino/ggml-openvino.cpp
 +++ b/ggml/src/ggml-openvino/ggml-openvino.cpp
-@@ -1589,6 +1589,8 @@ static const ggml_backend_i ggml_backend_openvino_interface = {
+@@ -1655,6 +1655,8 @@ static const ggml_backend_i ggml_backend_openvino_interface = {
      /* .event_record            = */ NULL,
      /* .event_wait              = */ NULL,
      /* .graph_optimize          = */ NULL,
@@ -553,10 +553,10 @@ index 848db4e08..e25cb5939 100644
  
  int ggml_backend_openvino_get_device_count() {
 diff --git a/ggml/src/ggml-rpc/ggml-rpc.cpp b/ggml/src/ggml-rpc/ggml-rpc.cpp
-index fe1a60268..9a70e5941 100644
+index 349cd13d6..43eb82d75 100644
 --- a/ggml/src/ggml-rpc/ggml-rpc.cpp
 +++ b/ggml/src/ggml-rpc/ggml-rpc.cpp
-@@ -1398,6 +1398,8 @@ static ggml_backend_i ggml_backend_rpc_interface = {
+@@ -1406,6 +1406,8 @@ static ggml_backend_i ggml_backend_rpc_interface = {
      /* .event_record            = */ ggml_backend_rpc_event_record,
      /* .event_wait              = */ ggml_backend_rpc_event_wait,
      /* .graph_optimize          = */ NULL,
@@ -566,10 +566,10 @@ index fe1a60268..9a70e5941 100644
  
  ggml_backend_buffer_type_t ggml_backend_rpc_buffer_type(const char * endpoint, uint32_t device) {
 diff --git a/ggml/src/ggml-sycl/ggml-sycl.cpp b/ggml/src/ggml-sycl/ggml-sycl.cpp
-index f586a3360..22884e82b 100644
+index 7b9636e93..c336aca3a 100644
 --- a/ggml/src/ggml-sycl/ggml-sycl.cpp
 +++ b/ggml/src/ggml-sycl/ggml-sycl.cpp
-@@ -7339,6 +7339,8 @@ static ggml_backend_i ggml_backend_sycl_interface = {
+@@ -7509,6 +7509,8 @@ static ggml_backend_i ggml_backend_sycl_interface = {
      /* .event_record            = */ ggml_backend_sycl_event_record,
      /* .event_wait              = */ ggml_backend_sycl_event_wait,
      /* .graph_optimize          = */ ggml_backend_sycl_graph_optimize,
@@ -592,10 +592,10 @@ index 996c57e35..64f379155 100644
  
  static ggml_guid_t ggml_backend_remoting_guid() {
 diff --git a/ggml/src/ggml-vulkan/ggml-vulkan.cpp b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
-index c5cf921c1..89a004dca 100644
+index 950a65c0b..d49c33c0c 100644
 --- a/ggml/src/ggml-vulkan/ggml-vulkan.cpp
 +++ b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
-@@ -17448,6 +17448,8 @@ static ggml_backend_i ggml_backend_vk_interface = {
+@@ -17531,6 +17531,8 @@ static ggml_backend_i ggml_backend_vk_interface = {
      /* .event_record            = */ ggml_backend_vk_event_record,
      /* .event_wait              = */ ggml_backend_vk_event_wait,
      /* .graph_optimize          = */ ggml_vk_graph_optimize,
@@ -605,10 +605,10 @@ index c5cf921c1..89a004dca 100644
  
  static ggml_guid_t ggml_backend_vk_guid() {
 diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
-index f9ec34473..0f70db451 100644
+index a8ea1466d..5f2b43362 100644
 --- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
 +++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
-@@ -4250,6 +4250,8 @@ static ggml_backend_i ggml_backend_webgpu_i = {
+@@ -4256,6 +4256,8 @@ static ggml_backend_i ggml_backend_webgpu_i = {
      /* .event_record            = */ ggml_backend_webgpu_event_record,
      /* .event_wait              = */ ggml_backend_webgpu_event_wait,
      /* .graph_optimize          = */ NULL,
