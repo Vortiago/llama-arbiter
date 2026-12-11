@@ -1,4 +1,4 @@
-From 5553b07c2067841c90358ad4662fd87ad2da099e Mon Sep 17 00:00:00 2001
+From d68f3cb12ff9778f827645c007876b67eaf72d27 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Thu, 8 Oct 2026 09:27:31 +0200
 Subject: [PATCH] ggml-cuda: key a CUDA graph by its first node and that node's

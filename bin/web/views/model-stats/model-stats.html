@@ -1,0 +1,73 @@
+<template id="tpl-model-stats">
+  <section class="model-stats">
+    <div class="titleline">
+      <h3 class="title" title="From the router's event log: one line per request, one a minute per model, one per swap. It goes on across swaps and restarts.">each model over time</h3>
+      <div class="ranges" role="group" aria-label="range" data-slot="ranges"></div>
+      <span class="dim" data-slot="note"></span>
+    </div>
+
+    <div class="cards" data-slot="cards"></div>
+
+    <div class="keys" data-slot="legend"></div>
+    <div class="charts" data-slot="charts"></div>
+
+    <div class="block">
+      <h3 class="title" title="A swap moves the card from one model to the other. Waiting is the requests that waited for it, and how long the first of them waited.">swaps</h3>
+      <div class="rows swaps" data-slot="swaps"></div>
+    </div>
+
+    <details class="block">
+      <summary class="title">the numbers, per bucket</summary>
+      <div class="wrap"><table class="cmp" data-slot="table"></table></div>
+    </details>
+
+    <div class="tip" role="status" data-slot="tip" hidden></div>
+  </section>
+</template>
+
+<template id="tpl-model-card">
+  <article class="card">
+    <div class="head">
+      <i class="swatch"></i>
+      <b data-slot="name"></b>
+      <span class="pill" data-slot="state"></span>
+    </div>
+    <div class="figures">
+      <div class="stat"><strong class="mono" data-slot="requests"></strong><span>requests</span></div>
+      <div class="stat"><strong class="mono" data-slot="gen"></strong><span data-slot="genNote">generate tok/s</span></div>
+      <div class="stat"><strong class="mono" data-slot="pre"></strong><span data-slot="preNote">prefill tok/s</span></div>
+      <div class="stat"><strong class="mono" data-slot="share"></strong><span data-slot="shareNote">of the time on the card</span></div>
+    </div>
+    <div class="dim small" data-slot="detail"></div>
+  </article>
+</template>
+
+<template id="tpl-model-chart">
+  <figure>
+    <figcaption><b data-slot="title"></b> <span class="dim" data-slot="sub"></span></figcaption>
+    <svg class="chart" viewBox="0 0 640 170" role="img" data-slot="svg">
+      <g data-slot="plot"></g>
+      <line class="cross" y1="10" y2="146" visibility="hidden"></line>
+    </svg>
+  </figure>
+</template>
+
+<template id="tpl-swap-head">
+  <div class="row head">
+    <span>when</span>
+    <span>swap</span>
+    <span class="num">took</span>
+    <span class="num" title="Requests that waited for this swap.">waiting</span>
+    <span class="num" title="How long the first of them waited, the swap included.">first waited</span>
+  </div>
+</template>
+
+<template id="tpl-swap-row">
+  <div class="row swap">
+    <span class="mono dim" data-slot="when"></span>
+    <span data-slot="what"></span>
+    <span class="num mono" data-slot="took"></span>
+    <span class="num mono" data-slot="waiters"></span>
+    <span class="num mono" data-slot="waited"></span>
+  </div>
+</template>

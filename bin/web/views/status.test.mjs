@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { isStalled, secondsLeft, poolReason, nextFree, contendedRate, reuseShare, waitLabel,
          cacheShort, promptBands, cutDeeper, throughText, deeperAnswer,
-         slotKey, workBySlot, workLabel, modelOf } from "./status.js";
+         slotKey, workBySlot, workLabel, modelOf, backendState } from "./status.js";
 
 /** @param {Partial<import("./status.js").Slot>} over */
 const slot = (over) => ({ id: 0, busy: true, prompt: 0, done: 0, cached: 0, decoded: 0,
@@ -241,4 +241,25 @@ test("a backend row names its model only when the router serves more than one", 
   assert.equal(modelOf({}, be), null);
   assert.equal(modelOf(one, be), null);
   assert.equal(modelOf(two, be), "beta");
+});
+
+const card = (over = {}) => ({ models: ["a", "b"], loaded: "a", swap_to: null,
+  waiting: {}, oldest_wait: {}, ...over });
+
+test("a backend of the model off the card is swapped out, not down", () => {
+  assert.equal(backendState(backend({ up: false, model: "b" }), card()), "swapped out");
+});
+
+test("the backend of the model a swap brings in is swapping in", () => {
+  assert.equal(backendState(backend({ up: false, model: "b" }), card({ swap_to: "b" })), "swapping in");
+});
+
+test("a backend of the loaded model that does not answer is down", () => {
+  assert.equal(backendState(backend({ up: false, model: "a" }), card()), "down");
+  assert.equal(backendState(backend({ up: false, model: "a" }), undefined), "down");
+});
+
+test("an up backend is up or draining whatever the card holds", () => {
+  assert.equal(backendState(backend({ model: "a" }), card()), "up");
+  assert.equal(backendState(backend({ model: "a", draining: true }), card()), "draining");
 });

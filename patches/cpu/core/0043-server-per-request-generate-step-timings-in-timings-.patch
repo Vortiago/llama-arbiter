@@ -1,4 +1,4 @@
-From ae142bc781067059edefc7e041fc5575b583e45e Mon Sep 17 00:00:00 2001
+From fe11f3619aad4f907d9c34fdb24e716047008be6 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Tue, 13 Oct 2026 23:00:55 +0200
 Subject: [PATCH] server: per-request generate step timings in timings (gen_*)
@@ -151,10 +151,10 @@ index 000000000..a4ef942f1
 +    return 0;
 +}
 diff --git a/tools/server/server-common.cpp b/tools/server/server-common.cpp
-index 703e0278b..a28acb19d 100644
+index f033ce8d6..8a3ae870e 100644
 --- a/tools/server/server-common.cpp
 +++ b/tools/server/server-common.cpp
-@@ -168,6 +168,25 @@ json server_slot_stats::to_json() const {
+@@ -166,6 +166,25 @@ json server_slot_stats::to_json() const {
          base["draft_n_accepted"] = n_draft_accepted;
      }
  
@@ -181,7 +181,7 @@ index 703e0278b..a28acb19d 100644
  }
  
 diff --git a/tools/server/server-common.h b/tools/server/server-common.h
-index 9320136b6..7564940ed 100644
+index f75796024..0e5e6a14b 100644
 --- a/tools/server/server-common.h
 +++ b/tools/server/server-common.h
 @@ -448,8 +448,65 @@ json format_response_rerank(
@@ -251,10 +251,10 @@ index 9320136b6..7564940ed 100644
      uint64_t n_prompt_processed = 0;
      uint64_t n_gen              = 0;
 diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
-index 705115566..e693b30a1 100644
+index 909b19bcc..e990585ec 100644
 --- a/tools/server/server-context.cpp
 +++ b/tools/server/server-context.cpp
-@@ -3959,6 +3959,7 @@ private:
+@@ -3930,6 +3930,7 @@ private:
              }
  
              generating.push_back(&slot);
@@ -262,7 +262,7 @@ index 705115566..e693b30a1 100644
  
              if (spec) {
                  common_speculative_get_draft_params(spec.get(), slot.id).drafting = false;
-@@ -4016,9 +4017,16 @@ private:
+@@ -3987,9 +3988,16 @@ private:
  
          // generate the actual drafts (if any)
          if (!drafting.empty()) {
@@ -279,7 +279,7 @@ index 705115566..e693b30a1 100644
          }
  
          // make checkpoints if needed
-@@ -4069,6 +4077,10 @@ private:
+@@ -4040,6 +4048,10 @@ private:
              }
          });
  
@@ -290,7 +290,7 @@ index 705115566..e693b30a1 100644
          // update the batch with the sampled/drafted tokens
          iterate(generating, [&](server_slot & slot) {
              slot.handle_last_sampled_token(batch);
-@@ -4774,12 +4786,35 @@ private:
+@@ -4745,12 +4757,35 @@ private:
          // yield to the queue, so we can still handle metrics tasks while decoding
          // note: the sync is done here too, so that the wait is also covered by the yield
          int ret = 0;
@@ -326,7 +326,7 @@ index 705115566..e693b30a1 100644
  
          if (ret != 0) {
              {
-@@ -4839,9 +4874,16 @@ private:
+@@ -4810,9 +4845,16 @@ private:
          //       ref: https://github.com/ggml-org/llama.cpp/pull/22728#issuecomment-4400925384
          if (spec) {
              bool ok = true;
@@ -343,7 +343,7 @@ index 705115566..e693b30a1 100644
  
              if (!ok) {
                  SRV_ERR("%s", "failed to process speculative batch\n");
-@@ -4970,6 +5012,7 @@ private:
+@@ -4941,6 +4983,7 @@ private:
  
              if (slot.stats.n_gen == 1) {
                  slot.stats.update_prompt_last();
@@ -351,7 +351,7 @@ index 705115566..e693b30a1 100644
                  slot.t_print_last = t_now;
                  slot.n_gen_last = 0;
              }
-@@ -4991,9 +5034,11 @@ private:
+@@ -4962,9 +5005,11 @@ private:
              // past this token, and grammar_probs asks what the grammar allowed
              // *here*. Only counters sit between this and the sampling above.
              common_sampler_accept(slot.smpl.get(), id, true);
@@ -363,7 +363,7 @@ index 705115566..e693b30a1 100644
                  slot.print_timings();
                  send_final_response(slot);
                  slot.release();
-@@ -5002,6 +5047,7 @@ private:
+@@ -4973,6 +5018,7 @@ private:
              }
  
              slot.print_timings_tg();
@@ -371,7 +371,7 @@ index 705115566..e693b30a1 100644
          });
  
          // speculative decoding - main model sample and accept
-@@ -5043,6 +5089,7 @@ private:
+@@ -5014,6 +5060,7 @@ private:
                  } else {
                      accepted = common_sampler_sample_and_accept_n(slot.smpl.get(), slot.ctx_tgt, spec_i_batch, slot.spec_draft);
                  }
@@ -379,7 +379,7 @@ index 705115566..e693b30a1 100644
  
                  GGML_ASSERT(accepted.size() >= 1);
  
-@@ -5079,6 +5126,9 @@ private:
+@@ -5050,6 +5097,9 @@ private:
                          slot.prompt.tokens.keep_first(ckpt.n_tokens);
                          common_sampler_copy(smpl_save.get(), slot.smpl.get());
  
@@ -389,7 +389,7 @@ index 705115566..e693b30a1 100644
                          return;
                      }
                  }
-@@ -5138,6 +5188,7 @@ private:
+@@ -5109,6 +5159,7 @@ private:
                  slot.stats.n_gen += 1;
  
                  if (!process_token(result, slot)) {
@@ -397,7 +397,7 @@ index 705115566..e693b30a1 100644
                      slot.print_timings();
                      send_final_response(slot);
                      slot.release();
-@@ -5147,6 +5198,7 @@ private:
+@@ -5118,6 +5169,7 @@ private:
              }
  
              slot.print_timings_tg();
@@ -405,7 +405,7 @@ index 705115566..e693b30a1 100644
  
              SLT_DBG(slot, "accepted %d/%d draft tokens, new n_tokens = %d\n", (int) n_accepted, (int) n_draft, slot.prompt.n_tokens());
          });
-@@ -5171,6 +5223,16 @@ private:
+@@ -5142,6 +5194,16 @@ private:
      // metrics helpers
      //
  

@@ -140,37 +140,47 @@ def slot_state(raw, previous, rate_window, now):
         decoded = token.get("n_decoded", 0)
         processed = slot.get("n_prompt_tokens_processed", 0)
 
+        busy = bool(slot.get("is_processing"))
+        phase = "idle" if not busy else ("generating" if decoded else "reading")
+
         # Measured over rate_window, not between polls: a slot at 0.03
-        # tokens/s does not move in two seconds.
-        was = previous.get(sid) or {"task": None, "decoded": 0, "processed": 0,
-                                    "done_d": 0.0, "done_p": 0.0, "since": now,
+        # tokens/s does not move in two seconds. Only the time the slot spent
+        # on that work counts: one slot reads, generates and waits between
+        # turns, and a rate over the whole window showed 30 tok/s as 6-17.
+        # An interval counts when the slot did the same work on the same task
+        # at both polls; when the work changed inside it, nobody knows when.
+        was = previous.get(sid) or {"task": None, "phase": None, "at": now,
+                                    "decoded": 0, "processed": 0,
+                                    "done_d": 0.0, "done_p": 0.0,
+                                    "gen_t": 0.0, "read_t": 0.0, "since": now,
                                     "pp_rate": 0.0, "tg_rate": 0.0,
                                     # False until a window has resolved.
                                     "measured": False}
-        # A new task restarts the counters at zero.
-        if was["task"] is None:
-            grew_d = grew_p = 0        # first sight: take a baseline
-        elif was["task"] == task:
-            grew_d = max(0, decoded - was["decoded"])
-            grew_p = max(0, processed - was["processed"])
-        else:
-            grew_d, grew_p = decoded, processed
-        done_d = was["done_d"] + grew_d
-        done_p = was["done_p"] + grew_p
+        done_d, done_p = was["done_d"], was["done_p"]
+        gen_t, read_t = was["gen_t"], was["read_t"]
+        if was["task"] is not None and was["task"] == task and was["phase"] == phase:
+            if phase == "generating":
+                done_d += max(0, decoded - was["decoded"])
+                gen_t += now - was["at"]
+            elif phase == "reading":
+                done_p += max(0, processed - was["processed"])
+                read_t += now - was["at"]
 
-        gap = now - was["since"]
         measured = was["measured"]
-        if gap >= rate_window:
-            pp_rate, tg_rate = done_p / gap, done_d / gap
-            done_d = done_p = 0.0
+        pp_rate, tg_rate, since = was["pp_rate"], was["tg_rate"], was["since"]
+        if now - since >= rate_window:
+            if gen_t > 0:
+                tg_rate = done_d / gen_t
+            if read_t > 0:
+                pp_rate = done_p / read_t
+            measured = measured or gen_t > 0 or read_t > 0
+            done_d = done_p = gen_t = read_t = 0.0
             since = now
-            measured = True
-        else:
-            pp_rate, tg_rate = was["pp_rate"], was["tg_rate"]
-            since = was["since"]
 
-        current[sid] = {"task": task, "decoded": decoded, "processed": processed,
-                        "done_d": done_d, "done_p": done_p, "since": since,
+        current[sid] = {"task": task, "phase": phase, "at": now,
+                        "decoded": decoded, "processed": processed,
+                        "done_d": done_d, "done_p": done_p,
+                        "gen_t": gen_t, "read_t": read_t, "since": since,
                         "pp_rate": pp_rate, "tg_rate": tg_rate,
                         "measured": measured}
 
@@ -178,7 +188,6 @@ def slot_state(raw, previous, rate_window, now):
         # patches/slots-report-the-prompt-size.patch. n_prompt_tokens grows
         # while the prompt is read and with every token generated: a slot 98%
         # served from cache reported "512 / 89,848 read".
-        busy = bool(slot.get("is_processing"))
         whole = slot.get("n_prompt_tokens_total")
         if whole is None:
             # Without the patch, the old arithmetic is the fallback. It is not
@@ -194,7 +203,7 @@ def slot_state(raw, previous, rate_window, now):
         detail.append({
             "id": sid,
             "busy": busy,
-            "phase": "idle" if not busy else ("generating" if decoded else "reading"),
+            "phase": phase,
             "prompt": to_read,
             "done": processed,
             "cached": cached,

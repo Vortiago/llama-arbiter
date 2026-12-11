@@ -3,7 +3,7 @@
  * The flow payload, read without a DOM. Pure, so the tests run in node.
  * Anything that needs a rect or a clock lives in index.js.
  */
-import { backendsOf, slotsOf, slotKey, STALL_RATE, promptBands } from "../status.js";
+import { backendsOf, slotsOf, slotKey, STALL_RATE, promptBands, backendState } from "../status.js";
 
 /** @typedef {import("../status.js").Status} Status */
 /** @typedef {import("../status.js").Backend} Backend */
@@ -85,6 +85,8 @@ export const PHASE = {
   generating: { icon: "⚡", word: "generating" },
   stuck: { icon: "⚠️", word: "not moving" },
   down: { icon: "✖", word: "down" },
+  "swapped out": { icon: "⏸", word: "swapped out" },
+  "swapping in": { icon: "⏳", word: "swapping in" },
 };
 
 /** Stands in for a backend that never answered. @type {Slot} */
@@ -119,7 +121,7 @@ export function nodesOf(status, sinceStep) {
       const held = live.find((r) => r.backend === be.name && r.slot === sl.id);
       rows.push({
         key, backend: be.name, slot: sl.id, generator: be.prefill === false,
-        phase: be.up ? sl.phase : "down",
+        phase: be.up ? sl.phase : backendState(be, status.card),
         stuck: be.up && stuck(be, sl, sinceStep(key)),
         bands: promptBands(sl), tone, rate, marks, capped,
         decoded: sl.decoded || 0,

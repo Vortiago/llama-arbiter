@@ -1,4 +1,4 @@
-From caf2918f29212a69e0022ce9828b35526a76528d Mon Sep 17 00:00:00 2001
+From 3a33377781e2a226fabc6dfc26cc28f588ffe084 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Thu, 8 Oct 2026 08:23:41 +0200
 Subject: [PATCH] perf(ggml-cpu): read the experts from a copy local to each
@@ -51,7 +51,7 @@ index dc6453c6e..1f238e562 100644
      GGML_BACKEND_API struct ggml_tensor * ggml_new_f32(struct ggml_context * ctx, float value);
  
 diff --git a/ggml/src/ggml-cpu/ggml-cpu.c b/ggml/src/ggml-cpu/ggml-cpu.c
-index 62592b16b..d75693ed8 100644
+index 74e8d260c..4020e8177 100644
 --- a/ggml/src/ggml-cpu/ggml-cpu.c
 +++ b/ggml/src/ggml-cpu/ggml-cpu.c
 @@ -564,6 +564,7 @@ struct ggml_numa_nodes {

@@ -29,27 +29,25 @@ print(f"  dropped cache for {count} model files")
 PYEOF
 }
 
-echo "dropping stale page cache..."
-drop_cache "$MODELS/*/*.gguf" "$MODELS2/*/*.gguf"
-
+# Only to place the copies again: a swap or a quick restart (PLACE_COPIES=0)
+# starts in the placement the pages already have. Dropping them read Qwen3.8's
+# 350 GiB from disk again, a 7 minute start (11 Dec 2026).
 if [[ ${PLACE_COPIES:-1} == 1 ]]; then
+  echo "dropping stale page cache..."
+  drop_cache "$MODELS/*/*.gguf" "$MODELS2/*/*.gguf"
   place_copies
 fi
 
-# One at a time, in table order. Each backend reads about 124 GiB to warm its
-# page cache. A second instance on the same socket needs no prime: it maps the
-# file the first one has already read.
-while read -r name port script rest; do
-  [[ -n $name ]] || continue
-  # shellcheck disable=SC2086  # rest is a list of VAR=value words, by design
-  start_backend "$name" "$port" "$script" $rest
-  # A backend that turns the prefill split on pays a one-time expert pin on its
-  # first split. Do it now, before the readers start and take the memory bus.
-  # Set WARM_MOE_SPLIT=0 to skip it and let the first prompt pay instead.
-  if [[ ${WARM_MOE_SPLIT:-1} == 1 && $rest =~ LLAMA_MOE_SPLIT=([1-9][0-9]*) ]]; then
-    warm_moe_split "$port"
-  fi
-done < <(backend_rows)
+# Mirror copies in RAM that a crash left. Nothing runs now.
+drop_ram_copies
+
+# With CARD_TURNS=1 the models take turns on one card: only the loaded
+# model's backends start, and the router swaps (bin/swap-model.sh).
+if [[ ${CARD_TURNS:-0} == 1 ]]; then
+  start_backends "$(card_model)"
+else
+  start_backends
+fi
 
 echo "starting router..."
 start_router

@@ -164,7 +164,18 @@
 #
 # koishi runs the gpu backend on both sockets (core/0036): each socket's
 # threads read the experts from that socket's own copy of the model files.
-#   gpu0_0 8080 qwen-mtp.sh BATCH=512 UBATCH=512 NODE=0,1 NUMA_MODE=distribute LLAMA_NUMA_MIRROR=1:/mnt/nvme/models/=/mnt/nvme/models-node1/
+#   gpu0_0 8080 qwen-mtp.sh BATCH=512 UBATCH=512 NODE=0,1 NUMA_MODE=distribute LLAMA_NUMA_MIRROR=1:/mnt/nvme/models/=/dev/shm/numa-mirror/qwen38/
+# The same works for any launch script, with or without a card: a two-socket
+# CPU box takes the same NODE, NUMA_MODE and LLAMA_NUMA_MIRROR on its row.
+# LLAMA_NUMA_MIRROR=node:from=to names where node's copy of each file under
+# from is. A copy under /dev/shm needs no second copy on disk: prime makes it
+# from the first copy at each start, bound to that node (bin/copy-pages.py),
+# and the backend's stop drops it, because the kernel cannot evict tmpfs.
+# /dev/shm must hold one copy of the model (default size: half the RAM). A
+# copy on disk also works; prime then reads it in and moves its pages to the
+# node (bin/place-pages.py). Both copies must be on their own node: a page
+# stays where it was first read, and Qwen4 ran 22% faster once every page was
+# on its node (koishi, 11 Dec 2026).
 # and one CPU reader per node (cpu0_0, cpu1_0), each at THREADS=17: at 18 a
 # reader and the gpu backend fill every logical CPU of the node, and the gpu
 # backend generated at half speed while the reader read. With node 1 to itself it
@@ -207,6 +218,47 @@
 # files already there as the default model's, and another model's backends
 # refuse them, which deletes them. A later start with another DEFAULT_MODEL
 # stops and says how to go on.
+
+# Two models on one card (README.md, "Two models on one card"). The models
+# take turns: start-all.sh starts the rows of the model in RUN/card-loaded
+# (else DEFAULT_MODEL), and the router swaps when a request for the other
+# model waits and the card is idle.
+# export CARD_TURNS=1
+# export SWAP_CMD=$ROOT/bin/swap-model.sh   # run as SWAP_CMD OLD NEW
+# export CARD_TURN=900         # s each model keeps the card while others wait
+# export CARD_IDLE=60          # s idle before a model hands the card over early
+# export SWAP_UP_TIMEOUT=600   # s a swap waits for the new model's backends
+#
+# Each model's template knows its own effort levels, and refuses the others.
+# Qwen4's knows xhigh, high (its default), low and off; without a map the
+# router sent it medium as is, and cut xhigh to the default. koishi's table:
+#   {"models": {"qwen4-35b-a3b-mtp":
+#               {"effort_map": "medium=high,xhigh=xhigh,max=xhigh"}}, ...}
+#
+# koishi since 11 Dec 2026: CARD_TURNS=1, rows gpu_q38 (8081, Qwen3.8, CTX
+# 262144, DFlash2) and gpu_q4 (8080, Qwen4, CTX=307200, DRAFT=none,
+# N_CPU_MOE=38). DRAFT=none drafts with the MTP head in Qwen4's GGUF and
+# frees 1388 MiB, which buys the 300k context with 2 expert layers on the
+# card (run/exp/mtp-self, run/exp/ctx300k). A swap primes both NUMA copies
+# of the new model: 75-100 s for the Qwen models, 23-30 s for Bonsai.
+# koishi's third model, Bonsai 2.5 27B (prism-ml/Ternary-Bonsai-2.5-27B-GGUF),
+# is dense and sits on the card whole. Its KV costs 64 KiB a token at f16.
+# The user allowed q8_0 KV for it alone, as moving the cache off the card
+# killed its speed (1-4 tok/s). It runs the PTQ1_0-mtp file on its own build:
+# rel9.2 + upstream PRs #29672/#29676 (PTQ1_0) + our fix for them (the
+# PTQ1_0 mat-vec ignored our mmvq multi groups: drafts 3.6% accepted, NaNs).
+#   gpu_bonsai 8082 qwen-mtp.sh ALIAS=bonsai-2.5-27b-mtp MODEL=.../PTQ1_0-mtp.gguf
+#     SERVER_MTP=.../exp-ptq1/build/bin/llama-server DRAFT_TYPE=mtp DRAFT=none
+#     N_CPU_MOE=0 NODE=0 CTX=212992 KV_TYPE=q8_0 ...
+# PTQ1_0 holds the same ternary weights as Q2_0 in 5.5 GiB instead of 7.0
+# (KLD 0 against Q2_0), so q8 fits 213k instead of 172k. Generation, q8:
+# 67/47/37/32/23 tok/s at 4k/32k/64k/100k/164k, against Q2_0's
+# 46/37/32/26/22; gen-bench 61-63 against 43. f16 fits 129k (70/57/51/44 to
+# 100k). q8 against f16 over tokens 49k-98k: same top token 99.5%, mean KLD
+# 0.0002 (run/exp/bonsai, 11 Dec 2026).
+#
+# koishi sets CARD_TURN=900 (the default): one user switches models by the
+# kind of work, and a swap takes up to 100 s, so long turns beat short waits.
 
 # The provider id in a generated client config. It names the machine, not
 # the model: one client can reach two of these. Default: the hostname.

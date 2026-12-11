@@ -1,4 +1,4 @@
-From 3047d32914b597c1fce8fbff5c549343ebb51da6 Mon Sep 17 00:00:00 2001
+From ffa90b4c85d1a61fdf0867ec9b1b0eb9add6f4d2 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Tue, 6 Oct 2026 08:39:12 +0200
 Subject: [PATCH] fix(ggml-cpu): list live KV tiles in sparse prefill to match
@@ -93,7 +93,7 @@ index eba1ed0e2..17a33627c 100644
  
  #ifdef __cplusplus
 diff --git a/ggml/src/ggml-cpu/ggml-cpu.c b/ggml/src/ggml-cpu/ggml-cpu.c
-index 646e62a12..1bc88f117 100644
+index 366d20e49..a6d1cb5f5 100644
 --- a/ggml/src/ggml-cpu/ggml-cpu.c
 +++ b/ggml/src/ggml-cpu/ggml-cpu.c
 @@ -3524,7 +3524,7 @@ struct ggml_cplan ggml_graph_plan(
@@ -406,7 +406,7 @@ index 8e5e9a94d..a9d4f628c 100644
              return;
          }
 diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
-index cf6906407..b1a1684f0 100644
+index 84af216b0..3191836d9 100644
 --- a/tests/test-backend-ops.cpp
 +++ b/tests/test-backend-ops.cpp
 @@ -308,6 +308,61 @@ static void init_tensor_kq_mask_sparse_pools(ggml_tensor * tensor, int64_t n_kv_
@@ -471,7 +471,7 @@ index cf6906407..b1a1684f0 100644
  // generate a lower triangular matrix
  static void init_tensor_tril(ggml_tensor * tensor, float min = -1.0f, float max = 1.0f) {
      GGML_ASSERT(tensor->type == GGML_TYPE_F32);
-@@ -10962,6 +11017,65 @@ struct test_flash_attn_ext_sparse_pools : public test_flash_attn_ext {
+@@ -11401,6 +11456,65 @@ struct test_flash_attn_ext_sparse_pools : public test_flash_attn_ext {
      }
  };
  
@@ -537,7 +537,7 @@ index cf6906407..b1a1684f0 100644
  // GGML_OP_CROSS_ENTROPY_LOSS
  struct test_cross_entropy_loss : public test_case {
      const ggml_type type;
-@@ -15693,6 +15807,13 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+@@ -16203,6 +16317,13 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
      test_cases.emplace_back(new test_flash_attn_ext( 64,  64, 1, {13, 1}, 4096,  64, true, false, 0, 0, GGML_PREC_F32, GGML_TYPE_F16, GGML_TYPE_F16, {0, 1, 2, 3}, true, false,  512));
      test_cases.emplace_back(new test_flash_attn_ext_large_logits(256, 256, 2, {12, 1}, 4096, 64, true, false, 0, 0, GGML_PREC_F32, GGML_TYPE_F16, GGML_TYPE_F16, {0, 1, 2, 3}, true, false, 512));
      test_cases.emplace_back(new test_flash_attn_ext_sparse_pools(256, 256, 2, {12, 1}, 8192, 100, true, true, 0, 0, GGML_PREC_F32, GGML_TYPE_F16, GGML_TYPE_F16, {0, 1, 2, 3}, true, false, 2051));

@@ -124,6 +124,14 @@ class Draft(unittest.TestCase):
                           " --spec-type draft-dflash2 --spec-draft-n-max 3", out, script)
             self.assertNotIn("draft-mtp", out, script)
 
+    def test_draft_none_drafts_with_the_mtp_head_inside_the_model(self):
+        # Qwen4's own GGUF holds the MTP head. A separate MTP file loaded the
+        # same 32 tensors onto the card a second time: 1388 MiB.
+        code, out, _ = launch("qwen-mtp.sh", DRAFT="none")
+        self.assertEqual(code, 0)
+        self.assertIn("--spec-type draft-mtp --spec-draft-n-max 3", out)
+        self.assertNotIn("--model-draft", out)
+
     def test_an_unknown_draft_type_is_refused(self):
         code, _, err = launch("qwen-mtp.sh", DRAFT_TYPE="eagle")
         self.assertNotEqual(code, 0)
@@ -175,6 +183,14 @@ class ARowNamesItsModel(unittest.TestCase):
         code, out, err = launch("qwen-mtp.sh")
         self.assertEqual(code, 0, err)
         self.assertIn("--temp 1.0 --top-p 0.95 --top-k 20 --min-p 0.0", out)
+        self.assertNotIn("--cache-type-k", out)
+        self.assertNotIn("--cache-type-v", out)
+
+    def test_a_row_sets_the_kv_cache_type(self):
+        code, out, err = launch("qwen-mtp.sh", KV_TYPE="q8_0")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(flag(out, "--cache-type-k"), "q8_0")
+        self.assertEqual(flag(out, "--cache-type-v"), "q8_0")
 
     def test_no_draft_leaves_the_draft_flags_out(self):
         code, out, err = launch("qwen-mtp.sh", DRAFT_TYPE="none")
@@ -283,6 +299,22 @@ class TheRowWinsOverTheConfigFile(unittest.TestCase):
             self.assertEqual((root / "row").read_text().strip(),
                              "CTX=32768 ALIAS=beta")
 
+    def test_start_backend_records_the_rows_ram_copies(self):
+        """stop_backend drops what is recorded. A copy on disk is not."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "bin").mkdir()
+            probe = root / "bin" / "probe.sh"
+            probe.write_text("#!/bin/sh\n")
+            probe.chmod(0o755)
+            env = {"PATH": os.environ["PATH"], "HOME": tmp, "RUN": tmp, "ROOT": tmp}
+            subprocess.run(["bash", "-c", f'source "{BIN}/run-lib.sh"; start_backend b0 1 probe.sh '
+                            'LLAMA_NUMA_MIRROR=1:/m/=/dev/shm/not-yet/x/,2:/m/=/var/tmp/disk/'],
+                           env=env, capture_output=True, text=True, timeout=30)
+            self.assertEqual((root / "b0.ram").read_text().split(), ["/dev/shm/not-yet/x"])
+            self.assertEqual((root / "b0.port").read_text().split(), ["1"],
+                             "stop_backend asks this port who serves")
+
     def test_a_row_value_over_the_config_file_is_said(self):
         """Before rows named a model, the config file won."""
         code, _, err = launch("qwen-mtp.sh", config="CTX=150000\n", CTX="32768")
@@ -319,6 +351,132 @@ class TheRowWinsOverTheConfigFile(unittest.TestCase):
         code, _, err = launch("qwen-mtp.sh", BACKEND_ROW="CTX=1 not-a-name=2")
         self.assertNotEqual(code, 0)
         self.assertIn("not-a-name=2", err)
+
+
+class Prime(unittest.TestCase):
+    """prime reads the weights before the server maps them. A model that
+    LLAMA_NUMA_MIRROR mirrors has a copy per node, and each node maps its
+    own. Unread, the copy came from disk a page at a time while the model
+    generated: Qwen3.8 at 3 tok/s after a swap (koishi, 11 Dec 2026)."""
+
+    def test_the_mirror_copy_is_read_on_its_own_node(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            for top in ("models", "models-node1"):
+                (tmp / top / "Q8_0").mkdir(parents=True)
+                for n in (1, 2):
+                    (tmp / top / "Q8_0" / f"m-0000{n}-of-00002.gguf").write_text("w")
+            stubs = tmp / "stubs"
+            stubs.mkdir()
+            numactl = stubs / "numactl"
+            numactl.write_text('#!/bin/sh\necho "$@" >> "%s/numactl.log"\n'
+                               'while [ "$1" != "--" ]; do shift; done; shift; exec "$@"\n' % tmp)
+            numactl.chmod(0o755)
+            code, _, err = launch(
+                "qwen-mtp.sh", shell={"PATH": f"{stubs}:{os.environ['PATH']}"},
+                PRIME="1", MODEL=str(tmp / "models/Q8_0/m-00001-of-00002.gguf"),
+                NODE="0,1", NUMA_MODE="distribute",
+                LLAMA_NUMA_MIRROR=f"1:{tmp}/models/={tmp}/models-node1/")
+            self.assertEqual(code, 0, err)
+            log = (tmp / "numactl.log").read_text()
+            place = f"python3 {BIN}/place-pages.py"
+            self.assertIn(f"--cpunodebind=1 --membind=1 -- {place} 1 {tmp}/models-node1/Q8_0/m-00001-of-00002.gguf "
+                          f"{tmp}/models-node1/Q8_0/m-00002-of-00002.gguf", log)
+            # Not --preferred: with node 0 full, Qwen4's node 0 copy went to
+            # node 1, and it generated 12% slower (11 Dec 2026).
+            self.assertIn(f"--cpunodebind=0 --membind=0 -- {place} 0 {tmp}/models/Q8_0/m-00001-of-00002.gguf "
+                          f"{tmp}/models/Q8_0/m-00002-of-00002.gguf", log)
+
+
+class PlacePages(unittest.TestCase):
+    """bin/place-pages.py puts a file's pages on one node: it reads what is
+    not cached, and moves what is cached on another node. A read alone
+    leaves a page where it was first read."""
+
+    def place(self, node, path):
+        return subprocess.run(["python3", str(BIN / "place-pages.py"), str(node), str(path)],
+                              capture_output=True, text=True, timeout=60)
+
+    def test_it_reads_a_file_in(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            f = Path(tmp) / "w.gguf"
+            f.write_bytes(os.urandom(1 << 22))
+            done = self.place(0, f)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertIn("1024/1024 pages on node 0", done.stdout)
+
+    @unittest.skipUnless(Path("/sys/devices/system/node/node1").exists()
+                         and subprocess.run(["sh", "-c", "command -v numactl"]).returncode == 0,
+                         "needs a second node and numactl")
+    def test_it_moves_cached_pages_to_the_node(self):
+        with tempfile.TemporaryDirectory(dir="/var/tmp") as tmp:
+            f = Path(tmp) / "w.gguf"
+            f.write_bytes(os.urandom(1 << 22))
+            fd = os.open(f, os.O_RDONLY)
+            os.fsync(fd)
+            os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
+            os.close(fd)
+            subprocess.run(["numactl", "--membind=1", "--", "cat", str(f)],
+                           stdout=subprocess.DEVNULL, check=True)
+            done = self.place(0, f)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertIn("1024/1024 pages on node 0", done.stdout)
+
+
+class CopyPages(unittest.TestCase):
+    """bin/copy-pages.py makes a RAM copy of a model file: the copy for a
+    node that LLAMA_NUMA_MIRROR names, in /dev/shm, so no second copy sits
+    on disk. Under --membind its pages land on that node."""
+
+    def test_it_copies_the_file_exactly(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src, dst = Path(tmp) / "w.gguf", Path(tmp) / "copy" / "w.gguf"
+            data = os.urandom((5 << 20) + 123)
+            src.write_bytes(data)
+            done = subprocess.run(["python3", str(BIN / "copy-pages.py"), "0", str(src), str(dst)],
+                                  capture_output=True, text=True, timeout=60)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertEqual(dst.read_bytes(), data)
+            self.assertEqual(sorted(p.name for p in dst.parent.iterdir()), ["w.gguf"])
+
+    def test_a_failed_copy_leaves_no_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dst = Path(tmp) / "w.gguf"
+            done = subprocess.run(["python3", str(BIN / "copy-pages.py"), "0",
+                                   str(Path(tmp) / "missing.gguf"), str(dst)],
+                                  capture_output=True, text=True, timeout=60)
+            self.assertNotEqual(done.returncode, 0)
+            self.assertEqual(list(Path(tmp).iterdir()), [])
+
+
+class PrimeMakesMissingCopies(unittest.TestCase):
+
+    def test_a_missing_mirror_copy_is_made_from_the_placed_first_copy(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            (tmp / "models" / "Q8_0").mkdir(parents=True)
+            for n in (1, 2):
+                (tmp / "models" / "Q8_0" / f"m-0000{n}-of-00002.gguf").write_text("w")
+            stubs = tmp / "stubs"
+            stubs.mkdir()
+            (stubs / "numactl").write_text('#!/bin/sh\necho "$@" >> "%s/numactl.log"\n' % tmp)
+            (stubs / "numactl").chmod(0o755)
+            code, _, err = launch(
+                "qwen-mtp.sh", shell={"PATH": f"{stubs}:{os.environ['PATH']}"},
+                PRIME="1", MODEL=str(tmp / "models/Q8_0/m-00001-of-00002.gguf"),
+                NODE="0,1", NUMA_MODE="distribute",
+                LLAMA_NUMA_MIRROR=f"1:{tmp}/models/={tmp}/ram/")
+            self.assertEqual(code, 0, err)
+            log = (tmp / "numactl.log").read_text().splitlines()
+            place = next(i for i, l in enumerate(log) if "place-pages.py 0 " in l)
+            copies = [i for i, l in enumerate(log) if "copy-pages.py 1 " in l]
+            self.assertEqual(len(copies), 2, log)
+            self.assertIn(f"--cpunodebind=1 --membind=1 -- python3 {BIN}/copy-pages.py 1 "
+                          f"{tmp}/models/Q8_0/m-00001-of-00002.gguf {tmp}/ram/Q8_0/m-00001-of-00002.gguf",
+                          log)
+            # After the first copy is placed: a copy read the source's
+            # missing pages onto its own node (11 Dec 2026).
+            self.assertLess(place, min(copies))
 
 
 if __name__ == "__main__":

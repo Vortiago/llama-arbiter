@@ -1,4 +1,4 @@
-From 91b214a97a0e51e4852b4ce55a0447acf470ee35 Mon Sep 17 00:00:00 2001
+From d195d5f26119c3631fb4a02142c3ef144f6046c4 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Tue, 13 Oct 2026 23:52:47 +0200
 Subject: [PATCH] ggml-cpu: the fused MoE FFN skips a negative id, as
@@ -25,7 +25,7 @@ Claude-Session: https://claude.ai/code/session_01C6MCJC4HTKxvuGjKjqDuqQ
  2 files changed, 83 insertions(+), 1 deletion(-)
 
 diff --git a/ggml/src/ggml-cpu/ggml-cpu.c b/ggml/src/ggml-cpu/ggml-cpu.c
-index d75693ed8..8c5482597 100644
+index 4020e8177..fbe22a551 100644
 --- a/ggml/src/ggml-cpu/ggml-cpu.c
 +++ b/ggml/src/ggml-cpu/ggml-cpu.c
 @@ -2482,7 +2482,11 @@ static void ggml_compute_forward_moe_ffn(

@@ -183,8 +183,17 @@ class Pool:
         self.park_jobs = queue.Queue()
         self.parker = None
         self.stopping = False         # set by stop_parks, and never unset
+        # Set after the first poll of every backend. Before it, every
+        # backend looks down.
+        self.first_poll = threading.Event()
         if watch:
             threading.Thread(target=self._watch, daemon=True).start()
+        else:
+            self.first_poll.set()
+
+    def wait_first_poll(self, patience):
+        """Wait until every backend was polled once. False on a timeout."""
+        return self.first_poll.wait(patience)
 
     def turn(self, ask, client):
         """Run one turn of one conversation. See pool/turn.py."""
@@ -569,6 +578,7 @@ class Pool:
         while True:
             for be in self.backends:
                 self._poll(be)
+            self.first_poll.set()
             now = time.time()
             try:
                 self.machine.sample(now)
@@ -704,8 +714,12 @@ class Pool:
                              for k, v in self.sample_charge[name].items()}
             self.sample_charge[name] = self._charge_empty()
         self.sample_delta = {}
+        # model, seconds and up first: the models view reads them from the
+        # head of the row (store/stats.py) and parses nothing else.
         self.events.write(
-            "sample", seconds=round(now - (self.sample_since or now), 1),
+            "sample", model=self.model,
+            seconds=round(now - (self.sample_since or now), 1),
+            up=sum(1 for be in self.backends if be.get("up")),
             machine=self.machine.gauges(self.backends),
             counters=counters,
             cache={be["name"]: dict(be.get("cache") or {})
@@ -894,9 +908,11 @@ class Pool:
     def largest(self, path=None):
         """The largest prompt of this path that can be served: one an up
         prefiller reads and a generator of the path holds. A generator that
-        is down counts at its last ctx, because a turn waits for it."""
+        is down counts at its last ctx, because a turn waits for it. So does
+        a draining prefiller: a drain is a restart, and it comes back."""
         read = max([be["n_ctx"] for be in self.backends
-                    if be["up"] and prefills(be, path)], default=0)
+                    if (be["up"] or be.get("draining")) and prefills(be, path)],
+                   default=0)
         made = max([be["n_ctx"] for be in self.backends
                     if generates(be, path)], default=0)
         return min(read, made)
@@ -958,9 +974,10 @@ class Pool:
                     if got:
                         break
 
-                # Nothing that could serve this is up. Waiting cannot help.
+                # Nothing that could serve this is up, or draining to come
+                # back after a restart. Waiting cannot help.
                 served_by = target is not None or any(
-                    b["up"] and self._reads_for(b, conv, path)
+                    (b["up"] or b.get("draining")) and self._reads_for(b, conv, path)
                     for b in self.backends)
                 if not served_by:
                     return None

@@ -1,4 +1,4 @@
-From b72ec4433cfd9cc59ee6110ec988b4fc67f37459 Mon Sep 17 00:00:00 2001
+From 98e55c64a68040fd0b9fe520e24bf8f6b38cc342 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Thu, 8 Oct 2026 09:17:06 +0200
 Subject: [PATCH] moe: split the routed experts of a prefill ubatch between the
@@ -47,7 +47,7 @@ index 426c48741..a0453ee61 100644
      llama-impl.cpp
      llama-io.cpp
 diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
-index 845c2973a..9254ca125 100644
+index f49eb71ab..30dd15b10 100644
 --- a/src/llama-graph.cpp
 +++ b/src/llama-graph.cpp
 @@ -16,6 +16,7 @@
@@ -58,7 +58,7 @@ index 845c2973a..9254ca125 100644
  
  #include <cassert>
  #include <cmath>
-@@ -2630,6 +2631,37 @@ ggml_tensor * llm_graph_context::build_moe_ffn(
+@@ -2633,6 +2634,37 @@ ggml_tensor * llm_graph_context::build_moe_ffn(
      const llama_moe_cache_lookup cache = moe_cache == nullptr ? llama_moe_cache_lookup{} :
          moe_cache->build_lookup(*this, { il, up_exps, gate_exps, down_exps, gate_up_exps, weight_before_ffn }, selected_experts);
  
@@ -96,7 +96,7 @@ index 845c2973a..9254ca125 100644
      cur = ggml_reshape_3d(ctx0, cur, n_embd, 1, n_tokens);
  
      if (weight_before_ffn) {
-@@ -2663,6 +2695,7 @@ ggml_tensor * llm_graph_context::build_moe_ffn(
+@@ -2666,6 +2698,7 @@ ggml_tensor * llm_graph_context::build_moe_ffn(
              // separate gate and up path
              up = build_lora_mm_id(up_exps, cur, ids, mm_ids, cached); // [n_ff, n_expert_used, n_tokens]
              cb(up, "ffn_moe_up", il);
@@ -104,7 +104,7 @@ index 845c2973a..9254ca125 100644
  
              if (up_exps_b) {
                  up = ggml_add_id(ctx0, up, up_exps_b, ids);
-@@ -2672,6 +2705,7 @@ ggml_tensor * llm_graph_context::build_moe_ffn(
+@@ -2675,6 +2708,7 @@ ggml_tensor * llm_graph_context::build_moe_ffn(
              if (gate_exps) {
                  cur = build_lora_mm_id(gate_exps, cur, ids, mm_ids, cached); // [n_ff, n_expert_used, n_tokens]
                  cb(cur, "ffn_moe_gate", il);
@@ -112,7 +112,7 @@ index 845c2973a..9254ca125 100644
              } else {
                  cur = up;
              }
-@@ -2782,6 +2816,7 @@ ggml_tensor * llm_graph_context::build_moe_ffn(
+@@ -2785,6 +2819,7 @@ ggml_tensor * llm_graph_context::build_moe_ffn(
  
          ggml_tensor * experts = build_lora_mm_id(down_exps, cur, ids, mm_ids, cached); // [n_embd, n_expert_used, n_tokens]
          cb(experts, "ffn_moe_down", il);
@@ -120,7 +120,7 @@ index 845c2973a..9254ca125 100644
  
          if (amax_src1.scale_s) {
              experts = ggml_mul(ctx0, experts, amax_src1.scale_s);
-@@ -2865,6 +2900,12 @@ ggml_tensor * llm_graph_context::build_moe_ffn(
+@@ -2868,6 +2903,12 @@ ggml_tensor * llm_graph_context::build_moe_ffn(
          set_backend(sched, backend_exps, moe_out);
      }
  

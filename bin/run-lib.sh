@@ -53,6 +53,9 @@ start_backend() { # start_backend <name> <port> <script> [VAR=value ...]
   # stays set for every later call.
   # BACKEND_ROW too: common.sh sets the row again after config.local.sh, so
   # the row wins over the config file.
+  # stop_backend drops these: stop-all.sh reads no config.
+  ram_dirs "$@" > "$RUN/$name.ram"
+  echo "$port" > "$RUN/$name.port"
   env PORT="$port" BACKEND_ROW="$*" "$@" nohup "$ROOT/bin/$script" > "$RUN/$name.log" 2>&1 &
   echo $! > "$RUN/$name.pid"
   local ready=0
@@ -60,6 +63,135 @@ start_backend() { # start_backend <name> <port> <script> [VAR=value ...]
   row_wins "$name"
   (( ready )) || return 1
   echo "    took $((SECONDS - began))s"
+}
+
+# row_model <VAR=value ...>: the model a row serves, its ALIAS, or nothing for
+# a table that names no model.
+row_model() {
+  local word model=
+  for word in "$@"; do [[ $word == ALIAS=* ]] && model=${word#ALIAS=}; done
+  echo "$model"
+}
+
+# start_backends [model]: start the rows of one model, or every row, in table
+# order. One at a time: each backend reads its weights to warm its page cache,
+# and a second instance on the same socket maps what the first one read.
+# Stops at the first backend that does not come up.
+start_backends() {
+  local want=${1-} name port script rest
+  while read -r name port script rest; do
+    [[ -n $name ]] || continue
+    # shellcheck disable=SC2086  # rest is a list of VAR=value words, by design
+    [[ -z $want || $(row_model $rest) == "$want" ]] || continue
+    # shellcheck disable=SC2086
+    start_backend "$name" "$port" "$script" $rest || return 1
+    # A backend that turns the prefill split on pays a one-time expert pin on
+    # its first split. Do it now, before the readers start and take the memory
+    # bus. Set WARM_MOE_SPLIT=0 to skip it and let the first prompt pay instead.
+    if [[ ${WARM_MOE_SPLIT:-1} == 1 && $rest =~ LLAMA_MOE_SPLIT=([1-9][0-9]*) ]]; then
+      warm_moe_split "$port"
+    fi
+  done < <(backend_rows)
+}
+
+# stop_backend <name> [patience]: stop one backend by its pid file and its port. The launch
+# scripts exec, so the pid is the server itself, and it needs time to release
+# its memory: `patience` seconds (30), then SIGKILL. Check /proc before each
+# kill: a pid file goes stale when anyone starts a backend by hand, and Linux
+# reuses pids.
+stop_backend() {
+  local name=$1 patience=${2:-30} file=$RUN/$1.pid pid port pids=()
+  # The pid file and the port start_backend recorded: the file goes stale
+  # when a launch dies or anyone starts a backend by hand, and a server still
+  # on the port then keeps the card (11 Dec 2026). Ask the kernel too.
+  [[ -f $file ]] && pids+=("$(cat "$file")")
+  [[ -f $RUN/$name.port ]] && port=$(cat "$RUN/$name.port") &&
+    pids+=("$(pid_on_port "$port")")
+  for pid in $(printf '%s\n' "${pids[@]}" | grep -E '^[0-9]+$' | sort -u); do
+    if kill -0 "$pid" 2>/dev/null && ours "$pid"; then
+      echo "stopping $name ($pid)"
+      kill "$pid" 2>/dev/null
+      for _ in $(seq "$patience"); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
+      kill -0 "$pid" 2>/dev/null && ours "$pid" && kill -9 "$pid" 2>/dev/null
+    elif kill -0 "$pid" 2>/dev/null; then
+      echo "$name: pid $pid is something else now, leaving it alone" >&2
+    fi
+  done
+  rm -f "$file" "$RUN/$name.port"
+  drop_recorded_ram_copies "$name"
+  return 0
+}
+
+# stop_backends <model>: stop the rows of one model.
+stop_backends() {
+  local name port script rest
+  while read -r name port script rest; do
+    [[ -n $name ]] || continue
+    # shellcheck disable=SC2086
+    [[ $(row_model $rest) == "$1" ]] && stop_backend "$name"
+  done < <(backend_rows)
+  return 0
+}
+
+# ram_dirs <VAR=value ...>: the row's LLAMA_NUMA_MIRROR folders in tmpfs, one
+# a line. Copies there are RAM the kernel cannot evict, which prime makes
+# again at the next start. A folder that does not exist yet counts by the
+# nearest folder above it.
+ram_dirs() {
+  local word entry to up entries=()
+  for word in "$@"; do
+    [[ $word == LLAMA_NUMA_MIRROR=* ]] || continue
+    IFS=, read -ra entries <<< "${word#LLAMA_NUMA_MIRROR=}"
+    for entry in "${entries[@]}"; do
+      to=${entry#*=}; to=${to%/}
+      up=$to
+      while [[ -n $up && ! -d $up ]]; do up=${up%/*}; done
+      [[ -n $to && -n $up && $(stat -f -c %T "$up") == tmpfs ]] && echo "$to"
+    done
+  done
+  return 0
+}
+
+# drop_ram_dir <folder>: remove a folder of RAM copies. Never a tmpfs mount
+# itself, and never a folder on disk.
+drop_ram_dir() {
+  local dir=${1%/}
+  [[ -n $dir && -d $dir && $(stat -f -c %T "$dir") == tmpfs ]] || return 0
+  [[ $(stat -c %m "$dir") != "$dir" ]] || return 0
+  rm -rf -- "$dir"
+}
+
+# drop_recorded_ram_copies <name>: the folders start_backend recorded.
+drop_recorded_ram_copies() {
+  local file=$RUN/$1.ram dir
+  [[ -f $file ]] || return 0
+  while read -r dir; do drop_ram_dir "$dir"; done < "$file"
+  rm -f "$file"
+}
+
+# drop_ram_copies: every row's. start-all.sh runs it while nothing runs, for
+# the copies a crash left.
+drop_ram_copies() {
+  local name port script rest dir
+  while read -r name port script rest; do
+    [[ -n $name ]] || continue
+    # shellcheck disable=SC2086
+    while read -r dir; do drop_ram_dir "$dir"; done < <(ram_dirs $rest)
+  done < <(backend_rows)
+  return 0
+}
+
+# card_model: with CARD_TURNS=1, the model whose backends start: the one the
+# router loaded last (RUN/card-loaded), or DEFAULT_MODEL when no row serves
+# that one. The router reads the same file (card_for in router/__main__.py).
+card_model() {
+  local model name port script rest
+  model=$(cat "$RUN/card-loaded" 2>/dev/null || true)
+  while read -r name port script rest; do
+    # shellcheck disable=SC2086
+    [[ -n $model && $(row_model $rest) == "$model" ]] && { echo "$model"; return 0; }
+  done < <(backend_rows)
+  echo "${DEFAULT_MODEL:-}"
 }
 
 # The one place the router starts. Source common.sh first: it reads

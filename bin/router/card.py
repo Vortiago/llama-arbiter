@@ -1,0 +1,213 @@
+"""Models that take turns on one card.
+
+With CARD_TURNS=1 only one model's backends run at a time: the card holds
+one model. Each model keeps its own pool (router/models.py). A request for
+the loaded model goes on. A request for another model waits:
+
+- The swap runs when the loaded model has no request running: at once once
+  its turn is over, and during its turn after `idle` seconds with nothing
+  running, since an agent's next request follows its last reply within
+  seconds.
+- Each model has a turn of `turn` seconds from the moment it came onto the
+  card. Once its turn is over and another model waits, it takes no new
+  request, so its running ones end and the swap comes. A model swapped in
+  gets its whole turn, however long the others have waited.
+- The next model is the one whose request has waited longest.
+- One swap serves every waiting request of that model.
+- A request waits with no deadline, as it does for a slot, until its client
+  leaves. Then it leaves the queue, and is no reason to swap.
+- A failed swap answers its waiters with an error and loads the old model
+  again.
+- A hold (a benchmark) goes first and closes the loaded model at once. Once
+  in, it keeps the card for its model, open to that model's requests, until
+  release().
+
+The swap itself is the caller's (__main__): park the old model's caches,
+stop its backends and start the new model's.
+"""
+import threading
+import time
+
+from .store.events import EventLog
+
+
+class SwapFailed(Exception):
+    """The swap to the model a request waits for did not come up."""
+
+
+class ClientGone(Exception):
+    """The client left while its request waited for its model's turn."""
+
+
+# How often a waiting request looks whether its client is still there.
+ALIVE_EVERY = 1.0
+
+
+class Card:
+    def __init__(self, models, loaded, swap, turn=900.0, idle=60.0, events=None):
+        """`models` in the router's order. swap(old, new) loads the new model
+        and raises if it did not come up."""
+        if loaded not in models:
+            raise ValueError(f"loaded model {loaded!r} is not one of {list(models)}")
+        self.models = list(models)
+        self.loaded = loaded
+        self.swap = swap
+        self.turn = float(turn)
+        self.turn_started = time.monotonic()          # when the loaded model came on
+        self.idle = float(idle)
+        self.idle_since = self.turn_started           # when its last request ended
+        self.events = events or EventLog(on=False)
+        self.cv = threading.Condition()
+        self.running = 0
+        self.waiting = {m: [] for m in self.models}   # arrival times, oldest first
+        self.swap_to = None                           # the model a swap is loading
+        self.failed = {}                              # model -> (when, message)
+        self.held = None                              # the model a hold keeps
+        self.hold_count = 0                           # holds so far, to time each out
+
+    def _deadline(self):
+        """When the loaded model closes: at the end of its turn, or at once
+        for a hold that waits. None when no other model waits."""
+        if self.held not in (None, self.loaded):
+            return self.turn_started
+        if self._next() is None:
+            return None
+        return self.turn_started + self.turn
+
+    def _next(self):
+        """The model to load next: a hold's, else the one whose request
+        waited longest."""
+        if self.held not in (None, self.loaded):
+            return self.held
+        heads = [(times[0], m) for m, times in self.waiting.items()
+                 if times and m != self.loaded]
+        return min(heads)[1] if heads else None
+
+    def enter(self, want=None, alive=None):
+        """Wait until `want` (None: any) is loaded and open. Returns the model
+        to run on; call leave() after the turn. Raises SwapFailed when the
+        swap this request waited for failed, and ClientGone when alive()
+        turns False while it waits."""
+        if want is not None and want not in self.waiting:
+            raise ValueError(f"no model {want!r}")
+        with self.cv:
+            key = want or self.loaded
+            arrived = time.monotonic()
+            self.waiting[key].append(arrived)
+            try:
+                while True:
+                    if alive is not None and not alive():
+                        raise ClientGone()
+                    fail = self.failed.get(want)
+                    if fail and arrived <= fail[0]:
+                        raise SwapFailed(fail[1])
+                    now = time.monotonic()
+                    deadline = self._deadline()
+                    open_ = (self.held == self.loaded or deadline is None
+                             or now < deadline)
+                    if self.swap_to is None and open_ and want in (None, self.loaded):
+                        self.running += 1
+                        return self.loaded
+                    handover = (deadline if deadline is None or now >= deadline
+                                else min(deadline, self.idle_since + self.idle))
+                    if (self.swap_to is None and self.running == 0 and want == self._next()
+                            and handover is not None and now >= handover):
+                        self._swap_to(want)
+                        continue
+                    # A notify comes with every change but two: the clock
+                    # reaching the deadline, and the client leaving.
+                    waits = [w for w in (deadline - now if open_ and deadline else None,
+                                         handover - now if self.running == 0 and handover
+                                         and handover > now else None,
+                                         ALIVE_EVERY if alive is not None else None)
+                             if w is not None]
+                    self.cv.wait(min(waits) if waits else None)
+            finally:
+                self.waiting[key].remove(arrived)
+                self.cv.notify_all()
+
+    def leave(self):
+        with self.cv:
+            self.running -= 1
+            if self.running == 0:
+                self.idle_since = time.monotonic()
+            self.cv.notify_all()
+
+    def hold(self, model, seconds=1800.0):
+        """Take the card for `model` and keep it until release(), or until
+        `seconds` pass: a benchmark that dies must not keep the others
+        waiting. Returns once the model is loaded. One hold at a time."""
+        with self.cv:
+            if self.held is not None:
+                raise ValueError(f"the card is held for {self.held} already")
+            self.held = model
+            self.hold_count += 1
+            mine = self.hold_count
+        try:
+            self.enter(model)
+        except BaseException:
+            with self.cv:
+                self.held = None
+                self.cv.notify_all()
+            raise
+        timer = threading.Timer(seconds, self.release, kwargs={"which": mine})
+        timer.daemon = True
+        timer.start()
+        return model
+
+    def release(self, which=None):
+        """End the hold: any, or only hold number `which`. False when there
+        was none to end."""
+        with self.cv:
+            if self.held is None or which not in (None, self.hold_count):
+                return False
+            self.held = None
+        self.leave()
+        return True
+
+    def _swap_to(self, new):
+        """Called with the lock held; drops it while the swap runs."""
+        old, started = self.loaded, time.monotonic()
+        waiters = len(self.waiting[new])
+        oldest = round(started - self.waiting[new][0], 1)
+        self.swap_to = new
+        self.cv.release()
+        error = None
+        try:
+            self.swap(old, new)
+        except Exception as e:   # noqa: BLE001 - any failure goes to the waiters
+            error = f"loading {new} failed: {e}"
+            try:
+                self.swap(new, old)
+            except Exception as e2:   # noqa: BLE001
+                error += f"; loading {old} again failed too: {e2}"
+        finally:
+            self.cv.acquire()
+        self.swap_to = None
+        self.turn_started = self.idle_since = time.monotonic()
+        if error is None:
+            self.loaded = new
+            self.failed.pop(new, None)
+        else:
+            self.failed[new] = (time.monotonic(), error)
+        seconds = round(time.monotonic() - started, 2)
+        self.events.write("swap", **{"from": old}, to=new, ok=error is None,
+                          seconds=seconds, waiters=waiters, oldest_wait=oldest,
+                          error=error)
+        print(f"[router] swap {old} -> {new}: "
+              + ("done" if error is None else error) + f" in {seconds} s", flush=True)
+        self.cv.notify_all()
+
+    def status(self):
+        with self.cv:
+            now = time.monotonic()
+            deadline = self._deadline()
+            return {"models": list(self.models), "loaded": self.loaded,
+                    "swap_to": self.swap_to, "held": self.held,
+                    "running": self.running, "turn": self.turn, "idle": self.idle,
+                    "next": self._next(),
+                    "closes_in": (None if self.held == self.loaded or deadline is None
+                                  else round(max(0.0, deadline - now), 1)),
+                    "waiting": {m: len(t) for m, t in self.waiting.items()},
+                    "oldest_wait": {m: round(now - t[0], 1) if t else 0
+                                    for m, t in self.waiting.items()}}

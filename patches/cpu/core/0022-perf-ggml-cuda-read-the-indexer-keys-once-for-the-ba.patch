@@ -1,4 +1,4 @@
-From 3e99c1e42f60696a8941f0ea4b8c9ee7457075fb Mon Sep 17 00:00:00 2001
+From 7cbe7fbcbb410e2cc5e1081854f8a1dc0819ee00 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Wed, 7 Oct 2026 17:51:14 +0200
 Subject: [PATCH] perf(ggml-cuda): read the indexer keys once for the batches

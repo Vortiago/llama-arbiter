@@ -1160,6 +1160,15 @@ class ClientConfig(unittest.TestCase):
         env = self.claude()["env"]
         self.assertEqual(env["ANTHROPIC_MODEL"], "qwen-test")
 
+    def test_the_display_names_show_the_model_the_backend_reports(self):
+        """A second model must not show the first one's name in the client."""
+        provider = self.opencode()["provider"][router.default_provider()]
+        self.assertIn("qwen-test", provider["name"])
+        self.assertEqual(provider["models"]["qwen-test"]["name"], "qwen-test")
+        self.assertEqual(self.claude()["env"]["ANTHROPIC_CUSTOM_MODEL_OPTION_NAME"], "qwen-test")
+        for text in (provider["name"], self.claude()["env"]["ANTHROPIC_CUSTOM_MODEL_OPTION_NAME"]):
+            self.assertNotIn("Qwen3.8", text)
+
     def test_claude_states_the_real_context_window(self):
         """Claude Code assumes 200k for a model it does not know, which is more
         than this backend holds. Auto-compact must use the real number."""
@@ -4081,6 +4090,17 @@ class TheSampleEventKeepsTheLongSeries(unittest.TestCase):
         self.assertEqual(got[0]["slot_seconds"]["cpu"]["gen"], 2.0)
         self.assertIn("machine", got[0])
         self.assertIn("disk", got[0])
+
+    def test_a_sample_names_its_model_and_how_many_backends_were_up(self):
+        """The models view (store/stats.py) counts the time a model was on
+        the card from the samples of its pool with a backend up."""
+        tuning = replace(SANDBOX.tuning, sample_every=1)
+        pool = make_pool([backend("a0", 0), backend("a1", 1)], events=self.log,
+                         tuning=tuning, watch=False, model="alpha")
+        pool.backends[0].update(up=True)
+        pool._sample(100.0)
+        got = self.samples()[-1]
+        self.assertEqual((got["model"], got["up"]), ("alpha", 1))
 
     def test_nothing_before_the_cadence(self):
         tuning = replace(SANDBOX.tuning, sample_every=30)

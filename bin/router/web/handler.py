@@ -1,8 +1,10 @@
 """The public port: what it serves and what it refuses."""
 
 import hmac, http.client, http.server, json, os, select, socket, threading, time
+import urllib.parse
 from pathlib import Path
 from ..identity import client_facts, client_kind, session_key, short_key
+from ..card import SwapFailed
 from ..models import Models
 from ..pool.turn import Ask
 from ..protocol.body import request_shape
@@ -110,8 +112,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             rest = self.path[len("/router/"):].split("?")[0]
             if rest == "events":
                 return self._events()
+            if rest == "stats":
+                return self._stats()
             if rest.startswith("drain/") or rest.startswith("resume/"):
                 return self._service(*rest.split("/", 1))
+            if rest.startswith("hold/") or rest == "release":
+                return self._hold(rest)
             if rest == "reset-rates":
                 if not self._control():
                     return
@@ -127,6 +133,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self._route()
 
     do_POST = do_DELETE = do_GET
+
+    def _stats(self):
+        """Each model over time, for the models view (store/stats.py)."""
+        if self.server.stats is None:
+            return self._error(404, "the event log is off, so there are no stats")
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+        try:
+            summary = self.server.stats.summary(query.get("range", ["day"])[0])
+        except ValueError as err:
+            return self._error(400, str(err))
+        return self._send(200, json.dumps(summary).encode())
 
     def _models(self):
         """The models behind this port. A server given only `pool` serves
@@ -167,6 +184,35 @@ class Handler(http.server.BaseHTTPRequestHandler):
         # slots. Say so, or a script stops a backend that holds live caches.
         ok = report["quiet"] and not report["left"]
         return self._send(200 if ok else 409, json.dumps(report).encode())
+
+    def _hold(self, rest):
+        """POST /router/hold/<model>[?seconds=N]: take the card for one model
+        until POST /router/release, or N seconds (default 1800). For a
+        benchmark on a shared card: running turns finish, the others wait."""
+        if not self._control():
+            return
+        if self.command != "POST":
+            return self._error(405, "post to hold or release the card")
+        card = self._models().card
+        if card is None:
+            return self._error(404, "the models do not take turns on a card")
+        if rest == "release":
+            return self._send(200, json.dumps({"released": card.release()}).encode())
+        model = rest[len("hold/"):]
+        if model not in card.models:
+            return self._error(404, f"no model called {model}")
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+        try:
+            seconds = float(query.get("seconds", ["1800"])[0])
+        except ValueError:
+            return self._error(400, "seconds must be a number")
+        try:
+            card.hold(model, seconds)
+        except ValueError as err:
+            return self._error(409, str(err))
+        except SwapFailed as err:
+            return self._error(503, str(err))
+        return self._send(200, json.dumps({"held": model, "seconds": seconds}).encode())
 
     def _redirect(self, where):
         self.send_response(301)
@@ -424,8 +470,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     systemone_body(plan, plan["questions"][0])).encode()
             except Refused as err:
                 return self._error(400, str(err))
-        self._models().turn(
-            Ask(path, body, session_key(self.headers), plan, sent), self)
+        try:
+            self._models().turn(
+                Ask(path, body, session_key(self.headers), plan, sent), self)
+        except SwapFailed as err:
+            self._error(503, str(err))
 
     def _model_list(self, models):
         """/v1/models for every model the table names, the default first.
@@ -441,6 +490,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             entry = entry or {"object": "model", "created": 0,
                               "owned_by": "llama-arbiter"}
             entry["id"] = model
+            if models.card:
+                # As llama-server's own router mode says it.
+                entry["status"] = {"value": "loaded" if model == models.card.loaded
+                                   else "unloaded"}
             listed.append(entry)
         return {"object": "list", "data": listed}
 

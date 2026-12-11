@@ -1,4 +1,4 @@
-From bf1813baf6536061247beb85f28ade531697286f Mon Sep 17 00:00:00 2001
+From ed8f422a08b12a6275d7ca4320e8723071ffe39c Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Tue, 13 Oct 2026 23:52:47 +0200
 Subject: [PATCH] ggml-backend: do not compute a split with a custom op behind
@@ -41,10 +41,10 @@ Claude-Session: https://claude.ai/code/session_01C6MCJC4HTKxvuGjKjqDuqQ
  create mode 100644 tests/test-backend-sched-gate.cpp
 
 diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
-index d300ae900..024dbcd9d 100644
+index 520a5d67d..a8121d7b1 100644
 --- a/ggml/src/ggml-backend.cpp
 +++ b/ggml/src/ggml-backend.cpp
-@@ -2365,6 +2365,14 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
+@@ -2381,6 +2381,14 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
              qb->iface.host_gate_wait == NULL || qb->iface.get_tensor_async == NULL) {
              return false;
          }
