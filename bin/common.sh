@@ -276,7 +276,24 @@ prime() {
   done
   shopt -u nullglob
   (( ${#keep[@]} )) || { echo "${0##*/}: nothing to prime for $MODEL" >&2; return 0; }
+  # Each LLAMA_NUMA_MIRROR copy (node:from=to, comma separated) is read on its
+  # own node, while the first copy is read: the pages stay where first read.
+  local entry node from to entries=() copies=() pids=()
+  if command -v numactl >/dev/null; then
+    IFS=, read -ra entries <<< "${LLAMA_NUMA_MIRROR:-}"
+    for entry in "${entries[@]}"; do
+      [[ $entry =~ ^([0-9]+):([^=]+)=(.+)$ ]] || continue
+      node=${BASH_REMATCH[1]} from=${BASH_REMATCH[2]} to=${BASH_REMATCH[3]} copies=()
+      for shard in "${keep[@]}"; do
+        [[ $shard == "$from"* && -f $to${shard#"$from"} ]] && copies+=("$to${shard#"$from"}")
+      done
+      (( ${#copies[@]} )) || continue
+      numactl --cpunodebind="$node" --membind="$node" -- cat "${copies[@]}" > /dev/null 2>&1 &
+      pids+=($!)
+    done
+  fi
   "${NUMA_PREFIX[@]}" cat "${keep[@]}" > /dev/null 2>&1 || true
+  for pid in "${pids[@]}"; do wait "$pid" || true; done
   return 0
 }
 

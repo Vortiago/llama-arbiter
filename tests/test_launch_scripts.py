@@ -329,5 +329,34 @@ class TheRowWinsOverTheConfigFile(unittest.TestCase):
         self.assertIn("not-a-name=2", err)
 
 
+class Prime(unittest.TestCase):
+    """prime reads the weights before the server maps them. A model that
+    LLAMA_NUMA_MIRROR mirrors has a copy per node, and each node maps its
+    own. Unread, the copy came from disk a page at a time while the model
+    generated: Qwen3.8 at 3 tok/s after a swap (koishi, 11 Dec 2026)."""
+
+    def test_the_mirror_copy_is_read_on_its_own_node(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            for top in ("models", "models-node1"):
+                (tmp / top / "Q8_0").mkdir(parents=True)
+                for n in (1, 2):
+                    (tmp / top / "Q8_0" / f"m-0000{n}-of-00002.gguf").write_text("w")
+            stubs = tmp / "stubs"
+            stubs.mkdir()
+            numactl = stubs / "numactl"
+            numactl.write_text('#!/bin/sh\necho "$@" >> "%s/numactl.log"\n'
+                               'while [ "$1" != "--" ]; do shift; done; shift; exec "$@"\n' % tmp)
+            numactl.chmod(0o755)
+            code, _, err = launch(
+                "qwen-mtp.sh", shell={"PATH": f"{stubs}:{os.environ['PATH']}"},
+                PRIME="1", MODEL=str(tmp / "models/Q8_0/m-00001-of-00002.gguf"),
+                LLAMA_NUMA_MIRROR=f"1:{tmp}/models/={tmp}/models-node1/")
+            self.assertEqual(code, 0, err)
+            log = (tmp / "numactl.log").read_text()
+            self.assertIn(f"--cpunodebind=1 --membind=1 -- cat {tmp}/models-node1/Q8_0/m-00001-of-00002.gguf "
+                          f"{tmp}/models-node1/Q8_0/m-00002-of-00002.gguf", log)
+
+
 if __name__ == "__main__":
     unittest.main()
