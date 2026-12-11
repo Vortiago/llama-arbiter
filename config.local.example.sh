@@ -164,7 +164,18 @@
 #
 # koishi runs the gpu backend on both sockets (core/0036): each socket's
 # threads read the experts from that socket's own copy of the model files.
-#   gpu0_0 8080 qwen-mtp.sh BATCH=512 UBATCH=512 NODE=0,1 NUMA_MODE=distribute LLAMA_NUMA_MIRROR=1:/mnt/nvme/models/=/mnt/nvme/models-node1/
+#   gpu0_0 8080 qwen-mtp.sh BATCH=512 UBATCH=512 NODE=0,1 NUMA_MODE=distribute LLAMA_NUMA_MIRROR=1:/mnt/nvme/models/=/dev/shm/numa-mirror/qwen38/
+# The same works for any launch script, with or without a card: a two-socket
+# CPU box takes the same NODE, NUMA_MODE and LLAMA_NUMA_MIRROR on its row.
+# LLAMA_NUMA_MIRROR=node:from=to names where node's copy of each file under
+# from is. A copy under /dev/shm needs no second copy on disk: prime makes it
+# from the first copy at each start, bound to that node (bin/copy-pages.py),
+# and the backend's stop drops it, because the kernel cannot evict tmpfs.
+# /dev/shm must hold one copy of the model (default size: half the RAM). A
+# copy on disk also works; prime then reads it in and moves its pages to the
+# node (bin/place-pages.py). Both copies must be on their own node: a page
+# stays where it was first read, and Qwen4 ran 22% faster once every page was
+# on its node (koishi, 11 Dec 2026).
 # and one CPU reader per node (cpu0_0, cpu1_0), each at THREADS=17: at 18 a
 # reader and the gpu backend fill every logical CPU of the node, and the gpu
 # backend generated at half speed while the reader read. With node 1 to itself it
