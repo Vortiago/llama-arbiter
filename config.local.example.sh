@@ -216,6 +216,13 @@
 # export SWAP_CMD=$ROOT/bin/swap-model.sh   # run as SWAP_CMD OLD NEW
 # export SWAP_MAX_WAIT=300     # s a request waits before the loaded model takes no new ones
 # export SWAP_UP_TIMEOUT=600   # s a swap waits for the new model's backends
+#
+# koishi since 11 Dec 2026: CARD_TURNS=1, rows gpu_q38 (8081, Qwen3.8, CTX
+# 262144, DFlash2) and gpu_q4 (8080, Qwen4, CTX=307200, DRAFT=none,
+# N_CPU_MOE=38). DRAFT=none drafts with the MTP head in Qwen4's GGUF and
+# frees 1388 MiB, which buys the 300k context with 2 expert layers on the
+# card (run/exp/mtp-self, run/exp/ctx300k). A swap takes 20-24 s and primes
+# both NUMA copies of the new model.
 
 # The provider id in a generated client config. It names the machine, not
 # the model: one client can reach two of these. Default: the hostname.
