@@ -240,6 +240,8 @@
 # frees 1388 MiB, which buys the 300k context with 2 expert layers on the
 # card (run/exp/mtp-self, run/exp/ctx300k). A swap takes 20-24 s and primes
 # both NUMA copies of the new model.
+# koishi sets SWAP_MAX_WAIT=600: one user switches models by the kind of
+# work, so fewer swaps beat shorter waits.
 
 # The provider id in a generated client config. It names the machine, not
 # the model: one client can reach two of these. Default: the hostname.
