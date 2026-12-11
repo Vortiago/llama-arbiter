@@ -128,9 +128,6 @@ class StopBackend(unittest.TestCase):
         self.assertIn("something else", done.stderr)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class StartAll(unittest.TestCase):
     """start-all.sh in a root of its own: common.sh and run-lib.sh are stubs,
@@ -168,3 +165,26 @@ class StartAll(unittest.TestCase):
         self.assertNotIn("dropped cache", out)
         self.assertIn("started alpha", out)
 
+
+class Swap(unittest.TestCase):
+
+    def test_a_swap_primes_the_new_model(self):
+        # PRIME=0 left the weights the page cache lost on disk, and the
+        # model read them a page at a time while it generated: 3 tok/s on
+        # koishi after a swap (11 Dec 2026).
+        root = Path(tempfile.mkdtemp(prefix="swap-"))
+        self.addCleanup(subprocess.run, ["rm", "-rf", str(root)])
+        (root / "bin").mkdir()
+        (root / "bin" / "swap-model.sh").write_text((BIN / "swap-model.sh").read_text())
+        (root / "bin" / "common.sh").write_text(":\n")
+        (root / "bin" / "run-lib.sh").write_text(
+            'stop_backends() { :; }; start_backends() { echo "PRIME=${PRIME-unset}"; }\n')
+        done = subprocess.run(["bash", str(root / "bin" / "swap-model.sh"), "alpha", "beta"],
+                              env={"PATH": os.environ["PATH"], "HOME": str(root)},
+                              capture_output=True, text=True, timeout=30)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("PRIME=unset", done.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()
