@@ -33,7 +33,7 @@ const CHARTS = [
     sub: "median, band p10–p90; reads of 256 tokens or more" },
   { key: "tokens_out", kind: "bars", title: "tokens generated", sub: "per bucket" },
   { key: "tokens_read", kind: "bars", title: "prompt tokens read", sub: "computed on the card, not taken from a cache" },
-  { key: "card", kind: "card", title: "loaded", sub: "the share of each bucket a model was loaded; ○ a swap" },
+  { key: "card", kind: "card", title: "on the card", sub: "the share of each bucket a model held the card; ○ a swap" },
 ];
 
 /** 950, 1.2K, 34K, 1.3M. @param {number} n */
@@ -205,7 +205,7 @@ function buildCards(s, loaded) {
     pick(card, "name").textContent = m.name;
     const state = pick(card, "state");
     const on = loaded === undefined || loaded === m.name;
-    state.textContent = on ? "loaded now" : "not loaded";
+    state.textContent = on ? "on the card now" : "swapped out";
     state.classList.toggle("on", on);
     const t = m.totals;
     pick(card, "requests").textContent = compact(t.requests || 0);
@@ -216,7 +216,9 @@ function buildCards(s, loaded) {
     pick(card, "preNote").textContent = t.pre_tps
       ? `prefill tok/s, ${num(t.pre_tps[0], { maximumFractionDigits: 0 })}–${num(t.pre_tps[2], { maximumFractionDigits: 0 })}`
       : "prefill tok/s";
+    // The share of the chosen range this model held the card: time, not memory.
     pick(card, "share").textContent = `${Math.round(100 * Math.min(1, (t.card_s || 0) / span))}%`;
+    pick(card, "shareNote").textContent = `of the last ${s.range} on the card`;
     const clients = Object.entries(t.clients || {}).sort((a, b) => b[1] - a[1])
       .map(([c, n]) => `${c} ${compact(n)}`).join(", ");
     pick(card, "detail").textContent = [
