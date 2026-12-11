@@ -9,8 +9,14 @@ like a backend.
 import os
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
+
+sys_path_test = str(Path(__file__).resolve().parent)
+import sys
+sys.path.insert(0, sys_path_test)
+from test_end_to_end import wait_for
 
 BIN = Path(__file__).resolve().parent.parent / "bin"
 
@@ -130,6 +136,44 @@ class StopBackend(unittest.TestCase):
         self.stop("b0")
         self.assertFalse(ram.exists())
         self.assertFalse((self.run_dir / "b0.ram").exists())
+
+    def listener(self, name):
+        """A process called `name` that listens on a free port. Returns
+        (pid, port)."""
+        out = subprocess.run(["bash", "-c",
+            f"(exec -a {name} python3 -c 'import socket,sys,time; s=socket.socket(); "
+            "s.bind((\"127.0.0.1\",0)); s.listen(); print(s.getsockname()[1], flush=True); "
+            "time.sleep(60)' > \"$0\" 2>&1 &) ; sleep 0.5; echo", str(self.run_dir / "port.out")],
+            capture_output=True, text=True, check=True)
+        for _ in range(50):
+            text = (self.run_dir / "port.out").read_text().strip()
+            if text:
+                break
+            time.sleep(0.1)
+        port = int(text)
+        ss = subprocess.run(["ss", "-ltnp"], capture_output=True, text=True).stdout
+        line = next(l for l in ss.splitlines() if f":{port} " in l)
+        pid = int(line.split("pid=")[1].split(",")[0])
+        self.addCleanup(lambda: subprocess.run(["kill", "-9", str(pid)], capture_output=True))
+        return pid, port
+
+    def test_stops_the_server_on_its_port_when_the_pid_file_is_stale(self):
+        """11 Dec 2026: an interrupted swap left the pid of a launch that had
+        died. The stop missed the server still on the port, and the next
+        model ran out of card memory."""
+        pid, port = self.listener("llama-server")
+        (self.run_dir / "b0.pid").write_text("999999\n")
+        (self.run_dir / "b0.port").write_text(f"{port}\n")
+        self.stop("b0")
+        self.assertTrue(wait_for(lambda: not alive(pid)))
+        self.assertFalse((self.run_dir / "b0.port").exists())
+
+    def test_leaves_something_else_on_its_port(self):
+        pid, port = self.listener("not-a-backend")
+        (self.run_dir / "b0.port").write_text(f"{port}\n")
+        done = self.stop("b0")
+        self.assertTrue(alive(pid))
+        self.assertIn("something else", done.stderr)
 
     def test_leaves_a_pid_that_is_something_else_now(self):
         other = subprocess.Popen(["sleep", "60"])

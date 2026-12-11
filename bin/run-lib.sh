@@ -55,6 +55,7 @@ start_backend() { # start_backend <name> <port> <script> [VAR=value ...]
   # the row wins over the config file.
   # stop_backend drops these: stop-all.sh reads no config.
   ram_dirs "$@" > "$RUN/$name.ram"
+  echo "$port" > "$RUN/$name.port"
   env PORT="$port" BACKEND_ROW="$*" "$@" nohup "$ROOT/bin/$script" > "$RUN/$name.log" 2>&1 &
   echo $! > "$RUN/$name.pid"
   local ready=0
@@ -93,24 +94,30 @@ start_backends() {
   done < <(backend_rows)
 }
 
-# stop_backend <name> [patience]: stop one backend by its pid file. The launch
+# stop_backend <name> [patience]: stop one backend by its pid file and its port. The launch
 # scripts exec, so the pid is the server itself, and it needs time to release
 # its memory: `patience` seconds (30), then SIGKILL. Check /proc before each
 # kill: a pid file goes stale when anyone starts a backend by hand, and Linux
 # reuses pids.
 stop_backend() {
-  local name=$1 patience=${2:-30} file=$RUN/$1.pid pid
-  [[ -f $file ]] || return 0
-  pid=$(cat "$file")
-  if [[ -n $pid ]] && kill -0 "$pid" 2>/dev/null && ours "$pid"; then
-    echo "stopping $name"
-    kill "$pid" 2>/dev/null
-    for _ in $(seq "$patience"); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
-    kill -0 "$pid" 2>/dev/null && ours "$pid" && kill -9 "$pid" 2>/dev/null
-  elif [[ -n $pid ]] && kill -0 "$pid" 2>/dev/null; then
-    echo "$name: pid $pid is something else now, leaving it alone" >&2
-  fi
-  rm -f "$file"
+  local name=$1 patience=${2:-30} file=$RUN/$1.pid pid port pids=()
+  # The pid file and the port start_backend recorded: the file goes stale
+  # when a launch dies or anyone starts a backend by hand, and a server still
+  # on the port then keeps the card (11 Dec 2026). Ask the kernel too.
+  [[ -f $file ]] && pids+=("$(cat "$file")")
+  [[ -f $RUN/$name.port ]] && port=$(cat "$RUN/$name.port") &&
+    pids+=("$(pid_on_port "$port")")
+  for pid in $(printf '%s\n' "${pids[@]}" | grep -E '^[0-9]+$' | sort -u); do
+    if kill -0 "$pid" 2>/dev/null && ours "$pid"; then
+      echo "stopping $name ($pid)"
+      kill "$pid" 2>/dev/null
+      for _ in $(seq "$patience"); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
+      kill -0 "$pid" 2>/dev/null && ours "$pid" && kill -9 "$pid" 2>/dev/null
+    elif kill -0 "$pid" 2>/dev/null; then
+      echo "$name: pid $pid is something else now, leaving it alone" >&2
+    fi
+  done
+  rm -f "$file" "$RUN/$name.port"
   drop_recorded_ram_copies "$name"
   return 0
 }

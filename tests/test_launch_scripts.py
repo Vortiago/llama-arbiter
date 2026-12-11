@@ -312,6 +312,8 @@ class TheRowWinsOverTheConfigFile(unittest.TestCase):
                             'LLAMA_NUMA_MIRROR=1:/m/=/dev/shm/not-yet/x/,2:/m/=/var/tmp/disk/'],
                            env=env, capture_output=True, text=True, timeout=30)
             self.assertEqual((root / "b0.ram").read_text().split(), ["/dev/shm/not-yet/x"])
+            self.assertEqual((root / "b0.port").read_text().split(), ["1"],
+                             "stop_backend asks this port who serves")
 
     def test_a_row_value_over_the_config_file_is_said(self):
         """Before rows named a model, the config file won."""
