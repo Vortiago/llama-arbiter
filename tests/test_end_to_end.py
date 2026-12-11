@@ -1154,6 +1154,40 @@ class ANonTypedTurnNeverGeneratesOnACpu(EndToEnd):
         self.assertEqual(self.gpu.chats, [], "the gpu served the typed turn")
 
 
+
+class ADrainedBackendThatRestarts(EndToEnd):
+    """A drain takes a backend out to restart it, and it comes back. A turn
+    that arrives while it is down waits for it. It got 503 "no backend can
+    serve this request" on koishi, where one backend serves everything
+    (11 Dec 2026)."""
+
+    def test_a_turn_waits_while_the_drained_backend_restarts(self):
+        pool = self.pool([self.stub("gpu", 0)])
+        url = self.serve(pool)
+        pool.drain("gpu", deadline=PATIENCE)
+        self.gpu.down = True
+        self.assertTrue(wait_for(lambda: not self.backend(pool, "gpu")["up"]),
+                        "the pool never saw the backend go down")
+
+        box = self.start_turn(url, "waiter")
+        self.assertFalse(wait_for(lambda: box, patience=1.5),
+                         f"it did not wait for the drained backend: {box}")
+
+        self.gpu.down = False
+        self.assertTrue(wait_for(lambda: self.backend(pool, "gpu")["up"]))
+        pool.resume("gpu")
+        self.assertTrue(wait_for(lambda: box, patience=30), "it never finished")
+        self.assertNotIn("error", box, f"{box.get('error')}")
+
+    def test_a_backend_that_is_down_and_not_drained_still_fails_at_once(self):
+        pool = self.pool([self.stub("gpu", 0)])
+        url = self.serve(pool)
+        self.gpu.down = True
+        self.assertTrue(wait_for(lambda: not self.backend(pool, "gpu")["up"]))
+        box = self.start_turn(url, "lost")
+        self.assertTrue(wait_for(lambda: box, patience=5), "it waited for a dead backend")
+        self.assertIn("error", box)
+
 class AConversationLessChatReadsOnTheGpu(EndToEnd):
     """The cpu may read chat but not answer it. A chat turn with no
     conversation cannot be carried off the cpu, so it is read and answered on

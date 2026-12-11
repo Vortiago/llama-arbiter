@@ -898,9 +898,11 @@ class Pool:
     def largest(self, path=None):
         """The largest prompt of this path that can be served: one an up
         prefiller reads and a generator of the path holds. A generator that
-        is down counts at its last ctx, because a turn waits for it."""
+        is down counts at its last ctx, because a turn waits for it. So does
+        a draining prefiller: a drain is a restart, and it comes back."""
         read = max([be["n_ctx"] for be in self.backends
-                    if be["up"] and prefills(be, path)], default=0)
+                    if (be["up"] or be.get("draining")) and prefills(be, path)],
+                   default=0)
         made = max([be["n_ctx"] for be in self.backends
                     if generates(be, path)], default=0)
         return min(read, made)
@@ -962,9 +964,10 @@ class Pool:
                     if got:
                         break
 
-                # Nothing that could serve this is up. Waiting cannot help.
+                # Nothing that could serve this is up, or draining to come
+                # back after a restart. Waiting cannot help.
                 served_by = target is not None or any(
-                    b["up"] and self._reads_for(b, conv, path)
+                    (b["up"] or b.get("draining")) and self._reads_for(b, conv, path)
                     for b in self.backends)
                 if not served_by:
                     return None
