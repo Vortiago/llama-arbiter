@@ -351,11 +351,52 @@ class Prime(unittest.TestCase):
             code, _, err = launch(
                 "qwen-mtp.sh", shell={"PATH": f"{stubs}:{os.environ['PATH']}"},
                 PRIME="1", MODEL=str(tmp / "models/Q8_0/m-00001-of-00002.gguf"),
+                NODE="0,1", NUMA_MODE="distribute",
                 LLAMA_NUMA_MIRROR=f"1:{tmp}/models/={tmp}/models-node1/")
             self.assertEqual(code, 0, err)
             log = (tmp / "numactl.log").read_text()
-            self.assertIn(f"--cpunodebind=1 --membind=1 -- cat {tmp}/models-node1/Q8_0/m-00001-of-00002.gguf "
+            place = f"python3 {BIN}/place-pages.py"
+            self.assertIn(f"--cpunodebind=1 --membind=1 -- {place} 1 {tmp}/models-node1/Q8_0/m-00001-of-00002.gguf "
                           f"{tmp}/models-node1/Q8_0/m-00002-of-00002.gguf", log)
+            # Not --preferred: with node 0 full, Qwen4's node 0 copy went to
+            # node 1, and it generated 12% slower (11 Dec 2026).
+            self.assertIn(f"--cpunodebind=0 --membind=0 -- {place} 0 {tmp}/models/Q8_0/m-00001-of-00002.gguf "
+                          f"{tmp}/models/Q8_0/m-00002-of-00002.gguf", log)
+
+
+class PlacePages(unittest.TestCase):
+    """bin/place-pages.py puts a file's pages on one node: it reads what is
+    not cached, and moves what is cached on another node. A read alone
+    leaves a page where it was first read."""
+
+    def place(self, node, path):
+        return subprocess.run(["python3", str(BIN / "place-pages.py"), str(node), str(path)],
+                              capture_output=True, text=True, timeout=60)
+
+    def test_it_reads_a_file_in(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            f = Path(tmp) / "w.gguf"
+            f.write_bytes(os.urandom(1 << 22))
+            done = self.place(0, f)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertIn("1024/1024 pages on node 0", done.stdout)
+
+    @unittest.skipUnless(Path("/sys/devices/system/node/node1").exists()
+                         and subprocess.run(["sh", "-c", "command -v numactl"]).returncode == 0,
+                         "needs a second node and numactl")
+    def test_it_moves_cached_pages_to_the_node(self):
+        with tempfile.TemporaryDirectory(dir="/var/tmp") as tmp:
+            f = Path(tmp) / "w.gguf"
+            f.write_bytes(os.urandom(1 << 22))
+            fd = os.open(f, os.O_RDONLY)
+            os.fsync(fd)
+            os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
+            os.close(fd)
+            subprocess.run(["numactl", "--membind=1", "--", "cat", str(f)],
+                           stdout=subprocess.DEVNULL, check=True)
+            done = self.place(0, f)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertIn("1024/1024 pages on node 0", done.stdout)
 
 
 if __name__ == "__main__":
