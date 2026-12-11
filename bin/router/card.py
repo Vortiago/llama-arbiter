@@ -165,8 +165,13 @@ class Card:
     def status(self):
         with self.cv:
             now = time.monotonic()
+            deadline = self._deadline()
             return {"models": list(self.models), "loaded": self.loaded,
                     "swap_to": self.swap_to, "held": self.held,
+                    "running": self.running, "max_wait": self.max_wait,
+                    "next": self._next(),
+                    "closes_in": (None if self.held == self.loaded or deadline is None
+                                  else round(max(0.0, deadline - now), 1)),
                     "waiting": {m: len(t) for m, t in self.waiting.items()},
                     "oldest_wait": {m: round(now - t[0], 1) if t else 0
                                     for m, t in self.waiting.items()}}

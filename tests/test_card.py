@@ -112,6 +112,21 @@ class Scheduler(unittest.TestCase):
         self.assertGreaterEqual(s["oldest_wait"]["beta"], 0)
         hold.set()
 
+    def test_status_says_what_comes_next_and_when(self):
+        """The dashboard's queue: which model swaps in next, and how long
+        until the loaded one closes to new work for it."""
+        s = self.card.status()
+        self.assertEqual((s["next"], s["closes_in"], s["running"], s["max_wait"]),
+                         (None, None, 0, self.max_wait))
+        hold, slow = self.busy()
+        self.work("beta")
+        self.assertTrue(wait_for(lambda: self.card.status()["waiting"]["beta"] == 1))
+        s = self.card.status()
+        self.assertEqual((s["next"], s["running"]), ("beta", 1))
+        self.assertGreater(s["closes_in"], 0)
+        self.assertLessEqual(s["closes_in"], self.max_wait)
+        hold.set()
+
     def test_a_swap_is_an_event_with_its_waiters(self):
         t, _ = self.work("beta")
         t.join(5)
