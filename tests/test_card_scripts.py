@@ -180,7 +180,9 @@ class Swap(unittest.TestCase):
         (root / "bin" / "run-lib.sh").write_text(
             'stop_backends() { :; }; start_backends() { echo "PRIME=${PRIME-unset}"; }\n')
         done = subprocess.run(["bash", str(root / "bin" / "swap-model.sh"), "alpha", "beta"],
-                              env={"PATH": os.environ["PATH"], "HOME": str(root)},
+                              # The router's own start skipped the prime: a swap
+                              # inherited it, and never primed (11 Dec 2026).
+                              env={"PATH": os.environ["PATH"], "HOME": str(root), "PRIME": "0"},
                               capture_output=True, text=True, timeout=30)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn("PRIME=unset", done.stdout)
