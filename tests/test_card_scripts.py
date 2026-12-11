@@ -130,3 +130,41 @@ class StopBackend(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StartAll(unittest.TestCase):
+    """start-all.sh in a root of its own: common.sh and run-lib.sh are stubs,
+    so nothing starts. drop_cache says when it ran."""
+
+    def start_all(self, **env):
+        root = Path(tempfile.mkdtemp(prefix="start-all-"))
+        self.addCleanup(subprocess.run, ["rm", "-rf", str(root)])
+        (root / "bin").mkdir()
+        (root / "models" / "Q8_0").mkdir(parents=True)
+        (root / "models" / "Q8_0" / "m.gguf").write_text("weights")
+        (root / "start-all.sh").write_text((BIN.parent / "start-all.sh").read_text())
+        (root / "bin" / "common.sh").write_text(
+            f'RUN={root}/run; MODELS={root}/models; MODELS2={root}/models; ROUTER_PORT=1\n')
+        (root / "bin" / "run-lib.sh").write_text(
+            'backend_names() { :; }; alive() { return 1; }; place_copies() { echo placed; }; '
+            'start_backends() { echo "started ${1-}"; }; start_router() { echo router; }; '
+            'card_model() { echo alpha; }\n')
+        done = subprocess.run(["bash", str(root / "start-all.sh")],
+                              env={"PATH": os.environ["PATH"], "HOME": str(root), **env},
+                              capture_output=True, text=True, timeout=30)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return done.stdout
+
+    def test_placing_copies_drops_the_stale_cache_first(self):
+        out = self.start_all(PLACE_COPIES="1")
+        self.assertIn("dropped cache for", out)
+        self.assertLess(out.index("dropped cache"), out.index("placed"))
+
+    def test_without_placing_copies_the_cache_stays(self):
+        # A swap and a quick restart start in the placement the pages have.
+        # Dropping it read Qwen3.8's 350 GiB from disk again: a 7 minute
+        # start on koishi (11 Dec 2026).
+        out = self.start_all(PLACE_COPIES="0", CARD_TURNS="1")
+        self.assertNotIn("dropped cache", out)
+        self.assertIn("started alpha", out)
+

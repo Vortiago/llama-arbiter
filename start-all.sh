@@ -29,10 +29,12 @@ print(f"  dropped cache for {count} model files")
 PYEOF
 }
 
-echo "dropping stale page cache..."
-drop_cache "$MODELS/*/*.gguf" "$MODELS2/*/*.gguf"
-
+# Only to place the copies again: a swap or a quick restart (PLACE_COPIES=0)
+# starts in the placement the pages already have. Dropping them read Qwen3.8's
+# 350 GiB from disk again, a 7 minute start (11 Dec 2026).
 if [[ ${PLACE_COPIES:-1} == 1 ]]; then
+  echo "dropping stale page cache..."
+  drop_cache "$MODELS/*/*.gguf" "$MODELS2/*/*.gguf"
   place_copies
 fi
 
