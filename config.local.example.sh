@@ -50,6 +50,10 @@
 # CPU expert layer as its own graph, so its threads would otherwise sleep and be
 # woken 38 times a step: +15% generate alone, +10% while the readers read, the
 # readers unchanged (run/exp/spin-ab). The readers keep the default 0.
+# Qwen4 drafts with DRAFT=none (11 Dec 2026): its own GGUF holds the MTP head,
+# and the MTP file held the same 32 tensors, which put 1388 MiB on the card
+# twice. Same speed and acceptance; 3055 MiB free after a bench at N_CPU_MOE=38,
+# against 1665 with the file (run/exp/mtp-self).
 
 # The draft kind, the same on every backend: a slot file carries the draft's
 # state, and a backend with another kind drops it. mtp (default) or dflash2.
