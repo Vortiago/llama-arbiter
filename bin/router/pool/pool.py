@@ -183,8 +183,17 @@ class Pool:
         self.park_jobs = queue.Queue()
         self.parker = None
         self.stopping = False         # set by stop_parks, and never unset
+        # Set after the first poll of every backend. Before it, every
+        # backend looks down.
+        self.first_poll = threading.Event()
         if watch:
             threading.Thread(target=self._watch, daemon=True).start()
+        else:
+            self.first_poll.set()
+
+    def wait_first_poll(self, patience):
+        """Wait until every backend was polled once. False on a timeout."""
+        return self.first_poll.wait(patience)
 
     def turn(self, ask, client):
         """Run one turn of one conversation. See pool/turn.py."""
@@ -569,6 +578,7 @@ class Pool:
         while True:
             for be in self.backends:
                 self._poll(be)
+            self.first_poll.set()
             now = time.time()
             try:
                 self.machine.sample(now)

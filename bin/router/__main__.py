@@ -126,6 +126,10 @@ if __name__ == "__main__":
     if MODELS.card:
         print(f"[router] the models take turns on the card: {MODELS.card.loaded} "
               f"is loaded", flush=True)
+    # Before the first poll every backend looks down, and a turn got 503.
+    # A backend that does not answer costs its /props deadline here.
+    for pool in MODELS.pools.values():
+        pool.wait_first_poll(60)
     print(f"[router] listening on {args.host}:{args.port}", flush=True)
     server = Server((args.host, args.port), Handler)
     server.pool = POOL

@@ -1155,6 +1155,24 @@ class ANonTypedTurnNeverGeneratesOnACpu(EndToEnd):
 
 
 
+class TheFirstPoll(EndToEnd):
+    """The router answers no turn before its first poll of every backend.
+    A turn 3 s after a start got 503 "no backend is up yet" with the
+    backend up (koishi, 11 Dec 2026)."""
+
+    def test_after_the_first_poll_an_up_backend_is_up(self):
+        spec = self.stub("gpu", 0)
+        made = make_pool([spec], watch=True)
+        self.pools.append(made)
+        self.assertTrue(made.wait_first_poll(PATIENCE))
+        self.assertTrue(self.backend(made, "gpu")["up"])
+
+    def test_without_a_watch_there_is_nothing_to_wait_for(self):
+        made = make_pool([self.stub("gpu", 0)], watch=False)
+        self.pools.append(made)
+        self.assertTrue(made.wait_first_poll(0.1))
+
+
 class ADrainedBackendThatRestarts(EndToEnd):
     """A drain takes a backend out to restart it, and it comes back. A turn
     that arrives while it is down waits for it. It got 503 "no backend can
