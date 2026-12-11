@@ -241,6 +241,17 @@
 # frees 1388 MiB, which buys the 300k context with 2 expert layers on the
 # card (run/exp/mtp-self, run/exp/ctx300k). A swap primes both NUMA copies
 # of the new model: 75-100 s for the Qwen models, 23-30 s for Bonsai.
+# koishi's third model, Bonsai 2.5 27B (prism-ml/Ternary-Bonsai-2.5-27B-GGUF,
+# Q2_0-mtp, rel9.2 as is), is dense and sits on the card whole. Its KV costs
+# 64 KiB a token at f16, so f16 fits 106k. The user allowed q8_0 KV for it
+# alone, as moving the cache off the card killed its speed (1-4 tok/s):
+#   gpu_bonsai 8082 qwen-mtp.sh ALIAS=bonsai-2.5-27b-mtp MODEL=.../Q2_0-mtp.gguf
+#     DRAFT_TYPE=mtp DRAFT=none N_CPU_MOE=0 NODE=0 CTX=172032 KV_TYPE=q8_0 ...
+# q8 at 172k: 46/37/32/26/22 tok/s at 4k/32k/64k/100k/164k, against f16's
+# 47/42/38/36 to 100k. q8 against f16 over tokens 49k-98k: same top token
+# 99.5%, mean KLD 0.0002. 188k started and ran out of card memory 10 minutes
+# later (run/exp/bonsai, 11 Dec 2026).
+#
 # koishi sets CARD_TURN=900 (the default): one user switches models by the
 # kind of work, and a swap takes up to 100 s, so long turns beat short waits.
 
