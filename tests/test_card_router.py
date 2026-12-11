@@ -125,6 +125,32 @@ class CardInFrontOfTwoModels(TwoModels):
         self.assertEqual((code, answer["released"]), (200, True))
         self.assertIsNone(self.get("/router/json")["card"]["held"])
 
+    def test_a_turn_waits_on_the_card_with_its_clients_alive(self):
+        """The card's wait ends when the client leaves, as the slot wait does."""
+        from router.card import ClientGone
+        seen = {}
+
+        def enter(want=None, alive=None):
+            seen["alive"] = alive
+            raise ClientGone()
+
+        self.models.card.enter = enter
+
+        class Client:
+            def alive(self):
+                return False
+
+            def fail(self, code, message):
+                return (code, message)
+
+        class Ask:
+            body = json.dumps({"model": "beta"}).encode()
+            plan = None
+
+        client = Client()
+        self.assertEqual(self.models.turn(Ask(), client)[0], 503)
+        self.assertEqual(seen["alive"], client.alive)
+
     def test_a_hold_on_an_unknown_model_is_404(self):
         self.assertEqual(self.post("/router/hold/gamma")[0], 404)
 
@@ -180,6 +206,10 @@ class CardWiring(TwoModels):
 
     def test_the_default_model_is_loaded_first(self):
         self.assertEqual(self.card().loaded, "alpha")
+
+    def test_card_turn_sets_the_turn_and_defaults_to_15_minutes(self):
+        self.assertEqual(self.card().turn, 900.0)
+        self.assertEqual(self.card(CARD_TURN="1200").turn, 1200.0)
 
     def test_the_model_loaded_before_a_restart_is_loaded_again(self):
         (self.root / "card-loaded").write_text("beta\n")

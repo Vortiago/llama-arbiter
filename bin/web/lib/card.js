@@ -42,9 +42,9 @@ export function cardQueue(card) {
   else if (!card.next) plan = `no other model waits: ${card.loaded} keeps the card`;
   else if (card.closes_in) {
     plan = `next: ${card.next}, when ${card.loaded} has no request running (${card.running} now), `
-      + `at the latest in ${Math.round(card.closes_in)} s`;
+      + `or when its turn ends in ${Math.round(card.closes_in)} s`;
   } else {
-    plan = `next: ${card.next}, ${card.loaded} takes no new request and swaps when its `
+    plan = `next: ${card.next}, ${card.loaded}'s turn is over: it takes no new request and swaps when its `
       + `${card.running} running end`;
   }
   return { rows, plan };

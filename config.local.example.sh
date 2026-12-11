@@ -225,7 +225,7 @@
 # model waits and the card is idle.
 # export CARD_TURNS=1
 # export SWAP_CMD=$ROOT/bin/swap-model.sh   # run as SWAP_CMD OLD NEW
-# export SWAP_MAX_WAIT=300     # s a request waits before the loaded model takes no new ones
+# export CARD_TURN=900         # s each model keeps the card while others wait
 # export SWAP_UP_TIMEOUT=600   # s a swap waits for the new model's backends
 #
 # Each model's template knows its own effort levels, and refuses the others.
@@ -238,10 +238,10 @@
 # 262144, DFlash2) and gpu_q4 (8080, Qwen4, CTX=307200, DRAFT=none,
 # N_CPU_MOE=38). DRAFT=none drafts with the MTP head in Qwen4's GGUF and
 # frees 1388 MiB, which buys the 300k context with 2 expert layers on the
-# card (run/exp/mtp-self, run/exp/ctx300k). A swap takes 20-24 s and primes
-# both NUMA copies of the new model.
-# koishi sets SWAP_MAX_WAIT=600: one user switches models by the kind of
-# work, so fewer swaps beat shorter waits.
+# card (run/exp/mtp-self, run/exp/ctx300k). A swap primes both NUMA copies
+# of the new model: 75-100 s for the Qwen models, 23-30 s for Bonsai.
+# koishi sets CARD_TURN=900 (the default): one user switches models by the
+# kind of work, and a swap takes up to 100 s, so long turns beat short waits.
 
 # The provider id in a generated client config. It names the machine, not
 # the model: one client can reach two of these. Default: the hostname.

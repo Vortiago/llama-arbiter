@@ -83,7 +83,7 @@ def card_for(models, env, events):
 
     state.write_text(loaded + "\n")
     return Card(list(models.pools), loaded, swap,
-                max_wait=float(env.get("SWAP_MAX_WAIT") or 300), events=events)
+                turn=float(env.get("CARD_TURN") or 900), events=events)
 
 
 if __name__ == "__main__":

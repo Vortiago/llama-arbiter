@@ -363,9 +363,16 @@ one pool per model, the default model's files in `RUN/slots`.
   the loaded model: it does not cause a swap.
 - When no request runs and another model has requests waiting, the router
   swaps. The model whose oldest request waited longest goes first.
-- When a request has waited `SWAP_MAX_WAIT` seconds (default 300), the
-  loaded model takes no new requests. The router swaps as soon as its
-  running requests finish.
+- Each model keeps the card for a turn of `CARD_TURN` seconds (default 900),
+  counted from when it came on. When its turn is over and another model has
+  requests waiting, it takes no new requests, and the router swaps as soon
+  as its running requests finish. A model swapped in always gets its whole
+  turn.
+- A request waits for its turn with no deadline, as it does for a slot. When
+  its client leaves, it leaves the queue.
+- `POST /router/hold/<model>?seconds=N` takes the card for one model at
+  once, for a benchmark, until `POST /router/release` or N seconds (default
+  1800).
 - A swap:
   1. parks the old model's conversations;
   2. runs `SWAP_CMD OLD NEW` (default `bin/swap-model.sh`), which stops the

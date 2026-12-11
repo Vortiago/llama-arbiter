@@ -68,7 +68,7 @@
  * the swap in progress, and per model the requests waiting and the oldest wait in s.
  * @typedef {{ models: string[], loaded: string, swap_to: string | null,
  *             waiting: Record<string, number>, oldest_wait: Record<string, number>,
- *             held?: string | null, running?: number, max_wait?: number,
+ *             held?: string | null, running?: number, turn?: number,
  *             next?: string | null, closes_in?: number | null }} Card */
 /** @typedef {{ models?: Model[], card?: Card, backends?: Backend[], waiting?: number, waiting_to_generate?: number,
  *              waiting_detail?: Waiter[], flow?: Flow,

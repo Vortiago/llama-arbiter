@@ -13,7 +13,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "bin"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from router.card import Card, SwapFailed
+from router.card import Card, ClientGone, SwapFailed
 from test_end_to_end import wait_for
 
 MODELS = ["alpha", "beta"]
@@ -31,13 +31,13 @@ class Recorder:
 
 
 class Scheduler(unittest.TestCase):
-    max_wait = 30.0
+    turn = 30.0
 
     def setUp(self):
         self.swaps = []
         self.events = Recorder()
         self.card = Card(MODELS, loaded="alpha", swap=self.swap,
-                         max_wait=self.max_wait, events=self.events)
+                         turn=self.turn, events=self.events)
 
     def swap(self, old, new):
         self.swaps.append((old, new))
@@ -116,15 +116,15 @@ class Scheduler(unittest.TestCase):
         """The dashboard's queue: which model swaps in next, and how long
         until the loaded one closes to new work for it."""
         s = self.card.status()
-        self.assertEqual((s["next"], s["closes_in"], s["running"], s["max_wait"]),
-                         (None, None, 0, self.max_wait))
+        self.assertEqual((s["next"], s["closes_in"], s["running"], s["turn"]),
+                         (None, None, 0, self.turn))
         hold, slow = self.busy()
         self.work("beta")
         self.assertTrue(wait_for(lambda: self.card.status()["waiting"]["beta"] == 1))
         s = self.card.status()
         self.assertEqual((s["next"], s["running"]), ("beta", 1))
         self.assertGreater(s["closes_in"], 0)
-        self.assertLessEqual(s["closes_in"], self.max_wait)
+        self.assertLessEqual(s["closes_in"], self.turn)
         hold.set()
 
     def test_a_swap_is_an_event_with_its_waiters(self):
@@ -155,22 +155,22 @@ class Scheduler(unittest.TestCase):
         self.assertIn("beta did not start", swap_row["error"])
 
 
-class MaxWait(Scheduler):
-    max_wait = 0.5
+class Turn(Scheduler):
+    """The loaded model's turn: once another model waits, the loaded one
+    takes new work until `turn` seconds after it came onto the card."""
+    turn = 0.5
 
-    def test_the_loaded_model_takes_work_until_the_other_waited_max_wait(self):
+    def test_the_loaded_model_takes_work_until_its_turn_ends(self):
         hold, slow = self.busy()
         other, other_out = self.work("beta")
         self.assertTrue(wait_for(lambda: self.card.status()["waiting"]["beta"] == 1))
-        # before max_wait: a new alpha request runs at once
         early, early_out = self.work("alpha")
         early.join(2)
         self.assertEqual(early_out["result"], (None, "alpha"))
-        time.sleep(self.max_wait + 0.2)
-        # after max_wait: a new alpha request waits behind the swap
+        time.sleep(self.turn + 0.2)
         late, late_out = self.work("alpha")
         time.sleep(0.2)
-        self.assertNotIn("result", late_out, "alpha is closed while beta waits too long")
+        self.assertNotIn("result", late_out, "alpha's turn is over while beta waits")
         hold.set()
         for t in (slow, other, late):
             t.join(5)
@@ -178,11 +178,11 @@ class MaxWait(Scheduler):
         self.assertEqual(late_out["result"], (None, "alpha"))
         self.assertEqual(self.swaps, [("alpha", "beta"), ("beta", "alpha")])
 
-    def test_max_wait_closes_the_card_without_another_request(self):
-        """The waiter wakes at its own deadline: no other event is needed."""
+    def test_the_turn_ends_without_another_request(self):
+        """The waiter wakes when the turn ends: no other event is needed."""
         hold, slow = self.busy()
         other, out = self.work("beta")
-        time.sleep(self.max_wait + 0.2)
+        time.sleep(self.turn + 0.2)
         late, late_out = self.work(None)
         time.sleep(0.2)
         self.assertNotIn("result", late_out)
@@ -192,12 +192,55 @@ class MaxWait(Scheduler):
         self.assertEqual(out["result"], (None, "beta"))
         self.assertEqual(late_out["result"], (None, "beta"))
 
+    def test_a_model_swapped_in_gets_its_whole_turn(self):
+        """A third model that waited past a turn does not close the model
+        just swapped in for the requests it came for (11 Dec 2026: Qwen3.8
+        swapped in and out in 31 s, its request still waiting)."""
+        self.card = Card(["alpha", "beta", "gamma"], loaded="alpha", swap=self.swap,
+                         turn=self.turn, events=self.events)
+        hold, slow = self.busy()
+        first, first_out = self.work("beta")
+        self.assertTrue(wait_for(lambda: self.card.status()["waiting"]["beta"] == 1))
+        later, later_out = self.work("gamma")
+        time.sleep(self.turn + 0.2)
+        hold.set()
+        first.join(5)
+        self.assertEqual(first_out["result"], (None, "beta"))
+        later.join(5)
+        self.assertEqual(later_out["result"], (None, "gamma"))
+        self.assertEqual(self.swaps, [("alpha", "beta"), ("beta", "gamma")])
+
+    def test_a_request_whose_client_left_leaves_the_queue(self):
+        """It waits with no deadline, as for a slot, until its client goes.
+        Then it is no reason to swap."""
+        hold, slow = self.busy()
+        gone = threading.Event()
+        out = {}
+
+        def run():
+            try:
+                self.card.enter("beta", alive=lambda: not gone.is_set())
+            except ClientGone:
+                out["gone"] = True
+
+        t = threading.Thread(target=run, daemon=True)
+        t.start()
+        self.assertTrue(wait_for(lambda: self.card.status()["waiting"]["beta"] == 1))
+        gone.set()
+        t.join(5)
+        self.assertTrue(out.get("gone"))
+        self.assertEqual(self.card.status()["waiting"]["beta"], 0)
+        hold.set()
+        slow.join(5)
+        time.sleep(0.2)
+        self.assertEqual(self.swaps, [], "nobody is left to swap for")
+
 
 class Hold(Scheduler):
     """POST /router/hold/<model>: a benchmark takes the card for one model,
     and keeps it until it lets go. Running turns finish first."""
 
-    max_wait = 0.5
+    turn = 0.5
 
     def hold(self, model):
         out = {}
@@ -224,11 +267,11 @@ class Hold(Scheduler):
         late.join(5)
         self.assertEqual(late_out["result"], (None, "alpha"))
 
-    def test_the_held_model_keeps_the_card_past_max_wait(self):
+    def test_the_held_model_keeps_the_card_past_its_turn(self):
         held, out = self.hold("beta")
         held.join(5)
         other, other_out = self.work("alpha")
-        time.sleep(self.max_wait + 0.2)
+        time.sleep(self.turn + 0.2)
         mine, mine_out = self.work("beta")
         mine.join(2)
         self.assertEqual(mine_out["result"], (None, "beta"),

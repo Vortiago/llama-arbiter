@@ -2,6 +2,7 @@
 goes to."""
 
 import json, time
+from .card import ClientGone
 from .pool.pool import Pool
 from .settings import model_tuning
 from .store.files import Store
@@ -109,7 +110,11 @@ class Models:
         if self.card is None:
             return self.select_for(ask.body, ask.plan).turn(ask, client)
         said = asked_model(ask.body, ask.plan)
-        model = self.card.enter(said if said in self.pools else None)
+        try:
+            model = self.card.enter(said if said in self.pools else None,
+                                    alive=client.alive)
+        except ClientGone:
+            return client.fail(503, "the client left while waiting for its model's turn")
         try:
             return self.pools[model].turn(ask, client)
         finally:
