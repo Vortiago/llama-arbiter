@@ -228,6 +228,12 @@
 # export SWAP_MAX_WAIT=300     # s a request waits before the loaded model takes no new ones
 # export SWAP_UP_TIMEOUT=600   # s a swap waits for the new model's backends
 #
+# Each model's template knows its own effort levels, and refuses the others.
+# Qwen4's knows xhigh, high (its default), low and off; without a map the
+# router sent it medium as is, and cut xhigh to the default. koishi's table:
+#   {"models": {"qwen4-35b-a3b-mtp":
+#               {"effort_map": "medium=high,xhigh=xhigh,max=xhigh"}}, ...}
+#
 # koishi since 11 Dec 2026: CARD_TURNS=1, rows gpu_q38 (8081, Qwen3.8, CTX
 # 262144, DFlash2) and gpu_q4 (8080, Qwen4, CTX=307200, DRAFT=none,
 # N_CPU_MOE=38). DRAFT=none drafts with the MTP head in Qwen4's GGUF and
