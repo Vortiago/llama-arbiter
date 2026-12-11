@@ -1,0 +1,61 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Vortiago <atle@havso.net>
+Date: Sat, 12 Dec 2026 00:02:17 +0100
+Subject: [PATCH 2/2] cuda: PTQ1_0 mat-vec runs every matrix of an mmvq multi
+ group
+
+Our mmvq multi fusion (one quantized src1, several weight matrices in one
+launch) sets fusion.multi_n before the PTQ1_0 branch. That branch ran only
+the first matrix and returned, so the others kept stale memory: Bonsai's
+MTP drafts were accepted 3.6% / 0 / 0 instead of 67% / 42% / 28%, and one
+request sampled token 2147483647 from NaN logits.
+
+The branch now runs its kernel once per matrix on the one quantized src1.
+test-backend-ops: MUL_MAT_MULTI covers PTQ1_0 too. Before this change its
+9 cases of 1, 2 and 4 columns fail; after it all 15 pass.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01NqzAHJXsGE4PcbK3NPrPXL
+---
+ ggml/src/ggml-cuda/mmvq.cu | 14 ++++++++++----
+ tests/test-backend-ops.cpp |  2 +-
+ 2 files changed, 11 insertions(+), 5 deletions(-)
+
+diff --git a/ggml/src/ggml-cuda/mmvq.cu b/ggml/src/ggml-cuda/mmvq.cu
+index 9516780b9..4758d2654 100644
+--- a/ggml/src/ggml-cuda/mmvq.cu
++++ b/ggml/src/ggml-cuda/mmvq.cu
+@@ -1879,10 +1879,16 @@ void ggml_cuda_mul_mat_vec_q(
+         const int64_t s13 = src1->nb[3] / ts_src1;
+         quantize_row_q8_1_ptq1_0_pt_cuda(src1->data, src1->type, src1_q8_1.get(), ne10, s11, s12, s13, ne10_padded, ne11, ne12, ne13, stream);
+ 
+-        const bool done = mul_mat_vec_ptq1_0_pt_switch(
+-            src0->data, src1_q8_1.get(), fusion_local, dst_d, ne00, ne01, ne11,
+-            src0->nb[1] / ts_src0, ne10_padded / QK8_1, dst->nb[1] / ts_dst, 1, 1, stream);
+-        GGML_ASSERT(done);
++        // a multi group: every matrix of it on the one quantized src1
++        for (int k = 0; k < std::max(1, fusion_local.multi_n); ++k) {
++            const bool multi = fusion_local.multi_n > 0;
++            const bool done = mul_mat_vec_ptq1_0_pt_switch(
++                multi ? fusion_local.multi_x[k] : src0->data, src1_q8_1.get(), fusion_local,
++                multi ? fusion_local.multi_dst[k] : dst_d, ne00, multi ? (int) fusion_local.multi_nrows[k] : ne01, ne11,
++                src0->nb[1] / ts_src0, ne10_padded / QK8_1, multi ? (int) fusion_local.multi_nrows[k] : dst->nb[1] / ts_dst,
++                1, 1, stream);
++            GGML_ASSERT(done);
++        }
+         return;
+     }
+ 
+diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
+index 218f443f4..7f4a9c1e0 100644
+--- a/tests/test-backend-ops.cpp
++++ b/tests/test-backend-ops.cpp
+@@ -15445,7 +15445,7 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+             test_cases.emplace_back(new test_mul_mat(type, GGML_TYPE_F32, 64,  n, 256,  {2, 1}, {1, 1}));
+         }
+     }
+-    for (ggml_type type : { GGML_TYPE_Q4_0, GGML_TYPE_Q4_K, GGML_TYPE_Q8_0 }) {
++    for (ggml_type type : { GGML_TYPE_Q4_0, GGML_TYPE_Q4_K, GGML_TYPE_Q8_0, GGML_TYPE_PTQ1_0 }) {
+         for (int64_t n : { 1, 2, 4, 8, 9 }) {
+             test_cases.emplace_back(new test_mul_mat_multi(type, 256, n, { 64, 5 }));
+             test_cases.emplace_back(new test_mul_mat_multi(type, 256, n, { 3, 130, 1 }));

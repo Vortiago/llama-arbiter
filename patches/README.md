@@ -221,6 +221,15 @@ rel8; `docs/GPU-FOLLOWUPS.md` has rel8's own A/B.
 - **Optional**, in `cpu/optional/<name>/`, is one directory for each change
   that moves the model's output a little: I1 and Q1. Each set is made on top
   of core alone. The sets apply in any combination, always in name order.
+- **P1**, in `cpu/optional/P1/`, adds the PTQ1_0 format that Bonsai 2.5's
+  smallest files use. 0001 is upstream PRs #29672 (format, CPU) and #29676
+  (CUDA) as of 11 Dec 2026; drop it when they are merged. 0002 is our fix
+  for them: their PTQ1_0 mat-vec ran only the first matrix of our mmvq multi
+  groups (core), so MTP drafts were 3.6% accepted and logits went NaN.
+  test-backend-ops MUL_MAT_MULTI covers it: 9 cases fail without 0002.
+  It changes nothing for other types. koishi builds it as
+  `CPU_OPTIONAL="I1 P1 Q1"`, the tree of `llama.cpp-rel92-ptq1`, for Bonsai
+  alone.
 
 To build with both optional sets, run:
 
