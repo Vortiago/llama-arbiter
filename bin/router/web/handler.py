@@ -205,7 +205,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         try:
             seconds = float(query.get("seconds", ["1800"])[0])
         except ValueError:
-            return self._error(400, "seconds must be a number")
+            seconds = None
+        # threading.Timer cannot wait inf seconds, and 0 ends the hold at once.
+        if seconds is None or not 0 < seconds < float("inf"):
+            return self._error(400, "seconds must be a number above 0")
         try:
             card.hold(model, seconds)
         except ValueError as err:

@@ -151,6 +151,12 @@ class CardInFrontOfTwoModels(TwoModels):
         self.assertEqual(self.models.turn(Ask(), client)[0], 503)
         self.assertEqual(seen["alive"], client.alive)
 
+    def test_a_hold_time_that_is_no_positive_finite_number_is_400(self):
+        for seconds in ("0", "-5", "inf", "nan"):
+            self.assertEqual(self.post(f"/router/hold/beta?seconds={seconds}")[0], 400,
+                             seconds)
+        self.assertIsNone(self.models.card.held)
+
     def test_a_hold_on_an_unknown_model_is_404(self):
         self.assertEqual(self.post("/router/hold/gamma")[0], 404)
 
