@@ -5,10 +5,12 @@ status carries the card.
 Both stub backends stay up: the swap here only records its call. What a real
 swap does to the backends is bin/swap-model.sh's (test_launch_scripts.py).
 """
+import http.client
 import json
 import sys
 import threading
 import unittest
+from dataclasses import replace
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -130,7 +132,9 @@ class CardInFrontOfTwoModels(TwoModels):
         from router.card import ClientGone
         seen = {}
 
-        def enter(want=None, alive=None):
+        def enter(want=None, alive=None, wait=True):
+            if not wait:
+                return None
             seen["alive"] = alive
             raise ClientGone()
 
@@ -142,6 +146,9 @@ class CardInFrontOfTwoModels(TwoModels):
 
             def fail(self, code, message):
                 return (code, message)
+
+            def settle(self):
+                pass
 
         class Ask:
             body = json.dumps({"model": "beta"}).encode()
@@ -245,3 +252,44 @@ class CardWiring(TwoModels):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AStreamWaitingForItsModelIsKeptAlive(TwoModels):
+    """A request for the model off the card waits for its turn: up to a
+    whole turn (CARD_TURN, 900 s) plus the swap. A client drops a quiet
+    stream, so the stream opens and pings before that wait, not after it."""
+
+    def setUp(self):
+        super().setUp()
+        pool = self.models.default_pool
+        pool.tuning = replace(pool.tuning, ping_every=0.2)
+        self.models.card.hold("alpha", 60)       # beta waits until the release
+        self.addCleanup(self.models.card.release)
+
+    def stream(self, model):
+        body = json.dumps({"model": model, "stream": True, "max_tokens": 2,
+                           "messages": [{"role": "user", "content": "hello"}]})
+        port = int(self.url.rsplit(":", 1)[1])
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        self.addCleanup(conn.close)
+        conn.request("POST", "/v1/chat/completions", body,
+                     {"content-type": "application/json"})
+        return conn.getresponse()
+
+    def test_the_stream_pings_while_it_waits_for_the_card(self):
+        reply = self.stream("beta")
+        self.assertEqual(reply.status, 200)
+        self.assertTrue(reply.read(1), "no bytes while the request waited")
+        self.assertEqual(self.swaps, [], "it got bytes only after the swap")
+        self.models.card.release()
+        rest = reply.read()
+        self.assertIn(b"[DONE]", rest)
+        self.assertEqual(self.swaps, [("alpha", "beta")])
+
+    def test_a_swap_that_fails_after_the_stream_opened_says_so_in_it(self):
+        self.failing = "beta"
+        reply = self.stream("beta")
+        self.assertEqual(reply.status, 200)
+        reply.read(1)
+        self.models.card.release()
+        self.assertIn(b"beta did not start", reply.read())

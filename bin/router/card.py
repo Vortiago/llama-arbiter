@@ -84,11 +84,12 @@ class Card:
                  if times and m != self.loaded]
         return min(heads)[1] if heads else None
 
-    def enter(self, want=None, alive=None):
+    def enter(self, want=None, alive=None, wait=True):
         """Wait until `want` (None: any) is loaded and open. Returns the model
         to run on; call leave() after the turn. Raises SwapFailed when the
         swap this request waited for failed, and ClientGone when alive()
-        turns False while it waits."""
+        turns False while it waits. With wait=False, None when it would
+        wait or swap."""
         if want is not None and want not in self.waiting:
             raise ValueError(f"no model {want!r}")
         with self.cv:
@@ -109,6 +110,8 @@ class Card:
                     if self.swap_to is None and open_ and want in (None, self.loaded):
                         self.running += 1
                         return self.loaded
+                    if not wait:
+                        return None
                     handover = (deadline if deadline is None or now >= deadline
                                 else min(deadline, self.idle_since + self.idle))
                     if (self.swap_to is None and self.running == 0 and want == self._next()

@@ -3,6 +3,8 @@ goes to."""
 
 import json, time
 from .card import ClientGone
+from .protocol.body import wants_stream
+from .protocol.sse import opening_event
 from .pool.pool import Pool
 from .settings import model_tuning
 from .store.files import Store
@@ -110,11 +112,21 @@ class Models:
         if self.card is None:
             return self.select_for(ask.body, ask.plan).turn(ask, client)
         said = asked_model(ask.body, ask.plan)
-        try:
-            model = self.card.enter(said if said in self.pools else None,
-                                    alive=client.alive)
-        except ClientGone:
-            return client.fail(503, "the client left while waiting for its model's turn")
+        want = said if said in self.pools else None
+        model = self.card.enter(want, wait=False)
+        if model is None:
+            # The wait can be a whole turn and a swap, and a client drops a
+            # quiet stream. turn.run's own open is then a no-op.
+            if wants_stream(ask.body):
+                client.open(opening_event(ask.path, ask.body))
+            try:
+                model = self.card.enter(want, alive=client.alive)
+            except ClientGone:
+                client.settle()
+                return client.fail(503, "the client left while waiting for its model's turn")
+            except BaseException:
+                client.settle()
+                raise
         try:
             return self.pools[model].turn(ask, client)
         finally:

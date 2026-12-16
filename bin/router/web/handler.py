@@ -477,7 +477,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self._models().turn(
                 Ask(path, body, session_key(self.headers), plan, sent), self)
         except SwapFailed as err:
-            self._error(503, str(err))
+            self.fail(503, str(err))         # in the stream, if one is open
 
     def _model_list(self, models):
         """/v1/models for every model the table names, the default first.
@@ -536,7 +536,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         return False
 
     def open(self, opening):
-        """Begin the stream, and fill the silence until the reply starts."""
+        """Begin the stream, and fill the silence until the reply starts.
+        Once: a turn that waited for the card opened it already."""
+        if self.streaming:
+            return
         self._open_stream(opening)
         self.streaming = True
         self.stop_ping = self._ping_until()
