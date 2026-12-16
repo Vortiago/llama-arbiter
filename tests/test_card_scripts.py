@@ -82,6 +82,12 @@ class Rows(unittest.TestCase):
         _, out, _ = run_lib("card_model", self.run_dir, DEFAULT_MODEL="alpha")
         self.assertEqual(out, ["alpha"])
 
+    def test_the_card_model_without_a_default_is_the_first_rows(self):
+        # An empty answer made start_backends start every row: every model
+        # on the one card.
+        _, out, _ = run_lib("card_model", self.run_dir)
+        self.assertEqual(out, ["alpha"])
+
     def test_a_loaded_model_no_row_serves_gives_the_default(self):
         (self.run_dir / "card-loaded").write_text("gone\n")
         _, out, _ = run_lib("card_model", self.run_dir, DEFAULT_MODEL="alpha")
@@ -224,6 +230,45 @@ class StartAll(unittest.TestCase):
     def test_start_all_drops_ram_copies_a_crash_left_before_it_starts(self):
         out = self.start_all(PLACE_COPIES="0", CARD_TURNS="1")
         self.assertLess(out.index("dropped ram"), out.index("started alpha"))
+
+
+class RestartAll(unittest.TestCase):
+    """restart-all.sh in a root of its own: common.sh, run-lib.sh and
+    restart-backend.sh are stubs that say what they were asked."""
+
+    def restart_all(self, **env):
+        root = Path(tempfile.mkdtemp(prefix="restart-all-"))
+        self.addCleanup(subprocess.run, ["rm", "-rf", str(root)])
+        (root / "bin").mkdir()
+        (root / "restart-all.sh").write_text((BIN.parent / "restart-all.sh").read_text())
+        (root / "bin" / "common.sh").write_text(f"RUN={root}/run\n")
+        lib = (BIN / "run-lib.sh").read_text()
+        (root / "bin" / "run-lib.sh").write_text(
+            lib + '\nbackend_rows() { printf "%s\\n" "$BACKENDS" | sed "/^$/d"; }\n'
+            'alive() { [[ $1 == router || $1 == a0 ]]; }\n'
+            'start_backend() { echo "start $1"; }\n')
+        (root / "bin" / "restart-backend.sh").write_text('#!/bin/sh\necho "restart $1"\n')
+        (root / "bin" / "restart-router.sh").write_text('#!/bin/sh\necho "restart router"\n')
+        for script in ("restart-backend.sh", "restart-router.sh"):
+            (root / "bin" / script).chmod(0o755)
+        (root / "run").mkdir()
+        (root / "run" / "card-loaded").write_text("alpha\n")
+        done = subprocess.run(["bash", str(root / "restart-all.sh")],
+                              env={"PATH": os.environ["PATH"], "HOME": str(root),
+                                   "BACKENDS": TABLE, "DEFAULT_MODEL": "alpha", **env},
+                              capture_output=True, text=True, timeout=30)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return [line for line in done.stdout.splitlines()
+                if line.startswith(("start ", "restart "))]
+
+    def test_card_turns_start_no_backend_of_a_swapped_out_model(self):
+        # beta is off the card: starting its rows put both models on it.
+        self.assertEqual(self.restart_all(CARD_TURNS="1"),
+                         ["restart a0", "restart router"])
+
+    def test_without_card_turns_a_stopped_backend_starts(self):
+        self.assertEqual(self.restart_all(),
+                         ["restart a0", "start b0", "start b1", "restart router"])
 
 
 class Swap(unittest.TestCase):

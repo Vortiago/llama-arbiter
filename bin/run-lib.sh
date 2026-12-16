@@ -183,15 +183,19 @@ drop_ram_copies() {
 
 # card_model: with CARD_TURNS=1, the model whose backends start: the one the
 # router loaded last (RUN/card-loaded), or DEFAULT_MODEL when no row serves
-# that one. The router reads the same file (card_for in router/__main__.py).
+# that one, or the first row's model as the router takes it. Never empty for a
+# table that names a model: start_backends with no model starts every row.
+# The router reads the same file (card_for in router/__main__.py).
 card_model() {
-  local model name port script rest
+  local model name port script rest first=
   model=$(cat "$RUN/card-loaded" 2>/dev/null || true)
   while read -r name port script rest; do
     # shellcheck disable=SC2086
+    [[ -z $first ]] && first=$(row_model $rest)
+    # shellcheck disable=SC2086
     [[ -n $model && $(row_model $rest) == "$model" ]] && { echo "$model"; return 0; }
   done < <(backend_rows)
-  echo "${DEFAULT_MODEL:-}"
+  echo "${DEFAULT_MODEL:-$first}"
 }
 
 # The one place the router starts. Source common.sh first: it reads
