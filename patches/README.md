@@ -227,9 +227,14 @@ rel8; `docs/GPU-FOLLOWUPS.md` has rel8's own A/B.
   for them: their PTQ1_0 mat-vec ran only the first matrix of our mmvq multi
   groups (core), so MTP drafts were 3.6% accepted and logits went NaN.
   test-backend-ops MUL_MAT_MULTI covers it: 9 cases fail without 0002.
-  It changes nothing for other types. koishi builds it as
-  `CPU_OPTIONAL="I1 P1 Q1"`, the tree of `llama.cpp-rel92-ptq1`, for Bonsai
-  alone.
+  It changes nothing for other types. 0003 reads `d2t` (upstream #29143)
+  from a GGUF that holds the whole model, not only from an MTP-only file, so
+  `tools/gguf-add-d2t.py` can cut Bonsai's draft head to the 32k most used
+  tokens. The draft step reads 35 MB of head in place of 278 MB: 5.1 to
+  3.5 ms a step, +4-6% tok/s, the same greedy replies. 0004 adds
+  test-backend-ops perf cases at Bonsai's matrix shapes. koishi builds P1 as
+  `CPU_OPTIONAL="I1 P1 Q1"`, the tree of `llama.cpp-rel92-bonsai`, for
+  Bonsai alone.
 
 To build with both optional sets, run:
 
