@@ -271,37 +271,101 @@ class RestartAll(unittest.TestCase):
                          ["restart a0", "start b0", "start b1", "restart router"])
 
 
-class RestartBackend(unittest.TestCase):
-    """bin/restart-backend.sh in a root of its own. curl is a stub that logs
-    what the script asks the router, and the backend dies at load."""
+def fake_root(test):
+    """A root of its own with run/, a fake curl that logs what it is asked of
+    the router and answers /health with HEALTH (7: not up), and two backend
+    scripts: lives.sh looks like a backend to `ours`, dies.sh exits at load."""
+    root = Path(tempfile.mkdtemp(prefix="lifecycle-"))
+    test.addCleanup(subprocess.run, ["rm", "-rf", str(root)])
+    (root / "bin").mkdir()
+    (root / "run").mkdir()
+    (root / "bin" / "lives.sh").write_text("#!/bin/bash\nexec -a llama-server sleep 60\n")
+    (root / "bin" / "dies.sh").write_text("#!/bin/sh\nexit 1\n")
+    fake = root / "fake"
+    fake.mkdir()
+    (fake / "curl").write_text(
+        '#!/bin/bash\nfor a; do case $a in http*) echo "$a" >> "$CURL_LOG";; esac; done\n'
+        'for a; do [[ $a == */health ]] && exit ${HEALTH:-7}; done\n'
+        'for a; do [[ $a == -w ]] && printf 200; done\nexit 0\n')
+    for f in (root / "bin" / "lives.sh", root / "bin" / "dies.sh", fake / "curl"):
+        f.chmod(0o755)
+    test.addCleanup(lambda: [subprocess.run(["kill", "-9", f.read_text().strip()], capture_output=True)
+                             for f in (root / "run").glob("*.pid")])
+    return root
 
-    def restart(self, **env):
-        root = Path(tempfile.mkdtemp(prefix="restart-backend-"))
-        self.addCleanup(subprocess.run, ["rm", "-rf", str(root)])
-        (root / "bin").mkdir()
-        (root / "run").mkdir()
-        (root / "bin" / "restart-backend.sh").write_text(
-            (BIN / "restart-backend.sh").read_text())
-        (root / "bin" / "common.sh").write_text(f"RUN={root}/run\n")
-        (root / "bin" / "run-lib.sh").write_text(
-            'backend_row() { echo "a0 1 dies.sh ALIAS=alpha"; }; '
-            'pid_on_port() { :; }; ours() { return 1; }; keep_log() { :; }; '
-            'row_wins() { :; }; place_copies() { :; }; '
-            'die() { echo "$*" >&2; exit 1; }\n')
-        (root / "bin" / "dies.sh").write_text("#!/bin/sh\nexit 1\n")
-        (root / "bin" / "dies.sh").chmod(0o755)
-        fake = root / "fake"
-        fake.mkdir()
-        (fake / "curl").write_text(
-            '#!/bin/bash\nfor a; do case $a in http*) echo "$a" >> "$CURL_LOG";; esac; done\n'
-            'for a; do [[ $a == */health ]] && exit ${HEALTH:-7}; done\n'
-            'for a; do [[ $a == -w ]] && printf 200; done\nexit 0\n')
-        (fake / "curl").chmod(0o755)
-        log = root / "curl.log"
-        done = subprocess.run(["bash", str(root / "bin" / "restart-backend.sh"), "a0"],
-                              env={"PATH": f"{fake}:{os.environ['PATH']}", "HOME": str(root),
-                                   "CURL_LOG": str(log), "PLACE_COPIES": "0", **env},
+
+def root_env(root, **env):
+    return {"PATH": f"{root / 'fake'}:{os.environ['PATH']}", "HOME": str(root),
+            "ROOT": str(root), "RUN": str(root / "run"), "CURL_LOG": str(root / "curl.log"),
+            "PLACE_COPIES": "0", **env}
+
+
+class Lifecycle(unittest.TestCase):
+    """One backend's start, stop and restart, through run-lib.sh itself."""
+
+    def setUp(self):
+        self.root = fake_root(self)
+        self.run_dir = self.root / "run"
+        self.ram = Path(tempfile.mkdtemp(prefix="ram-copies-", dir="/dev/shm"))
+        self.addCleanup(subprocess.run, ["rm", "-rf", str(self.ram)])
+
+    def lib(self, script, **env):
+        return subprocess.run(["bash", "-c", f'source "{BIN}/run-lib.sh"; {script}'],
+                              env=root_env(self.root, **{"HEALTH": "0", **env}),
                               capture_output=True, text=True, timeout=60)
+
+    def pid(self, name):
+        return int((self.run_dir / f"{name}.pid").read_text())
+
+    def test_a_restart_records_what_a_stop_needs(self):
+        """restart-backend.sh started its own copy and recorded no port and
+        no RAM copies: the next stop could not find them."""
+        done = self.lib(f"restart_backend a0 1 lives.sh LLAMA_NUMA_MIRROR=1:/m/={self.ram}/")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual((self.run_dir / "a0.port").read_text().strip(), "1")
+        self.assertEqual((self.run_dir / "a0.ram").read_text().strip(), str(self.ram))
+
+    def test_a_restart_stops_the_old_server_and_keeps_the_ram_copies(self):
+        # prime reuses a copy that is there: a restart that dropped them
+        # copied the model into RAM again.
+        old = fake_backend(self)
+        (self.run_dir / "a0.pid").write_text(f"{old}\n")
+        (self.run_dir / "a0.ram").write_text(f"{self.ram}\n")
+        done = self.lib(f"restart_backend a0 1 lives.sh LLAMA_NUMA_MIRROR=1:/m/={self.ram}/")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertFalse(alive(old))
+        self.assertTrue(alive(self.pid("a0")))
+        self.assertTrue(self.ram.exists())
+
+    def test_a_backend_that_dies_at_load_fails_its_restart(self):
+        done = self.lib("restart_backend a0 1 dies.sh", HEALTH="7")
+        self.assertNotEqual(done.returncode, 0)
+
+    def test_no_backend_starts_on_a_port_something_else_holds(self):
+        pid, port = StopBackend.listener(self, "not-a-backend")
+        done = self.lib(f"start_backend a0 {port} lives.sh")
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("held", done.stderr)
+        self.assertFalse((self.run_dir / "a0.pid").exists())
+        self.assertTrue(alive(pid))
+
+
+class RestartBackend(unittest.TestCase):
+    """bin/restart-backend.sh with the real run-lib.sh. The row comes from a
+    stub common.sh, and curl logs what the script asks the router."""
+
+    def restart(self, script="dies.sh", **env):
+        root = fake_root(self)
+        for name in ("restart-backend.sh", "run-lib.sh"):
+            (root / "bin" / name).write_text((BIN / name).read_text())
+        (root / "bin" / "common.sh").write_text(
+            f'RUN={root}/run\n'
+            f'backend_row() {{ echo "a0 1 {script} ALIAS=alpha"; }}\n'
+            'die() { echo "$*" >&2; exit 1; }\n')
+        done = subprocess.run(["bash", str(root / "bin" / "restart-backend.sh"), "a0"],
+                              env=root_env(root, **env),
+                              capture_output=True, text=True, timeout=60)
+        log = root / "curl.log"
         return done.returncode, [line.rsplit("/router/", 1)[1]
                                  for line in log.read_text().splitlines()
                                  if "/router/" in line]
@@ -315,12 +379,12 @@ class RestartBackend(unittest.TestCase):
         self.assertEqual(said, ["drain/a0", "resume/a0"])
 
     def test_keep_drained_leaves_a_backend_that_came_up_drained(self):
-        code, said = self.restart(HEALTH="0", KEEP_DRAINED="1")
+        code, said = self.restart("lives.sh", HEALTH="0", KEEP_DRAINED="1")
         self.assertEqual(code, 0)
         self.assertEqual(said, ["drain/a0"])
 
     def test_a_backend_that_came_up_is_put_back_in_service(self):
-        code, said = self.restart(HEALTH="0")
+        code, said = self.restart("lives.sh", HEALTH="0")
         self.assertEqual(code, 0)
         self.assertEqual(said, ["drain/a0", "resume/a0"])
 

@@ -45,7 +45,11 @@ row_wins() {
 # The one place a backend starts. The trailing arguments are the VAR=value
 # words from its row in the BACKENDS table.
 start_backend() { # start_backend <name> <port> <script> [VAR=value ...]
-  local name=$1 port=$2 script=$3; shift 3
+  local name=$1 port=$2 script=$3 holder; shift 3
+  # A second server on a held port dies at bind, after its prime read the
+  # whole model.
+  holder=$(pid_on_port "$port")
+  [[ -z $holder ]] || { echo "$name: port $port is held by pid $holder, not starting" >&2; return 1; }
   echo "starting $name..."
   local began=$SECONDS
   keep_log "$name"
@@ -94,12 +98,35 @@ start_backends() {
   done < <(backend_rows)
 }
 
-# stop_backend <name> [patience]: stop one backend by its pid file and its port. The launch
-# scripts exec, so the pid is the server itself, and it needs time to release
-# its memory: `patience` seconds (30), then SIGKILL. Check /proc before each
-# kill: a pid file goes stale when anyone starts a backend by hand, and Linux
-# reuses pids.
+# stop_backend <name> [patience]: stop one backend and drop the RAM copies
+# its start recorded.
 stop_backend() {
+  stop_server "$@"
+  drop_recorded_ram_copies "$1"
+}
+
+# restart_backend <name> <port> <script> [VAR=value ...]: stop one backend,
+# place its copies, start it again. The RAM copies stay: prime reuses a copy
+# that is there. The port is the row's, also when no start recorded one.
+restart_backend() {
+  local name=$1 port=$2 word nodes=()
+  echo "$port" > "$RUN/$name.port"
+  # 60 s: llama-server can take that long to release 124 GiB.
+  stop_server "$name" 60
+  # The gpu backend's --preferred=0 puts a page it faults in the mirrored
+  # copy on node 0, so place the copies this backend reads first. A row with
+  # no NODE is no instruction to place anything. Set PLACE_COPIES=0 to skip.
+  for word in "${@:4}"; do [[ $word == NODE=* ]] && IFS=, read -ra nodes <<< "${word#NODE=}"; done
+  [[ ${PLACE_COPIES:-1} == 1 ]] && (( ${#nodes[@]} )) && place_copies "${nodes[@]}"
+  start_backend "$@"
+}
+
+# stop_server <name> [patience]: stop one backend's server by its pid file
+# and its port. The launch scripts exec, so the pid is the server itself, and
+# it needs time to release its memory: `patience` seconds (30), then SIGKILL.
+# Check /proc before each kill: a pid file goes stale when anyone starts a
+# backend by hand, and Linux reuses pids.
+stop_server() {
   local name=$1 patience=${2:-30} file=$RUN/$1.pid pid port pids=()
   # The pid file and the port start_backend recorded: the file goes stale
   # when a launch dies or anyone starts a backend by hand, and a server still
@@ -118,7 +145,6 @@ stop_backend() {
     fi
   done
   rm -f "$file" "$RUN/$name.port"
-  drop_recorded_ram_copies "$name"
   return 0
 }
 
