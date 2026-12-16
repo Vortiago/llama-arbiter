@@ -127,6 +127,40 @@ class AnOpeningIsRenderedByItsOwnProtocol(unittest.TestCase):
         self.assertEqual(set(asked), {"/v1/messages/apply-template"})
 
 
+class AnOpeningRendersOnATemplateThatWantsAUserMessage(unittest.TestCase):
+    """Bonsai's template refuses messages with no user turn: "No user query
+    found in messages". A bare opening (system prompt and tools) rendered
+    alone never saved on it, 92 times in five days, so every new
+    conversation read its system prompt from cold. Two renderings with
+    different user messages share the opening without that."""
+
+    @staticmethod
+    def template(messages):
+        if not any(m.get("role") == "user" for m in messages):
+            raise RuntimeError("500 on /apply-template: No user query found "
+                               "in messages.")
+        return "".join(f"<|im_start|>{m['role']}\n{m['content']}<|im_end|>\n"
+                       for m in messages) + "<|im_start|>assistant\n"
+
+    def test_the_bare_opening_renders(self):
+        pool = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0}],
+                         watch=False)
+        template = self.template
+
+        class Rendering(FakeLink):
+            def render(inner, be, route, payload, alive, timeout=None):
+                return {"prompt": template(payload["messages"])}
+
+        block = pool._render_block("rules", [], [], pool.backends[0],
+                                   Rendering(), "/v1/chat/completions",
+                                   lambda: True)
+        self.assertEqual(block, "<|im_start|>system\nrules<|im_end|>\n"
+                                "<|im_start|>user\n")
+        real = self.template([{"role": "system", "content": "rules"},
+                              {"role": "user", "content": "a real question"}])
+        self.assertTrue(real.startswith(block))
+
+
 class AnOpeningRendersWithTheRequestsTemplateOptions(unittest.TestCase):
     """`chat_template_kwargs` change what the template writes, and not only
     at the end. Without `enable_thinking: false` this model's template puts

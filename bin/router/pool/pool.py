@@ -2581,13 +2581,16 @@ class Pool:
             said = link.render(be, route, dict(extra, messages=opening + [
                 {"role": "user", "content": start + mark}]), alive)
             return said["prompt"].split(mark)[0]
-        full = link.render(be, route,
-                           dict(extra,
-                                messages=opening + [{"role": "user",
-                                                     "content": "x"}]),
-                           alive)
-        alone = link.render(be, route, dict(extra, messages=opening), alive)
-        return common_prefix(full["prompt"], alone["prompt"])
+        # Two user messages that differ in their first character: what both
+        # renderings share is the opening and the next user turn's header.
+        # Rendered without a user message, some templates refuse: "No user
+        # query found in messages".
+        x, y = (link.render(be, route,
+                            dict(extra, messages=opening + [{"role": "user",
+                                                             "content": c}]),
+                            alive)
+                for c in ("x", "y"))
+        return common_prefix(x["prompt"], y["prompt"])
 
     def status(self):
         """Report what the backends are doing. `busy` is what this router
