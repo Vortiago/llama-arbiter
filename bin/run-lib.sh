@@ -43,7 +43,7 @@ row_wins() {
 }
 
 # The one place a backend starts. The trailing arguments are the VAR=value
-# words from its row in the BACKENDS table.
+# words of its row's launch line in the table (python3 -m router.rows).
 start_backend() { # start_backend <name> <port> <script> [VAR=value ...]
   local name=$1 port=$2 script=$3 holder; shift 3
   # A second server on a held port dies at bind, after its prime read the
@@ -80,15 +80,18 @@ row_model() {
 # start_backends [model]: start the rows of one model, or every row, in table
 # order. One at a time: each backend reads its weights to warm its page cache,
 # and a second instance on the same socket maps what the first one read.
-# Stops at the first backend that does not come up.
+# Stops at the first backend that does not come up. A model that no row
+# launches fails: a row with no launch runs on another machine, and a swap
+# would wait for a backend nobody starts.
 start_backends() {
-  local want=${1-} name port script rest
+  local want=${1-} name port script rest started=0
   while read -r name port script rest; do
     [[ -n $name ]] || continue
     # shellcheck disable=SC2086  # rest is a list of VAR=value words, by design
     [[ -z $want || $(row_model $rest) == "$want" ]] || continue
     # shellcheck disable=SC2086
     start_backend "$name" "$port" "$script" $rest || return 1
+    started=1
     # A backend that turns the prefill split on pays a one-time expert pin on
     # its first split. Do it now, before the readers start and take the memory
     # bus. Set WARM_MOE_SPLIT=0 to skip it and let the first prompt pay instead.
@@ -96,6 +99,7 @@ start_backends() {
       warm_moe_split "$port"
     fi
   done < <(backend_rows)
+  [[ -z $want ]] || (( started )) || { echo "no row of the table launches model $want" >&2; return 1; }
 }
 
 # stop_backend <name> [patience]: stop one backend and drop the RAM copies
@@ -208,20 +212,10 @@ drop_ram_copies() {
 }
 
 # card_model: with CARD_TURNS=1, the model whose backends start: the one the
-# router loaded last (RUN/card-loaded), or DEFAULT_MODEL when no row serves
-# that one, or the first row's model as the router takes it. Never empty for a
-# table that names a model: start_backends with no model starts every row.
-# The router reads the same file (card_for in router/__main__.py).
+# router loaded last (RUN/card-loaded), else the default. The router's own
+# rule (card_loaded in bin/router/backends.py) answers.
 card_model() {
-  local model name port script rest first=
-  model=$(cat "$RUN/card-loaded" 2>/dev/null || true)
-  while read -r name port script rest; do
-    # shellcheck disable=SC2086
-    [[ -z $first ]] && first=$(row_model $rest)
-    # shellcheck disable=SC2086
-    [[ -n $model && $(row_model $rest) == "$model" ]] && { echo "$model"; return 0; }
-  done < <(backend_rows)
-  echo "${DEFAULT_MODEL:-$first}"
+  RUN=$RUN PYTHONPATH="$ROOT/bin${PYTHONPATH:+:$PYTHONPATH}" python3 -m router.rows card-model
 }
 
 # The one place the router starts. Source common.sh first: it reads

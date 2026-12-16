@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Start every backend in BACKENDS (bin/common.sh), then the router on :8090.
+# Start every backend the table launches (bin/common.sh), then the router on :8090.
 # Send requests to the router.
 set -euo pipefail
 ROOT=${ROOT:-$(cd "$(dirname "$0")" && pwd)}

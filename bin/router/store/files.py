@@ -307,3 +307,10 @@ def trim_openings(openings, bytes_, keep=(), *, budget):
         bytes_.pop(key, None)
         dropped.append(openings.pop(key))
     return dropped
+
+
+def store_for(model, default, run, block_dir=None):
+    """The store of one model. Every model but the default has a folder of
+    its own name. Its backends' --slot-save-path names the same folder:
+    `python3 -m router.rows` gives them its SLOT_DIR."""
+    return Store(run, block_dir, model if model != default else None)

@@ -3,7 +3,7 @@
 #
 #   bin/swap-model.sh <old model> <new model>
 #
-# with the models as the ALIAS of their rows in BACKENDS. The router has
+# with the models as the `model` of their rows in the table. The router has
 # parked the old model's conversations already, and stays up. This stops the
 # old model's backends, which frees the card, and starts the new model's.
 #

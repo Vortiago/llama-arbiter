@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Shared settings for the launch scripts. A script sets MODEL, SERVER, ALIAS
-# and ARGS, then calls launch. A row of BACKENDS may set MODEL, ALIAS, DRAFT,
+# and ARGS, then calls launch. A row's launch line may set MODEL, DRAFT,
 # DRAFT_TYPE, CTX and the sampling for its backend. ARGS comes last: a flag
 # there overrides a default here. LAYOUT.md has the measurements behind these
 # choices.
@@ -34,16 +34,15 @@ done
 # Only a row sets these. Before rows named a model every script set them
 # itself, so one from the shell or the config changes no backend: a shell
 # may export TEMP for its temporary files.
-unset MODEL ALIAS TEMP TOP_P TOP_K MIN_P
+unset MODEL ALIAS SLOT_DIR TEMP TOP_P TOP_K MIN_P
 
 for word in ${BACKEND_ROW:-}; do
   export "${word?}"
 done
 unset word name row_value
 
-# The router reads DEFAULT_MODEL too, and refuses a table that names no model
-# beside it. Unexported, the backends would save in their own folders while
-# the router reads RUN/slots.
+# The table reader below and the router read DEFAULT_MODEL. Unexported, the
+# rows would name other slot folders than the router reads.
 if [[ -n ${DEFAULT_MODEL:-} ]]; then export DEFAULT_MODEL; fi
 
 # Everything a run writes: logs, pids, saved slots, cache events. The router
@@ -106,17 +105,16 @@ SERVER_MTP=${SERVER_MTP:-$ROOT/llama.cpp-mtp/build/bin/llama-server}
 PORT=${PORT:-8080}
 NODE=${NODE:-0}        # 0 is the node with the GPU
 
-# The backends this machine starts, one "name port script [VAR=value…]" a
-# line. start-all.sh starts them in this order, and bin/restart-backend.sh
-# restarts one by name. Set BACKENDS in config.local.sh for more than one, and
-# ROUTER_BACKENDS to give the router the same set. The two must agree.
-BACKENDS=${BACKENDS:-'
-solo 8080 qwen-mtp.sh
-'}
+# The backends this machine starts: the router's table (ROUTER_BACKENDS,
+# bin/router/backends.py), one "name port script [VAR=value…]" line for each
+# row with a `launch`. start-all.sh starts them in this order, and
+# bin/restart-backend.sh restarts one by name. Read once, here: a table the
+# router refuses stops the script now, and not silently in a loop that reads
+# no rows.
+BACKEND_ROWS=$(RUN=$RUN PYTHONPATH="$ROOT/bin${PYTHONPATH:+:$PYTHONPATH}" python3 -m router.rows) ||
+  exit 1
 
-backend_rows() {
-  printf '%s\n' "$BACKENDS" | sed -e 's/#.*//' -e '/^[[:space:]]*$/d'
-}
+backend_rows() { [[ -z $BACKEND_ROWS ]] || printf '%s\n' "$BACKEND_ROWS"; }
 
 backend_names() { backend_rows | awk '{print $1}'; }
 
@@ -323,20 +321,11 @@ prime() {
   return 0
 }
 
-# slot_dir: where this backend writes its slot files. The router reads the
-# same folder (store_for in bin/router/models.py), so RUN must agree: the
-# default model, or a table that names none, uses RUN/slots, and every other
-# model a folder of its alias in it. llama-server refuses a folder in a slot
-# file name, so the folder is the whole --slot-save-path.
-slot_dir() {
-  if [[ -z ${DEFAULT_MODEL:-} || $ALIAS == "$DEFAULT_MODEL" ]]; then
-    printf '%s\n' "$RUN/slots"
-    return 0
-  fi
-  [[ $ALIAS =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ && $ALIAS != *..* ]] ||
-    die "ALIAS names the folder of this model's slot files: letters, numbers, '.', '_' and '-', got '$ALIAS'"
-  printf '%s\n' "$RUN/slots/$ALIAS"
-}
+# slot_dir: where this backend writes its slot files. Its row's SLOT_DIR is
+# the folder the router reads (store_for in bin/router/store/files.py).
+# llama-server refuses a folder in a slot file name, so the folder is the
+# whole --slot-save-path.
+slot_dir() { printf '%s\n' "${SLOT_DIR:-$RUN/slots}"; }
 
 launch() {
   local slots

@@ -74,25 +74,28 @@
 # looks anywhere but --slot-save-path finds no caches.
 # export RUN=/var/lib/llama-arbiter
 
-# More than one backend needs two tables that agree. BACKENDS says what
-# start-all.sh launches, ROUTER_BACKENDS where the router sends a turn. Both
-# default to one instance on :8080 that reads and generates.
+# More than one backend: one table, the JSON file ROUTER_BACKENDS names.
+# The router sends turns by it, and start-all.sh starts each row with a
+# "launch": its script, then VAR=value words. A row with no launch runs
+# somewhere else. The port is the url's, and the model is ALIAS: a launch
+# that sets PORT, ALIAS or SLOT_DIR is refused. `python3 -m router.rows`
+# (PYTHONPATH=bin) prints the rows the scripts start. With no table: one
+# instance on :8080 that reads and generates, launched with qwen-mtp.sh.
 #
-# BACKENDS='
-# gpu0_0 8080 qwen-mtp.sh
-# cpu1_0 8081 qwen-mtp-cpu.sh SLOTS=1 NODE=1
-# '
+#   [{"name": "gpu0_0", "url": "http://127.0.0.1:8080", "pref": 0,
+#     "prefill": true, "generate": true, "node": 0, "launch": "qwen-mtp.sh"},
+#    {"name": "cpu1_0", "url": "http://127.0.0.1:8081", "pref": 1,
+#     "prefill": true, "generate": true, "node": 1,
+#     "launch": "qwen-mtp-cpu.sh SLOTS=1 NODE=1"}]
 #
-# One socket and no GPU: two readers over every core, and a generator that
-# floats over the same cores.
+# The launch lines below show the words. One socket and no GPU: two readers
+# over every core, and a generator that floats over the same cores.
 #
-# BACKENDS='
-# pre0 8080 cpu-prefill.sh  CPUSET=0-31 THREADS=32
-# pre1 8081 cpu-prefill.sh  CPUSET=0-31 THREADS=32
-# gen0 8082 cpu-generate.sh CPUSET=0-31 THREADS=16 SLOTS=2
-# '
+#   pre0 :8080  "launch": "cpu-prefill.sh  CPUSET=0-31 THREADS=32"
+#   pre1 :8081  "launch": "cpu-prefill.sh  CPUSET=0-31 THREADS=32"
+#   gen0 :8082  "launch": "cpu-generate.sh CPUSET=0-31 THREADS=16 SLOTS=2"
 #
-# Row variables beyond CPUSET, THREADS and SLOTS:
+# Launch variables beyond CPUSET, THREADS and SLOTS:
 #   NICE       any row: the backend starts through `nice -n $NICE`. Unset: nice 0.
 #              A NICE that is not a whole number stops the start.
 #   STRICT     cpu-generate.sh: 1 pins one thread to each cpu of CPUSET.
@@ -106,13 +109,11 @@
 # numbers only show the syntax. The right values depend on the machine:
 # docs/LAYOUT.md says how to measure them.
 #
-# BACKENDS='
-# pre0 8080 cpu-prefill.sh  CPUSET=8-15 THREADS=8 NICE=10 PIN_BATCH=1
-# gen0 8082 cpu-generate.sh CPUSET=0-3  THREADS=4 STRICT=1 PIN_BATCH=1 SLOTS=1
-# gen1 8083 cpu-generate.sh CPUSET=4-7  THREADS=4 STRICT=1 PIN_BATCH=1 SLOTS=1
-# '
+#   pre0 :8080  "launch": "cpu-prefill.sh  CPUSET=8-15 THREADS=8 NICE=10 PIN_BATCH=1"
+#   gen0 :8082  "launch": "cpu-generate.sh CPUSET=0-3  THREADS=4 STRICT=1 PIN_BATCH=1 SLOTS=1"
+#   gen1 :8083  "launch": "cpu-generate.sh CPUSET=4-7  THREADS=4 STRICT=1 PIN_BATCH=1 SLOTS=1"
 #
-# The JSON has the same names plus what each instance may do: "prefill" and
+# Each row also says what its instance may do: "prefill" and
 # "generate". "pref" orders the instances a turn would rather generate on,
 # lowest first. A turn read on one instance moves to the best pref in that
 # order that generates and can take it, if that one comes before the reader;
@@ -132,8 +133,8 @@
 # Chat still moves to a generator. koishi's cpu readers run this way, and so
 # should the readers of any table that splits reading from generating:
 #
-#   pre0 8080 cpu-prefill.sh  ...  "prefill": true,  "generate": ["/v1/systemone"]
-#   gen0 8082 cpu-generate.sh ...  "prefill": false, "generate": true
+#   pre0 :8080  "prefill": true,  "generate": ["/v1/systemone"]
+#   gen0 :8082  "prefill": false, "generate": true
 #
 # With two generators, gen1 has the row of gen0 on its own port and the same
 # pref, so the two are peers:
@@ -164,9 +165,9 @@
 #
 # koishi runs the gpu backend on both sockets (core/0036): each socket's
 # threads read the experts from that socket's own copy of the model files.
-#   gpu0_0 8080 qwen-mtp.sh BATCH=512 UBATCH=512 NODE=0,1 NUMA_MODE=distribute LLAMA_NUMA_MIRROR=1:/mnt/nvme/models/=/dev/shm/numa-mirror/qwen38/
+#   "launch": "qwen-mtp.sh BATCH=512 UBATCH=512 NODE=0,1 NUMA_MODE=distribute LLAMA_NUMA_MIRROR=1:/mnt/nvme/models/=/dev/shm/numa-mirror/qwen38/"
 # The same works for any launch script, with or without a card: a two-socket
-# CPU box takes the same NODE, NUMA_MODE and LLAMA_NUMA_MIRROR on its row.
+# CPU box takes the same NODE, NUMA_MODE and LLAMA_NUMA_MIRROR in its launch.
 # LLAMA_NUMA_MIRROR=node:from=to names where node's copy of each file under
 # from is. A copy under /dev/shm needs no second copy on disk: prime makes it
 # from the first copy at each start, bound to that node (bin/copy-pages.py),
@@ -182,24 +183,20 @@
 # generated 10.9% faster and read prompts 29% faster than on node 0 alone.
 # export ROUTER_BACKENDS=$ROOT/backends.local.json
 
-# Two models side by side. A row of BACKENDS sets the model its backend
-# serves: MODEL (the weights file), ALIAS (the model's name, which a client
-# sends and the backend reports), DRAFT and DRAFT_TYPE, CTX, and the sampling
-# as TEMP, TOP_P, TOP_K and MIN_P. Every row needs ALIAS, the default
-# model's rows too. A row that sets MODEL also sets DRAFT (or
-# DRAFT_TYPE=none) and MMPROJ (or VISION=0). A value the row sets wins over
-# the same name in this file. Row values are not expanded: write whole paths.
-# The names here are examples.
+# Two models side by side. A row's "model" is the model's name, which a
+# client sends and the backend reports (its ALIAS). Its launch sets the rest:
+# MODEL (the weights file), DRAFT and DRAFT_TYPE, CTX, and the sampling as
+# TEMP, TOP_P, TOP_K and MIN_P. A launch that sets MODEL also sets DRAFT (or
+# DRAFT_TYPE=none) and MMPROJ (or VISION=0). A value the launch sets wins
+# over the same name in this file. Launch values are not expanded: write
+# whole paths. The names here are examples.
 #
 # export DEFAULT_MODEL=alpha
-# BACKENDS='
-# a0 8080 qwen-mtp.sh     ALIAS=alpha
-# b0 8084 cpu-generate.sh ALIAS=beta MODEL=/srv/models/beta-Q8_0.gguf DRAFT_TYPE=none VISION=0 CTX=65536 CPUSET=0-15
-# '
+#   a0 :8080  "model": "alpha", "launch": "qwen-mtp.sh"
+#   b0 :8084  "model": "beta",  "launch": "cpu-generate.sh MODEL=/srv/models/beta-Q8_0.gguf DRAFT_TYPE=none VISION=0 CTX=65536 CPUSET=0-15"
 #
-# In the JSON every row names its model, and DEFAULT_MODEL must be one of
-# them. A request whose `model` field names a model goes to that model's
-# backends. Any other name goes to DEFAULT_MODEL. The router refuses a table
+# Every row names its model, and DEFAULT_MODEL must be one of them. A
+# request whose `model` field names a model goes to that model's backends. Any other name goes to DEFAULT_MODEL. The router refuses a table
 # where some rows name a model and others do not, and checks each model's
 # rows as a table of their own. The object form carries settings for each
 # model: effort_map, park_budget_gb, block_budget_gb, park_min_tokens and
@@ -208,13 +205,16 @@
 #   {"models": {"beta": {"effort_map": "medium=high", "park_budget_gb": 64}},
 #    "backends": [
 #     {"name": "a0", "url": "http://127.0.0.1:8080", "pref": 0,
-#      "prefill": true, "generate": true, "node": 0, "model": "alpha"},
+#      "prefill": true, "generate": true, "node": 0, "model": "alpha",
+#      "launch": "qwen-mtp.sh"},
 #     {"name": "b0", "url": "http://127.0.0.1:8084", "pref": 0,
-#      "prefill": true, "generate": true, "node": 0, "model": "beta"}]}
+#      "prefill": true, "generate": true, "node": 0, "model": "beta",
+#      "launch": "cpu-generate.sh MODEL=/srv/models/beta-Q8_0.gguf ..."}]}
 #
 # The default model keeps RUN/slots and BLOCK_DIR. Every other model keeps
-# its files in a folder of its name in each. Make the model that ran before
-# the default at the first start that names models: that start marks the
+# its files in a folder of its name in each. The table gives each launched
+# row its SLOT_DIR, so the backend writes where the router reads. Make the
+# model that ran before the default at the first start that names models: that start marks the
 # files already there as the default model's, and another model's backends
 # refuse them, which deletes them. A later start with another DEFAULT_MODEL
 # stops and says how to go on.

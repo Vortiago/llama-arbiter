@@ -31,14 +31,14 @@ STUBS = ('start_backend() { echo "start $1 $2 $3 ${*:4}"; }; '
 
 
 def run_lib(script, run, **env):
-    """Source run-lib.sh with BACKENDS above, the stubs, then `script`.
+    """Source run-lib.sh with the rows above, the stubs, then `script`.
     Returns (exit code, stdout lines, stderr)."""
     done = subprocess.run(
         ["bash", "-c", f'source "{BIN}/run-lib.sh"; '
-         'backend_rows() { printf "%s\\n" "$BACKENDS" | sed "/^$/d"; }; '
+         'backend_rows() { printf "%s\\n" "$ROWS" | sed "/^$/d"; }; '
          + STUBS + script],
         env={"PATH": os.environ["PATH"], "HOME": str(run), "RUN": str(run),
-             "ROOT": str(BIN.parent), "BACKENDS": TABLE, **env},
+             "ROOT": str(BIN.parent), "ROWS": TABLE, **env},
         capture_output=True, text=True, timeout=30)
     return done.returncode, done.stdout.splitlines(), done.stderr
 
@@ -69,29 +69,17 @@ class Rows(unittest.TestCase):
         self.assertNotEqual(code, 0)
         self.assertEqual(out, ["start b0"])
 
+    def test_a_model_no_row_launches_fails_its_start(self):
+        # A row with no launch runs elsewhere. A swap to a model with no
+        # launched row started nothing, and waited for it for 10 minutes.
+        code, out, err = run_lib("start_backends gamma", self.run_dir)
+        self.assertNotEqual(code, 0)
+        self.assertEqual(out, [])
+        self.assertIn("gamma", err)
+
     def test_stop_backends_stops_the_rows_of_one_model(self):
         _, out, _ = run_lib("stop_backends beta", self.run_dir)
         self.assertEqual(out, ["stop b0", "stop b1"])
-
-    def test_the_card_model_is_the_one_last_loaded(self):
-        (self.run_dir / "card-loaded").write_text("beta\n")
-        _, out, _ = run_lib("card_model", self.run_dir, DEFAULT_MODEL="alpha")
-        self.assertEqual(out, ["beta"])
-
-    def test_the_card_model_is_the_default_when_none_was_loaded(self):
-        _, out, _ = run_lib("card_model", self.run_dir, DEFAULT_MODEL="alpha")
-        self.assertEqual(out, ["alpha"])
-
-    def test_the_card_model_without_a_default_is_the_first_rows(self):
-        # An empty answer made start_backends start every row: every model
-        # on the one card.
-        _, out, _ = run_lib("card_model", self.run_dir)
-        self.assertEqual(out, ["alpha"])
-
-    def test_a_loaded_model_no_row_serves_gives_the_default(self):
-        (self.run_dir / "card-loaded").write_text("gone\n")
-        _, out, _ = run_lib("card_model", self.run_dir, DEFAULT_MODEL="alpha")
-        self.assertEqual(out, ["alpha"])
 
 
 def fake_backend(test):
@@ -244,8 +232,9 @@ class RestartAll(unittest.TestCase):
         (root / "bin" / "common.sh").write_text(f"RUN={root}/run\n")
         lib = (BIN / "run-lib.sh").read_text()
         (root / "bin" / "run-lib.sh").write_text(
-            lib + '\nbackend_rows() { printf "%s\\n" "$BACKENDS" | sed "/^$/d"; }\n'
+            lib + '\nbackend_rows() { printf "%s\\n" "$ROWS" | sed "/^$/d"; }\n'
             'alive() { [[ $1 == router || $1 == a0 ]]; }\n'
+            'card_model() { echo alpha; }\n'
             'start_backend() { echo "start $1"; }\n')
         (root / "bin" / "restart-backend.sh").write_text('#!/bin/sh\necho "restart $1"\n')
         (root / "bin" / "restart-router.sh").write_text('#!/bin/sh\necho "restart router"\n')
@@ -255,7 +244,7 @@ class RestartAll(unittest.TestCase):
         (root / "run" / "card-loaded").write_text("alpha\n")
         done = subprocess.run(["bash", str(root / "restart-all.sh")],
                               env={"PATH": os.environ["PATH"], "HOME": str(root),
-                                   "BACKENDS": TABLE, "DEFAULT_MODEL": "alpha", **env},
+                                   "ROWS": TABLE, "DEFAULT_MODEL": "alpha", **env},
                               capture_output=True, text=True, timeout=30)
         self.assertEqual(done.returncode, 0, done.stderr)
         return [line for line in done.stdout.splitlines()
@@ -432,13 +421,13 @@ class RamCopies(unittest.TestCase):
 
     def test_the_tmpfs_itself_is_never_removed(self):
         rows = "a0 8080 qwen-mtp.sh ALIAS=alpha LLAMA_NUMA_MIRROR=1:/m/=/dev/shm/\n"
-        code, _, err = run_lib("drop_ram_copies", self.run_dir, BACKENDS=rows)
+        code, _, err = run_lib("drop_ram_copies", self.run_dir, ROWS=rows)
         self.assertEqual(code, 0, err)
         self.assertTrue(Path("/dev/shm").is_dir())
         self.assertTrue(self.ram.exists())
 
     def test_drop_ram_copies_drops_every_rows(self):
-        code, _, err = run_lib("drop_ram_copies", self.run_dir, BACKENDS=self.rows())
+        code, _, err = run_lib("drop_ram_copies", self.run_dir, ROWS=self.rows())
         self.assertEqual(code, 0, err)
         self.assertFalse(self.ram.exists())
         self.assertTrue(self.disk.exists())
