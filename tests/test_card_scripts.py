@@ -271,6 +271,60 @@ class RestartAll(unittest.TestCase):
                          ["restart a0", "start b0", "start b1", "restart router"])
 
 
+class RestartBackend(unittest.TestCase):
+    """bin/restart-backend.sh in a root of its own. curl is a stub that logs
+    what the script asks the router, and the backend dies at load."""
+
+    def restart(self, **env):
+        root = Path(tempfile.mkdtemp(prefix="restart-backend-"))
+        self.addCleanup(subprocess.run, ["rm", "-rf", str(root)])
+        (root / "bin").mkdir()
+        (root / "run").mkdir()
+        (root / "bin" / "restart-backend.sh").write_text(
+            (BIN / "restart-backend.sh").read_text())
+        (root / "bin" / "common.sh").write_text(f"RUN={root}/run\n")
+        (root / "bin" / "run-lib.sh").write_text(
+            'backend_row() { echo "a0 1 dies.sh ALIAS=alpha"; }; '
+            'pid_on_port() { :; }; ours() { return 1; }; keep_log() { :; }; '
+            'row_wins() { :; }; place_copies() { :; }; '
+            'die() { echo "$*" >&2; exit 1; }\n')
+        (root / "bin" / "dies.sh").write_text("#!/bin/sh\nexit 1\n")
+        (root / "bin" / "dies.sh").chmod(0o755)
+        fake = root / "fake"
+        fake.mkdir()
+        (fake / "curl").write_text(
+            '#!/bin/bash\nfor a; do case $a in http*) echo "$a" >> "$CURL_LOG";; esac; done\n'
+            'for a; do [[ $a == */health ]] && exit ${HEALTH:-7}; done\n'
+            'for a; do [[ $a == -w ]] && printf 200; done\nexit 0\n')
+        (fake / "curl").chmod(0o755)
+        log = root / "curl.log"
+        done = subprocess.run(["bash", str(root / "bin" / "restart-backend.sh"), "a0"],
+                              env={"PATH": f"{fake}:{os.environ['PATH']}", "HOME": str(root),
+                                   "CURL_LOG": str(log), "PLACE_COPIES": "0", **env},
+                              capture_output=True, text=True, timeout=60)
+        return done.returncode, [line.rsplit("/router/", 1)[1]
+                                 for line in log.read_text().splitlines()
+                                 if "/router/" in line]
+
+    def test_a_backend_that_does_not_come_up_is_put_back_in_service(self):
+        """Drained means "coming back": turns wait for it without a limit.
+        Left drained and down, every turn only it can read hung until its
+        client gave up. In service and down, they get a 503 at once."""
+        code, said = self.restart()
+        self.assertEqual(code, 1)
+        self.assertEqual(said, ["drain/a0", "resume/a0"])
+
+    def test_keep_drained_leaves_a_backend_that_came_up_drained(self):
+        code, said = self.restart(HEALTH="0", KEEP_DRAINED="1")
+        self.assertEqual(code, 0)
+        self.assertEqual(said, ["drain/a0"])
+
+    def test_a_backend_that_came_up_is_put_back_in_service(self):
+        code, said = self.restart(HEALTH="0")
+        self.assertEqual(code, 0)
+        self.assertEqual(said, ["drain/a0", "resume/a0"])
+
+
 class Swap(unittest.TestCase):
 
     def test_a_swap_primes_the_new_model(self):

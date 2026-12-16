@@ -36,15 +36,19 @@ echo "draining $name (this waits for work already running)..."
 # mktemp, not /tmp/drain.$$: curl -o follows a symlink planted at a guessable
 # name, and the reply then lands wherever that link points.
 answer=$(mktemp) || die "no temporary file"
-trap 'rm -f "$answer"' EXIT
+# Every way out puts the backend back in service, unless KEEP_DRAINED says
+# to leave it. The router waits without a limit for a drained backend: a
+# drain is a restart, and it comes back. One left drained and down hung every
+# turn only it can read. In service and down, those turns get a 503 at once.
+keep=0
+trap 'rm -f "$answer"; ((keep)) || curl -s -H "X-Router-Key: ${ROUTER_CONTROL_KEY:-}" \
+  -X POST "$ROUTER/router/resume/$name" >/dev/null' EXIT
 code=$(curl -s -o "$answer" -w '%{http_code}' \
   -H "X-Router-Key: ${ROUTER_CONTROL_KEY:-}" \
   -X POST "$ROUTER/router/drain/$name")
 cat "$answer"; echo
 if [[ $code != 200 ]]; then
   echo "not drained, leaving $name alone" >&2
-  curl -s -H "X-Router-Key: ${ROUTER_CONTROL_KEY:-}" \
-    -X POST "$ROUTER/router/resume/$name" >/dev/null
   exit 1
 fi
 
@@ -54,8 +58,6 @@ pid=$(pid_on_port "$port")
 [[ -z ${pid:-} ]] && pid=$(cat "$RUN/$name.pid" 2>/dev/null || true)
 if [[ -n ${pid:-} ]] && kill -0 "$pid" 2>/dev/null && ! ours "$pid"; then
   echo "$name: pid $pid is something else now, leaving it alone" >&2
-  curl -s -H "X-Router-Key: ${ROUTER_CONTROL_KEY:-}" \
-    -X POST "$ROUTER/router/resume/$name" >/dev/null
   exit 1
 fi
 if [[ -n ${pid:-} ]] && kill -0 "$pid" 2>/dev/null; then
@@ -100,15 +102,14 @@ done
 row_wins "$name"
 if [[ $up != 1 ]]; then
   echo "$name did not come up. See $RUN/$name.log" >&2
-  echo "it is still drained, so nothing is being sent to it" >&2
+  echo "it is back in service and down: its turns get a 503" >&2
   exit 1
 fi
 
 if [[ ${KEEP_DRAINED:-0} == 1 ]]; then
+  keep=1
   echo "$name is up but still drained, resume it yourself"
   exit 0
 fi
 
-curl -s -H "X-Router-Key: ${ROUTER_CONTROL_KEY:-}" \
-  -X POST "$ROUTER/router/resume/$name" >/dev/null
 echo "$name is back in service"
