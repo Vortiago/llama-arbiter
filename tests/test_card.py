@@ -334,6 +334,20 @@ class Hold(Scheduler):
         self.assertEqual(self.card.status()["held"], "beta")
         self.card.release()
 
+    def test_a_release_before_the_hold_is_in_counts_no_running_turn(self):
+        """A release while the hold still waits for its swap must not take
+        a running turn off the count: the card would then swap under it."""
+        hold, slow = self.busy()
+        held, held_out = self.hold("beta")
+        self.assertTrue(wait_for(lambda: self.card.status()["waiting"]["beta"] == 1))
+        self.assertTrue(self.card.release())
+        self.assertEqual(self.card.running, 1, "the alpha turn still runs")
+        hold.set()
+        held.join(5)
+        self.assertNotIn("result", held_out, "a released hold does not take the card")
+        self.assertEqual(self.card.running, 0)
+        self.assertIsNone(self.card.status()["held"])
+
     def test_a_release_without_a_hold_does_nothing(self):
         self.assertFalse(self.card.release())
         self.assertEqual(self.card.running, 0)

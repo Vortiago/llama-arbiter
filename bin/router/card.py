@@ -64,6 +64,7 @@ class Card:
         self.failed = {}                              # model -> (when, message)
         self.held = None                              # the model a hold keeps
         self.hold_count = 0                           # holds so far, to time each out
+        self.hold_entered = 0                         # the hold number that is in
 
     def _deadline(self):
         """When the loaded model closes: at the end of its turn, or at once
@@ -144,12 +145,26 @@ class Card:
             self.hold_count += 1
             mine = self.hold_count
         try:
-            self.enter(model)
-        except BaseException:
+            # A release before the hold is in withdraws it from the queue.
+            self.enter(model, alive=lambda: self.held == model and self.hold_count == mine)
+        except BaseException as err:
             with self.cv:
-                self.held = None
+                if self.hold_count == mine:           # not a newer hold's
+                    self.held = None
                 self.cv.notify_all()
+            if isinstance(err, ClientGone):
+                raise ValueError(f"the hold for {model} was released before it "
+                                 "took the card") from None
             raise
+        with self.cv:
+            # release() leaves only for a hold that is in. One that came in
+            # after its release gives its turn back here.
+            withdrawn = self.held != model or self.hold_count != mine
+            if not withdrawn:
+                self.hold_entered = mine
+        if withdrawn:
+            self.leave()
+            raise ValueError(f"the hold for {model} was released before it took the card")
         timer = threading.Timer(seconds, self.release, kwargs={"which": mine})
         timer.daemon = True
         timer.start()
@@ -162,7 +177,10 @@ class Card:
             if self.held is None or which not in (None, self.hold_count):
                 return False
             self.held = None
-        self.leave()
+            entered = self.hold_entered == self.hold_count
+            self.cv.notify_all()
+        if entered:
+            self.leave()
         return True
 
     def _swap_to(self, new):
