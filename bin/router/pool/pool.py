@@ -1182,6 +1182,20 @@ class Pool:
                 record["last"] = time.time()
             self.cv.notify_all()
 
+    def lost_every_slot(self):
+        """Every backend of this pool restarted or stopped, so no slot holds
+        a cache. See forget_slots."""
+        with self.cv:
+            for be in self.backends:
+                self.forget_slots(be["name"])
+
+    def wait_up(self, timeout):
+        """Wait until every backend of this pool is up. False when the
+        timeout comes first."""
+        with self.cv:
+            return self.cv.wait_for(
+                lambda: all(be["up"] for be in self.backends), timeout=timeout)
+
     def forget_slots(self, name):
         """Forget which slot on this backend held what. Held under the lock.
         A restarted backend loses every slot. The pins stay: the copies on

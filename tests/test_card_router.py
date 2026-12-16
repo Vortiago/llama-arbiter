@@ -244,6 +244,25 @@ class CardWiring(TwoModels):
         self.assertTrue(all(pin.get("parked") for pin in alpha.pins.values()),
                         "every live cache of alpha was parked")
 
+    def test_a_swap_forgets_what_the_old_models_slots_held(self):
+        # Its backends stopped: a slot that seems to hold a cache would skip
+        # the recall at the next turn and read the whole prompt.
+        self.models.card = card = self.card()
+        self.ask("alpha")
+        wait_for(lambda: not self.models.pools["alpha"].turns)
+        alpha = self.models.pools["alpha"]
+        self.assertTrue(any(pin["slot"] is not None for pin in alpha.pins.values()))
+        card.swap("alpha", "beta")
+        self.assertTrue(all(pin["slot"] is None for pin in alpha.pins.values()))
+
+    def test_a_swap_fails_when_the_new_model_does_not_come_up(self):
+        self.b0.down = True
+        beta = self.models.pools["beta"]
+        self.assertTrue(wait_for(lambda: not beta.backends[0]["up"], patience=15))
+        with self.assertRaisesRegex(RuntimeError, "did not come up"):
+            self.card(SWAP_UP_TIMEOUT="0.5").swap("alpha", "beta")
+        self.assertEqual((self.root / "card-loaded").read_text(), "alpha\n")
+
     def test_a_failing_command_fails_the_swap(self):
         self.cmd.write_text("#!/bin/sh\nexit 3\n")
         with self.assertRaises(RuntimeError):

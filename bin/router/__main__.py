@@ -66,17 +66,10 @@ def card_for(models, env, events):
         done = subprocess.run([command, old, new])
         if done.returncode != 0:
             raise RuntimeError(f"{command} {old} {new} exited with {done.returncode}")
-        # Both models' backends restarted or stopped: no slot holds a cache.
         for model in (old, new):
-            pool = models.pools[model]
-            with pool.cv:
-                for be in pool.backends:
-                    pool.forget_slots(be["name"])
-        pool = models.pools[new]
-        with pool.cv:
-            if not pool.cv.wait_for(lambda: all(be["up"] for be in pool.backends),
-                                    timeout=ready):
-                raise RuntimeError(f"the {new} backends did not come up in {ready:.0f} s")
+            models.pools[model].lost_every_slot()
+        if not models.pools[new].wait_up(ready):
+            raise RuntimeError(f"the {new} backends did not come up in {ready:.0f} s")
         state.write_text(new + "\n")
 
     state.write_text(loaded + "\n")
