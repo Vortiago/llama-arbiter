@@ -6,13 +6,16 @@ its arguments, so no model loads and no server starts.
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 BIN = Path(__file__).resolve().parent.parent / "bin"
 
-FAKE_SERVER = '#!/bin/sh\necho "nice=$(nice) $* kv_rows_disable=${LLAMA_KV_ROWS_DISABLE-unset}"\n'
+# `nice` with no argument prints the niceness on Linux and nothing on macOS: ask ps then.
+FAKE_SERVER = ('#!/bin/sh\nn=$(nice 2>/dev/null); [ -n "$n" ] || n=$(ps -o ni= -p $$ | tr -d " ")\n'
+               'echo "nice=$n $* kv_rows_disable=${LLAMA_KV_ROWS_DISABLE-unset}"\n')
 
 
 def niceness_after(increment):
@@ -380,6 +383,7 @@ class TheRowWinsOverTheConfigFile(unittest.TestCase):
             self.assertEqual((root / "row").read_text().strip(),
                              "CTX=32768 ALIAS=beta")
 
+    @unittest.skipUnless(os.path.isdir("/dev/shm"), "needs a tmpfs at /dev/shm")
     def test_start_backend_records_the_rows_ram_copies(self):
         """stop_backend drops what is recorded. A copy on disk is not."""
         with tempfile.TemporaryDirectory() as tmp:
@@ -478,6 +482,7 @@ class PlacePages(unittest.TestCase):
         return subprocess.run(["python3", str(BIN / "place-pages.py"), str(node), str(path)],
                               capture_output=True, text=True, timeout=60)
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "move_pages is a Linux call")
     def test_it_reads_a_file_in(self):
         with tempfile.TemporaryDirectory() as tmp:
             f = Path(tmp) / "w.gguf"

@@ -3019,7 +3019,7 @@ class BlockOnTheFasterDisk(unittest.TestCase):
     is the only way to keep one file on another disk."""
 
     def setUp(self):
-        self.root = Path(tempfile.mkdtemp())
+        self.root = Path(tempfile.mkdtemp()).resolve()    # macOS: /var is /private/var
         self.slots, self.blocks = self.root / "slots", self.root / "blocks"
         self.slots.mkdir()
         self.was = SANDBOX.store

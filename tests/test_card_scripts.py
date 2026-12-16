@@ -21,6 +21,10 @@ from test_end_to_end import wait_for
 
 BIN = Path(__file__).resolve().parent.parent / "bin"
 
+# The RAM copies of a model live in a tmpfs, and run-lib.sh finds one with
+# GNU stat. macOS has no /dev/shm.
+needs_tmpfs = unittest.skipUnless(os.path.isdir("/dev/shm"), "needs a tmpfs at /dev/shm")
+
 TABLE = """
 a0 8080 qwen-mtp.sh ALIAS=alpha CTX=1
 b0 8081 qwen-mtp.sh CTX=2 ALIAS=beta
@@ -120,6 +124,7 @@ class StopBackend(unittest.TestCase):
         self.assertFalse(alive(pid))
         self.assertFalse((self.run_dir / "b0.pid").exists())
 
+    @needs_tmpfs
     def test_stopping_drops_the_ram_copies_its_start_recorded(self):
         # stop-all.sh reads no config, and a box without card turns never
         # swaps: the record in RUN is what frees the RAM there.
@@ -288,6 +293,7 @@ class StartAll(unittest.TestCase):
                              PLACE_COPIES="0", CARD_TURNS="1")
         self.assertNotIn("started", out)
 
+    @unittest.skipUnless(hasattr(os, "posix_fadvise"), "dropping the page cache needs posix_fadvise")
     def test_placing_copies_drops_the_stale_cache_first(self):
         out = self.start_all(PLACE_COPIES="1")
         self.assertIn("dropped cache for", out)
@@ -384,8 +390,9 @@ class Lifecycle(unittest.TestCase):
     def setUp(self):
         self.root = fake_root(self)
         self.run_dir = self.root / "run"
-        self.ram = Path(tempfile.mkdtemp(prefix="ram-copies-", dir="/dev/shm"))
-        self.addCleanup(subprocess.run, ["rm", "-rf", str(self.ram)])
+        if os.path.isdir("/dev/shm"):        # only the tests of RAM copies use it
+            self.ram = Path(tempfile.mkdtemp(prefix="ram-copies-", dir="/dev/shm"))
+            self.addCleanup(subprocess.run, ["rm", "-rf", str(self.ram)])
 
     def lib(self, script, **env):
         return subprocess.run(["bash", "-c", f'source "{BIN}/run-lib.sh"; {script}'],
@@ -395,6 +402,7 @@ class Lifecycle(unittest.TestCase):
     def pid(self, name):
         return int((self.run_dir / f"{name}.pid").read_text())
 
+    @needs_tmpfs
     def test_a_restart_records_what_a_stop_needs(self):
         """restart-backend.sh started its own copy and recorded no port and
         no RAM copies: the next stop could not find them."""
@@ -403,6 +411,7 @@ class Lifecycle(unittest.TestCase):
         self.assertEqual((self.run_dir / "a0.port").read_text().strip(), "1")
         self.assertEqual((self.run_dir / "a0.ram").read_text().strip(), str(self.ram))
 
+    @needs_tmpfs
     def test_a_restart_stops_the_old_server_and_keeps_the_ram_copies(self):
         # prime reuses a copy that is there: a restart that dropped them
         # copied the model into RAM again.
@@ -419,6 +428,7 @@ class Lifecycle(unittest.TestCase):
         done = self.lib("restart_backend a0 1 dies.sh", HEALTH="7")
         self.assertNotEqual(done.returncode, 0)
 
+    @needs_tmpfs
     def test_a_restart_drops_the_ram_copies_its_launch_no_longer_names(self):
         # No record names the old folder after the restart: it stayed in RAM.
         old = Path(tempfile.mkdtemp(prefix="ram-old-", dir="/dev/shm"))
@@ -520,6 +530,7 @@ class Swap(unittest.TestCase):
         self.assertIn("PRIME=unset", done.stdout)
 
 
+@needs_tmpfs
 class RamCopies(unittest.TestCase):
     """A mirror copy in tmpfs is RAM the kernel cannot evict. start-all drops
     what a crash left, before it starts anything."""
