@@ -23,10 +23,12 @@ from collections import OrderedDict
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "bin"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import dataclasses
 from dataclasses import replace
 import router
+from fake_backend import render as fake_render
 
 class SANDBOX:
     """What this test run is wired to.
@@ -127,38 +129,49 @@ class AnOpeningIsRenderedByItsOwnProtocol(unittest.TestCase):
         self.assertEqual(set(asked), {"/v1/messages/apply-template"})
 
 
-class AnOpeningRendersOnATemplateThatWantsAUserMessage(unittest.TestCase):
-    """Bonsai's template refuses messages with no user turn: "No user query
-    found in messages". A bare opening (system prompt and tools) rendered
-    alone never saved on it, 92 times in five days, so every new
-    conversation read its system prompt from cold. Two renderings with
-    different user messages share the opening without that."""
+class AnOpeningIsWhatEveryNextTurnShares(unittest.TestCase):
+    """The opening ends where the renderings the template accepts part:
+    with a user turn next, and with no turn next (the generation prompt).
+
+    Bonsai's template refuses messages with no user turn: "No user query
+    found in messages". Its bare opening (system prompt and tools) never
+    saved, 92 times in five days, so every new conversation read its system
+    prompt from cold. A rendering the template refuses is no turn a real
+    request can take, so it adds no bound."""
 
     @staticmethod
-    def template(messages):
+    def wants_a_user(messages):
         if not any(m.get("role") == "user" for m in messages):
-            raise RuntimeError("500 on /apply-template: No user query found "
-                               "in messages.")
-        return "".join(f"<|im_start|>{m['role']}\n{m['content']}<|im_end|>\n"
-                       for m in messages) + "<|im_start|>assistant\n"
+            raise router.transport.Rejected(
+                "500 on /apply-template: No user query found in messages.")
+        return fake_render(messages)
 
-    def test_the_bare_opening_renders(self):
+    def block(self, template, head):
         pool = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0}],
                          watch=False)
-        template = self.template
 
         class Rendering(FakeLink):
             def render(inner, be, route, payload, alive, timeout=None):
                 return {"prompt": template(payload["messages"])}
 
-        block = pool._render_block("rules", [], [], pool.backends[0],
-                                   Rendering(), "/v1/chat/completions",
-                                   lambda: True)
-        self.assertEqual(block, "<|im_start|>system\nrules<|im_end|>\n"
-                                "<|im_start|>user\n")
-        real = self.template([{"role": "system", "content": "rules"},
-                              {"role": "user", "content": "a real question"}])
-        self.assertTrue(real.startswith(block))
+        return pool._render_block("rules", [], head, pool.backends[0],
+                                  Rendering(), "/v1/chat/completions",
+                                  lambda: True)
+
+    def test_a_bare_opening_renders_on_a_template_that_wants_a_user(self):
+        self.assertEqual(self.block(self.wants_a_user, []),
+                         "<|im_start|>system\nrules<|im_end|>\n"
+                         "<|im_start|>user\n")
+
+    def test_after_a_user_message_the_answer_shares_it(self):
+        """A short system prompt makes no cut, and the first cut can follow
+        a user message. The assistant's turn comes next there, so the
+        opening stops before the role."""
+        for template in (fake_render, self.wants_a_user):
+            block = self.block(template, [{"role": "user", "content": "hi"}])
+            self.assertEqual(block, "<|im_start|>system\nrules<|im_end|>\n"
+                                    "<|im_start|>user\nhi<|im_end|>\n"
+                                    "<|im_start|>")
 
 
 class AnOpeningRendersWithTheRequestsTemplateOptions(unittest.TestCase):

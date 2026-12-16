@@ -2581,16 +2581,22 @@ class Pool:
             said = link.render(be, route, dict(extra, messages=opening + [
                 {"role": "user", "content": start + mark}]), alive)
             return said["prompt"].split(mark)[0]
-        # Two user messages that differ in their first character: what both
-        # renderings share is the opening and the next user turn's header.
-        # Rendered without a user message, some templates refuse: "No user
-        # query found in messages".
-        x, y = (link.render(be, route,
-                            dict(extra, messages=opening + [{"role": "user",
-                                                             "content": c}]),
-                            alive)
-                for c in ("x", "y"))
-        return common_prefix(x["prompt"], y["prompt"])
+        def said(more):
+            return link.render(be, route, dict(extra, messages=opening + more),
+                               alive)["prompt"]
+
+        # What every rendering the template accepts shares: a user turn next,
+        # and no turn next. Some templates refuse no turn ("No user query
+        # found in messages"); no real request takes it then, so the bound
+        # is another user turn, apart only in its text.
+        turn = said([{"role": "user", "content": "x"}])
+        try:
+            other = said([])
+        except Overloaded:
+            raise
+        except Rejected:
+            other = said([{"role": "user", "content": "y"}])
+        return common_prefix(turn, other)
 
     def status(self):
         """Report what the backends are doing. `busy` is what this router
