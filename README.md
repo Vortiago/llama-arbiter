@@ -287,6 +287,48 @@ a short list of endpoints that a client asks about itself, and it refuses the
 rest. `PASS_THROUGH` adds to that list. Do not put a backend on a public
 address.
 
+### On a Mac
+
+An Apple silicon Mac runs one backend, on its GPU. It has one memory and no
+NUMA nodes, so `numactl`, the RAM mirror copies and the placement of pages do
+not apply.
+
+You need the Xcode Command Line Tools (`xcode-select --install`), `cmake`, and
+Homebrew's `bash` first in PATH: the scripts use bash 4, and macOS ships 3.2.
+Then run `tools/get-llama.sh`. cmake turns Metal on by itself, and the CPU
+patches compile for arm64.
+
+On macOS these change by themselves:
+
+- `NUMA_MODE`, `PRIME` and `PLACE_COPIES` start off. A value in
+  `config.local.sh` still wins.
+- `THREADS` is the number of performance cores.
+- `stop-all.sh` and the port check find a process with `ps` and `lsof`, where
+  Linux has `/proc` and `ss`.
+- The router does not drop a parked copy from the page cache. macOS cannot.
+- The dashboard shows no CPU or GPU load. The router reads `/proc`, `/sys` and
+  `nvidia-smi` for it.
+
+What a Mac needs in `config.local.sh`:
+
+    NGL=99                  # every layer on the GPU
+    N_CPU_MOE=0             # and the experts with it
+    CPU_MOE_DRAFT=0
+
+A model with its own MTP head, such as Qwen4, sets `DRAFT=none`. One with no
+draft sets `DRAFT_TYPE=none`. Set `CTX` to what fits: the cache shares its
+memory with the weights.
+`KV_TYPE=q8_0` makes it smaller, but read the caveat on `KV_TYPE` in
+`bin/common.sh` first.
+
+macOS lets the GPU wire only part of the memory. To raise that until the next
+reboot, run `sudo sysctl iogpu.wired_limit_mb=<megabytes>`.
+
+Tried on an M2 MacBook Air with one backend, serving Qwen4-35B-A3B at
+UD-IQ3_XXS. Not tried: an Intel Mac, the CPU backends, a second backend.
+`LLAMA_NUMA_MIRROR`, `bin/place-pages.py` and `bin/copy-pages.py` are for Linux
+only.
+
 ## Two models
 
 The router can serve two models or more from one checkout. Each model has its
