@@ -2,6 +2,7 @@
 # Stop what start-all.sh started.
 set -uo pipefail
 ROOT=${ROOT:-$(cd "$(dirname "$0")" && pwd)}
+source "$ROOT/bin/bash4.sh"
 # Do not source the launch config here: a broken setting must not stop this
 # script. Take only RUN from it, in a subshell.
 RUN=${RUN:-$( (source "${CONFIG_LOCAL:-$ROOT/config.local.sh}" >/dev/null 2>&1; echo "${RUN:-}") )}

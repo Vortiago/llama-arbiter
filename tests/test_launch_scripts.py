@@ -4,6 +4,7 @@ Each test runs a script with a fake llama-server that prints its niceness and
 its arguments, so no model loads and no server starts.
 """
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -45,6 +46,43 @@ def launch(script, config="", shell=None, **row):
 
 def flags_of(stdout):
     return stdout.split()
+
+
+def old_bash():
+    """A bash older than 4 that this machine has: macOS's own /bin/bash is 3.2."""
+    for path in ("/bin/bash", "/usr/bin/bash"):
+        if Path(path).exists():
+            major = subprocess.run([path, "-c", "echo ${BASH_VERSINFO[0]}"],
+                                   capture_output=True, text=True).stdout.strip()
+            if major.isdigit() and int(major) < 4:
+                return path
+    return None
+
+
+class NeedsBash4(unittest.TestCase):
+    """The scripts use declare -A and mapfile. Under bash 3.2, which macOS
+    ships, they failed a few lines in with `declare: -A: invalid option`."""
+
+    def test_bash_4_goes_on_without_a_word(self):
+        done = subprocess.run([shutil.which("bash"), "-c", f'source "{BIN}/bash4.sh"; echo went on'],
+                              capture_output=True, text=True, timeout=30)
+        self.assertEqual((done.returncode, done.stdout.strip(), done.stderr), (0, "went on", ""))
+
+    @unittest.skipUnless(old_bash(), "needs a bash older than 4, such as macOS's /bin/bash")
+    def test_an_older_bash_is_told_why_it_stops(self):
+        root = BIN.parent
+        # A RUN of its own: a guard that failed would start a router and write in run/.
+        with tempfile.TemporaryDirectory() as tmp:
+            for script in ("stop-all.sh", "start-all.sh", "restart-all.sh", "bin/qwen-mtp.sh",
+                           "tools/get-llama.sh"):
+                with self.subTest(script=script):
+                    done = subprocess.run([old_bash(), str(root / script)], capture_output=True,
+                                          text=True, timeout=30,
+                                          env={"PATH": os.environ["PATH"], "HOME": tmp, "RUN": tmp,
+                                               "CONFIG_LOCAL": "/dev/null"})
+                    self.assertEqual(done.returncode, 1)
+                    self.assertIn("needs bash 4 or newer", done.stderr)
+                    self.assertNotIn("invalid option", done.stderr)
 
 
 class Generator(unittest.TestCase):

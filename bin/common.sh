@@ -6,6 +6,7 @@
 # choices.
 
 ROOT=${ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}
+source "$ROOT/bin/bash4.sh"
 
 # Per-machine settings. Not tracked. See config.local.example.sh.
 # CONFIG_LOCAL names another file; the tests use it to read no machine config.
