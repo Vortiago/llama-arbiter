@@ -155,10 +155,13 @@ SAMPLING=(--temp "${TEMP:-1.0}" --top-p "${TOP_P:-0.95}" --top-k "${TOP_K:-20}"
           --min-p "${MIN_P:-0.0}")
 # draft_args <draft-file>: the speculative flags, empty for DRAFT_TYPE=none.
 # 3 drafted tokens for both draft types: a verify step runs at most 4 tokens
-# fast (QSA).
+# fast (QSA). DRAFT=none: no draft file. The MTP draft then uses the head
+# inside the model, if the model holds one (Qwen4 does). A separate file put
+# the same tensors on the card again.
 draft_args() {
   [[ $DRAFT_TYPE == none ]] && return 0
-  printf '%s\n' --model-draft "$1" --spec-type "draft-$DRAFT_TYPE" --spec-draft-n-max 3
+  [[ $1 == none ]] || printf '%s\n' --model-draft "$1"
+  printf '%s\n' --spec-type "draft-$DRAFT_TYPE" --spec-draft-n-max 3
 }
 mapfile -t MTP_ARGS < <(draft_args "$DRAFT")
 
@@ -250,6 +253,12 @@ COMMON=(
   --host "${HOST:-127.0.0.1}"
   --port "$PORT"
 )
+# KV_TYPE, a row value, quantizes the KV cache. Unset, it stays f16. Quantized KV
+# hurt the Qwen models' answers, so their rows leave it alone. A dense model
+# that must fit on the card with its whole cache may set q8_0 as a trial.
+if [[ -n ${KV_TYPE:-} ]]; then
+  COMMON+=(--cache-type-k "$KV_TYPE" --cache-type-v "$KV_TYPE")
+fi
 
 die() { echo "${0##*/}: $*" >&2; exit 1; }
 
@@ -273,7 +282,44 @@ prime() {
   done
   shopt -u nullglob
   (( ${#keep[@]} )) || { echo "${0##*/}: nothing to prime for $MODEL" >&2; return 0; }
-  "${NUMA_PREFIX[@]}" cat "${keep[@]}" > /dev/null 2>&1 || true
+  # Each copy goes onto its own node: the first onto the first of NODE, then
+  # each LLAMA_NUMA_MIRROR copy (node:from=to, comma separated) onto its node.
+  # place-pages.py reads what is not cached and moves what another node holds:
+  # a read alone leaves a page where it was first read. A mirror copy that is
+  # missing, such as one in /dev/shm, copy-pages.py makes from the first copy,
+  # once that is placed: else the copy reads its missing pages onto the wrong
+  # node. The mirror copies run in parallel.
+  local entry node from to target entries=() copies=() pids=()
+  on_node() { # on_node <node> <script> <args ...>: run a bin/ script bound to a node
+    local at=$1 script=$2; shift 2
+    if [[ $NUMA_MODE != off ]] && command -v numactl >/dev/null; then
+      numactl --cpunodebind="$at" --membind="$at" -- python3 "$ROOT/bin/$script" "$at" "$@"
+    else
+      python3 "$ROOT/bin/$script" "$at" "$@"
+    fi > /dev/null 2>&1
+  }
+  local began=$SECONDS
+  on_node "${NODE%%,*}" place-pages.py "${keep[@]}" || true
+  echo "${0##*/}: prime placed the first copy on node ${NODE%%,*} in $((SECONDS - began)) s" >&2
+  began=$SECONDS
+  IFS=, read -ra entries <<< "${LLAMA_NUMA_MIRROR:-}"
+  for entry in "${entries[@]}"; do
+    [[ $entry =~ ^([0-9]+):([^=]+)=(.+)$ ]] || continue
+    node=${BASH_REMATCH[1]} from=${BASH_REMATCH[2]} to=${BASH_REMATCH[3]} copies=()
+    for shard in "${keep[@]}"; do
+      [[ $shard == "$from"* ]] || continue
+      target=$to${shard#"$from"}
+      if [[ -f $target && $(stat -c %s "$target") == $(stat -c %s "$shard") ]]; then
+        copies+=("$target")
+      else
+        on_node "$node" copy-pages.py "$shard" "$target" &
+        pids+=($!)
+      fi
+    done
+    if (( ${#copies[@]} )); then on_node "$node" place-pages.py "${copies[@]}" & pids+=($!); fi
+  done
+  for pid in "${pids[@]}"; do wait "$pid" || true; done
+  (( ${#entries[@]} )) && echo "${0##*/}: prime made and placed the mirror copies in $((SECONDS - began)) s" >&2
   return 0
 }
 

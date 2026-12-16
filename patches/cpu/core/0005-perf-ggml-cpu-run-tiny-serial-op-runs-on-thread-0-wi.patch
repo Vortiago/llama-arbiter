@@ -1,4 +1,4 @@
-From ea566ed09bec4f2a8e697e839db774034d882128 Mon Sep 17 00:00:00 2001
+From 65159f6c5c5b4c177ee497c222bcbeb611b70067 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Mon, 5 Oct 2026 15:12:28 +0200
 Subject: [PATCH] perf(ggml-cpu): run tiny serial op runs on thread 0 without
@@ -43,7 +43,7 @@ Claude-Session: https://claude.ai/code/session_01PSPFwkoM7cKXVVQWfzQpjs
  1 file changed, 137 insertions(+), 13 deletions(-)
 
 diff --git a/ggml/src/ggml-cpu/ggml-cpu.c b/ggml/src/ggml-cpu/ggml-cpu.c
-index 84edaa8c7..f8a3a503d 100644
+index 27aa676a0..52b0507cd 100644
 --- a/ggml/src/ggml-cpu/ggml-cpu.c
 +++ b/ggml/src/ggml-cpu/ggml-cpu.c
 @@ -3593,6 +3593,120 @@ static int ggml_cpu_try_fuse_ops(

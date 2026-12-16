@@ -1,4 +1,4 @@
-From 1215ec6e68b7ac00b1dab6ed0ca2314a65727828 Mon Sep 17 00:00:00 2001
+From 066ac48f1defc9ca97eed2d2f93556774e9d154b Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Mon, 5 Oct 2026 13:43:02 +0200
 Subject: [PATCH] perf(ggml-cpu): fuse the MoE weighted reduction
@@ -65,7 +65,7 @@ Claude-Session: https://claude.ai/code/session_01PSPFwkoM7cKXVVQWfzQpjs
  4 files changed, 321 insertions(+), 10 deletions(-)
 
 diff --git a/ggml/src/ggml-cpu/ggml-cpu.c b/ggml/src/ggml-cpu/ggml-cpu.c
-index f8a3a503d..4368be9f7 100644
+index 52b0507cd..32db05623 100644
 --- a/ggml/src/ggml-cpu/ggml-cpu.c
 +++ b/ggml/src/ggml-cpu/ggml-cpu.c
 @@ -3298,6 +3298,23 @@ void ggml_threadpool_resume(struct ggml_threadpool * threadpool) {
@@ -480,10 +480,10 @@ index 22017df70..2c96bce25 100644
  void ggml_compute_forward_group_norm(const struct ggml_compute_params * params, struct ggml_tensor * dst);
  void ggml_compute_forward_l2_norm(const struct ggml_compute_params * params, struct ggml_tensor * dst);
 diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
-index b67871361..382519b27 100644
+index 9cc6092a2..812123d6b 100644
 --- a/tests/test-backend-ops.cpp
 +++ b/tests/test-backend-ops.cpp
-@@ -15991,6 +15991,11 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+@@ -16505,6 +16505,11 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
      test_cases.emplace_back(new test_moe_reduce(63,   12, 33, true,  true, true));
      test_cases.emplace_back(new test_moe_reduce(2048, 15, 40, false, true));
      test_cases.emplace_back(new test_moe_reduce(2048, 16, 32, false, true));

@@ -1,4 +1,4 @@
-From d3ee3db72d2fe70c8734a1ce0d1faacdfdc2f8eb Mon Sep 17 00:00:00 2001
+From b7426d4505a0c29fbcb4cf2243b7566ec1d9720a Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Thu, 8 Oct 2026 09:22:10 +0200
 Subject: [PATCH] tests: backend-sampler tests for a dist that picks on the CPU

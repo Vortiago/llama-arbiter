@@ -1,4 +1,4 @@
-From 4143cf5dae9a35b9bb05823dcf497cb11445ea2b Mon Sep 17 00:00:00 2001
+From 822af4763d5dd2c09afadb0cb1a5fbf17b233eaf Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Mon, 5 Oct 2026 16:35:53 +0200
 Subject: [PATCH] perf(ggml-cpu): sort only the top k of an argsort_top_k row
@@ -50,10 +50,10 @@ Claude-Session: https://claude.ai/code/session_01PSPFwkoM7cKXVVQWfzQpjs
  4 files changed, 100 insertions(+), 14 deletions(-)
 
 diff --git a/ggml/include/ggml.h b/ggml/include/ggml.h
-index 0573473fc..c0f310e37 100644
+index c64948556..002dab121 100644
 --- a/ggml/include/ggml.h
 +++ b/ggml/include/ggml.h
-@@ -2240,12 +2240,16 @@ extern "C" {
+@@ -2241,12 +2241,16 @@ extern "C" {
          GGML_SORT_ORDER_DESC,
      };
  
@@ -143,10 +143,10 @@ index 9af13a92e..ff2a7b4ca 100644
                  k, result->ne[1], result->ne[2], result->ne[3],
                     result->nb[1], result->nb[2], result->nb[3],
 diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
-index 2c8e4ddaf..1e21888be 100644
+index 42a7ffc73..ad8df7b52 100644
 --- a/tests/test-backend-ops.cpp
 +++ b/tests/test-backend-ops.cpp
-@@ -8802,6 +8802,18 @@ struct test_concat : public test_case {
+@@ -9237,6 +9237,18 @@ struct test_concat : public test_case {
      }
  };
  
@@ -165,7 +165,7 @@ index 2c8e4ddaf..1e21888be 100644
  // GGML_OP_ARGSORT
  struct test_argsort : public test_case {
      const ggml_type type;
-@@ -8840,15 +8852,7 @@ struct test_argsort : public test_case {
+@@ -9275,15 +9287,7 @@ struct test_argsort : public test_case {
                  std::shuffle(data.begin(), data.end(), rng);
                  ggml_backend_tensor_set(t, data.data(), 0, ne[0]*ne[1]*ne[2]*ne[3] * sizeof(int));
              } else if (t->type == GGML_TYPE_F32) {
@@ -182,7 +182,7 @@ index 2c8e4ddaf..1e21888be 100644
              } else {
                  GGML_ABORT("fatal error");
              }
-@@ -8856,6 +8860,51 @@ struct test_argsort : public test_case {
+@@ -9291,6 +9295,51 @@ struct test_argsort : public test_case {
      }
  };
  
@@ -234,7 +234,7 @@ index 2c8e4ddaf..1e21888be 100644
  // GGML_OP_TOP_K
  struct test_top_k : public test_case {
      const ggml_type type;
-@@ -15396,8 +15445,8 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+@@ -15900,8 +15949,8 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
  
      for (ggml_sort_order order : {GGML_SORT_ORDER_ASC, GGML_SORT_ORDER_DESC}) {
          for (uint32_t i = 4; i <= 1024*1024; i *= 2) {
@@ -245,7 +245,7 @@ index 2c8e4ddaf..1e21888be 100644
          }
          test_cases.emplace_back(new test_argsort(GGML_TYPE_F32, {16, 10, 10, 10}, order));
          test_cases.emplace_back(new test_argsort(GGML_TYPE_F32, {60, 10, 10, 10}, order)); // qwen
-@@ -15412,6 +15461,15 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+@@ -15916,6 +15965,15 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
          test_cases.emplace_back(new test_argsort(GGML_TYPE_F32, {2048, 512, 1, 1}, order)); // test CUDA dispatching to radix sort for nrows > = 1 in graph mode
      }
  

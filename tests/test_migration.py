@@ -23,10 +23,12 @@ from collections import OrderedDict
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "bin"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import dataclasses
 from dataclasses import replace
 import router
+from fake_backend import render as fake_render
 
 class SANDBOX:
     """What this test run is wired to.
@@ -125,6 +127,51 @@ class AnOpeningIsRenderedByItsOwnProtocol(unittest.TestCase):
                            pool.backends[0], Rendering(), "/v1/messages",
                            lambda: True)
         self.assertEqual(set(asked), {"/v1/messages/apply-template"})
+
+
+class AnOpeningIsWhatEveryNextTurnShares(unittest.TestCase):
+    """The opening ends where the renderings the template accepts part:
+    with a user turn next, and with no turn next (the generation prompt).
+
+    Bonsai's template refuses messages with no user turn: "No user query
+    found in messages". Its bare opening (system prompt and tools) never
+    saved, 92 times in five days, so every new conversation read its system
+    prompt from cold. A rendering the template refuses is no turn a real
+    request can take, so it adds no bound."""
+
+    @staticmethod
+    def wants_a_user(messages):
+        if not any(m.get("role") == "user" for m in messages):
+            raise router.transport.Rejected(
+                "500 on /apply-template: No user query found in messages.")
+        return fake_render(messages)
+
+    def block(self, template, head):
+        pool = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0}],
+                         watch=False)
+
+        class Rendering(FakeLink):
+            def render(inner, be, route, payload, alive, timeout=None):
+                return {"prompt": template(payload["messages"])}
+
+        return pool._render_block("rules", [], head, pool.backends[0],
+                                  Rendering(), "/v1/chat/completions",
+                                  lambda: True)
+
+    def test_a_bare_opening_renders_on_a_template_that_wants_a_user(self):
+        self.assertEqual(self.block(self.wants_a_user, []),
+                         "<|im_start|>system\nrules<|im_end|>\n"
+                         "<|im_start|>user\n")
+
+    def test_after_a_user_message_the_answer_shares_it(self):
+        """A short system prompt makes no cut, and the first cut can follow
+        a user message. The assistant's turn comes next there, so the
+        opening stops before the role."""
+        for template in (fake_render, self.wants_a_user):
+            block = self.block(template, [{"role": "user", "content": "hi"}])
+            self.assertEqual(block, "<|im_start|>system\nrules<|im_end|>\n"
+                                    "<|im_start|>user\nhi<|im_end|>\n"
+                                    "<|im_start|>")
 
 
 class AnOpeningRendersWithTheRequestsTemplateOptions(unittest.TestCase):
@@ -1159,6 +1206,15 @@ class ClientConfig(unittest.TestCase):
     def test_claude_names_the_model(self):
         env = self.claude()["env"]
         self.assertEqual(env["ANTHROPIC_MODEL"], "qwen-test")
+
+    def test_the_display_names_show_the_model_the_backend_reports(self):
+        """A second model must not show the first one's name in the client."""
+        provider = self.opencode()["provider"][router.default_provider()]
+        self.assertIn("qwen-test", provider["name"])
+        self.assertEqual(provider["models"]["qwen-test"]["name"], "qwen-test")
+        self.assertEqual(self.claude()["env"]["ANTHROPIC_CUSTOM_MODEL_OPTION_NAME"], "qwen-test")
+        for text in (provider["name"], self.claude()["env"]["ANTHROPIC_CUSTOM_MODEL_OPTION_NAME"]):
+            self.assertNotIn("Qwen3.8", text)
 
     def test_claude_states_the_real_context_window(self):
         """Claude Code assumes 200k for a model it does not know, which is more
@@ -3587,6 +3643,20 @@ class ASlotRateIsNullUntilOneIsMeasured(unittest.TestCase):
         self.pool._read_slots(self.be, self.slots(10))
         self.assertEqual(self.be["stats"]["tg_live"], 0.0)
 
+    def test_a_backend_total_counts_only_the_slots_doing_that_work(self):
+        """A slot keeps its last rate once it stops. The live total is what
+        runs now: an idle backend reads 0, not the rate of its last turn."""
+        self.pool._read_slots(self.be, self.slots(10))
+        self.be["slot_prev"][0]["since"] -= SANDBOX.tuning.rate_window + 1
+        self.pool._read_slots(self.be, self.slots(30))
+        self.assertGreater(self.be["stats"]["tg_live"], 0.0)
+        idle = self.slots(30)
+        idle[0]["is_processing"] = False
+        self.pool._read_slots(self.be, idle)
+        self.assertGreater(self.be["slots_detail"][0]["tg_rate"], 0.0)
+        self.assertEqual(self.be["stats"]["tg_live"], 0.0)
+        self.assertEqual(self.be["stats"]["pp_live"], 0.0)
+
 
 class SlotTimeHistory(unittest.TestCase):
     """Slot-seconds by phase, a bucket a minute, from the poll."""
@@ -4081,6 +4151,17 @@ class TheSampleEventKeepsTheLongSeries(unittest.TestCase):
         self.assertEqual(got[0]["slot_seconds"]["cpu"]["gen"], 2.0)
         self.assertIn("machine", got[0])
         self.assertIn("disk", got[0])
+
+    def test_a_sample_names_its_model_and_how_many_backends_were_up(self):
+        """The models view (store/stats.py) counts the time a model was on
+        the card from the samples of its pool with a backend up."""
+        tuning = replace(SANDBOX.tuning, sample_every=1)
+        pool = make_pool([backend("a0", 0), backend("a1", 1)], events=self.log,
+                         tuning=tuning, watch=False, model="alpha")
+        pool.backends[0].update(up=True)
+        pool._sample(100.0)
+        got = self.samples()[-1]
+        self.assertEqual((got["model"], got["up"]), ("alpha", 1))
 
     def test_nothing_before_the_cadence(self):
         tuning = replace(SANDBOX.tuning, sample_every=30)

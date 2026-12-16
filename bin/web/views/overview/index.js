@@ -8,9 +8,10 @@ import { loadTemplates, tpl, pick, mount } from "../../lib/templates.js";
 import { renderRegion, reconcileList } from "../../lib/render.js";
 import { num, time } from "../../lib/format.js";
 import { subscribe } from "../feed.js";
+import { cardQueue } from "../../lib/card.js";
 import { isStalled, readerBeside, secondsLeft, poolReason, nextFree, backendsOf, slotsOf,
          reuseShare, waitLabel, promptBands, slotKey, workBySlot, workLabel,
-         TAPE_SECONDS, modelOf } from "../status.js";
+         TAPE_SECONDS, modelOf, backendState } from "../status.js";
 
 /** @typedef {import("../status.js").Status} Status */
 /** @typedef {import("../status.js").Backend} Backend */
@@ -19,7 +20,7 @@ import { isStalled, readerBeside, secondsLeft, poolReason, nextFree, backendsOf,
 /** `work` is the router's label for the turn in that slot, or null for an
  * ordinary one.
  * `model` names the backend's model when the router serves more than one.
- * @typedef {{ kind: "backend", be: Backend, model: string | null }
+ * @typedef {{ kind: "backend", be: Backend, model: string | null, state: string }
  *          | { kind: "slot", be: Backend, sl: Slot, work: string | null }} Row */
 
 const MIB = 1024 * 1024;
@@ -112,6 +113,30 @@ function waitingText(status) {
   return `${waiting} · ${poolReason(status)} · next: ${when}`;
 }
 
+/** One row per model on the card queue. @param {import("../../lib/card.js").QueueRow[]} rows */
+function buildQueue(rows) {
+  const frag = new DocumentFragment();
+  for (const r of rows) {
+    const tr = document.createElement("tr");
+    const cell = (/** @type {string} */ text, /** @type {string} */ cls) => {
+      const td = document.createElement("td");
+      td.textContent = text;
+      td.className = cls;
+      tr.appendChild(td);
+      return td;
+    };
+    cell(r.model, "mono");
+    const badge = document.createElement("span");
+    badge.textContent = r.state;
+    badge.className = `phase ${r.state.startsWith("on the card") ? "up" : r.state.replace(/ /g, "-")}`;
+    cell("", "").appendChild(badge);
+    cell(String(r.queued), "num mono");
+    cell(r.queued ? secs(r.oldest) : "", "num mono");
+    frag.appendChild(tr);
+  }
+  return frag;
+}
+
 // ---------------------------------------------------------------- rows
 /** @param {Status} status @returns {Row[]} */
 function rowsOf(status) {
@@ -119,7 +144,7 @@ function rowsOf(status) {
   const work = workBySlot(status);
   /** @type {Row[]} */ const rows = [];
   for (const be of backendsOf(status)) {
-    rows.push({ kind: "backend", be, model: modelOf(status, be) });
+    rows.push({ kind: "backend", be, model: modelOf(status, be), state: backendState(be, status.card) });
     for (const sl of slotsOf(be)) {
       rows.push({ kind: "slot", be, sl,
                   work: work.get(slotKey({ backend: be.name, slot: sl.id })) || null });
@@ -141,12 +166,12 @@ function create(row) {
 
 /** @param {Element} el @param {Row} row */
 function update(el, row) {
-  if (row.kind === "backend") updateBackend(el, row.be, row.model);
+  if (row.kind === "backend") updateBackend(el, row.be, row.model, row.state);
   else updateSlot(el, row.be, row.sl, row.work);
 }
 
-/** @param {Element} el @param {Backend} be @param {string | null} model */
-function updateBackend(el, be, model) {
+/** @param {Element} el @param {Backend} be @param {string | null} model @param {string} st */
+function updateBackend(el, be, model, st) {
   pick(el, "name").textContent = be.name;
   if (el instanceof HTMLElement) el.title = be.model || "";
   const named = pick(el, "model");
@@ -157,10 +182,11 @@ function updateBackend(el, be, model) {
   flag.textContent = "does not read";
   flag.title = "New conversations go to a backend that prefills. This one only generates.";
   const state = pick(el, "state");
-  const st = !be.up ? "down" : be.draining ? "draining" : "up";
   state.textContent = st;
-  state.className = `phase ${st}`;
+  state.className = `phase ${st.replace(" ", "-")}`;
   state.title = st === "draining" ? "Taking no new requests. Its caches go to disk once its slots finish."
+    : st === "swapped out" ? `Not on the card. A request for ${model || "this model"} swaps it in.`
+    : st === "swapping in" ? "Starting on the card for the requests that wait for it."
     : st === "down" ? be.down_reason || "" : "";
   const active = slotsOf(be).length ? slotsOf(be).filter((s) => s.busy).length : be.active;
   pick(el, "slots").textContent = `${active} / ${be.slots}`;
@@ -349,6 +375,9 @@ export default {
     mount(container, tpl("tpl-overview"));
     const root = /** @type {HTMLElement} */ (container.querySelector(".overview"));
     const totals = pick(root, "totals");
+    const cardBlock = pick(root, "cardBlock");
+    const cardPlan = pick(root, "cardPlan");
+    const cardRows = pick(root, "cardRows");
     const waitingWhy = pick(root, "waitingWhy");
     const waiting = pick(root, "waiting");
     const rows = pick(root, "rows");
@@ -360,6 +389,13 @@ export default {
       (status) => {
         // Sign each region with the slice it renders, never the whole payload:
         // the history buckets move every second.
+        const queue = cardQueue(status.card);
+        cardBlock.hidden = !queue;
+        if (queue) {
+          renderRegion(cardPlan, () => document.createTextNode(queue.plan), { sig: `p${queue.plan}` });
+          renderRegion(cardRows, () => buildQueue(queue.rows),
+                       { sig: `c${JSON.stringify(queue.rows.map((r) => [r.model, r.state, r.queued, Math.round(r.oldest)]))}` });
+        }
         const whyText = waitingText(status);
         renderRegion(totals, () => buildTotals(status),
                      { sig: `t${JSON.stringify(totalsOf(status))}` });

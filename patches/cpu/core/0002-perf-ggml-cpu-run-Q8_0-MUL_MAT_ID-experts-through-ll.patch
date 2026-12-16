@@ -1,4 +1,4 @@
-From aa73b08c3e1efbfe33ef8745a1bf981d90482a0e Mon Sep 17 00:00:00 2001
+From c007fc03461864661bda90998c78a6d62efb4ef7 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Mon, 5 Oct 2026 15:41:53 +0200
 Subject: [PATCH] perf(ggml-cpu): run Q8_0 MUL_MAT_ID experts through
@@ -55,7 +55,7 @@ Claude-Session: https://claude.ai/code/session_01PSPFwkoM7cKXVVQWfzQpjs
  1 file changed, 240 insertions(+)
 
 diff --git a/ggml/src/ggml-cpu/ggml-cpu.c b/ggml/src/ggml-cpu/ggml-cpu.c
-index 56943f0cd..1ca190591 100644
+index 2dcb345ae..2be3f887d 100644
 --- a/ggml/src/ggml-cpu/ggml-cpu.c
 +++ b/ggml/src/ggml-cpu/ggml-cpu.c
 @@ -1690,6 +1690,227 @@ static void ggml_compute_forward_mul_mat_id_scale(

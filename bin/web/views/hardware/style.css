@@ -8,14 +8,9 @@
   .p-stall { fill: var(--bad); }
   .p-gap { stroke: var(--surface); stroke-width: 2; }
 
-  .cmp { border-collapse: collapse; width: auto; font-size: .9rem; }
-  .cmp th, .cmp td { text-align: left; padding: .3rem .7rem; white-space: nowrap; }
   /* Bar then number, in two fixed tracks, so the numbers in a column share a right edge. */
   .rate { display: inline-grid; grid-template-columns: 5.5rem max-content; gap: .6rem; align-items: center; justify-items: end; }
   .rate .bar { justify-self: start; }
-  .cmp thead th { font-size: .78rem; font-weight: 600; color: var(--text-dim); border-bottom: 1px solid var(--hairline); }
-  .cmp th[scope="row"] { font-weight: 400; color: var(--text-dim); }
-  .cmp .num { text-align: right; }
 
   .rows.machine { --cols: max-content minmax(12rem, 1fr) minmax(14rem, 1.4fr); column-gap: 1rem; }
   .node .who { display: grid; }

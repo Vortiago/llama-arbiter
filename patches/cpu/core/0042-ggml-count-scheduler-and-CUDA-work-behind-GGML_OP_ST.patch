@@ -1,4 +1,4 @@
-From 04c9b1833896e8c43bcb7a5ccdf3a7ad9b8f3f48 Mon Sep 17 00:00:00 2001
+From 1793cd0a5000884061a934cb55789137e3dc9e56 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Mon, 12 Oct 2026 16:05:07 +0200
 Subject: [PATCH] ggml: count scheduler and CUDA work behind GGML_OP_STATS
@@ -147,7 +147,7 @@ index 20de5a864..b218b912c 100644
              ggml-opt.cpp
              ggml-threading.cpp
 diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
-index 57c02d8fe..d300ae900 100644
+index a0b6f1650..520a5d67d 100644
 --- a/ggml/src/ggml-backend.cpp
 +++ b/ggml/src/ggml-backend.cpp
 @@ -12,6 +12,7 @@
@@ -158,7 +158,7 @@ index 57c02d8fe..d300ae900 100644
  
  #include <assert.h>
  #include <limits.h>
-@@ -2154,6 +2155,29 @@ static bool ggml_backend_sched_alloc_splits(ggml_backend_sched_t sched) {
+@@ -2170,6 +2171,29 @@ static bool ggml_backend_sched_alloc_splits(ggml_backend_sched_t sched) {
      return true;
  }
  
@@ -188,7 +188,7 @@ index 57c02d8fe..d300ae900 100644
  static bool ggml_backend_sched_is_host_weight(const struct ggml_tensor * t) {
      return t->buffer != NULL &&
          ggml_backend_buffer_get_usage(t->buffer) == GGML_BACKEND_BUFFER_USAGE_WEIGHTS &&
-@@ -2182,13 +2206,15 @@ static bool ggml_backend_sched_copy_input(ggml_backend_sched_t sched, struct ggm
+@@ -2198,13 +2222,15 @@ static bool ggml_backend_sched_copy_input(ggml_backend_sched_t sched, struct ggm
      if (split == &sched->splits[sched->prefetch_split]) {
          for (int i = 0; i < sched->n_prefetched; i++) {
              if (sched->prefetched[i] == input) {
@@ -205,7 +205,7 @@ index 57c02d8fe..d300ae900 100644
          ggml_backend_tensor_set_async(split_backend, input_cpy, input->data, 0, ggml_nbytes(input));
          return true;
      }
-@@ -2196,10 +2222,12 @@ static bool ggml_backend_sched_copy_input(ggml_backend_sched_t sched, struct ggm
+@@ -2212,10 +2238,12 @@ static bool ggml_backend_sched_copy_input(ggml_backend_sched_t sched, struct ggm
      if (input->flags & GGML_TENSOR_FLAG_INPUT) {
          // inputs from the user must be copied immediately to prevent the user overwriting the data before the copy is done
          if (sched->events[split_backend_id][sched->cur_copy] != NULL) {
@@ -220,7 +220,7 @@ index 57c02d8fe..d300ae900 100644
          ggml_backend_tensor_copy(input, input_cpy);
          return false;
      }
-@@ -2208,17 +2236,21 @@ static bool ggml_backend_sched_copy_input(ggml_backend_sched_t sched, struct ggm
+@@ -2224,17 +2252,21 @@ static bool ggml_backend_sched_copy_input(ggml_backend_sched_t sched, struct ggm
      if (sched->events[split_backend_id][sched->cur_copy] != NULL) {
          ggml_backend_event_wait(split_backend, sched->events[split_backend_id][sched->cur_copy]);
      } else {
@@ -243,7 +243,7 @@ index 57c02d8fe..d300ae900 100644
          ggml_backend_tensor_get_async(input_backend, input, input_cpy->data, 0, ggml_nbytes(input));
          writes_host[ggml_backend_sched_backend_id(sched, input_backend)] = true;
          return false;
-@@ -2227,14 +2259,16 @@ static bool ggml_backend_sched_copy_input(ggml_backend_sched_t sched, struct ggm
+@@ -2243,14 +2275,16 @@ static bool ggml_backend_sched_copy_input(ggml_backend_sched_t sched, struct ggm
      // try async copy, but if not possible, we can still use a sync copy without synchronizing the dst backend, since we handle the synchronization here with multiple copies and events
      // TODO: add public function to facilitate this, since applications do not have direct access to the backend interface
      if (!split_backend->iface.cpy_tensor_async || !split_backend->iface.cpy_tensor_async(input_backend, split_backend, input, input_cpy)) {
@@ -263,7 +263,7 @@ index 57c02d8fe..d300ae900 100644
      return false;
  }
  
-@@ -2303,6 +2337,8 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
+@@ -2319,6 +2353,8 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
      GGML_ASSERT(sched);
      struct ggml_backend_sched_split * splits = sched->splits;
  
@@ -272,7 +272,7 @@ index 57c02d8fe..d300ae900 100644
      int prev_backend_id = -1;
  
      // backends that read host memory in a queued copy during this call
-@@ -2372,9 +2408,10 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
+@@ -2388,9 +2424,10 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
          struct ggml_backend_sched_split * split = &splits[late_split];
          ggml_backend_t qb = sched->backends[splits[late_split - 1].backend_id];
          late_split = -1;
@@ -284,7 +284,7 @@ index 57c02d8fe..d300ae900 100644
          return ec;
      };
  
-@@ -2383,6 +2420,8 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
+@@ -2399,6 +2436,8 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
          int split_backend_id = split->backend_id;
          ggml_backend_t split_backend = sched->backends[split_backend_id];
  
@@ -293,7 +293,7 @@ index 57c02d8fe..d300ae900 100644
          if (late_split >= 0 && split_id != late_split + 1) {
              enum ggml_status ec = compute_late();
              if (ec != GGML_STATUS_SUCCESS) {
-@@ -2390,14 +2429,17 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
+@@ -2406,14 +2445,17 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
              }
          }
          const bool late = can_compute_late(split_id);
@@ -313,7 +313,7 @@ index 57c02d8fe..d300ae900 100644
              }
          }
  
-@@ -2420,7 +2462,7 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
+@@ -2436,7 +2478,7 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
                  ggml_backend_event_record(sched->host_read_events[split_backend_id], split_backend);
                  reads_host[split_backend_id] = true;
              } else {
@@ -322,7 +322,7 @@ index 57c02d8fe..d300ae900 100644
              }
          }
          // after the copies above, which may read host memory reused by the copies of the next split
-@@ -2437,8 +2479,16 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
+@@ -2453,8 +2495,16 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
              // the input copies above are queued on the previous split's backend
              const int q = splits[split_id - 1].backend_id;
              ggml_backend_t qb = sched->backends[q];
@@ -340,7 +340,7 @@ index 57c02d8fe..d300ae900 100644
                  late_split = split_id;
              }
          }
-@@ -2446,7 +2496,7 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
+@@ -2462,7 +2512,7 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
          if (late_split != split_id) {
              for (int b = 0; b < sched->n_backends; b++) {
                  if (writes_host[b]) {
@@ -349,7 +349,7 @@ index 57c02d8fe..d300ae900 100644
                  }
              }
          }
-@@ -2483,7 +2533,7 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
+@@ -2499,7 +2549,7 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
                  }
  
                  // TODO: pass backend to the callback, then the user can decide if they want to synchronize
@@ -358,7 +358,7 @@ index 57c02d8fe..d300ae900 100644
  
                  if (need && !sched->callback_eval(t, false, sched->callback_eval_user_data)) {
                      break;
-@@ -2514,12 +2564,14 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
+@@ -2530,12 +2580,14 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
              continue;
          }
          if (sched->host_read_events[b] != NULL) {
@@ -1123,7 +1123,7 @@ index 000000000..5a5e0cf7a
 +    return fails ? 1 : 0;
 +}
 diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
-index 8e8e0087f..705115566 100644
+index e015cb914..909b19bcc 100644
 --- a/tools/server/server-context.cpp
 +++ b/tools/server/server-context.cpp
 @@ -16,6 +16,7 @@
@@ -1134,7 +1134,7 @@ index 8e8e0087f..705115566 100644
  #include "llama.h"
  #include "../../src/llama-ext.h" // staging API: llama_get_embeddings_pool_span
  #include "log.h"
-@@ -870,6 +871,9 @@ struct server_slot {
+@@ -837,6 +838,9 @@ struct server_slot {
          }
  
          common_speculative_print_stats(spec);
@@ -1145,7 +1145,7 @@ index 8e8e0087f..705115566 100644
  
      json to_json(bool only_metrics = false) const {
 diff --git a/tools/server/server-task.cpp b/tools/server/server-task.cpp
-index bae782262..f0676803c 100644
+index 3ba3c247f..b1bd04800 100644
 --- a/tools/server/server-task.cpp
 +++ b/tools/server/server-task.cpp
 @@ -4,6 +4,7 @@
@@ -1156,7 +1156,7 @@ index bae782262..f0676803c 100644
  #include "json-schema-to-grammar.h"
  #include "llama.h"
  #include "sampling.h"
-@@ -1627,6 +1628,22 @@ std::string server_task_result_metrics::to_metrics() {
+@@ -1625,6 +1626,22 @@ std::string server_task_result_metrics::to_metrics() {
              "spec_decode_num_drafts_total",
              "Speculative: Total speculative decoding verification steps",
              (double) metrics.n_draft_verif_steps
@@ -1179,7 +1179,7 @@ index bae782262..f0676803c 100644
          },
      };
  
-@@ -1667,6 +1684,26 @@ std::string server_task_result_metrics::to_metrics() {
+@@ -1665,6 +1682,26 @@ std::string server_task_result_metrics::to_metrics() {
      add_items("counter", counters);
      add_items("gauge",   gauges);
  

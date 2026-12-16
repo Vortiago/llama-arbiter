@@ -32,11 +32,21 @@ if ! alive router; then
   router_rolled=1
 fi
 
+# With CARD_TURNS=1 only the loaded model's backends run. A stopped backend of
+# another model is swapped out, not down: starting it puts two models on the
+# card.
+loaded=
+[[ ${CARD_TURNS:-0} == 1 ]] && loaded=$(card_model)
+
 # Stop at the first backend that does not come back. restart-backend.sh
 # leaves a backend it could not start drained, and carrying on from there
 # would drain the next one too, and the one after that.
 while read -r name port script rest; do
   [[ -n $name ]] || continue
+  # shellcheck disable=SC2086  # rest is a list of VAR=value words, by design
+  if [[ -n $loaded && $(row_model $rest) != "$loaded" ]] && ! alive "$name"; then
+    continue
+  fi
   echo
   if alive "$name"; then
     echo "=== $name ==="

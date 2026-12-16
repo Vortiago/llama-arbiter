@@ -1,4 +1,4 @@
-From bc1d24b28e65ce075811a4a40c971e04375ef9f4 Mon Sep 17 00:00:00 2001
+From 14adb770997fad251e6bdf48f49fa04fe4bcee90 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Wed, 7 Oct 2026 19:20:17 +0200
 Subject: [PATCH] perf(ggml-cuda): one warp a row pair for MMVQ at small K
@@ -151,10 +151,10 @@ index c12c722cc..86dddb213 100644
          // Multi-token MUL_MAT_ID path - dedicated MoE kernel
          mul_mat_vec_q_moe_launch<type>(
 diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
-index b7e50321b..4f349590c 100644
+index 6052ad1b8..b5eaa668d 100644
 --- a/tests/test-backend-ops.cpp
 +++ b/tests/test-backend-ops.cpp
-@@ -14788,6 +14788,17 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+@@ -15288,6 +15288,17 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
              test_cases.emplace_back(new test_mul_mat_id_shared(type, n, true));
          }
      }

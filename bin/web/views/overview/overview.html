@@ -2,6 +2,17 @@
   <section class="overview">
     <div class="totals" data-slot="totals"></div>
 
+    <div class="block" data-slot="cardBlock" hidden>
+      <div class="titleline">
+        <h3 class="title" title="The models take turns on the card. A request for a model off the card waits for its turn; each model keeps the card for its turn (CARD_TURN) from when it came on, then hands it to the model whose request has waited longest. During its turn, a model that has had nothing running for CARD_IDLE seconds hands it over early.">card queue</h3>
+        <span class="dim" data-slot="cardPlan"></span>
+      </div>
+      <table class="queue">
+        <thead><tr><th>model</th><th>state</th><th class="num">queued</th><th class="num">oldest wait</th></tr></thead>
+        <tbody data-slot="cardRows"></tbody>
+      </table>
+    </div>
+
     <div class="block">
       <div class="titleline">
         <h3 class="title" title="Requests with no slot yet. A pinned conversation holds out 20 seconds for the backend with its cache; a new one needs a backend that prefills.">waiting</h3>

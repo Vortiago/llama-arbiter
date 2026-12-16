@@ -122,11 +122,48 @@ class ASlotRateNeedsAWindowToResolve(unittest.TestCase):
         self.assertEqual(detail[0]["pp_rate"], 50.0)   # 500 over 10 seconds
 
     def test_a_new_task_in_the_slot_starts_the_count_again(self):
+        # The new task's first 20 tokens took an unknown part of the second,
+        # so they do not count; its next poll does.
         sample, _ = router.slot_state(
             [slot(n_prompt_tokens_processed=500)], {}, 10.0, 100.0)
         sample, _ = router.slot_state(
             [slot(id_task=8, n_prompt_tokens_processed=20)], sample, 10.0, 101.0)
-        self.assertEqual(sample[0]["done_p"], 20)
+        self.assertEqual(sample[0]["done_p"], 0)
+        sample, _ = router.slot_state(
+            [slot(id_task=8, n_prompt_tokens_processed=120)], sample, 10.0, 102.0)
+        self.assertEqual((sample[0]["done_p"], sample[0]["read_t"]), (100, 1.0))
+
+
+class ASlotRateCountsOnlyTheTimeSpentOnThatWork(unittest.TestCase):
+    """One slot reads, generates and waits between turns. A generate rate
+    over the whole window counted the reading and the idle time: 30 tok/s
+    showed as 6-17 on the dashboard (10 Dec 2026)."""
+
+    def poll(self, sample, now, **over):
+        return router.slot_state([slot(**over)], sample, 10.0, now)
+
+    def test_reading_time_in_the_window_does_not_lower_the_generate_rate(self):
+        sample, _ = self.poll({}, 100.0)                                   # reading
+        sample, _ = self.poll(sample, 105.0, n_prompt_tokens_processed=1000)
+        sample, _ = self.poll(sample, 107.0, n_prompt_tokens_processed=1000,
+                              next_token={"n_decoded": 10})              # now generating
+        sample, detail = self.poll(sample, 110.0, n_prompt_tokens_processed=1000,
+                                   next_token={"n_decoded": 100})
+        self.assertEqual(detail[0]["tg_rate"], 30.0)    # 90 tokens over 3 s generating
+        self.assertEqual(detail[0]["pp_rate"], 200.0)   # 1000 tokens over 5 s reading
+
+    def test_idle_time_in_the_window_does_not_lower_the_generate_rate(self):
+        sample, _ = self.poll({}, 100.0, next_token={"n_decoded": 10})
+        sample, _ = self.poll(sample, 102.0, next_token={"n_decoded": 70})
+        sample, _ = self.poll(sample, 104.0, is_processing=False, next_token={"n_decoded": 70})
+        sample, detail = self.poll(sample, 111.0, is_processing=False,
+                                   next_token={"n_decoded": 70})
+        self.assertEqual(detail[0]["tg_rate"], 30.0)    # 60 tokens over 2 s generating
+
+    def test_a_stalled_slot_still_shows_its_low_rate(self):
+        sample, _ = self.poll({}, 100.0, next_token={"n_decoded": 10})
+        sample, detail = self.poll(sample, 110.0, next_token={"n_decoded": 13})
+        self.assertEqual(detail[0]["tg_rate"], 0.3)
 
 
 class WhatIsLeftToReadIsWhatTheDashboardCountsDown(unittest.TestCase):

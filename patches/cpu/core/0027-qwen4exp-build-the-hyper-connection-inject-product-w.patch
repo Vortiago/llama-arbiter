@@ -1,4 +1,4 @@
-From 6f7872dd061908ed4c35f9a0f0e7190c967bd7ae Mon Sep 17 00:00:00 2001
+From 1a943fb4724d531a62da7257aa666970b5a1cd14 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Wed, 7 Oct 2026 20:55:41 +0200
 Subject: [PATCH] qwen4exp: build the hyper-connection inject product with its
@@ -18,7 +18,7 @@ Claude-Session: https://claude.ai/code/session_01C6MCJC4HTKxvuGjKjqDuqQ
  1 file changed, 3 insertions(+)
 
 diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
-index 215b78acb..a075aa227 100644
+index 83c00b2ff..11ebdbff3 100644
 --- a/src/models/qwen4exp.cpp
 +++ b/src/models/qwen4exp.cpp
 @@ -422,6 +422,9 @@ llama_model_qwen4exp::graph::build_hc_mix(

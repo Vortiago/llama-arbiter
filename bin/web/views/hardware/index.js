@@ -6,8 +6,9 @@
 import { loadTemplates, tpl, pick, mount } from "../../lib/templates.js";
 import { renderRegion } from "../../lib/render.js";
 import { num, time } from "../../lib/format.js";
+import { el } from "../../lib/svg.js";
 import { subscribe } from "../feed.js";
-import { isStalled, contendedRate, cacheShort, backendsOf, slotsOf } from "../status.js";
+import { isStalled, contendedRate, cacheShort, backendsOf, slotsOf, backendState } from "../status.js";
 
 /** @typedef {import("../status.js").Status} Status */
 /** @typedef {import("../status.js").Backend} Backend */
@@ -19,14 +20,6 @@ const GIB = 1024 ** 3, MIB = 1024 ** 2;
 /** @param {number} b */
 const gib = (b) => `${(b / GIB).toFixed(b < 10 * GIB ? 1 : 0)} GiB`;
 
-const SVG = "http://www.w3.org/2000/svg";
-
-/** @param {string} name @param {Record<string, string | number>} attrs */
-function el(name, attrs) {
-  const node = document.createElementNS(SVG, name);
-  for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
-  return node;
-}
 
 // ---------------------------------------------------------------- machine
 const SW = 240, SH = 44, SP = 4;
@@ -128,7 +121,7 @@ function buildSplits(status) {
     if (read) parts.push(`${read} reading`);
     if (gen) parts.push(`${gen} generating`);
     if (stalled) parts.push(`${stalled} stalled`);
-    pick(row, "text").textContent = !be.up ? "down" : parts.length ? parts.join(" · ") : "idle";
+    pick(row, "text").textContent = !be.up ? backendState(be, status.card) : parts.length ? parts.join(" · ") : "idle";
     frag.appendChild(row);
   }
   return frag;

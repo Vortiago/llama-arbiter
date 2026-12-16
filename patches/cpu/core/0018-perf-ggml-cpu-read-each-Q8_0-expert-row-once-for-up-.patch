@@ -1,4 +1,4 @@
-From e5f61e3968e2c381adcf0d080bd73737905c04b9 Mon Sep 17 00:00:00 2001
+From ca772830801d5b4e157b6b223f35b86434c61c0a Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Wed, 7 Oct 2026 15:54:36 +0200
 Subject: [PATCH] perf(ggml-cpu): read each Q8_0 expert row once for up to 4
@@ -173,7 +173,7 @@ index 72a75191f..4fe3630e4 100644
      assert(nrc == 1);
      UNUSED(nrc);
 diff --git a/ggml/src/ggml-cpu/ggml-cpu.c b/ggml/src/ggml-cpu/ggml-cpu.c
-index d1bb68726..c16a47762 100644
+index 0ec15cccb..b2bd7a832 100644
 --- a/ggml/src/ggml-cpu/ggml-cpu.c
 +++ b/ggml/src/ggml-cpu/ggml-cpu.c
 @@ -1622,6 +1622,44 @@ static void ggml_compute_forward_mul_mat_id_one_chunk(

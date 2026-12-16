@@ -1,4 +1,4 @@
-From 62b987d4ac8ffabb5bf767d90b2b078b87a42242 Mon Sep 17 00:00:00 2001
+From 20a441a0bac7e6f7e9f907561cc7ed17c251556d Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Wed, 2 Dec 2026 22:18:51 +0800
 Subject: [PATCH] dflash : slice output rows in draft graphs to fix reserve
@@ -33,10 +33,10 @@ with n_ubatch = 512, n_draft_max = 15).
  6 files changed, 49 insertions(+), 17 deletions(-)
 
 diff --git a/src/llama-model.cpp b/src/llama-model.cpp
-index feb038879..9a4861fce 100644
+index fc63dcead..940cb2032 100644
 --- a/src/llama-model.cpp
 +++ b/src/llama-model.cpp
-@@ -4233,8 +4233,7 @@ bool llama_model_has_encoder(const llama_model * model) {
+@@ -4158,8 +4158,7 @@ bool llama_model_has_encoder(const llama_model * model) {
      switch (model->arch) {
          case LLM_ARCH_T5:
          case LLM_ARCH_T5ENCODER:

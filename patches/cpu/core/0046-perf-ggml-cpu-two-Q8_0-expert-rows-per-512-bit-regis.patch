@@ -1,4 +1,4 @@
-From d473e7414ba52166b7e446225408b67cbc1aa90e Mon Sep 17 00:00:00 2001
+From 5eee599a0bb9a88ea2101d08e33230f51b1fde11 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Wed, 14 Oct 2026 04:32:13 +0200
 Subject: [PATCH] perf(ggml-cpu): two Q8_0 expert rows per 512-bit register in

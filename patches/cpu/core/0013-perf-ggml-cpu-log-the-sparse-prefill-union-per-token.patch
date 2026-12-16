@@ -1,4 +1,4 @@
-From c3ac5287dcb52d53121a37474d494c1f4f5325aa Mon Sep 17 00:00:00 2001
+From f52c70e8664ea6f501806a08113ccd2eb0cbb773 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Mon, 5 Oct 2026 16:40:42 +0200
 Subject: [PATCH] perf(ggml-cpu): log the sparse prefill union per token group

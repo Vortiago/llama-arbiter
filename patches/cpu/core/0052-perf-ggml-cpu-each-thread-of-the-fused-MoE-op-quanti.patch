@@ -1,0 +1,122 @@
+From 579e8e465a7b44f00a5dcb0f8aef1b2b6f52ad9d Mon Sep 17 00:00:00 2001
+From: Vortiago <atle@havso.net>
+Date: Thu, 10 Dec 2026 09:18:16 +0100
+Subject: [PATCH] perf(ggml-cpu): each thread of the fused MoE op quantizes the
+ input itself
+
+The fused MoE FFN op had the threads split the quantization of its input,
+and then every thread read all of it. Each cache line of that buffer was
+written by two or three threads on both nodes. With --numa distribute on
+two sockets, a thread spent about 150 us a layer to read the 8.7 KB the
+first time (timers in the op; copying the buffer first took the same
+time). Quantizing the 4 rows itself takes a thread about 3 us.
+
+Each thread now quantizes all of the input into its own copy in the work
+buffer. Q8_0 quantizes each block on its own, so every copy holds the
+same bytes as the shared buffer did, and the result stays bit-exact
+(test-cpu-moe-ffn).
+
+koishi, op-profile, 4-token verify steps, rel9 against rel9 + this
+commit, 2 rounds each, nothing else running:
+- Qwen4-35B-A3B, gpu backend layout (36 threads on both nodes, 38 expert
+  layers in RAM): 37.69 / 37.45 ms -> 30.03 / 30.07 ms (-20%).
+- Qwen3.8-Flash-Next, same layout, 48 expert layers in RAM:
+  68.01 / 67.65 ms -> 62.23 / 62.21 ms (-8%).
+- Qwen4, CPU only on one node (17 threads): 139.75 / 142.99 ms ->
+  139.04 / 144.24 ms, no change. The threads of one node share a cache.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ ggml/src/ggml-cpu/ggml-cpu.c | 39 +++++++++++++++++++-----------------
+ 1 file changed, 21 insertions(+), 18 deletions(-)
+
+diff --git a/ggml/src/ggml-cpu/ggml-cpu.c b/ggml/src/ggml-cpu/ggml-cpu.c
+index 719193a57..46e8f0bfb 100644
+--- a/ggml/src/ggml-cpu/ggml-cpu.c
++++ b/ggml/src/ggml-cpu/ggml-cpu.c
+@@ -2366,13 +2366,20 @@ static void ggml_compute_forward_mul_mat_id(
+ // The routed experts of a MoE FFN in one op: up and gate MUL_MAT_ID, the SWIGLU of the two,
+ // and the down MUL_MAT_ID. Used for small batches (decode and MTP verify), where the unfused
+ // ops run with seven barriers and the expert reads leave threads idle at each one. Here:
+-//   1. quantize src1 once for up and gate, group the routed rows by expert;    barrier
++//   1. each thread quantizes all of src1 for up and gate into its own copy; one thread
++//      groups the routed rows by expert;                                          barrier
+ //   2. per block of rows of one expert: gate and up rows, SWIGLU of the block, and the
+ //      block quantized for down;                                                 barrier
+ //   3. down.
+ // Each output is the same vec_dot over the same quantized rows as in the unfused ops, the
+ // SWIGLU blocks start at multiples of 16 (the widest fixed SIMD step of ggml_vec_swiglu_f32),
+ // and the down quantization works per block, so the result is bit-exact.
++//
++// Each thread has its own copy of the quantized src1, because a shared one is slow to read: when
++// the threads split the quantization, each cache line of it is written by two or three threads
++// on both nodes, and every thread then reads all of it. On koishi (Qwen4-35B-A3B, 36 threads on
++// two nodes) a thread spent about 150 us a layer reading those 8.7 KB, against about 3 us to
++// quantize the 4 rows itself. Q8_0 quantizes each block on its own, so the copies are the same.
+ 
+ // Rows in a block of step 2. A multiple of 16, and of the block size of down's vec_dot type,
+ // so that the quantization of a block is whole. A thread reads each block of gate and up rows
+@@ -2382,14 +2389,14 @@ static int64_t ggml_moe_ffn_block_rows(const struct ggml_tensor * down) {
+     return MAX(128, ggml_blck_size(vdt));
+ }
+ 
+-static size_t ggml_moe_ffn_wsize(const struct ggml_tensor * gate, const struct ggml_tensor * glu, const struct ggml_tensor * down) {
++static size_t ggml_moe_ffn_wsize(const struct ggml_tensor * gate, const struct ggml_tensor * glu, const struct ggml_tensor * down, int n_threads) {
+     const struct ggml_tensor * x   = gate->src[1];
+     const struct ggml_tensor * ids = gate->src[2];
+     const int64_t n_as = gate->src[0]->ne[2];
+     const enum ggml_type vdt_ug = type_traits_cpu[gate->src[0]->type].vec_dot_type;
+     const enum ggml_type vdt_dn = type_traits_cpu[down->src[0]->type].vec_dot_type;
+ 
+-    return ggml_row_size(vdt_ug, ggml_nelements(x))   + CACHE_LINE_SIZE +
++    return n_threads*GGML_PAD(ggml_row_size(vdt_ug, ggml_nelements(x)), CACHE_LINE_SIZE) + CACHE_LINE_SIZE +
+            ggml_row_size(vdt_dn, ggml_nelements(glu)) + CACHE_LINE_SIZE +
+            n_as*sizeof(int64_t) + CACHE_LINE_SIZE +
+            n_as*ids->ne[0]*ids->ne[1]*sizeof(struct mmid_row_mapping) + CACHE_LINE_SIZE +
+@@ -2438,7 +2445,9 @@ static void ggml_compute_forward_moe_ffn(
+     const size_t row_dn = ggml_row_size(vdt_dn, glu->ne[0]);
+ 
+     void * wdata_cur = params->wdata;
+-    char * wx = incr_ptr_aligned(&wdata_cur, ggml_row_size(vdt_ug, ggml_nelements(x)), CACHE_LINE_SIZE);
++    // this thread's copy of the quantized src1
++    const size_t wx_size = GGML_PAD(ggml_row_size(vdt_ug, ggml_nelements(x)), CACHE_LINE_SIZE);
++    char * wx = (char *) incr_ptr_aligned(&wdata_cur, nth*wx_size, CACHE_LINE_SIZE) + ith*wx_size;
+     char * wg = incr_ptr_aligned(&wdata_cur, ggml_row_size(vdt_dn, ggml_nelements(glu)), CACHE_LINE_SIZE);
+     int64_t * counts = incr_ptr_aligned(&wdata_cur, n_as*sizeof(int64_t), CACHE_LINE_SIZE);
+     struct mmid_row_mapping * matrix_rows =
+@@ -2460,19 +2469,13 @@ static void ggml_compute_forward_moe_ffn(
+ 
+     GGML_ASSERT(params->wsize >= (size_t) ((char *) wdata_cur - (char *) params->wdata));
+ 
+-    // 1. quantize x, split by blocks as mul_mat_id does; group the rows by expert
+-    {
+-        const size_t  bs   = ggml_blck_size(vdt_ug);
+-        const int64_t ne10 = x->ne[0];
+-        const int64_t b0   = (ith*ne10/bs)/nth;
+-        const int64_t b1   = ((ith + 1)*ne10/bs)/nth;
+-        for (int64_t i13 = 0; i13 < x->ne[3]; ++i13) {
+-            for (int64_t i12 = 0; i12 < x->ne[2]; ++i12) {
+-                for (int64_t i11 = 0; i11 < x->ne[1]; ++i11) {
+-                    const int64_t row = i11 + x->ne[1]*(i12 + x->ne[2]*i13);
+-                    from_float_ug((const float *) ((const char *) x->data + i13*x->nb[3] + i12*x->nb[2] + i11*x->nb[1] + b0*bs*x->nb[0]),
+-                                  wx + row*row_ug + b0*ggml_type_size(vdt_ug), (b1 - b0)*bs);
+-                }
++    // 1. quantize all of x into this thread's copy; group the rows by expert
++    for (int64_t i13 = 0; i13 < x->ne[3]; ++i13) {
++        for (int64_t i12 = 0; i12 < x->ne[2]; ++i12) {
++            for (int64_t i11 = 0; i11 < x->ne[1]; ++i11) {
++                const int64_t row = i11 + x->ne[1]*(i12 + x->ne[2]*i13);
++                from_float_ug((const float *) ((const char *) x->data + i13*x->nb[3] + i12*x->nb[2] + i11*x->nb[1]),
++                              wx + row*row_ug, x->ne[0]);
+             }
+         }
+     }
+@@ -3794,7 +3797,7 @@ struct ggml_cplan ggml_graph_plan(
+                         // ggml_compute_forward_moe_ffn, which runs at the up node, holds both
+                         // converted inputs: reserve it at the down node
+                         if (src1->op == GGML_OP_GLU && src1->src[0] != NULL && src1->src[0]->op == GGML_OP_MUL_MAT_ID) {
+-                            cur = MAX(cur, ggml_moe_ffn_wsize(src1->src[0], src1, node));
++                            cur = MAX(cur, ggml_moe_ffn_wsize(src1->src[0], src1, node, n_tasks));
+                         }
+                     } break;
+                 case GGML_OP_OUT_PROD:

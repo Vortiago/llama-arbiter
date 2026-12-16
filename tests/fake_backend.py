@@ -264,6 +264,9 @@ class FakeBackend:
         # A backend can turn a generate call down. Set by a test that wants
         # the path where the refusal lands in a stream already under way.
         self.refuse = False
+        # A backend that restarts: every request gets 503, as llama-server
+        # answers while it loads. Set by a test.
+        self.down = False
 
         self.lock = threading.Lock()
         self.slots = [Slot(n) for n in range(slots)]
@@ -554,6 +557,11 @@ class _Handler(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         be = self.server.backend
+        if be.down:
+            self.send_response(503)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         path, _, query = self.path.partition("?")
         path = path.rstrip("/") or "/"
         length = int(self.headers.get("Content-Length") or 0)

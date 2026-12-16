@@ -1,4 +1,4 @@
-From 0048a2af568b6238df1915af8e8782192fe4e834 Mon Sep 17 00:00:00 2001
+From 7077645bc5dbe383f7eaf6c794c97f7186766a73 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Wed, 7 Oct 2026 19:38:57 +0200
 Subject: [PATCH] sampling: Gumbel-max dist pick, and MTP drafts picked with a
@@ -36,7 +36,7 @@ Claude-Session: https://claude.ai/code/session_01C6MCJC4HTKxvuGjKjqDuqQ
  9 files changed, 204 insertions(+), 270 deletions(-)
 
 diff --git a/common/sampling.cpp b/common/sampling.cpp
-index bce300f11..e32f85292 100644
+index 8724300c2..e2258a6dc 100644
 --- a/common/sampling.cpp
 +++ b/common/sampling.cpp
 @@ -109,6 +109,39 @@ struct ring_buffer {
@@ -116,7 +116,7 @@ index bce300f11..e32f85292 100644
  
          cur_p = { cur.data(), cur.size(), -1, false };
      }
-@@ -879,6 +884,20 @@ bool common_sampler_reasoning_budget_force(struct common_sampler * gsmpl) {
+@@ -870,6 +875,20 @@ bool common_sampler_reasoning_budget_force(struct common_sampler * gsmpl) {
  
  // helpers
  
@@ -138,10 +138,10 @@ index bce300f11..e32f85292 100644
      GGML_ASSERT(gsmpl);
      llama_sampler_apply(gsmpl->grmr, cur_p);
 diff --git a/common/sampling.h b/common/sampling.h
-index 9e788e89b..03c8e1f83 100644
+index 50c7c2686..b0adcd430 100644
 --- a/common/sampling.h
 +++ b/common/sampling.h
-@@ -110,6 +110,10 @@ bool common_sampler_reasoning_budget_force(struct common_sampler * gsmpl);
+@@ -103,6 +103,10 @@ bool common_sampler_reasoning_budget_force(struct common_sampler * gsmpl);
  // the .sorted flag of the result indicates whether the returned candidates are sorted
  llama_token_data_array * common_sampler_get_candidates(struct common_sampler * gsmpl, bool do_sort);
  
@@ -729,10 +729,10 @@ index 353a5a1a1..be1392734 100644
      test_temp({0.1f, 0.2f, 0.3f, 0.4f}, {0.1f, 0.2f, 0.3f, 0.4f}, 1.0f);
      test_temp({0.1f, 0.2f, 0.3f, 0.4f}, {0.0f, 0.0f, 0.0f, 1.0f}, 0.0f);
 diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
-index 1f00297ad..8e8e0087f 100644
+index a4a7ef265..e015cb914 100644
 --- a/tools/server/server-context.cpp
 +++ b/tools/server/server-context.cpp
-@@ -4001,6 +4001,7 @@ private:
+@@ -3972,6 +3972,7 @@ private:
                              /* .result_q = */ spec_reject ? &slot.spec_draft_q : nullptr,
                              /* .temp     = */ slot.task->params.sampling.temp,
                              /* .seed     = */ slot.task->params.sampling.seed,

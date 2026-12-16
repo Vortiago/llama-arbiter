@@ -16,6 +16,13 @@
   .wrap { overflow-x: auto; }
   .num { text-align: right; }
 
+  /* A table of numbers to compare. */
+  .cmp { border-collapse: collapse; width: auto; font-size: .9rem; }
+  .cmp th, .cmp td { text-align: left; padding: .3rem .7rem; white-space: nowrap; }
+  .cmp thead th { font-size: .78rem; font-weight: 600; color: var(--text-dim); border-bottom: 1px solid var(--hairline); }
+  .cmp th[scope="row"] { font-weight: 400; color: var(--text-dim); }
+  .cmp .num { text-align: right; }
+
   .totals { display: flex; flex-wrap: wrap; gap: 2.4rem; }
   .stat { display: grid; }
   .stat strong { font-size: 1.7rem; line-height: 1.1; }
@@ -31,6 +38,8 @@
   .phase.down, .phase.stalled { background: var(--bad); color: #fff; }
   .phase.idle { background: color-mix(in oklch, var(--text-dim), transparent 80%); }
   .phase.draining { background: transparent; color: var(--busy); border: 1px solid var(--busy); }
+  .phase.swapped-out { background: transparent; color: var(--text-dim); border: 1px dashed var(--text-dim); }
+  .phase.swapping-in { background: transparent; color: var(--accent); border: 1px solid var(--accent); }
   button.small {
     font: inherit; font-size: .78rem; color: var(--text-dim); background: transparent;
     border: 1px solid var(--hairline); border-radius: var(--r); padding: .05rem .5rem; cursor: pointer;
