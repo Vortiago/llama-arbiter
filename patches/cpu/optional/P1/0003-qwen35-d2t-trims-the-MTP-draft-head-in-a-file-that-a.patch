@@ -1,0 +1,77 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Vortiago <atle@havso.net>
+Date: Wed, 16 Dec 2026 22:49:52 +0100
+Subject: [PATCH 3/4] qwen35: d2t trims the MTP draft head in a file that also
+ holds the model
+
+Upstream #29143 reads d2t only from an MTP-only file, which needs its own
+copy of the token embedding (278 MB on Bonsai 2.5 27B). Now d2t is read
+from any file loaded with MTP. It sizes blk.N.nextn.shared_head_head to
+the draft vocabulary; output.weight keeps the full vocabulary when the
+file holds the model. The draft head may be Hadamard-folded like the
+output head it is cut from.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01NqzAHJXsGE4PcbK3NPrPXL
+---
+ src/llama-model.cpp      | 1 +
+ src/models/qwen35.cpp    | 4 ++--
+ src/models/qwen35moe.cpp | 4 ++--
+ 3 files changed, 5 insertions(+), 4 deletions(-)
+
+diff --git a/src/llama-model.cpp b/src/llama-model.cpp
+index 940cb2032..707993ec1 100644
+--- a/src/llama-model.cpp
++++ b/src/llama-model.cpp
+@@ -2300,6 +2300,7 @@ void llama_model_base::load_hparams_hadamard(llama_model_loader & ml) {
+                 "ffn_gate_shexp", "ffn_up_shexp", "ffn_down_shexp",
+                 "ssm_out",
+                 "shortconv.in_proj", "shortconv.out_proj",
++                "nextn.shared_head_head",
+             };
+             if (name == "output.weight") {
+                 return true; // the output head is built through build_lora_mm in every arch
+diff --git a/src/models/qwen35.cpp b/src/models/qwen35.cpp
+index c01e9fca1..0c762d91d 100644
+--- a/src/models/qwen35.cpp
++++ b/src/models/qwen35.cpp
+@@ -39,7 +39,7 @@ void llama_model_qwen35::load_arch_tensors(llama_model_loader & ml) {
+ 
+     int64_t n_vocab_out = n_vocab;
+     const ggml_tensor * d2t_meta = ml.get_tensor_meta("d2t");
+-    if (ml.load_mtp && nf.trunk != 0 && d2t_meta) {
++    if (ml.load_mtp && d2t_meta) {
+         n_vocab_out = d2t_meta->ne[0];
+         d2t = create_tensor(tn(LLM_TENSOR_D2T), { n_vocab_out }, 0);
+         LLAMA_LOG_INFO("%s: QWEN MTP using d2t draft-vocab trim (draft_vocab_size = %lld)\n",
+@@ -51,7 +51,7 @@ void llama_model_qwen35::load_arch_tensors(llama_model_loader & ml) {
+     // output
+     output_norm = create_tensor(tn(LLM_TENSOR_OUTPUT_NORM, "weight"), { n_embd }, 0);
+     if (has_lm_head()) {
+-        output = create_tensor(tn(LLM_TENSOR_OUTPUT, "weight"), { n_embd, n_vocab_out }, TENSOR_NOT_REQUIRED);
++        output = create_tensor(tn(LLM_TENSOR_OUTPUT, "weight"), { n_embd, nf.trunk == 0 ? n_vocab : n_vocab_out }, TENSOR_NOT_REQUIRED);
+ 
+         // if output is NULL, init from the input tok embed
+         if (output == NULL) {
+diff --git a/src/models/qwen35moe.cpp b/src/models/qwen35moe.cpp
+index 86fbc7ee2..e2c8ea574 100644
+--- a/src/models/qwen35moe.cpp
++++ b/src/models/qwen35moe.cpp
+@@ -42,7 +42,7 @@ void llama_model_qwen35moe::load_arch_tensors(llama_model_loader & ml) {
+ 
+     int64_t n_vocab_out = n_vocab;
+     const ggml_tensor * d2t_meta = ml.get_tensor_meta("d2t");
+-    if (ml.load_mtp && nf.trunk != 0 && d2t_meta) {
++    if (ml.load_mtp && d2t_meta) {
+         n_vocab_out = d2t_meta->ne[0];
+         d2t = create_tensor(tn(LLM_TENSOR_D2T), { n_vocab_out }, 0);
+         LLAMA_LOG_INFO("%s: QWEN MTP using d2t draft-vocab trim (draft_vocab_size = %lld)\n",
+@@ -53,7 +53,7 @@ void llama_model_qwen35moe::load_arch_tensors(llama_model_loader & ml) {
+ 
+     // output
+     output_norm = create_tensor(tn(LLM_TENSOR_OUTPUT_NORM, "weight"), { n_embd }, 0);
+-    output = create_tensor(tn(LLM_TENSOR_OUTPUT, "weight"), { n_embd, n_vocab_out }, TENSOR_NOT_REQUIRED);
++    output = create_tensor(tn(LLM_TENSOR_OUTPUT, "weight"), { n_embd, nf.trunk == 0 ? n_vocab : n_vocab_out }, TENSOR_NOT_REQUIRED);
+ 
+     // if output is NULL, init from the input tok embed
+     if (output == NULL) {

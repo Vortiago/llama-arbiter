@@ -255,6 +255,12 @@
 # at 4k/32k/64k/100k, gen-bench 64-70 (Q2_0 f16: 47/42/38/36, 47). The user
 # allowed q8_0 KV for Bonsai alone; q8 fits 213k at 67/47/37/32/23 tok/s
 # to 164k, but koishi keeps f16 (run/exp/bonsai, 11 Dec 2026).
+# Since 16 Dec 2026 gpu_bonsai runs the PTQ1_0-mtp-d2t32k file on
+# llama.cpp-rel92-bonsai (P1 0003): the same model with a draft head cut to
+# the 32768 most used tokens (tools/slot-token-counts.py run/slots, then
+# tools/gguf-add-d2t.py ... 32768). +34 MiB of VRAM; 129k still fits.
+# 4k/32k depth 69.8/59.6 -> 73.7/62.3 tok/s, gen-bench 70.0/73.0 ->
+# 72.8/75.2 (temp 0/1), same temp-0 replies (run/exp/bonsai-opt/e2e/d2t).
 #
 # koishi sets CARD_TURN=900 (the default): one user switches models by the
 # kind of work, and a swap takes up to 100 s, so long turns beat short waits.
