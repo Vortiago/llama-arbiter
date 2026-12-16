@@ -1,4 +1,4 @@
-From 3a33377781e2a226fabc6dfc26cc28f588ffe084 Mon Sep 17 00:00:00 2001
+From c890e2a684d405b90b9756265b4c18432e6d3bf4 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Thu, 8 Oct 2026 08:23:41 +0200
 Subject: [PATCH] perf(ggml-cpu): read the experts from a copy local to each
@@ -51,10 +51,10 @@ index dc6453c6e..1f238e562 100644
      GGML_BACKEND_API struct ggml_tensor * ggml_new_f32(struct ggml_context * ctx, float value);
  
 diff --git a/ggml/src/ggml-cpu/ggml-cpu.c b/ggml/src/ggml-cpu/ggml-cpu.c
-index 74e8d260c..4020e8177 100644
+index 52a7c853a..3a65a385d 100644
 --- a/ggml/src/ggml-cpu/ggml-cpu.c
 +++ b/ggml/src/ggml-cpu/ggml-cpu.c
-@@ -564,6 +564,7 @@ struct ggml_numa_nodes {
+@@ -570,6 +570,7 @@ struct ggml_numa_nodes {
      struct ggml_numa_node nodes[GGML_NUMA_MAX_NODES];
      uint32_t n_nodes;
      uint32_t n_nodes_used; // nodes with a CPU in cpuset, the CPUs this process may use
@@ -62,7 +62,7 @@ index 74e8d260c..4020e8177 100644
      uint32_t total_cpus; // hardware threads on system
      uint32_t current_node; // node on which main process is execting
  #if defined(__gnu_linux__)
-@@ -717,15 +718,20 @@ void ggml_numa_init(enum ggml_numa_strategy numa_flag) {
+@@ -723,15 +724,20 @@ void ggml_numa_init(enum ggml_numa_strategy numa_flag) {
      }
  
      g_state.numa.n_nodes_used = 0;
@@ -83,7 +83,7 @@ index 74e8d260c..4020e8177 100644
  
      if (ggml_is_numa()) {
          FILE *fptr = fopen("/proc/sys/kernel/numa_balancing", "r");
-@@ -759,6 +765,84 @@ bool ggml_numa_spans_nodes(void) {
+@@ -765,6 +771,84 @@ bool ggml_numa_spans_nodes(void) {
  #endif
  }
  
@@ -168,7 +168,7 @@ index 74e8d260c..4020e8177 100644
  #if defined(__ARM_ARCH)
  #if defined(__aarch64__) && defined(__ARM_FEATURE_SVE)
  #include <arm_sve.h>
-@@ -1929,7 +2013,7 @@ static bool ggml_compute_forward_mul_mat_id_sgemm(
+@@ -1969,7 +2053,7 @@ static bool ggml_compute_forward_mul_mat_id_sgemm(
          const int64_t ir0_start = (item % n_blck0)*MMID_SGEMM_BLCK_0;
          const int64_t ir0_end   = MIN(ir0_start + MMID_SGEMM_BLCK_0, ne01);
  
@@ -177,7 +177,7 @@ index 74e8d260c..4020e8177 100644
  
          // Even column blocks: each holds cne1 rows, or 32 to 64 when there are several, so no
          // block is a single row that llamafile_sgemm refuses.
-@@ -2213,7 +2297,7 @@ static void ggml_compute_forward_mul_mat_id(
+@@ -2254,7 +2338,7 @@ static void ggml_compute_forward_mul_mat_id(
              continue;
          }
  
@@ -186,7 +186,7 @@ index 74e8d260c..4020e8177 100644
  
          const int64_t nr1 = cne1;
  
-@@ -2310,7 +2394,7 @@ static size_t ggml_moe_ffn_wsize(const struct ggml_tensor * gate, const struct g
+@@ -2351,7 +2435,7 @@ static size_t ggml_moe_ffn_wsize(const struct ggml_tensor * gate, const struct g
             n_as*sizeof(int64_t) + CACHE_LINE_SIZE +
             n_as*ids->ne[0]*ids->ne[1]*sizeof(struct mmid_row_mapping) + CACHE_LINE_SIZE +
             (n_as + 1)*sizeof(int32_t) + CACHE_LINE_SIZE +
@@ -195,7 +195,7 @@ index 74e8d260c..4020e8177 100644
  }
  
  // unit u of n_active experts with nb blocks of blk rows each: the rows of that block for all
-@@ -2325,7 +2409,7 @@ static void ggml_moe_ffn_run_unit(
+@@ -2366,7 +2450,7 @@ static void ggml_moe_ffn_run_unit(
      const int64_t r1    = MIN(r0 + blk, src0->ne[1]);
  
      ggml_compute_forward_mul_mat_id_one_chunk(dst, src0, dst->src[1], dst->src[2], cur_a,
@@ -204,7 +204,7 @@ index 74e8d260c..4020e8177 100644
          matrix_rows, row_size, true, wdata);
  }
  
-@@ -2360,8 +2444,19 @@ static void ggml_compute_forward_moe_ffn(
+@@ -2401,8 +2485,19 @@ static void ggml_compute_forward_moe_ffn(
      struct mmid_row_mapping * matrix_rows =
          incr_ptr_aligned(&wdata_cur, n_as*ids->ne[0]*ids->ne[1]*sizeof(struct mmid_row_mapping), CACHE_LINE_SIZE);
      int32_t * active = incr_ptr_aligned(&wdata_cur, (n_as + 1)*sizeof(int32_t), CACHE_LINE_SIZE);
@@ -226,7 +226,7 @@ index 74e8d260c..4020e8177 100644
  
      GGML_ASSERT(params->wsize >= (size_t) ((char *) wdata_cur - (char *) params->wdata));
  
-@@ -2401,9 +2496,12 @@ static void ggml_compute_forward_moe_ffn(
+@@ -2442,9 +2537,12 @@ static void ggml_compute_forward_moe_ffn(
          }
          active[n_as] = n;
  
@@ -242,7 +242,7 @@ index 74e8d260c..4020e8177 100644
      }
  
      ggml_barrier(params->threadpool);
-@@ -2413,14 +2511,14 @@ static void ggml_compute_forward_moe_ffn(
+@@ -2454,14 +2552,14 @@ static void ggml_compute_forward_moe_ffn(
      // 2. gate, up, SWIGLU and down's quantization. The units are (expert, block of rows) in
      // expert order, taken from a counter, so a thread that runs late hands its share to the others.
      {
@@ -261,7 +261,7 @@ index 74e8d260c..4020e8177 100644
              ggml_moe_ffn_run_unit(gate, active, nb, blk, u, counts, matrix_rows, wx, row_ug);
              ggml_moe_ffn_run_unit(up,   active, nb, blk, u, counts, matrix_rows, wx, row_ug);
  
-@@ -2444,11 +2542,11 @@ static void ggml_compute_forward_moe_ffn(
+@@ -2485,11 +2583,11 @@ static void ggml_compute_forward_moe_ffn(
  
      // 3. down, in units of 256 rows of one expert, taken the same way
      {
@@ -277,7 +277,7 @@ index 74e8d260c..4020e8177 100644
              ggml_moe_ffn_run_unit(down, active, nb, blk, u, counts, matrix_rows, wg, row_dn);
          }
      }
-@@ -2899,6 +2997,8 @@ static void ggml_compute_forward(struct ggml_compute_params * params, struct ggm
+@@ -2940,6 +3038,8 @@ static void ggml_compute_forward(struct ggml_compute_params * params, struct ggm
  // Android's libc implementation "bionic" does not support setting affinity
  #if defined(__gnu_linux__)
  static void set_numa_thread_affinity(int thread_n) {
@@ -286,7 +286,7 @@ index 74e8d260c..4020e8177 100644
      if (!ggml_is_numa()) {
          return;
      }
-@@ -2921,6 +3021,8 @@ static void set_numa_thread_affinity(int thread_n) {
+@@ -2962,6 +3062,8 @@ static void set_numa_thread_affinity(int thread_n) {
              rv = pthread_setaffinity_np(pthread_self(), setsize, &g_state.numa.cpuset);
              if (rv) {
                  fprintf(stderr, "warning: pthread_setaffinity_np() failed: %s\n",strerror(rv));
@@ -295,7 +295,7 @@ index 74e8d260c..4020e8177 100644
              }
              return;
          default:
-@@ -2938,12 +3040,16 @@ static void set_numa_thread_affinity(int thread_n) {
+@@ -2979,12 +3081,16 @@ static void set_numa_thread_affinity(int thread_n) {
      rv = pthread_setaffinity_np(pthread_self(), setsize, cpus);
      if (rv) {
              fprintf(stderr, "warning: pthread_setaffinity_np() failed: %s\n", strerror(rv));
@@ -313,10 +313,10 @@ index 74e8d260c..4020e8177 100644
          return;
      }
 diff --git a/ggml/src/ggml-cpu/ggml-cpu.cpp b/ggml/src/ggml-cpu/ggml-cpu.cpp
-index c251c6b7e..9e2d50355 100644
+index bd05bfbb8..1c14e81dc 100644
 --- a/ggml/src/ggml-cpu/ggml-cpu.cpp
 +++ b/ggml/src/ggml-cpu/ggml-cpu.cpp
-@@ -767,6 +767,12 @@ static void * ggml_backend_cpu_get_proc_address(ggml_backend_reg_t reg, const ch
+@@ -778,6 +778,12 @@ static void * ggml_backend_cpu_get_proc_address(ggml_backend_reg_t reg, const ch
      if (strcmp(name, "ggml_backend_cpu_is_numa") == 0) {
          return (void *)ggml_is_numa;
      }

@@ -1,8 +1,7 @@
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From e9b119fee53eed5227603c309c46f28bc0794b78 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Thu, 17 Dec 2026 00:45:18 +0100
-Subject: [PATCH 10/21] CUDA: fold the Hadamard sign multiply into the FWHT
- launch
+Subject: [PATCH] CUDA: fold the Hadamard sign multiply into the FWHT launch
 
 The folded-weight input is MUL(x, signs) -> reshape -> Hadamard MUL_MAT.
 The fusion matches that chain and runs one FWHT kernel that multiplies
@@ -21,18 +20,18 @@ Claude-Session: https://claude.ai/code/session_01NqzAHJXsGE4PcbK3NPrPXL
  4 files changed, 171 insertions(+), 41 deletions(-)
 
 diff --git a/ggml/src/ggml-cuda/fusion.cu b/ggml/src/ggml-cuda/fusion.cu
-index f0ac39c70..8584f99f7 100644
+index ab026f7c2..91f8e1de4 100644
 --- a/ggml/src/ggml-cuda/fusion.cu
 +++ b/ggml/src/ggml-cuda/fusion.cu
-@@ -3,6 +3,7 @@
+@@ -5,6 +5,7 @@
  #include "binbcast.cuh"
  #include "dsv4-hc.cuh"
  #include "fp8.cuh"
 +#include "fwht.cuh"
  #include "gated_delta_net.cuh"
  #include "inkling2.cuh"
- #include "mmq.cuh"
-@@ -3240,6 +3241,34 @@ int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgrap
+ #include "mm.cuh"
+@@ -2633,6 +2634,34 @@ int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgrap
          return 2;
      }
  
@@ -68,10 +67,10 @@ index f0ac39c70..8584f99f7 100644
      if (ggml_cuda_mul_mat_is_mmvq_on_weight(node) && cuda_ctx->stream_context().concurrent_events.empty()) {
          ggml_tensor * multi[GGML_CUDA_MMVQ_MULTI_MAX - 1];
 diff --git a/ggml/src/ggml-cuda/fwht.cu b/ggml/src/ggml-cuda/fwht.cu
-index 0ee3da6a3..3cc27e5b2 100644
+index ab7a9471f..0251ea1ec 100644
 --- a/ggml/src/ggml-cuda/fwht.cu
 +++ b/ggml/src/ggml-cuda/fwht.cu
-@@ -5,9 +5,10 @@
+@@ -7,9 +7,10 @@
  // wide FWHT blocks use one row per thread block with this many threads
  #define GGML_CUDA_FWHT_BLOCK_NT 256
  
@@ -84,7 +83,7 @@ index 0ee3da6a3..3cc27e5b2 100644
      constexpr int warp_size = ggml_cuda_get_physical_warp_size();
  
      const int64_t r = (int64_t) blockIdx.x * blockDim.y + threadIdx.y;
-@@ -18,6 +19,9 @@ __global__ void fwht_cuda(const T * src, float * dst, const int64_t n_rows, cons
+@@ -20,6 +21,9 @@ __global__ void fwht_cuda(const T * src, float * dst, const int64_t n_rows, cons
  
      src += r * N;
      dst += r * N;
@@ -94,7 +93,7 @@ index 0ee3da6a3..3cc27e5b2 100644
  
      static constexpr int el_w = N / warp_size;
      float     reg[el_w];
-@@ -26,7 +30,11 @@ __global__ void fwht_cuda(const T * src, float * dst, const int64_t n_rows, cons
+@@ -28,7 +32,11 @@ __global__ void fwht_cuda(const T * src, float * dst, const int64_t n_rows, cons
      ggml_cuda_pdl_sync();
  #pragma unroll
      for (int i = 0; i < el_w; ++i) {
@@ -107,7 +106,7 @@ index 0ee3da6a3..3cc27e5b2 100644
      }
  
  #pragma unroll
-@@ -65,9 +73,9 @@ __global__ void fwht_cuda(const T * src, float * dst, const int64_t n_rows, cons
+@@ -67,9 +75,9 @@ __global__ void fwht_cuda(const T * src, float * dst, const int64_t n_rows, cons
  // Wide blocks: one row per thread block instead of per warp, so each thread keeps N/NT
  // values rather than N/32. Stages below the warp width still shuffle, those up to the
  // block width go through shared memory, and the rest stay in registers.
@@ -119,7 +118,7 @@ index 0ee3da6a3..3cc27e5b2 100644
      constexpr int warp_size = ggml_cuda_get_physical_warp_size();
      constexpr int NE        = N / NT;
      static_assert(NE >= 1 && N % NT == 0 && NT % warp_size == 0, "bad FWHT block shape");
-@@ -81,6 +89,9 @@ __global__ void fwht_cuda_block(const T * src, float * dst, const int64_t n_rows
+@@ -83,6 +91,9 @@ __global__ void fwht_cuda_block(const T * src, float * dst, const int64_t n_rows
  
      src += r * N;
      dst += r * N;
@@ -129,7 +128,7 @@ index 0ee3da6a3..3cc27e5b2 100644
  
      const int tid  = threadIdx.x;
      const int lane = tid % warp_size;
-@@ -90,7 +101,11 @@ __global__ void fwht_cuda_block(const T * src, float * dst, const int64_t n_rows
+@@ -92,7 +103,11 @@ __global__ void fwht_cuda_block(const T * src, float * dst, const int64_t n_rows
      float reg[NE];
  #pragma unroll
      for (int i = 0; i < NE; ++i) {
@@ -142,7 +141,7 @@ index 0ee3da6a3..3cc27e5b2 100644
      }
  
      // stages within a warp: partner differs in the lane bits
-@@ -143,10 +158,23 @@ __global__ void fwht_cuda_block(const T * src, float * dst, const int64_t n_rows
+@@ -145,10 +160,23 @@ __global__ void fwht_cuda_block(const T * src, float * dst, const int64_t n_rows
      }
  }
  
@@ -170,7 +169,7 @@ index 0ee3da6a3..3cc27e5b2 100644
  
      const T *     src_d = (const T *) src->data;
      float *       dst_d = (float *) dst->data;
-@@ -166,49 +194,36 @@ static bool ggml_cuda_op_fwht_impl(ggml_backend_cuda_context & ctx, const ggml_t
+@@ -168,49 +196,36 @@ static bool ggml_cuda_op_fwht_impl(ggml_backend_cuda_context & ctx, const ggml_t
  
      switch (n) {
          case 64:
@@ -236,7 +235,7 @@ index 0ee3da6a3..3cc27e5b2 100644
      }
  }
  
-@@ -233,10 +248,20 @@ bool ggml_cuda_op_fwht(ggml_backend_cuda_context & ctx, const ggml_tensor * src,
+@@ -235,10 +250,20 @@ bool ggml_cuda_op_fwht(ggml_backend_cuda_context & ctx, const ggml_tensor * src,
  
      switch (src->type) {
          case GGML_TYPE_F32:
@@ -260,7 +259,7 @@ index 0ee3da6a3..3cc27e5b2 100644
 +    return ggml_cuda_op_fwht_impl<float, true>(ctx, x, dst, n, (const float *) signs->data, (int) (w / n));
 +}
 diff --git a/ggml/src/ggml-cuda/fwht.cuh b/ggml/src/ggml-cuda/fwht.cuh
-index e7ad53475..f3f2350e4 100644
+index 95f02bd06..04cc43b3a 100644
 --- a/ggml/src/ggml-cuda/fwht.cuh
 +++ b/ggml/src/ggml-cuda/fwht.cuh
 @@ -4,3 +4,7 @@ bool ggml_cuda_op_mul_mat_use_fwht(const struct ggml_tensor * op);
@@ -272,10 +271,10 @@ index e7ad53475..f3f2350e4 100644
 +// nothing, if it does not apply.
 +bool ggml_cuda_op_fwht_signed(ggml_backend_cuda_context & ctx, const ggml_tensor * x, const ggml_tensor * signs, int n, ggml_tensor * dst);
 diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
-index d45280a47..08d8df2d1 100644
+index b215ebe02..4573c4998 100644
 --- a/tests/test-backend-ops.cpp
 +++ b/tests/test-backend-ops.cpp
-@@ -7281,6 +7281,70 @@ struct test_mul_mat_hadamard : public test_mul_mat {
+@@ -7419,6 +7419,70 @@ struct test_mul_mat_hadamard : public test_mul_mat {
      }
  };
  
@@ -346,7 +345,7 @@ index d45280a47..08d8df2d1 100644
  // FP4 W4A8 path (GGML_PREC_Q8 on src1 disallows 4-bit activations), or with prec = GGML_PREC_Q4 the W4A4 path requested by the graph
  struct test_mul_mat_w4a8 : public test_mul_mat {
      const ggml_prec prec;
-@@ -14718,6 +14782,14 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+@@ -15535,6 +15599,14 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
      test_cases.emplace_back(new test_mul_mat_hadamard(GGML_TYPE_F32, GGML_TYPE_F16, 4096, 1, 4096));
      test_cases.emplace_back(new test_mul_mat_hadamard(GGML_TYPE_F32, GGML_TYPE_F16, 8192, 1, 8192));
      test_cases.emplace_back(new test_mul_mat_hadamard(GGML_TYPE_F32, GGML_TYPE_F16, 1024, 7, 1024));  // many rows

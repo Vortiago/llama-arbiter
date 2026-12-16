@@ -1,4 +1,4 @@
-From ffa90b4c85d1a61fdf0867ec9b1b0eb9add6f4d2 Mon Sep 17 00:00:00 2001
+From f943e718a573b8fd2af7d005f3ea681b65671d1b Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Tue, 6 Oct 2026 08:39:12 +0200
 Subject: [PATCH] fix(ggml-cpu): list live KV tiles in sparse prefill to match
@@ -53,7 +53,7 @@ Claude-Session: https://claude.ai/code/session_01PSPFwkoM7cKXVVQWfzQpjs
  4 files changed, 190 insertions(+), 100 deletions(-)
 
 diff --git a/ggml/src/ggml-cpu/common.h b/ggml/src/ggml-cpu/common.h
-index eba1ed0e2..17a33627c 100644
+index 918c0a6b4..fc4a83a04 100644
 --- a/ggml/src/ggml-cpu/common.h
 +++ b/ggml/src/ggml-cpu/common.h
 @@ -13,7 +13,8 @@
@@ -91,25 +91,25 @@ index eba1ed0e2..17a33627c 100644
 +           sizeof(int32_t)*(size_t) (n_lists*(1 + ggml_fa_sparse_n_tiles(n_kv)));
  }
  
- #ifdef __cplusplus
+ // The sparse kernel packs K and V both as F16 or both as F32. The tiled path also takes quantized and mixed K/V;
 diff --git a/ggml/src/ggml-cpu/ggml-cpu.c b/ggml/src/ggml-cpu/ggml-cpu.c
-index 366d20e49..a6d1cb5f5 100644
+index 0270738e5..703d09b3a 100644
 --- a/ggml/src/ggml-cpu/ggml-cpu.c
 +++ b/ggml/src/ggml-cpu/ggml-cpu.c
-@@ -3524,7 +3524,7 @@ struct ggml_cplan ggml_graph_plan(
+@@ -3565,7 +3565,7 @@ struct ggml_cplan ggml_graph_plan(
                          // Sparse prefill (n_kv_max hint): the kernel takes this path only if the work buffer holds it.
                          const int32_t n_kv_max = ggml_get_op_params_i32(node, 4);
-                         if (n_kv_max > 0 && node->src[3] != NULL) {
+                         if (n_kv_max > 0 && node->src[3] != NULL && ggml_fa_sparse_kv_types_ok(node->src[1], node->src[2])) {
 -                            const size_t sparse = ggml_fa_sparse_wsize(DK, DV, node->src[0]->ne[1], node->src[1]->ne[1], n_kv_max, node->src[3]->ne[3], n_tasks);
 +                            const size_t sparse = ggml_fa_sparse_wsize(DK, DV, node->src[0]->ne[1], node->src[1]->ne[1], node->src[3]->ne[3], n_tasks);
                              fa = MAX(fa, sparse);
                          }
  
 diff --git a/ggml/src/ggml-cpu/ops.cpp b/ggml/src/ggml-cpu/ops.cpp
-index 8e5e9a94d..a9d4f628c 100644
+index 3fb7ec814..4d8b53890 100644
 --- a/ggml/src/ggml-cpu/ops.cpp
 +++ b/ggml/src/ggml-cpu/ops.cpp
-@@ -9711,7 +9711,7 @@ static void ggml_compute_forward_flash_attn_ext_tiled(
+@@ -9702,7 +9702,7 @@ static void ggml_compute_forward_flash_attn_ext_tiled(
  }
  
  // Sparse prefill (n_kv_max hint): the CUDA sparse gate, plus a prefill batch, an F16 mask shared by all heads
@@ -118,7 +118,7 @@ index 8e5e9a94d..a9d4f628c 100644
  static bool ggml_fa_sparse_prefill_supported(const ggml_compute_params * params, const ggml_tensor * dst) {
      const ggml_tensor * q    = dst->src[0];
      const ggml_tensor * k    = dst->src[1];
-@@ -9735,7 +9735,7 @@ static bool ggml_fa_sparse_prefill_supported(const ggml_compute_params * params,
+@@ -9727,7 +9727,7 @@ static bool ggml_fa_sparse_prefill_supported(const ggml_compute_params * params,
             k->ne[0] <= 256 && v->ne[0] <= 256 &&
             k->ne[2] == v->ne[2] && k->ne[3] == v->ne[3] &&
             k->ne[1] >= 4096 &&
@@ -127,7 +127,7 @@ index 8e5e9a94d..a9d4f628c 100644
  }
  
  // Query heads of one KV head split into the fewest blocks of at most ROWS/GROUP_Q heads.
-@@ -9752,57 +9752,49 @@ static inline bool ggml_fa_mask_cell_live(ggml_fp16_t h) {
+@@ -9744,57 +9744,49 @@ static inline bool ggml_fa_mask_cell_live(ggml_fp16_t h) {
      return (h & ggml_fa_f16_exp_bits) != ggml_fa_f16_exp_bits;
  }
  
@@ -210,7 +210,7 @@ index 8e5e9a94d..a9d4f628c 100644
      const ggml_tensor * q    = dst->src[0];
      const ggml_tensor * k    = dst->src[1];
      const ggml_tensor * mask = dst->src[3];
-@@ -9822,37 +9814,12 @@ static void ggml_compute_forward_flash_attn_ext_sparse_compact(
+@@ -9814,37 +9806,12 @@ static void ggml_compute_forward_flash_attn_ext_sparse_compact(
              rows[t] = (const ggml_fp16_t *) ((const char *) mask->data + (iq1 + t)*mask->nb[1] + im3*mask->nb[3]);
          }
  
@@ -251,7 +251,7 @@ index 8e5e9a94d..a9d4f628c 100644
      static const bool enabled = getenv("GGML_FA_SPARSE_STATS") != nullptr;
      if (!enabled || n_lists == 0) {
          return;
-@@ -9866,22 +9833,21 @@ static void ggml_fa_sparse_log_stats(const int32_t * counts, int64_t n_lists, in
+@@ -9858,22 +9825,21 @@ static void ggml_fa_sparse_log_stats(const int32_t * counts, int64_t n_lists, in
      }
  
      const double mean = (double) total/n_lists;
@@ -280,7 +280,7 @@ index 8e5e9a94d..a9d4f628c 100644
      GGML_UNUSED(n);
      GGML_UNUSED(nb_row);
      GGML_UNUSED(row_size);
-@@ -9890,12 +9856,13 @@ static void ggml_fa_sparse_prefetch_rows(const char * base, const int32_t * idx,
+@@ -9882,12 +9848,13 @@ static void ggml_fa_sparse_prefetch_rows(const char * base, const int32_t * idx,
  
  // Sparse prefill, phase 2: one unit is (iq3, token group, KV head, head block).
  // The unit stacks its rows as r = token*HB + head, so the heads of a token share its mask row,
@@ -296,7 +296,7 @@ index 8e5e9a94d..a9d4f628c 100644
      const ggml_tensor * q     = dst->src[0];
      const ggml_tensor * k     = dst->src[1];
      const ggml_tensor * v     = dst->src[2];
-@@ -9942,9 +9909,9 @@ static void ggml_compute_forward_flash_attn_ext_sparse(
+@@ -9934,9 +9901,9 @@ static void ggml_compute_forward_flash_attn_ext_sparse(
      const int     n_tok  = (int) MIN((int64_t) G, neq1 - iq1_0);
      const int     n_head = (int) MIN(HB, rk2 - hb*HB);
  
@@ -309,7 +309,7 @@ index 8e5e9a94d..a9d4f628c 100644
  
      float * Q_f32  = (float *) params->wdata + params->ith*ggml_fa_sparse_wdata_per_thread(DK, DV);
      float * KQ     = Q_f32  + GGML_FA_SPARSE_ROWS*DK;
-@@ -9980,30 +9947,31 @@ static void ggml_compute_forward_flash_attn_ext_sparse(
+@@ -9972,30 +9939,31 @@ static void ggml_compute_forward_flash_attn_ext_sparse(
      const char * k_base = (const char *) k->data + ik2*nbk2 + ik3*nbk3;
      const char * v_base = (const char *) v->data + ik2*nbv2 + ik3*nbv3;
  
@@ -351,7 +351,7 @@ index 8e5e9a94d..a9d4f628c 100644
              if (kv_type == GGML_TYPE_F16) {
                  const ggml_fp16_t * k_f16 = (const ggml_fp16_t *) k_data;
                  for (int64_t dk = 0; dk < DK; dk++) {
-@@ -10062,9 +10030,9 @@ static void ggml_compute_forward_flash_attn_ext_sparse(
+@@ -10054,9 +10022,9 @@ static void ggml_compute_forward_flash_attn_ext_sparse(
              S[r] += ggml_vec_soft_max_f32(KV, kq_row, kq_row, Mnew);
          }
  
@@ -363,7 +363,7 @@ index 8e5e9a94d..a9d4f628c 100644
              if (kv_type == GGML_TYPE_F16) {
                  ggml_cpu_fp16_to_fp32((const ggml_fp16_t *) v_data, V32 + c*DV, DV);
              } else {
-@@ -10314,18 +10282,18 @@ static void ggml_compute_forward_flash_attn_ext_f16(
+@@ -10310,18 +10278,18 @@ static void ggml_compute_forward_flash_attn_ext_f16(
  
          int32_t * sparse_counts  = nullptr;
          int32_t * sparse_lists   = nullptr;
@@ -385,7 +385,7 @@ index 8e5e9a94d..a9d4f628c 100644
          }
  
          if (ith == 0) {
-@@ -10334,16 +10302,16 @@ static void ggml_compute_forward_flash_attn_ext_f16(
+@@ -10330,16 +10298,16 @@ static void ggml_compute_forward_flash_attn_ext_f16(
  
          ggml_barrier(params->threadpool);
  
@@ -406,7 +406,7 @@ index 8e5e9a94d..a9d4f628c 100644
              return;
          }
 diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
-index 84af216b0..3191836d9 100644
+index c2713d936..0e68f8d45 100644
 --- a/tests/test-backend-ops.cpp
 +++ b/tests/test-backend-ops.cpp
 @@ -308,6 +308,61 @@ static void init_tensor_kq_mask_sparse_pools(ggml_tensor * tensor, int64_t n_kv_
@@ -471,7 +471,7 @@ index 84af216b0..3191836d9 100644
  // generate a lower triangular matrix
  static void init_tensor_tril(ggml_tensor * tensor, float min = -1.0f, float max = 1.0f) {
      GGML_ASSERT(tensor->type == GGML_TYPE_F32);
-@@ -11401,6 +11456,65 @@ struct test_flash_attn_ext_sparse_pools : public test_flash_attn_ext {
+@@ -12175,6 +12230,65 @@ struct test_flash_attn_ext_sparse_pools : public test_flash_attn_ext {
      }
  };
  
@@ -537,7 +537,7 @@ index 84af216b0..3191836d9 100644
  // GGML_OP_CROSS_ENTROPY_LOSS
  struct test_cross_entropy_loss : public test_case {
      const ggml_type type;
-@@ -16203,6 +16317,13 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+@@ -17397,6 +17511,13 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
      test_cases.emplace_back(new test_flash_attn_ext( 64,  64, 1, {13, 1}, 4096,  64, true, false, 0, 0, GGML_PREC_F32, GGML_TYPE_F16, GGML_TYPE_F16, {0, 1, 2, 3}, true, false,  512));
      test_cases.emplace_back(new test_flash_attn_ext_large_logits(256, 256, 2, {12, 1}, 4096, 64, true, false, 0, 0, GGML_PREC_F32, GGML_TYPE_F16, GGML_TYPE_F16, {0, 1, 2, 3}, true, false, 512));
      test_cases.emplace_back(new test_flash_attn_ext_sparse_pools(256, 256, 2, {12, 1}, 8192, 100, true, true, 0, 0, GGML_PREC_F32, GGML_TYPE_F16, GGML_TYPE_F16, {0, 1, 2, 3}, true, false, 2051));

@@ -1,14 +1,15 @@
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From 2f7c1deddf17e184519c8a419b1475b399946d61 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Thu, 17 Dec 2026 08:00:36 +0100
-Subject: [PATCH 17/21] test-backend-ops: RMS_NORM_GATE and CONT_UNARY_MUL
- cases, with the Bonsai GDN output gate
+Subject: [PATCH] test-backend-ops: RMS_NORM_GATE and CONT_UNARY_MUL cases,
+ with the Bonsai GDN output gate
 
 The cases of upstream PR #34808 (ggml-org/llama.cpp), plus the
 Ternary-Bonsai-2.5-27B GDN output gate: 48 heads of 128, 1-4 tokens, and
 an "mm" layout where the gate is a MUL_MAT between the norm and the gate,
 as z in qwen35. Perf cases at the Bonsai shape.
 
+Co-authored-by: Chris Swenor <647451+cswenor@users.noreply.github.com>
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01NqzAHJXsGE4PcbK3NPrPXL
 ---
@@ -16,10 +17,10 @@ Claude-Session: https://claude.ai/code/session_01NqzAHJXsGE4PcbK3NPrPXL
  1 file changed, 160 insertions(+)
 
 diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
-index d7d84c392..31755887f 100644
+index d3fd412fa..da4ac536e 100644
 --- a/tests/test-backend-ops.cpp
 +++ b/tests/test-backend-ops.cpp
-@@ -4508,6 +4508,133 @@ struct test_rms_norm_mul_add : public test_case {
+@@ -4526,6 +4526,133 @@ struct test_rms_norm_mul_add : public test_case {
      }
  };
  
@@ -153,7 +154,7 @@ index d7d84c392..31755887f 100644
  // GGML_OP_ADD + GGML_OP_ADD (fused residual chain)
  struct test_add_add : public test_case {
      const ggml_type type;
-@@ -13369,6 +13496,34 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+@@ -14129,6 +14256,34 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
      test_cases.emplace_back(new test_unary(GGML_UNARY_OP_SIGMOID, GGML_TYPE_F32, { 16, 4, 1, 1 }));
      test_cases.emplace_back(new test_unary(GGML_UNARY_OP_TANH, GGML_TYPE_F32, { 16, 4, 1, 1 }));
  
@@ -188,7 +189,7 @@ index d7d84c392..31755887f 100644
      // fused relu + sqr (squared ReLU)
      for (ggml_type type : {GGML_TYPE_F16, GGML_TYPE_F32}) {
          test_cases.emplace_back(new test_relu_sqr(type, { 128, 2, 2, 2 }));
-@@ -17862,6 +18017,11 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
+@@ -19029,6 +19184,11 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
          }
      }
  

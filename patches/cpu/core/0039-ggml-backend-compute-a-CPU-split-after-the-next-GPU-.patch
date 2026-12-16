@@ -1,4 +1,4 @@
-From 459e162c16397740a67fac1624ba686056816052 Mon Sep 17 00:00:00 2001
+From 945667fb4302c3ef1c7c0c55c06875a48c0c72d5 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Wed, 2 Dec 2026 22:49:51 +0100
 Subject: [PATCH] ggml-backend: compute a CPU split after the next GPU split is
@@ -42,8 +42,8 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  ggml/src/ggml-blas/ggml-blas.cpp         |   2 +
  ggml/src/ggml-cann/ggml-cann.cpp         |   2 +
  ggml/src/ggml-cpu/ggml-cpu.cpp           |   2 +
- ggml/src/ggml-cuda/common.cuh            |   5 +
- ggml/src/ggml-cuda/ggml-cuda.cu          |  79 ++++++++++++
+ ggml/src/ggml-cuda/common-context.cuh    |   5 +
+ ggml/src/ggml-cuda/ggml-cuda.cu          |  82 ++++++++++++
  ggml/src/ggml-et/ggml-et.cpp             |   2 +
  ggml/src/ggml-hexagon/ggml-hexagon.cpp   |   2 +
  ggml/src/ggml-hrx/ggml-hrx.cpp           |   2 +
@@ -58,8 +58,8 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  ggml/src/ggml-zdnn/ggml-zdnn.cpp         |   2 +
  ggml/src/ggml-zendnn/ggml-zendnn.cpp     |   2 +
  tests/CMakeLists.txt                     |   2 +
- tests/test-backend-sched-host.cpp        | 133 ++++++++++++++++++++
- 23 files changed, 402 insertions(+), 10 deletions(-)
+ tests/test-backend-sched-host.cpp        | 134 ++++++++++++++++++++
+ 23 files changed, 406 insertions(+), 10 deletions(-)
  create mode 100644 tests/test-backend-sched-host.cpp
 
 diff --git a/ggml/src/ggml-backend-impl.h b/ggml/src/ggml-backend-impl.h
@@ -80,10 +80,10 @@ index 482d6b33c..6b4ec6ca2 100644
  
      struct ggml_backend {
 diff --git a/ggml/src/ggml-backend-meta.cpp b/ggml/src/ggml-backend-meta.cpp
-index 815488f88..b3835d019 100644
+index 09c210020..33fadb1ae 100644
 --- a/ggml/src/ggml-backend-meta.cpp
 +++ b/ggml/src/ggml-backend-meta.cpp
-@@ -2735,6 +2735,8 @@ static const ggml_backend_i ggml_backend_meta_i = {
+@@ -2737,6 +2737,8 @@ static const ggml_backend_i ggml_backend_meta_i = {
      /* .event_record            = */ nullptr,
      /* .event_wait              = */ nullptr,
      /* .graph_optimize          = */ nullptr,
@@ -93,10 +93,10 @@ index 815488f88..b3835d019 100644
  
  bool ggml_backend_is_meta(ggml_backend_t backend) {
 diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
-index 514a002eb..a0b6f1650 100644
+index bf18f0fc0..fe5e219cc 100644
 --- a/ggml/src/ggml-backend.cpp
 +++ b/ggml/src/ggml-backend.cpp
-@@ -1234,6 +1234,10 @@ struct ggml_backend_sched {
+@@ -1241,6 +1241,10 @@ struct ggml_backend_sched {
      int cur_copy;
      int next_copy;
      ggml_backend_event_t events[GGML_SCHED_MAX_BACKENDS][GGML_SCHED_MAX_COPIES];
@@ -107,8 +107,8 @@ index 514a002eb..a0b6f1650 100644
      struct ggml_tensor ** graph_inputs;
      int n_graph_inputs;
      int graph_inputs_capacity;
-@@ -2172,6 +2176,16 @@ static bool ggml_backend_sched_is_host_weight(const struct ggml_tensor * t) {
-         ggml_backend_buffer_is_host(t->buffer);
+@@ -2248,6 +2252,16 @@ static bool ggml_backend_sched_alloc_splits(ggml_backend_sched_t sched) {
+     return true;
  }
  
 +// an input that the split backend copies from host memory with set_tensor_async, queued in order
@@ -123,8 +123,8 @@ index 514a002eb..a0b6f1650 100644
 +
  // returns true if the copy is reading asynchronously from host memory, to safely write to the memory a synchronization on the split backend is then needed
  // sets writes_host[b] if the copy writes host memory in a queued copy on backend b, which the caller must synchronize before the split computes
- static bool ggml_backend_sched_copy_input(ggml_backend_sched_t sched, struct ggml_backend_sched_split * split, struct ggml_tensor * input, bool * writes_host) {
-@@ -2190,11 +2204,7 @@ static bool ggml_backend_sched_copy_input(ggml_backend_sched_t sched, struct ggm
+ static bool ggml_backend_sched_copy_input(ggml_backend_sched_t sched, struct ggml_backend_sched_split * split, int input_id, bool * writes_host) {
+@@ -2267,11 +2281,7 @@ static bool ggml_backend_sched_copy_input(ggml_backend_sched_t sched, struct ggm
          }
      }
  
@@ -137,7 +137,7 @@ index 514a002eb..a0b6f1650 100644
          ggml_backend_tensor_set_async(split_backend, input_cpy, input->data, 0, ggml_nbytes(input));
          return true;
      }
-@@ -2311,11 +2321,92 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
+@@ -2388,11 +2398,92 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
  
      int prev_backend_id = -1;
  
@@ -167,11 +167,11 @@ index 514a002eb..a0b6f1650 100644
 +        }
 +        // every input is a queued copy from the backend's own buffer to host memory
 +        for (int input_id = 0; input_id < split->n_inputs; input_id++) {
-+            struct ggml_tensor * input = split->inputs[input_id];
-+            if (!sched->hv_tensor_requires_copy[hash_id(input)]) {
++            struct ggml_tensor * input = split->inputs[input_id].tensor;
++            if (!ggml_backend_sched_split_input_requires_copy(sched, &split->inputs[input_id])) {
 +                continue;
 +            }
-+            struct ggml_tensor * input_cpy = tensor_copy(input, split->backend_id, sched->cur_copy);
++            struct ggml_tensor * input_cpy = ggml_backend_sched_split_input_copy(sched, split, input_id);
 +            if ((input->flags & GGML_TENSOR_FLAG_INPUT) || ggml_backend_sched_get_tensor_backend(sched, input) != qb ||
 +                ggml_backend_buffer_is_host(input->buffer) || !ggml_backend_buffer_is_host(input_cpy->buffer) ||
 +                input->buffer->buft != ggml_backend_get_default_buffer_type(qb)) {
@@ -183,8 +183,8 @@ index 514a002eb..a0b6f1650 100644
 +        // pageable memory reads it when it is queued, before the late split writes it)
 +        ggml_backend_buffer_type_t pinned = ggml_backend_dev_host_buffer_type(ggml_backend_get_device(qb));
 +        for (int input_id = 0; input_id < next->n_inputs; input_id++) {
-+            struct ggml_tensor * input = next->inputs[input_id];
-+            if (!sched->hv_tensor_requires_copy[hash_id(input)]) {
++            struct ggml_tensor * input = next->inputs[input_id].tensor;
++            if (!ggml_backend_sched_split_input_requires_copy(sched, &next->inputs[input_id])) {
 +                continue;
 +            }
 +            ggml_backend_buffer_t input_buf = input->view_src ? input->view_src->buffer : input->buffer;
@@ -230,7 +230,7 @@ index 514a002eb..a0b6f1650 100644
          // ensure the previous split's async work has completed before we start
          // this split, the allocator may have reused buffer regions across splits
          if (split->n_inputs == 0 && prev_backend_id >= 0 && prev_backend_id != split_backend_id) {
-@@ -2340,7 +2431,13 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
+@@ -2417,7 +2508,13 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
          }
          // the host data of async copies can be overwritten by later splits or by the user after this function returns
          if (host_read_pending) {
@@ -245,7 +245,7 @@ index 514a002eb..a0b6f1650 100644
          }
          // after the copies above, which may read host memory reused by the copies of the next split
          // before the weights, whose copy callback may queue large uploads
-@@ -2352,15 +2449,30 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
+@@ -2429,15 +2526,30 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
              }
          }
  
@@ -280,7 +280,7 @@ index 514a002eb..a0b6f1650 100644
                  return ec;
              }
          } else {
-@@ -2405,6 +2517,25 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
+@@ -2482,6 +2594,25 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
          prev_backend_id = split_backend_id;
      }
  
@@ -306,7 +306,7 @@ index 514a002eb..a0b6f1650 100644
      return GGML_STATUS_SUCCESS;
  }
  
-@@ -2494,6 +2625,8 @@ void ggml_backend_sched_free(ggml_backend_sched_t sched) {
+@@ -2621,6 +2752,8 @@ void ggml_backend_sched_free(ggml_backend_sched_t sched) {
              ggml_backend_event_free(sched->events[b][c]);
          }
          ggml_backend_event_free(sched->prefetch_events[b]);
@@ -316,7 +316,7 @@ index 514a002eb..a0b6f1650 100644
      ggml_gallocr_free(sched->galloc);
      ggml_free(sched->ctx);
 diff --git a/ggml/src/ggml-blas/ggml-blas.cpp b/ggml/src/ggml-blas/ggml-blas.cpp
-index 140b86d81..be4e7e263 100644
+index 854050caa..e1a8c1044 100644
 --- a/ggml/src/ggml-blas/ggml-blas.cpp
 +++ b/ggml/src/ggml-blas/ggml-blas.cpp
 @@ -276,6 +276,8 @@ static struct ggml_backend_i blas_backend_i = {
@@ -329,10 +329,10 @@ index 140b86d81..be4e7e263 100644
  
  static ggml_guid_t ggml_backend_blas_guid(void) {
 diff --git a/ggml/src/ggml-cann/ggml-cann.cpp b/ggml/src/ggml-cann/ggml-cann.cpp
-index 91f835af3..b7414da62 100644
+index 8b2a303e8..c3060fc29 100644
 --- a/ggml/src/ggml-cann/ggml-cann.cpp
 +++ b/ggml/src/ggml-cann/ggml-cann.cpp
-@@ -2796,6 +2796,8 @@ static const ggml_backend_i ggml_backend_cann_interface = {
+@@ -2804,6 +2804,8 @@ static const ggml_backend_i ggml_backend_cann_interface = {
      /* .event_record            = */ ggml_backend_cann_event_record,
      /* .event_wait              = */ ggml_backend_cann_event_wait,
      /* .graph_optimize          = */ NULL,
@@ -342,7 +342,7 @@ index 91f835af3..b7414da62 100644
  
  /**
 diff --git a/ggml/src/ggml-cpu/ggml-cpu.cpp b/ggml/src/ggml-cpu/ggml-cpu.cpp
-index 9e2d50355..6a671fc0f 100644
+index 1c14e81dc..36d806ed4 100644
 --- a/ggml/src/ggml-cpu/ggml-cpu.cpp
 +++ b/ggml/src/ggml-cpu/ggml-cpu.cpp
 @@ -207,6 +207,8 @@ static const struct ggml_backend_i ggml_backend_cpu_i = {
@@ -354,11 +354,11 @@ index 9e2d50355..6a671fc0f 100644
  };
  
  static ggml_guid_t ggml_backend_cpu_guid(void) {
-diff --git a/ggml/src/ggml-cuda/common.cuh b/ggml/src/ggml-cuda/common.cuh
-index 9bdafe4dd..baa660f48 100644
---- a/ggml/src/ggml-cuda/common.cuh
-+++ b/ggml/src/ggml-cuda/common.cuh
-@@ -1495,6 +1495,11 @@ struct ggml_backend_cuda_context {
+diff --git a/ggml/src/ggml-cuda/common-context.cuh b/ggml/src/ggml-cuda/common-context.cuh
+index 19ededb88..39697867c 100644
+--- a/ggml/src/ggml-cuda/common-context.cuh
++++ b/ggml/src/ggml-cuda/common-context.cuh
+@@ -208,6 +208,11 @@ struct ggml_backend_cuda_context {
      std::string name;
      cudaEvent_t copy_event = nullptr;
  
@@ -371,10 +371,10 @@ index 9bdafe4dd..baa660f48 100644
      cudaStream_t streams[GGML_CUDA_MAX_DEVICES][GGML_CUDA_MAX_STREAMS] = {};
      bool stream_used[GGML_CUDA_MAX_DEVICES][GGML_CUDA_MAX_STREAMS] = {};
 diff --git a/ggml/src/ggml-cuda/ggml-cuda.cu b/ggml/src/ggml-cuda/ggml-cuda.cu
-index eb3b58f18..d59c594fb 100644
+index 22492cef1..592bc2c2d 100644
 --- a/ggml/src/ggml-cuda/ggml-cuda.cu
 +++ b/ggml/src/ggml-cuda/ggml-cuda.cu
-@@ -1005,6 +1005,9 @@ ggml_backend_cuda_context::~ggml_backend_cuda_context() {
+@@ -1022,6 +1022,9 @@ ggml_backend_cuda_context::~ggml_backend_cuda_context() {
      if (copy_event != nullptr) {
          CUDA_CHECK(cudaEventDestroy(copy_event));
      }
@@ -384,7 +384,7 @@ index eb3b58f18..d59c594fb 100644
      for (int i = 0; i < GGML_CUDA_MAX_DEVICES; ++i) {
          for (int j = 0; j < GGML_CUDA_MAX_STREAMS; ++j) {
              if (streams[i][j] != nullptr) {
-@@ -3894,6 +3897,80 @@ static void ggml_backend_cuda_graph_optimize(ggml_backend_t backend, ggml_cgraph
+@@ -3266,6 +3269,83 @@ static void ggml_backend_cuda_graph_optimize(ggml_backend_t backend, ggml_cgraph
      }
  }
  
@@ -412,6 +412,9 @@ index eb3b58f18..d59c594fb 100644
 +    for (int i = 0; i < cgraph->n_nodes; i++) {
 +        ggml_cuda_graph::node_properties prop = {};
 +        memcpy(&prop.node, cgraph->nodes[i], sizeof(ggml_tensor));
++        if (const ggml_tensor * scratch = ggml_cuda_convert_scratch(cgraph->nodes[i])) {
++            prop.extra_data = scratch->data;
++        }
 +        for (int j = 0; j < GGML_MAX_SRC; ++j) {
 +            if (cgraph->nodes[i]->src[j]) {
 +                prop.node_src_data_ptrs[j] = cgraph->nodes[i]->src[j]->data;
@@ -465,7 +468,7 @@ index eb3b58f18..d59c594fb 100644
  static const ggml_backend_i ggml_backend_cuda_interface = {
      /* .get_name                = */ ggml_backend_cuda_get_name,
      /* .free                    = */ ggml_backend_cuda_free,
-@@ -3911,6 +3988,8 @@ static const ggml_backend_i ggml_backend_cuda_interface = {
+@@ -3283,6 +3363,8 @@ static const ggml_backend_i ggml_backend_cuda_interface = {
      /* .event_record            = */ ggml_backend_cuda_event_record,
      /* .event_wait              = */ ggml_backend_cuda_event_wait,
      /* .graph_optimize          = */ ggml_backend_cuda_graph_optimize,
@@ -475,10 +478,10 @@ index eb3b58f18..d59c594fb 100644
  
  static ggml_guid_t ggml_backend_cuda_guid() {
 diff --git a/ggml/src/ggml-et/ggml-et.cpp b/ggml/src/ggml-et/ggml-et.cpp
-index 2e5c6de7a..198dec7de 100644
+index e8ff22dc3..32dd46a9c 100644
 --- a/ggml/src/ggml-et/ggml-et.cpp
 +++ b/ggml/src/ggml-et/ggml-et.cpp
-@@ -1625,6 +1625,8 @@ static const struct ggml_backend_i ggml_backend_et_i = {
+@@ -1596,6 +1596,8 @@ static const struct ggml_backend_i ggml_backend_et_i = {
      /* .event_record            = */ NULL,
      /* .event_wait              = */ NULL,
      /* .graph_optimize          = */ NULL,
@@ -488,10 +491,10 @@ index 2e5c6de7a..198dec7de 100644
  
  static const char * ggml_backend_et_device_get_name(ggml_backend_dev_t dev) {
 diff --git a/ggml/src/ggml-hexagon/ggml-hexagon.cpp b/ggml/src/ggml-hexagon/ggml-hexagon.cpp
-index 24dccfa91..02226d7a2 100644
+index 39d566078..6fc673c72 100644
 --- a/ggml/src/ggml-hexagon/ggml-hexagon.cpp
 +++ b/ggml/src/ggml-hexagon/ggml-hexagon.cpp
-@@ -3166,6 +3166,8 @@ static struct ggml_backend_i hexagon_backend_i = {
+@@ -3221,6 +3221,8 @@ static struct ggml_backend_i hexagon_backend_i = {
      /* .event_record            = */ ggml_backend_hexagon_event_record,
      /* .event_wait              = */ ggml_backend_hexagon_event_wait,
      /* .graph_optimize          = */ ggml_backend_hexagon_graph_optimize,
@@ -501,10 +504,10 @@ index 24dccfa91..02226d7a2 100644
  
  static ggml_guid_t ggml_backend_hexagon_guid() {
 diff --git a/ggml/src/ggml-hrx/ggml-hrx.cpp b/ggml/src/ggml-hrx/ggml-hrx.cpp
-index 9a9f11be0..8eaadf5d6 100644
+index d89216dde..dd1358dd0 100644
 --- a/ggml/src/ggml-hrx/ggml-hrx.cpp
 +++ b/ggml/src/ggml-hrx/ggml-hrx.cpp
-@@ -621,6 +621,8 @@ static const ggml_backend_i ggml_backend_hrx_interface = {
+@@ -610,6 +610,8 @@ static const ggml_backend_i ggml_backend_hrx_interface = {
      /* .event_record        = */ ggml_backend_hrx_event_record,
      /* .event_wait          = */ ggml_backend_hrx_event_wait,
      /* .graph_optimize      = */ nullptr,
@@ -527,10 +530,10 @@ index bcd70c797..3576513ec 100644
  
  static ggml_guid_t ggml_backend_metal_guid(void) {
 diff --git a/ggml/src/ggml-opencl/ggml-opencl.cpp b/ggml/src/ggml-opencl/ggml-opencl.cpp
-index 4b2d222af..e07bc2ba0 100644
+index cc7d2de8a..d56b31d2c 100644
 --- a/ggml/src/ggml-opencl/ggml-opencl.cpp
 +++ b/ggml/src/ggml-opencl/ggml-opencl.cpp
-@@ -1796,6 +1796,8 @@ static ggml_backend_i ggml_backend_opencl_i = {
+@@ -2138,6 +2138,8 @@ static ggml_backend_i ggml_backend_opencl_i = {
      /* .event_record            = */ NULL,
      /* .event_wait              = */ NULL,
      /* .graph_optimize          = */ NULL,
@@ -540,10 +543,10 @@ index 4b2d222af..e07bc2ba0 100644
  
  ggml_backend_t ggml_backend_opencl_init(void) {
 diff --git a/ggml/src/ggml-openvino/ggml-openvino.cpp b/ggml/src/ggml-openvino/ggml-openvino.cpp
-index d1a8c71fb..13f1222ee 100644
+index 98c792c2e..10efb3875 100644
 --- a/ggml/src/ggml-openvino/ggml-openvino.cpp
 +++ b/ggml/src/ggml-openvino/ggml-openvino.cpp
-@@ -1655,6 +1655,8 @@ static const ggml_backend_i ggml_backend_openvino_interface = {
+@@ -1969,6 +1969,8 @@ static const ggml_backend_i ggml_backend_openvino_interface = {
      /* .event_record            = */ NULL,
      /* .event_wait              = */ NULL,
      /* .graph_optimize          = */ NULL,
@@ -553,10 +556,10 @@ index d1a8c71fb..13f1222ee 100644
  
  int ggml_backend_openvino_get_device_count() {
 diff --git a/ggml/src/ggml-rpc/ggml-rpc.cpp b/ggml/src/ggml-rpc/ggml-rpc.cpp
-index 349cd13d6..43eb82d75 100644
+index 3b110be4e..0d1a4aaf7 100644
 --- a/ggml/src/ggml-rpc/ggml-rpc.cpp
 +++ b/ggml/src/ggml-rpc/ggml-rpc.cpp
-@@ -1406,6 +1406,8 @@ static ggml_backend_i ggml_backend_rpc_interface = {
+@@ -1431,6 +1431,8 @@ static ggml_backend_i ggml_backend_rpc_interface = {
      /* .event_record            = */ ggml_backend_rpc_event_record,
      /* .event_wait              = */ ggml_backend_rpc_event_wait,
      /* .graph_optimize          = */ NULL,
@@ -566,10 +569,10 @@ index 349cd13d6..43eb82d75 100644
  
  ggml_backend_buffer_type_t ggml_backend_rpc_buffer_type(const char * endpoint, uint32_t device) {
 diff --git a/ggml/src/ggml-sycl/ggml-sycl.cpp b/ggml/src/ggml-sycl/ggml-sycl.cpp
-index 7b9636e93..c336aca3a 100644
+index bc51b390b..cd18ab184 100644
 --- a/ggml/src/ggml-sycl/ggml-sycl.cpp
 +++ b/ggml/src/ggml-sycl/ggml-sycl.cpp
-@@ -7509,6 +7509,8 @@ static ggml_backend_i ggml_backend_sycl_interface = {
+@@ -7567,6 +7567,8 @@ static ggml_backend_i ggml_backend_sycl_interface = {
      /* .event_record            = */ ggml_backend_sycl_event_record,
      /* .event_wait              = */ ggml_backend_sycl_event_wait,
      /* .graph_optimize          = */ ggml_backend_sycl_graph_optimize,
@@ -592,10 +595,10 @@ index 996c57e35..64f379155 100644
  
  static ggml_guid_t ggml_backend_remoting_guid() {
 diff --git a/ggml/src/ggml-vulkan/ggml-vulkan.cpp b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
-index 950a65c0b..d49c33c0c 100644
+index 494a12532..381a064f1 100644
 --- a/ggml/src/ggml-vulkan/ggml-vulkan.cpp
 +++ b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
-@@ -17531,6 +17531,8 @@ static ggml_backend_i ggml_backend_vk_interface = {
+@@ -18431,6 +18431,8 @@ static ggml_backend_i ggml_backend_vk_interface = {
      /* .event_record            = */ ggml_backend_vk_event_record,
      /* .event_wait              = */ ggml_backend_vk_event_wait,
      /* .graph_optimize          = */ ggml_vk_graph_optimize,
@@ -605,10 +608,10 @@ index 950a65c0b..d49c33c0c 100644
  
  static ggml_guid_t ggml_backend_vk_guid() {
 diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
-index a8ea1466d..5f2b43362 100644
+index 983c89d84..47b6097f0 100644
 --- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
 +++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
-@@ -4256,6 +4256,8 @@ static ggml_backend_i ggml_backend_webgpu_i = {
+@@ -4276,6 +4276,8 @@ static ggml_backend_i ggml_backend_webgpu_i = {
      /* .event_record            = */ ggml_backend_webgpu_event_record,
      /* .event_wait              = */ ggml_backend_webgpu_event_wait,
      /* .graph_optimize          = */ NULL,
@@ -618,10 +621,10 @@ index a8ea1466d..5f2b43362 100644
  
  /* End GGML Backend Interface */
 diff --git a/ggml/src/ggml-zdnn/ggml-zdnn.cpp b/ggml/src/ggml-zdnn/ggml-zdnn.cpp
-index df8df09b3..515465ab3 100644
+index c7185aefa..0a2374f63 100644
 --- a/ggml/src/ggml-zdnn/ggml-zdnn.cpp
 +++ b/ggml/src/ggml-zdnn/ggml-zdnn.cpp
-@@ -590,6 +590,8 @@ static ggml_backend_i ggml_backend_zdnn_i = {
+@@ -594,6 +594,8 @@ static ggml_backend_i ggml_backend_zdnn_i = {
      /* .event_record           = */ NULL,
      /* .event_wait             = */ NULL,
      /* .graph_optimize         = */ NULL,
@@ -631,10 +634,10 @@ index df8df09b3..515465ab3 100644
  
  static ggml_guid_t ggml_backend_zdnn_guid(void) {
 diff --git a/ggml/src/ggml-zendnn/ggml-zendnn.cpp b/ggml/src/ggml-zendnn/ggml-zendnn.cpp
-index 05bf41d99..c674a3400 100644
+index 8ebb5993d..77786b155 100644
 --- a/ggml/src/ggml-zendnn/ggml-zendnn.cpp
 +++ b/ggml/src/ggml-zendnn/ggml-zendnn.cpp
-@@ -588,6 +588,8 @@ static struct ggml_backend_i ggml_backend_zendnn_i = {
+@@ -652,6 +652,8 @@ static struct ggml_backend_i ggml_backend_zendnn_i = {
      /* .event_record            = */ NULL,
      /* .event_wait              = */ NULL,
      /* .graph_optimize          = */ NULL,
@@ -644,11 +647,11 @@ index 05bf41d99..c674a3400 100644
  
  static ggml_guid_t ggml_backend_zendnn_guid(void) {
 diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
-index 906600858..4527afa66 100644
+index 2a948229d..c553a588f 100644
 --- a/tests/CMakeLists.txt
 +++ b/tests/CMakeLists.txt
-@@ -446,6 +446,8 @@ if (NOT LLAMA_USE_SYSTEM_GGML)
-     llama_build_and_test(test-alloc.cpp  LABEL "behavior backend"  LINK ggml)
+@@ -448,6 +448,8 @@ if (NOT LLAMA_USE_SYSTEM_GGML)
+     llama_build_and_test(test-backend-tensor.cpp LINK ggml)
  endif()
  
 +llama_build_and_test(test-backend-sched-host.cpp)
@@ -658,10 +661,10 @@ index 906600858..4527afa66 100644
      target_link_libraries(test-export-graph-ops PRIVATE gguf-model-data)
 diff --git a/tests/test-backend-sched-host.cpp b/tests/test-backend-sched-host.cpp
 new file mode 100644
-index 000000000..5a6d6c1c7
+index 000000000..9276b3363
 --- /dev/null
 +++ b/tests/test-backend-sched-host.cpp
-@@ -0,0 +1,133 @@
+@@ -0,0 +1,134 @@
 +// The scheduler's result when CPU splits alternate with the splits of a GPU backend.
 +//
 +// Each layer runs a matmul on the GPU, a matmul with a weight in host memory on the CPU, and
@@ -770,6 +773,7 @@ index 000000000..5a6d6c1c7
 +    for (int it = 0; it < 8; it++) {
 +        if (it % 4 == 0) {
 +            ggml_backend_sched_free(sched);
++            sched = nullptr;
 +            if (it == 4 && host_buft == nullptr) {
 +                break;
 +            }

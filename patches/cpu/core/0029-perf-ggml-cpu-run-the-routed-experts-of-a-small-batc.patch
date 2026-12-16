@@ -1,4 +1,4 @@
-From 096a327e4f3943064b1b271cb431f2c0f0a36d25 Mon Sep 17 00:00:00 2001
+From 152acf5c4f06084cc573257d2d977fe176321431 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Wed, 7 Oct 2026 20:28:45 +0200
 Subject: [PATCH] perf(ggml-cpu): run the routed experts of a small batch as
@@ -38,10 +38,10 @@ Claude-Session: https://claude.ai/code/session_01C6MCJC4HTKxvuGjKjqDuqQ
  1 file changed, 251 insertions(+)
 
 diff --git a/ggml/src/ggml-cpu/ggml-cpu.c b/ggml/src/ggml-cpu/ggml-cpu.c
-index f84c622a2..096936782 100644
+index 332bf9fca..9944e2c53 100644
 --- a/ggml/src/ggml-cpu/ggml-cpu.c
 +++ b/ggml/src/ggml-cpu/ggml-cpu.c
-@@ -2279,6 +2279,180 @@ static void ggml_compute_forward_mul_mat_id(
+@@ -2320,6 +2320,180 @@ static void ggml_compute_forward_mul_mat_id(
      ggml_compute_forward_mul_mat_id_scale(params, dst);
  }
  
@@ -222,7 +222,7 @@ index f84c622a2..096936782 100644
  /////////////////////////////////
  
  static void ggml_compute_forward(struct ggml_compute_params * params, struct ggml_tensor * tensor) {
-@@ -3491,6 +3665,11 @@ struct ggml_cplan ggml_graph_plan(
+@@ -3532,6 +3706,11 @@ struct ggml_cplan ggml_graph_plan(
                          // Workspace for the sgemm path, plus its cache line alignment
                          cur += ggml_mmid_sgemm_wdata_size(n_tasks, node) + CACHE_LINE_SIZE;
  #endif
@@ -234,7 +234,7 @@ index f84c622a2..096936782 100644
                      } break;
                  case GGML_OP_OUT_PROD:
                      {
-@@ -3658,6 +3837,70 @@ static bool ggml_cpu_ranges_overlap(const struct ggml_tensor * a, const struct g
+@@ -3699,6 +3878,70 @@ static bool ggml_cpu_ranges_overlap(const struct ggml_tensor * a, const struct g
      return a0 < b0 + ggml_nbytes(b) && b0 < a0 + ggml_nbytes(a);
  }
  
@@ -305,7 +305,7 @@ index f84c622a2..096936782 100644
  struct ggml_cpu_moe_weighted_reduction_match {
      const struct ggml_tensor * experts;
      const struct ggml_tensor * expert_scale;
-@@ -3834,6 +4077,14 @@ static int ggml_cpu_try_fuse_ops(
+@@ -3875,6 +4118,14 @@ static int ggml_cpu_try_fuse_ops(
          }
      }
  

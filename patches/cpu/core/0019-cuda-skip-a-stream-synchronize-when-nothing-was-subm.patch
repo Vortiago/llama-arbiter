@@ -1,4 +1,4 @@
-From 442e252fd6da2dde06417608543c2c74f35c8f27 Mon Sep 17 00:00:00 2001
+From 9d6a66a7569ec92e872333b623e33710e9a114c6 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Wed, 7 Oct 2026 12:46:27 +0200
 Subject: [PATCH] cuda: skip a stream synchronize when nothing was submitted
@@ -15,15 +15,15 @@ on the card many times per verify step when the stream is already idle.
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01C6MCJC4HTKxvuGjKjqDuqQ
 ---
- ggml/src/ggml-cuda/common.cuh   | 19 +++++++++++++++++++
- ggml/src/ggml-cuda/ggml-cuda.cu |  2 +-
+ ggml/src/ggml-cuda/common-context.cuh | 19 +++++++++++++++++++
+ ggml/src/ggml-cuda/ggml-cuda.cu       |  2 +-
  2 files changed, 20 insertions(+), 1 deletion(-)
 
-diff --git a/ggml/src/ggml-cuda/common.cuh b/ggml/src/ggml-cuda/common.cuh
-index 811a8b444..d4ef6a8b7 100644
---- a/ggml/src/ggml-cuda/common.cuh
-+++ b/ggml/src/ggml-cuda/common.cuh
-@@ -1471,7 +1471,10 @@ struct ggml_backend_cuda_context {
+diff --git a/ggml/src/ggml-cuda/common-context.cuh b/ggml/src/ggml-cuda/common-context.cuh
+index 5d581c081..902e7796d 100644
+--- a/ggml/src/ggml-cuda/common-context.cuh
++++ b/ggml/src/ggml-cuda/common-context.cuh
+@@ -184,7 +184,10 @@ struct ggml_backend_cuda_context {
      std::string name;
      cudaEvent_t copy_event = nullptr;
  
@@ -34,15 +34,15 @@ index 811a8b444..d4ef6a8b7 100644
      cublasHandle_t cublas_handles[GGML_CUDA_MAX_DEVICES][GGML_CUDA_MAX_STREAMS] = {};
      void * cublas_workspaces[GGML_CUDA_MAX_DEVICES][GGML_CUDA_MAX_STREAMS] = {};
      size_t cublas_workspace_sizes[GGML_CUDA_MAX_DEVICES] = {};
-@@ -1479,6 +1482,7 @@ struct ggml_backend_cuda_context {
+@@ -192,6 +195,7 @@ struct ggml_backend_cuda_context {
      cublasLtHandle_t cublaslt_handles[GGML_CUDA_MAX_DEVICES] = {};
  #endif
  
 +public:
      int curr_stream_no = 0;
  
- #ifdef USE_CUDA_GRAPH
-@@ -1506,7 +1510,9 @@ struct ggml_backend_cuda_context {
+     // [TAG_CONVERT_SCRATCH] convert scratches written in the current graph_compute call
+@@ -239,7 +243,9 @@ struct ggml_backend_cuda_context {
  
      ~ggml_backend_cuda_context();
  
@@ -52,7 +52,7 @@ index 811a8b444..d4ef6a8b7 100644
          if (streams[device][stream] == nullptr) {
              ggml_cuda_set_device(device);
              CUDA_CHECK(cudaStreamCreateWithFlags(&streams[device][stream], cudaStreamNonBlocking));
-@@ -1516,9 +1522,22 @@ struct ggml_backend_cuda_context {
+@@ -249,9 +255,22 @@ struct ggml_backend_cuda_context {
  
      cudaStream_t stream() { return stream(device, curr_stream_no); }
  
@@ -76,12 +76,12 @@ index 811a8b444..d4ef6a8b7 100644
              ggml_cuda_set_device(device);
              CUBLAS_CHECK(cublasCreate(&cublas_handles[device][curr_stream_no]));
 diff --git a/ggml/src/ggml-cuda/ggml-cuda.cu b/ggml/src/ggml-cuda/ggml-cuda.cu
-index c94ed7c31..0e74e7bf9 100644
+index a9a4d8625..212020f73 100644
 --- a/ggml/src/ggml-cuda/ggml-cuda.cu
 +++ b/ggml/src/ggml-cuda/ggml-cuda.cu
-@@ -3107,7 +3107,7 @@ static bool ggml_backend_cuda_cpy_tensor_async(ggml_backend_t backend_src, ggml_
- static void ggml_backend_cuda_synchronize(ggml_backend_t backend) {
-     ggml_backend_cuda_context * cuda_ctx = (ggml_backend_cuda_context *)backend->context;
+@@ -2454,7 +2454,7 @@ static void ggml_backend_cuda_synchronize(ggml_backend_t backend) {
+ 
+     ggml_cuda_internal_async_serve(*cuda_ctx);
  
 -    CUDA_CHECK(cudaStreamSynchronize(cuda_ctx->stream()));
 +    cuda_ctx->synchronize();

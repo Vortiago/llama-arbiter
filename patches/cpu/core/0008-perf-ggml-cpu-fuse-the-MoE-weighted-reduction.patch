@@ -1,4 +1,4 @@
-From 066ac48f1defc9ca97eed2d2f93556774e9d154b Mon Sep 17 00:00:00 2001
+From 4c6ffc59bdb5804226aac57c96aa84e6ccdb8469 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Mon, 5 Oct 2026 13:43:02 +0200
 Subject: [PATCH] perf(ggml-cpu): fuse the MoE weighted reduction
@@ -65,10 +65,10 @@ Claude-Session: https://claude.ai/code/session_01PSPFwkoM7cKXVVQWfzQpjs
  4 files changed, 321 insertions(+), 10 deletions(-)
 
 diff --git a/ggml/src/ggml-cpu/ggml-cpu.c b/ggml/src/ggml-cpu/ggml-cpu.c
-index 52b0507cd..32db05623 100644
+index f199da85f..311d0eaf7 100644
 --- a/ggml/src/ggml-cpu/ggml-cpu.c
 +++ b/ggml/src/ggml-cpu/ggml-cpu.c
-@@ -3298,6 +3298,23 @@ void ggml_threadpool_resume(struct ggml_threadpool * threadpool) {
+@@ -3339,6 +3339,23 @@ void ggml_threadpool_resume(struct ggml_threadpool * threadpool) {
  #endif
  }
  
@@ -92,7 +92,7 @@ index 52b0507cd..32db05623 100644
  struct ggml_cplan ggml_graph_plan(
            const struct ggml_cgraph * cgraph,
                                 int   n_threads,
-@@ -3365,6 +3382,14 @@ struct ggml_cplan ggml_graph_plan(
+@@ -3406,6 +3423,14 @@ struct ggml_cplan ggml_graph_plan(
                              cur = ggml_type_size(GGML_TYPE_F32) * node->src[1]->ne[0] * n_tasks;
                          }
                      } break;
@@ -107,7 +107,7 @@ index 52b0507cd..32db05623 100644
                  case GGML_OP_COUNT_EQUAL:
                      {
                          cur = ggml_type_size(node->type)*n_tasks;
-@@ -3555,6 +3580,153 @@ struct ggml_cplan ggml_graph_plan(
+@@ -3596,6 +3621,153 @@ struct ggml_cplan ggml_graph_plan(
  }
  
  
@@ -261,7 +261,7 @@ index 52b0507cd..32db05623 100644
  // Try to fuse the current node with subsequent nodes for better performance.
  // Returns the number of nodes skipped by fusion (>=1), or 0 if no fusion was applied.
  static bool ggml_cpu_disable_fusion = false;  // initialized once in ggml_cpu_init(), read-only afterwards
-@@ -3590,6 +3762,15 @@ static int ggml_cpu_try_fuse_ops(
+@@ -3631,6 +3803,15 @@ static int ggml_cpu_try_fuse_ops(
          }
      }
  
@@ -277,7 +277,7 @@ index 52b0507cd..32db05623 100644
      return 0;
  }
  
-@@ -3663,17 +3844,38 @@ static bool ggml_cpu_node_fits_serial(const struct ggml_tensor * node) {
+@@ -3704,17 +3885,38 @@ static bool ggml_cpu_node_fits_serial(const struct ggml_tensor * node) {
      return ggml_cpu_op_can_run_serial(node) && ggml_cpu_node_serial_size(node) <= ggml_cpu_serial_bytes;
  }
  
@@ -322,7 +322,7 @@ index 52b0507cd..32db05623 100644
          }
      }
  
-@@ -3684,10 +3886,10 @@ static bool ggml_cpu_node_is_computed(const struct ggml_tensor * node) {
+@@ -3725,10 +3927,10 @@ static bool ggml_cpu_node_is_computed(const struct ggml_tensor * node) {
      return !ggml_op_is_empty(node->op) && (node->flags & GGML_TENSOR_FLAG_COMPUTE);
  }
  
@@ -335,7 +335,7 @@ index 52b0507cd..32db05623 100644
          }
      }
      return false;
-@@ -3746,7 +3948,7 @@ static thread_ret_t ggml_graph_compute_thread(void * data) {
+@@ -3787,7 +3989,7 @@ static thread_ret_t ggml_graph_compute_thread(void * data) {
          }
  
          // TODO: move fused-op detection into ggml_graph_plan so fusion decisions are made once at planning time
@@ -344,7 +344,7 @@ index 52b0507cd..32db05623 100644
          if (!is_serial) {
              node_n += ggml_cpu_compute_node(cgraph, node_n, &params, cplan);
          } else if (state->ith == 0) {
-@@ -3755,7 +3957,7 @@ static thread_ret_t ggml_graph_compute_thread(void * data) {
+@@ -3796,7 +3998,7 @@ static thread_ret_t ggml_graph_compute_thread(void * data) {
  
          // A run of serial nodes needs one barrier, after its last node. The abort check stays
          // next to that barrier: the other threads may already have passed any node inside the run.
@@ -354,10 +354,10 @@ index 52b0507cd..32db05623 100644
          }
  
 diff --git a/ggml/src/ggml-cpu/ops.cpp b/ggml/src/ggml-cpu/ops.cpp
-index 39dded5f3..ff83b3a42 100644
+index dc40d9e65..0b937a5c7 100644
 --- a/ggml/src/ggml-cpu/ops.cpp
 +++ b/ggml/src/ggml-cpu/ops.cpp
-@@ -4412,6 +4412,103 @@ void ggml_compute_forward_rms_norm_mul_fused(
+@@ -4438,6 +4438,103 @@ void ggml_compute_forward_rms_norm_mul_fused(
      }
  }
  
@@ -480,13 +480,13 @@ index 22017df70..2c96bce25 100644
  void ggml_compute_forward_group_norm(const struct ggml_compute_params * params, struct ggml_tensor * dst);
  void ggml_compute_forward_l2_norm(const struct ggml_compute_params * params, struct ggml_tensor * dst);
 diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
-index 9cc6092a2..812123d6b 100644
+index b2d26da7f..cdf79e2f5 100644
 --- a/tests/test-backend-ops.cpp
 +++ b/tests/test-backend-ops.cpp
-@@ -16505,6 +16505,11 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
-     test_cases.emplace_back(new test_moe_reduce(63,   12, 33, true,  true, true));
-     test_cases.emplace_back(new test_moe_reduce(2048, 15, 40, false, true));
-     test_cases.emplace_back(new test_moe_reduce(2048, 16, 32, false, true));
+@@ -17777,6 +17777,11 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+     // BF16 experts (a BF16 MUL_MAT_ID result), with and without the expert scale
+     test_cases.emplace_back(new test_moe_reduce(2048, 8, 128, false, false, false, GGML_TYPE_BF16));
+     test_cases.emplace_back(new test_moe_reduce(2048, 8, 128, false, true,  false, GGML_TYPE_BF16));
 +    // k = 10 at n_embd 2560 (10 of 512 experts), for decode, a small batch and a prefill ubatch.
 +    test_cases.emplace_back(new test_moe_reduce(2560, 10, 1));
 +    test_cases.emplace_back(new test_moe_reduce(2560, 10, 4));
@@ -494,4 +494,4 @@ index 9cc6092a2..812123d6b 100644
 +    test_cases.emplace_back(new test_moe_reduce(2560, 10, 512, false, true));
  
      test_cases.emplace_back(new test_gated_delta_net(GGML_TYPE_F32, 32, 128, 1, 1));
-     for (bool keep : { true, false }) {
+     // BF16 q, k, v: one token at a time and the chunked kernel (both with a strided v), KDA, replay (KDA too) with both

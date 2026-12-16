@@ -1,4 +1,4 @@
-From 1a943fb4724d531a62da7257aa666970b5a1cd14 Mon Sep 17 00:00:00 2001
+From 1e1d834533bfb88a8c97f841424c027f6c924415 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Wed, 7 Oct 2026 20:55:41 +0200
 Subject: [PATCH] qwen4exp: build the hyper-connection inject product with its
@@ -18,10 +18,10 @@ Claude-Session: https://claude.ai/code/session_01C6MCJC4HTKxvuGjKjqDuqQ
  1 file changed, 3 insertions(+)
 
 diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
-index 83c00b2ff..11ebdbff3 100644
+index c907e0f37..f817c0dc7 100644
 --- a/src/models/qwen4exp.cpp
 +++ b/src/models/qwen4exp.cpp
-@@ -422,6 +422,9 @@ llama_model_qwen4exp::graph::build_hc_mix(
+@@ -429,6 +429,9 @@ llama_model_qwen4exp::graph::build_hc_mix(
      if (!w_down_inject && w_inject) {
          inject = ggml_scale(ctx0, build_lora_mm(w_inject, xn), 1.0f / (float) hc);
          cb(inject, "hc_inject", il);
