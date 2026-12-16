@@ -52,55 +52,9 @@ if [[ $code != 200 ]]; then
   exit 1
 fi
 
-# Ask the socket, not the pid file. The file goes stale when anyone starts a
-# backend by hand.
-pid=$(pid_on_port "$port")
-[[ -z ${pid:-} ]] && pid=$(cat "$RUN/$name.pid" 2>/dev/null || true)
-if [[ -n ${pid:-} ]] && kill -0 "$pid" 2>/dev/null && ! ours "$pid"; then
-  echo "$name: pid $pid is something else now, leaving it alone" >&2
-  exit 1
-fi
-if [[ -n ${pid:-} ]] && kill -0 "$pid" 2>/dev/null; then
-  echo "stopping $name..."
-  kill "$pid"
-  for _ in $(seq 60); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
-  # Check `ours` again before SIGKILL. Linux reuses pids while llama-server is
-  # still releasing 124 GiB.
-  kill -0 "$pid" 2>/dev/null && ours "$pid" && kill -9 "$pid" 2>/dev/null
-fi
-
-# Put the model pages on the node that will read them. The gpu backend's
-# --preferred=0 puts a page it faults in the mirrored copy on node 0, so a full
-# start-all places each copy first (place_copies). Do the same for the copy this
-# backend reads. Set PLACE_COPIES=0 to skip.
-if [[ ${PLACE_COPIES:-1} == 1 ]]; then
-  read -ra place_nodes <<<"$(printf '%s\n' $rest | sed -n 's/^NODE=//p' | tail -1 | tr ',' ' ')"
-  # A row with no NODE is no instruction to place anything. place_copies with
-  # no node argument reads every node with a copy, which for one backend's
-  # restart is both copies. A row that wants both says NODE=0,1.
-  (( ${#place_nodes[@]} )) && place_copies "${place_nodes[@]}"
-fi
-
-echo "starting $name..."
-keep_log "$name"
-# BACKEND_ROW: common.sh sets these again after config.local.sh. The
-# environment overrides come last in it, so they still win over the row.
-PORT=$port env BACKEND_ROW="${env[*]}" "${env[@]}" nohup "$ROOT/bin/$script" > "$RUN/$name.log" 2>&1 &
-started=$!
-echo $started > "$RUN/$name.pid"
-sleep 2
-# Watch the process as well as the port. A backend that dies at load must not
-# be waited on for forty minutes and then resumed.
-up=0
-for _ in $(seq 480); do
-  # -f: a loading llama-server answers /health with 503, and plain -s
-  # took that for up. A backend that then died at load was put in service.
-  curl -sf -m 3 "http://127.0.0.1:$port/health" >/dev/null 2>&1 && { up=1; break; }
-  kill -0 "$started" 2>/dev/null || break
-  sleep 5
-done
-row_wins "$name"
-if [[ $up != 1 ]]; then
+# run-lib stops it, places its copies and starts it. It refuses to start on
+# a port something else holds.
+if ! restart_backend "$name" "$port" "$script" "${env[@]}"; then
   echo "$name did not come up. See $RUN/$name.log" >&2
   echo "it is back in service and down: its turns get a 503" >&2
   exit 1

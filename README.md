@@ -242,13 +242,15 @@ outgrows one backend can never move back to it.
 By default the router starts one `llama-server` on :8080. That instance both
 prefills and generates. A single instance needs no further configuration.
 
-For more than one instance, set two tables and keep them in step:
+For more than one instance, set one table. `ROUTER_BACKENDS` in
+`config.local.sh` names a JSON file with a row for each instance:
 
-- `BACKENDS` in `config.local.sh` names what `start-all.sh` starts,
-  `stop-all.sh` stops and `bin/restart-backend.sh` restarts. Write one
-  `name port script [VAR=…]` a line.
-- `ROUTER_BACKENDS` names a JSON file. It holds the same set, plus `prefill`,
-  `generate` and `pref`. `pref` orders where a turn generates, lowest first.
+- `name`, `url`, `prefill`, `generate` and `pref` tell the router where to
+  send a turn. `pref` orders where a turn generates, lowest first.
+- `launch` tells `start-all.sh` and `bin/restart-backend.sh` how to start the
+  instance: its script, then `VAR=value` words. A row with no `launch` runs
+  on another machine. The port is the url's, so a launch does not set
+  `PORT`.
 
 To prefill is to read a prompt. That work is compute bound, and it runs for
 tens of minutes. To generate is to write the reply. That work is memory bound,
@@ -292,19 +294,17 @@ own pool: its own backends, conversations, openings, generate queue and
 store. A turn, a parked copy or an opening never moves from one model to
 another. A router with one model needs none of this, and behaves as before.
 
-- Each row of `BACKENDS` sets its model: `MODEL`, `ALIAS`, `DRAFT`,
-  `DRAFT_TYPE`, `CTX` and the sampling. `ALIAS` is the model's name. Every
-  row needs `ALIAS`, the default model's rows too: each launch script has an
-  alias of its own. A row that sets `MODEL` also sets `DRAFT` (or
-  `DRAFT_TYPE=none`) and `MMPROJ` (or `VISION=0`). Only a row sets `MODEL`,
-  `ALIAS`, `TEMP`, `TOP_P`, `TOP_K` and `MIN_P`: the shell and
+- Each row names its `model`. The backend starts with that name as its
+  `ALIAS`, so a launch does not set `ALIAS`. The router keeps a backend out
+  of service while it reports another name, and the dashboard says why.
+- A row's `launch` sets the rest of its model: `MODEL`, `DRAFT`,
+  `DRAFT_TYPE`, `CTX` and the sampling. A launch that sets `MODEL` also sets
+  `DRAFT` (or `DRAFT_TYPE=none`) and `MMPROJ` (or `VISION=0`). Only a row
+  sets `MODEL`, `ALIAS`, `TEMP`, `TOP_P`, `TOP_K` and `MIN_P`: the shell and
   `config.local.sh` do not.
-- A row value wins over the same name in `config.local.sh`. Before rows
-  named a model, the config won. The start and restart scripts print each
-  row value that wins over a different value in the config.
-- Each row of the JSON table names its `model`, the same name. The router
-  keeps a backend out of service while it reports another name, and the
-  dashboard says why.
+- A launch value wins over the same name in `config.local.sh`. The start
+  and restart scripts print each one that wins over a different value in
+  the config.
 - `DEFAULT_MODEL` names the model that a request goes to when its `model`
   field names no model the router serves. Clients send names of their own,
   so most requests go there.

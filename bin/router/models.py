@@ -7,7 +7,7 @@ from .protocol.body import wants_stream
 from .protocol.sse import opening_event
 from .pool.pool import Pool
 from .settings import model_tuning
-from .store.files import Store
+from .store.files import Store, store_for
 
 GIB = 1024 ** 3
 
@@ -49,13 +49,6 @@ def refuse_unmarked_copies(store, default):
             f"them, write {default} into {store.mark}. Otherwise set "
             f"DEFAULT_MODEL to the model that made them, or move the copies "
             f"away. Then start again")
-
-
-def store_for(model, default, run, block_dir=None):
-    """The store of one model. Every model but the default has a folder of
-    its own name, which its backends' --slot-save-path must name too
-    (bin/common.sh)."""
-    return Store(run, block_dir, model if model != default else None)
 
 
 class Models:

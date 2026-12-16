@@ -2,8 +2,9 @@
 
 import json, os, re
 from pathlib import Path
+from urllib.parse import urlsplit
 from .settings import handoff_on
-from .store.files import DEFAULT_MARK, STORE_SUFFIXES
+from .store.files import DEFAULT_MARK, STORE_SUFFIXES, store_for
 
 # A prefill is compute bound for tens of minutes. A generation is memory
 # bound for seconds. A turn moves forward in `pref` to the first instance
@@ -11,7 +12,7 @@ from .store.files import DEFAULT_MARK, STORE_SUFFIXES
 # long prompt blocks every other slot on it.
 DEFAULT_BACKENDS = [
     {"name": "solo", "url": "http://127.0.0.1:8080", "pref": 0,
-     "prefill": True, "generate": True, "node": 0},
+     "prefill": True, "generate": True, "node": 0, "launch": "qwen-mtp.sh"},
 ]
 
 
@@ -57,6 +58,67 @@ def read_table(env=None):
         check_rows(rows, whence if model is None
                    else f"{whence} for model {model}", env)
     return table, settings, whence
+
+
+def run_dir(env):
+    """The run directory: RUN, else run/ in the checkout."""
+    # bin/router/backends.py -> the checkout
+    return Path(env.get("RUN") or Path(__file__).resolve().parents[2] / "run")
+
+
+def card_loaded(run, models, default):
+    """The model on the card: the one the router loaded last
+    (RUN/card-loaded) when a row still serves it, else the default."""
+    state = Path(run) / "card-loaded"
+    said = state.read_text().strip() if state.exists() else None
+    return said if said in models else default
+
+
+LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
+# A launch line does not say what the table says: the port is the url's, the
+# model is ALIAS, and the model names the folder of its slot files.
+TABLE_WORDS = ("PORT", "ALIAS", "SLOT_DIR")
+
+
+def launch_rows(table, env):
+    """The backends this machine starts, in table order: one
+    "name port script [VAR=value ...]" line for each row with a `launch`.
+    The table gives each line its ALIAS and SLOT_DIR. A row with no
+    `launch` runs somewhere else."""
+    _, default = models_in(table, env)
+    run = run_dir(env)
+    if any(char.isspace() for char in str(run)):
+        raise SystemExit(f"[router] RUN is {str(run)!r}. A launch line is "
+                         f"words, and its SLOT_DIR is under RUN: give RUN a "
+                         f"path with no space")
+    lines = []
+    for be in table:
+        if be.get("launch") is None:
+            continue
+        words = be["launch"].split() if isinstance(be["launch"], str) else []
+        if not words:
+            raise SystemExit(f"[router] backend {be['name']} has a launch "
+                             f"with no script")
+        said = sorted({word.split("=", 1)[0] for word in words[1:]}
+                      & set(TABLE_WORDS))
+        if said:
+            raise SystemExit(f"[router] the launch of backend {be['name']} "
+                             f"sets {', '.join(said)}. The table says that: "
+                             f"the port is the url's, the model is ALIAS")
+        url = urlsplit(be["url"])
+        try:
+            port = url.port
+        except ValueError:
+            port = None
+        if url.hostname not in LOCAL_HOSTS or port is None:
+            raise SystemExit(f"[router] backend {be['name']} is started here, "
+                             f"so its url is http://127.0.0.1:<port>, not "
+                             f"{be['url']}")
+        model = be.get("model")
+        words += [f"ALIAS={model}"] if model else []
+        words.append(f"SLOT_DIR={store_for(model, default, run).slots}")
+        lines.append(" ".join([be["name"], str(port), *words]))
+    return lines
 
 
 # One part of a path: the name of a model other than the default names its

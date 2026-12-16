@@ -5,15 +5,11 @@ its arguments, so no model loads and no server starts.
 """
 import os
 import subprocess
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 BIN = Path(__file__).resolve().parent.parent / "bin"
-sys.path.insert(0, str(BIN))
-
-import router
 
 FAKE_SERVER = '#!/bin/sh\necho "nice=$(nice) $* kv_rows_disable=${LLAMA_KV_ROWS_DISABLE-unset}"\n'
 
@@ -236,33 +232,24 @@ class ARowNamesItsModel(unittest.TestCase):
 
 
 class TheSlotFolderIsTheRouters(unittest.TestCase):
-    """The router reads a model's slot files where its backends write them.
-    Both sides take the folder from the row's alias and DEFAULT_MODEL."""
+    """A backend writes its slot files in the folder its row names. The row's
+    SLOT_DIR comes from the router's table (`python3 -m router.rows`), so the
+    router reads the same folder (tests/test_one_table.py)."""
 
-    def slot_path(self, **row):
+    def slot_path(self, run, **row):
+        code, out, err = launch("qwen-mtp.sh", RUN=run, **row)
+        self.assertEqual(code, 0, err)
+        return Path(flag(out, "--slot-save-path"))
+
+    def test_a_backend_writes_in_the_folder_its_row_names(self):
         with tempfile.TemporaryDirectory() as run:
-            code, out, err = launch("qwen-mtp.sh", RUN=run, **row)
-            self.assertEqual(code, 0, err)
-            return Path(flag(out, "--slot-save-path")).relative_to(run)
+            self.assertEqual(self.slot_path(run, SLOT_DIR=f"{run}/slots/beta"),
+                             Path(run) / "slots" / "beta")
 
-    def folder(self, model, default):
-        return router.store_for(model, default, Path("run")).slots.relative_to("run")
-
-    def test_another_model_writes_in_the_folder_the_router_reads(self):
-        self.assertEqual(self.slot_path(ALIAS="beta", DEFAULT_MODEL="alpha"),
-                         self.folder("beta", "alpha"))
-
-    def test_the_default_model_writes_where_it_always_did(self):
-        self.assertEqual(self.slot_path(ALIAS="alpha", DEFAULT_MODEL="alpha"),
-                         self.folder("alpha", "alpha"))
-
-    def test_no_default_model_writes_where_it_always_did(self):
-        self.assertEqual(self.slot_path(), self.folder(None, None))
-
-    def test_an_alias_that_cannot_be_a_folder_is_refused(self):
-        code, _, err = launch("qwen-mtp.sh", ALIAS="a/b", DEFAULT_MODEL="alpha")
-        self.assertNotEqual(code, 0)
-        self.assertIn("ALIAS", err)
+    def test_a_backend_started_by_hand_writes_in_run_slots(self):
+        with tempfile.TemporaryDirectory() as run:
+            self.assertEqual(self.slot_path(run, ALIAS="beta"),
+                             Path(run) / "slots")
 
 
 class TheRowWinsOverTheConfigFile(unittest.TestCase):

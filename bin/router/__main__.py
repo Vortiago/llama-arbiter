@@ -2,7 +2,7 @@
 
 import argparse, os, signal, socket, subprocess, sys, threading, time
 from pathlib import Path
-from .backends import models_in, read_table
+from .backends import card_loaded, models_in, read_table, run_dir
 from .card import Card
 from .models import build_models
 from .settings import Tuning
@@ -19,8 +19,7 @@ def build(env=None):
     fails here rather than at the import of whatever asked for it."""
     env = os.environ if env is None else env
     tuning = Tuning.from_env(env)
-    # bin/router/__main__.py -> the checkout
-    run = env.get("RUN") or Path(__file__).resolve().parents[2] / "run"
+    run = run_dir(env)
     events = EventLog(env.get("CACHE_LOG_DIR") or run, on=tuning.cache_log)
     table, settings, whence = read_table(env)
     _, default = models_in(table, env)
@@ -57,9 +56,8 @@ def card_for(models, env, events):
     model's), and waits until the new model's pool sees them up."""
     if env.get("CARD_TURNS") != "1":
         return None
-    state = Path(env.get("RUN") or Path(__file__).resolve().parents[2] / "run") / "card-loaded"
-    said = state.read_text().strip() if state.exists() else None
-    loaded = said if said in models.pools else models.default
+    state = run_dir(env) / "card-loaded"
+    loaded = card_loaded(run_dir(env), list(models.pools), models.default)
     command = env.get("SWAP_CMD") or str(Path(__file__).resolve().parents[1] / "swap-model.sh")
     ready = float(env.get("SWAP_UP_TIMEOUT") or 600)
 
@@ -68,17 +66,10 @@ def card_for(models, env, events):
         done = subprocess.run([command, old, new])
         if done.returncode != 0:
             raise RuntimeError(f"{command} {old} {new} exited with {done.returncode}")
-        # Both models' backends restarted or stopped: no slot holds a cache.
         for model in (old, new):
-            pool = models.pools[model]
-            with pool.cv:
-                for be in pool.backends:
-                    pool.forget_slots(be["name"])
-        pool = models.pools[new]
-        with pool.cv:
-            if not pool.cv.wait_for(lambda: all(be["up"] for be in pool.backends),
-                                    timeout=ready):
-                raise RuntimeError(f"the {new} backends did not come up in {ready:.0f} s")
+            models.pools[model].lost_every_slot()
+        if not models.pools[new].wait_up(ready):
+            raise RuntimeError(f"the {new} backends did not come up in {ready:.0f} s")
         state.write_text(new + "\n")
 
     state.write_text(loaded + "\n")

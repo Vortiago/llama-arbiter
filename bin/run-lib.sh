@@ -28,7 +28,9 @@ wait_for() { # wait_for <port> <name> <seconds> [path]
   local port=$1 name=$2 limit=$3 path=${4:-/health} waited=0
   while (( waited < limit )); do
     alive "$name" || { echo "$name stopped. See $RUN/$name.log" >&2; return 1; }
-    curl -sf "http://127.0.0.1:$port$path" >/dev/null 2>&1 && { echo "  $name ready on :$port"; return 0; }
+    # -m: a server that takes the connection and never answers must not hang
+    # the wait.
+    curl -sf -m 3 "http://127.0.0.1:$port$path" >/dev/null 2>&1 && { echo "  $name ready on :$port"; return 0; }
     sleep 3; waited=$((waited + 3))
   done
   echo "$name did not start within ${limit}s" >&2; return 1
@@ -42,10 +44,19 @@ row_wins() {
   return 0
 }
 
+# port_free <name> <port>: nothing listens on the port. A second server on
+# a held port dies at bind, after its prime read the whole model.
+port_free() {
+  local holder
+  holder=$(pid_on_port "$2")
+  [[ -z $holder ]] || { echo "$1: port $2 is held by pid $holder, not starting" >&2; return 1; }
+}
+
 # The one place a backend starts. The trailing arguments are the VAR=value
-# words from its row in the BACKENDS table.
+# words of its row's launch line in the table (python3 -m router.rows).
 start_backend() { # start_backend <name> <port> <script> [VAR=value ...]
   local name=$1 port=$2 script=$3; shift 3
+  port_free "$name" "$port" || return 1
   echo "starting $name..."
   local began=$SECONDS
   keep_log "$name"
@@ -76,15 +87,18 @@ row_model() {
 # start_backends [model]: start the rows of one model, or every row, in table
 # order. One at a time: each backend reads its weights to warm its page cache,
 # and a second instance on the same socket maps what the first one read.
-# Stops at the first backend that does not come up.
+# Stops at the first backend that does not come up. A model that no row
+# launches fails: a row with no launch runs on another machine, and a swap
+# would wait for a backend nobody starts.
 start_backends() {
-  local want=${1-} name port script rest
+  local want=${1-} name port script rest started=0
   while read -r name port script rest; do
     [[ -n $name ]] || continue
     # shellcheck disable=SC2086  # rest is a list of VAR=value words, by design
     [[ -z $want || $(row_model $rest) == "$want" ]] || continue
     # shellcheck disable=SC2086
     start_backend "$name" "$port" "$script" $rest || return 1
+    started=1
     # A backend that turns the prefill split on pays a one-time expert pin on
     # its first split. Do it now, before the readers start and take the memory
     # bus. Set WARM_MOE_SPLIT=0 to skip it and let the first prompt pay instead.
@@ -92,14 +106,45 @@ start_backends() {
       warm_moe_split "$port"
     fi
   done < <(backend_rows)
+  [[ -z $want ]] || (( started )) || { echo "no row of the table launches model $want" >&2; return 1; }
 }
 
-# stop_backend <name> [patience]: stop one backend by its pid file and its port. The launch
-# scripts exec, so the pid is the server itself, and it needs time to release
-# its memory: `patience` seconds (30), then SIGKILL. Check /proc before each
-# kill: a pid file goes stale when anyone starts a backend by hand, and Linux
-# reuses pids.
+# stop_backend <name> [patience]: stop one backend and drop the RAM copies
+# its start recorded.
 stop_backend() {
+  stop_server "$@"
+  drop_recorded_ram_copies "$1"
+}
+
+# restart_backend <name> <port> <script> [VAR=value ...]: stop one backend,
+# place its copies, start it again. The RAM copies stay: prime reuses a copy
+# that is there. The port is the row's, also when no start recorded one.
+restart_backend() {
+  local name=$1 port=$2 word dir nodes=()
+  echo "$port" > "$RUN/$name.port"
+  # 60 s: llama-server can take that long to release 124 GiB.
+  stop_server "$name" 60
+  port_free "$name" "$port" || return 1
+  # start_backend records the copies of the new launch. A copy only the old
+  # record names would stay in RAM with no record of it.
+  if [[ -f $RUN/$name.ram ]]; then
+    while read -r dir; do drop_ram_dir "$dir"; done < <(
+      comm -23 <(sort -u "$RUN/$name.ram") <(ram_dirs "${@:4}" | sort -u))
+  fi
+  # The gpu backend's --preferred=0 puts a page it faults in the mirrored
+  # copy on node 0, so place the copies this backend reads first. A row with
+  # no NODE is no instruction to place anything. Set PLACE_COPIES=0 to skip.
+  for word in "${@:4}"; do [[ $word == NODE=* ]] && IFS=, read -ra nodes <<< "${word#NODE=}"; done
+  [[ ${PLACE_COPIES:-1} == 1 ]] && (( ${#nodes[@]} )) && place_copies "${nodes[@]}"
+  start_backend "$@"
+}
+
+# stop_server <name> [patience]: stop one backend's server by its pid file
+# and its port. The launch scripts exec, so the pid is the server itself, and
+# it needs time to release its memory: `patience` seconds (30), then SIGKILL.
+# Check /proc before each kill: a pid file goes stale when anyone starts a
+# backend by hand, and Linux reuses pids.
+stop_server() {
   local name=$1 patience=${2:-30} file=$RUN/$1.pid pid port pids=()
   # The pid file and the port start_backend recorded: the file goes stale
   # when a launch dies or anyone starts a backend by hand, and a server still
@@ -112,13 +157,17 @@ stop_backend() {
       echo "stopping $name ($pid)"
       kill "$pid" 2>/dev/null
       for _ in $(seq "$patience"); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
-      kill -0 "$pid" 2>/dev/null && ours "$pid" && kill -9 "$pid" 2>/dev/null
+      if kill -0 "$pid" 2>/dev/null && ours "$pid"; then
+        kill -9 "$pid" 2>/dev/null
+        # The socket closes after the memory is released: a start now
+        # finds the port still held.
+        for _ in $(seq 30); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
+      fi
     elif kill -0 "$pid" 2>/dev/null; then
       echo "$name: pid $pid is something else now, leaving it alone" >&2
     fi
   done
   rm -f "$file" "$RUN/$name.port"
-  drop_recorded_ram_copies "$name"
   return 0
 }
 
@@ -182,20 +231,10 @@ drop_ram_copies() {
 }
 
 # card_model: with CARD_TURNS=1, the model whose backends start: the one the
-# router loaded last (RUN/card-loaded), or DEFAULT_MODEL when no row serves
-# that one, or the first row's model as the router takes it. Never empty for a
-# table that names a model: start_backends with no model starts every row.
-# The router reads the same file (card_for in router/__main__.py).
+# router loaded last (RUN/card-loaded), else the default. The router's own
+# rule (card_loaded in bin/router/backends.py) answers.
 card_model() {
-  local model name port script rest first=
-  model=$(cat "$RUN/card-loaded" 2>/dev/null || true)
-  while read -r name port script rest; do
-    # shellcheck disable=SC2086
-    [[ -z $first ]] && first=$(row_model $rest)
-    # shellcheck disable=SC2086
-    [[ -n $model && $(row_model $rest) == "$model" ]] && { echo "$model"; return 0; }
-  done < <(backend_rows)
-  echo "${DEFAULT_MODEL:-$first}"
+  RUN=$RUN PYTHONPATH="$ROOT/bin${PYTHONPATH:+:$PYTHONPATH}" python3 -m router.rows card-model
 }
 
 # The one place the router starts. Source common.sh first: it reads
