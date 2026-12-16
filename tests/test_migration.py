@@ -3643,6 +3643,20 @@ class ASlotRateIsNullUntilOneIsMeasured(unittest.TestCase):
         self.pool._read_slots(self.be, self.slots(10))
         self.assertEqual(self.be["stats"]["tg_live"], 0.0)
 
+    def test_a_backend_total_counts_only_the_slots_doing_that_work(self):
+        """A slot keeps its last rate once it stops. The live total is what
+        runs now: an idle backend reads 0, not the rate of its last turn."""
+        self.pool._read_slots(self.be, self.slots(10))
+        self.be["slot_prev"][0]["since"] -= SANDBOX.tuning.rate_window + 1
+        self.pool._read_slots(self.be, self.slots(30))
+        self.assertGreater(self.be["stats"]["tg_live"], 0.0)
+        idle = self.slots(30)
+        idle[0]["is_processing"] = False
+        self.pool._read_slots(self.be, idle)
+        self.assertGreater(self.be["slots_detail"][0]["tg_rate"], 0.0)
+        self.assertEqual(self.be["stats"]["tg_live"], 0.0)
+        self.assertEqual(self.be["stats"]["pp_live"], 0.0)
+
 
 class SlotTimeHistory(unittest.TestCase):
     """Slot-seconds by phase, a bucket a minute, from the poll."""

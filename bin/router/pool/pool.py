@@ -567,10 +567,13 @@ class Pool:
         be["slot_prev"], detail = slot_state(
             raw, be.get("slot_prev") or {}, self.tuning.rate_window, time.time())
         be["slots_detail"] = detail
-        # The sum of the slots, not /metrics' lifetime average.
+        # The sum of the slots, not /metrics' lifetime average. Only the slots
+        # doing that work now: a slot keeps the rate of its last turn.
         stat = be.setdefault("stats", {})
-        stat["pp_live"] = round(sum(d["pp_rate"] or 0 for d in detail), 1)
-        stat["tg_live"] = round(sum(d["tg_rate"] or 0 for d in detail), 1)
+        stat["pp_live"] = round(sum(d["pp_rate"] or 0 for d in detail
+                                    if d["phase"] == "reading"), 1)
+        stat["tg_live"] = round(sum(d["tg_rate"] or 0 for d in detail
+                                    if d["phase"] == "generating"), 1)
 
     def _watch(self):
         """Check each backend. Read its slot count, context size and
