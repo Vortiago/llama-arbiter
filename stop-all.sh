@@ -16,7 +16,8 @@ for file in "$RUN"/*.pid; do
   [[ $name == router ]] || others+=("$name")
 done
 
-# run-lib.sh reads no config. stop_backend checks /proc before each kill.
+# run-lib.sh reads no config. stop_backend checks the process (`ours`)
+# before each kill.
 source "$ROOT/bin/run-lib.sh"
 
 # The router stops first, while the backends are still up. It copies every
