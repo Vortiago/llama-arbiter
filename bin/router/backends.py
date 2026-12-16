@@ -87,6 +87,10 @@ def launch_rows(table, env):
     `launch` runs somewhere else."""
     _, default = models_in(table, env)
     run = run_dir(env)
+    if any(char.isspace() for char in str(run)):
+        raise SystemExit(f"[router] RUN is {str(run)!r}. A launch line is "
+                         f"words, and its SLOT_DIR is under RUN: give RUN a "
+                         f"path with no space")
     lines = []
     for be in table:
         if be.get("launch") is None:

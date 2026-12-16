@@ -183,7 +183,7 @@ class StartAll(unittest.TestCase):
     """start-all.sh in a root of its own: common.sh and run-lib.sh are stubs,
     so nothing starts. drop_cache says when it ran."""
 
-    def start_all(self, **env):
+    def start_all(self, lib="", code=0, **env):
         root = Path(tempfile.mkdtemp(prefix="start-all-"))
         self.addCleanup(subprocess.run, ["rm", "-rf", str(root)])
         (root / "bin").mkdir()
@@ -195,12 +195,18 @@ class StartAll(unittest.TestCase):
         (root / "bin" / "run-lib.sh").write_text(
             'backend_names() { :; }; alive() { return 1; }; place_copies() { echo placed; }; '
             'start_backends() { echo "started ${1-}"; }; start_router() { echo router; }; '
-            'card_model() { echo alpha; }; drop_ram_copies() { echo dropped ram; }\n')
+            'card_model() { echo alpha; }; drop_ram_copies() { echo dropped ram; }\n' + lib)
         done = subprocess.run(["bash", str(root / "start-all.sh")],
                               env={"PATH": os.environ["PATH"], "HOME": str(root), **env},
                               capture_output=True, text=True, timeout=30)
-        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.returncode != 0, code != 0, done.stderr)
         return done.stdout
+
+    def test_a_card_model_that_fails_starts_no_backend(self):
+        # An empty model starts every row: every model on the one card.
+        out = self.start_all("card_model() { return 1; }\n", code=1,
+                             PLACE_COPIES="0", CARD_TURNS="1")
+        self.assertNotIn("started", out)
 
     def test_placing_copies_drops_the_stale_cache_first(self):
         out = self.start_all(PLACE_COPIES="1")
@@ -224,7 +230,7 @@ class RestartAll(unittest.TestCase):
     """restart-all.sh in a root of its own: common.sh, run-lib.sh and
     restart-backend.sh are stubs that say what they were asked."""
 
-    def restart_all(self, **env):
+    def restart_all(self, card_model="echo alpha", code=0, **env):
         root = Path(tempfile.mkdtemp(prefix="restart-all-"))
         self.addCleanup(subprocess.run, ["rm", "-rf", str(root)])
         (root / "bin").mkdir()
@@ -234,7 +240,7 @@ class RestartAll(unittest.TestCase):
         (root / "bin" / "run-lib.sh").write_text(
             lib + '\nbackend_rows() { printf "%s\\n" "$ROWS" | sed "/^$/d"; }\n'
             'alive() { [[ $1 == router || $1 == a0 ]]; }\n'
-            'card_model() { echo alpha; }\n'
+            f'card_model() {{ {card_model}; }}\n'
             'start_backend() { echo "start $1"; }\n')
         (root / "bin" / "restart-backend.sh").write_text('#!/bin/sh\necho "restart $1"\n')
         (root / "bin" / "restart-router.sh").write_text('#!/bin/sh\necho "restart router"\n')
@@ -246,9 +252,12 @@ class RestartAll(unittest.TestCase):
                               env={"PATH": os.environ["PATH"], "HOME": str(root),
                                    "ROWS": TABLE, "DEFAULT_MODEL": "alpha", **env},
                               capture_output=True, text=True, timeout=30)
-        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.returncode != 0, code != 0, done.stderr)
         return [line for line in done.stdout.splitlines()
                 if line.startswith(("start ", "restart "))]
+
+    def test_a_card_model_that_fails_starts_no_backend(self):
+        self.assertEqual(self.restart_all("return 1", code=1, CARD_TURNS="1"), [])
 
     def test_card_turns_start_no_backend_of_a_swapped_out_model(self):
         # beta is off the card: starting its rows put both models on it.
@@ -329,6 +338,37 @@ class Lifecycle(unittest.TestCase):
     def test_a_backend_that_dies_at_load_fails_its_restart(self):
         done = self.lib("restart_backend a0 1 dies.sh", HEALTH="7")
         self.assertNotEqual(done.returncode, 0)
+
+    def test_a_restart_drops_the_ram_copies_its_launch_no_longer_names(self):
+        # No record names the old folder after the restart: it stayed in RAM.
+        old = Path(tempfile.mkdtemp(prefix="ram-old-", dir="/dev/shm"))
+        self.addCleanup(subprocess.run, ["rm", "-rf", str(old)])
+        (self.run_dir / "a0.ram").write_text(f"{old}\n")
+        done = self.lib(f"restart_backend a0 1 lives.sh LLAMA_NUMA_MIRROR=1:/m/={self.ram}/")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertFalse(old.exists())
+        self.assertTrue(self.ram.exists())
+
+    def test_a_restart_on_a_port_something_else_holds_places_nothing(self):
+        # Placing reads the whole model: minutes, for a start that is refused.
+        pid, port = StopBackend.listener(self, "not-a-backend")
+        done = self.lib(f"place_copies() {{ echo placed; }}; restart_backend a0 {port} lives.sh NODE=0",
+                        PLACE_COPIES="1")
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("held", done.stderr)
+        self.assertNotIn("placed", done.stdout)
+        self.assertTrue(alive(pid))
+
+    def test_a_health_check_that_hangs_is_given_up(self):
+        # A backend that takes the connection and never answers hung the
+        # restart, with the backend drained.
+        (self.root / "fake" / "curl").write_text(
+            '#!/bin/bash\nfor a; do [[ $a == -m ]] && exit 28; done\nsleep 100\n')
+        (self.run_dir / "a0.pid").write_text(f"{fake_backend(self)}\n")
+        began = time.monotonic()
+        done = self.lib("wait_for 1 a0 3")
+        self.assertNotEqual(done.returncode, 0)
+        self.assertLess(time.monotonic() - began, 30)
 
     def test_no_backend_starts_on_a_port_something_else_holds(self):
         pid, port = StopBackend.listener(self, "not-a-backend")

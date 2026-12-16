@@ -44,7 +44,10 @@ drop_ram_copies
 # With CARD_TURNS=1 the models take turns on one card: only the loaded
 # model's backends start, and the router swaps (bin/swap-model.sh).
 if [[ ${CARD_TURNS:-0} == 1 ]]; then
-  start_backends "$(card_model)"
+  # Its own line: set -e stops at a failed assignment, not at a failed
+  # argument, and an empty model starts every row.
+  loaded=$(card_model)
+  start_backends "$loaded"
 else
   start_backends
 fi

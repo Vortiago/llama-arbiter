@@ -110,7 +110,12 @@ NODE=${NODE:-0}        # 0 is the node with the GPU
 # row with a `launch`. start-all.sh starts them in this order, and
 # bin/restart-backend.sh restarts one by name. Read once, here: a table the
 # router refuses stops the script now, and not silently in a loop that reads
-# no rows.
+# no rows. BACKENDS was the scripts' own table: a config that still sets it
+# would start none of its rows.
+[[ -z ${BACKENDS+set} ]] || {
+  echo "${0##*/}: BACKENDS is gone. Give each row a \"launch\" in the table ROUTER_BACKENDS names (config.local.example.sh), and unset BACKENDS" >&2
+  exit 1
+}
 BACKEND_ROWS=$(RUN=$RUN PYTHONPATH="$ROOT/bin${PYTHONPATH:+:$PYTHONPATH}" python3 -m router.rows) ||
   exit 1
 

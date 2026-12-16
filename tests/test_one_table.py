@@ -84,6 +84,15 @@ class TheLaunchScriptsReadTheRoutersTable(TableCase):
             self.assertNotEqual(code, 0, word)
             self.assertIn(word.split("=")[0], err)
 
+    def test_a_run_folder_with_a_space_is_refused(self):
+        # A launch line is words: SLOT_DIR=/a b/slots split in two, and
+        # every backend start failed on a word that is no VAR=value.
+        self.run_dir = self.room / "my run"
+        code, out, err = self.rows([row("a0", 8080)])
+        self.assertNotEqual(code, 0)
+        self.assertEqual(out, [])
+        self.assertIn("RUN", err)
+
     def test_a_table_the_router_refuses_is_refused_here(self):
         code, out, err = self.rows([row("a0", 8080), row("a0", 8081)])
         self.assertNotEqual(code, 0)
@@ -141,6 +150,16 @@ class BackendRows(TableCase):
         self.assertNotEqual(code, 0)
         self.assertNotIn("went on", out)
         self.assertIn("twice", err)
+
+    def test_a_config_that_still_sets_backends_stops_the_script(self):
+        # The scripts read no BACKENDS now. A config that kept it started
+        # none of its rows, and a swap waited for backends nobody started.
+        config = self.room / "config.local.sh"
+        config.write_text('BACKENDS="a0 8080 qwen-mtp.sh"\n')
+        code, out, err = self.common("echo went on", CONFIG_LOCAL=str(config))
+        self.assertNotEqual(code, 0)
+        self.assertNotIn("went on", out)
+        self.assertIn("BACKENDS", err)
 
 
 if __name__ == "__main__":

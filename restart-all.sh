@@ -36,7 +36,9 @@ fi
 # another model is swapped out, not down: starting it puts two models on the
 # card.
 loaded=
-[[ ${CARD_TURNS:-0} == 1 ]] && loaded=$(card_model)
+if [[ ${CARD_TURNS:-0} == 1 ]]; then
+  loaded=$(card_model) || { echo "no card model, so no backend moves" >&2; exit 1; }
+fi
 
 # Stop at the first backend that does not come back. restart-backend.sh
 # leaves a backend it could not start drained, and carrying on from there

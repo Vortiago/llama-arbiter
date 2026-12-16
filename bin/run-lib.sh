@@ -28,7 +28,9 @@ wait_for() { # wait_for <port> <name> <seconds> [path]
   local port=$1 name=$2 limit=$3 path=${4:-/health} waited=0
   while (( waited < limit )); do
     alive "$name" || { echo "$name stopped. See $RUN/$name.log" >&2; return 1; }
-    curl -sf "http://127.0.0.1:$port$path" >/dev/null 2>&1 && { echo "  $name ready on :$port"; return 0; }
+    # -m: a server that takes the connection and never answers must not hang
+    # the wait.
+    curl -sf -m 3 "http://127.0.0.1:$port$path" >/dev/null 2>&1 && { echo "  $name ready on :$port"; return 0; }
     sleep 3; waited=$((waited + 3))
   done
   echo "$name did not start within ${limit}s" >&2; return 1
@@ -42,14 +44,19 @@ row_wins() {
   return 0
 }
 
+# port_free <name> <port>: nothing listens on the port. A second server on
+# a held port dies at bind, after its prime read the whole model.
+port_free() {
+  local holder
+  holder=$(pid_on_port "$2")
+  [[ -z $holder ]] || { echo "$1: port $2 is held by pid $holder, not starting" >&2; return 1; }
+}
+
 # The one place a backend starts. The trailing arguments are the VAR=value
 # words of its row's launch line in the table (python3 -m router.rows).
 start_backend() { # start_backend <name> <port> <script> [VAR=value ...]
-  local name=$1 port=$2 script=$3 holder; shift 3
-  # A second server on a held port dies at bind, after its prime read the
-  # whole model.
-  holder=$(pid_on_port "$port")
-  [[ -z $holder ]] || { echo "$name: port $port is held by pid $holder, not starting" >&2; return 1; }
+  local name=$1 port=$2 script=$3; shift 3
+  port_free "$name" "$port" || return 1
   echo "starting $name..."
   local began=$SECONDS
   keep_log "$name"
@@ -113,10 +120,17 @@ stop_backend() {
 # place its copies, start it again. The RAM copies stay: prime reuses a copy
 # that is there. The port is the row's, also when no start recorded one.
 restart_backend() {
-  local name=$1 port=$2 word nodes=()
+  local name=$1 port=$2 word dir nodes=()
   echo "$port" > "$RUN/$name.port"
   # 60 s: llama-server can take that long to release 124 GiB.
   stop_server "$name" 60
+  port_free "$name" "$port" || return 1
+  # start_backend records the copies of the new launch. A copy only the old
+  # record names would stay in RAM with no record of it.
+  if [[ -f $RUN/$name.ram ]]; then
+    while read -r dir; do drop_ram_dir "$dir"; done < <(
+      comm -23 <(sort -u "$RUN/$name.ram") <(ram_dirs "${@:4}" | sort -u))
+  fi
   # The gpu backend's --preferred=0 puts a page it faults in the mirrored
   # copy on node 0, so place the copies this backend reads first. A row with
   # no NODE is no instruction to place anything. Set PLACE_COPIES=0 to skip.
@@ -143,7 +157,12 @@ stop_server() {
       echo "stopping $name ($pid)"
       kill "$pid" 2>/dev/null
       for _ in $(seq "$patience"); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
-      kill -0 "$pid" 2>/dev/null && ours "$pid" && kill -9 "$pid" 2>/dev/null
+      if kill -0 "$pid" 2>/dev/null && ours "$pid"; then
+        kill -9 "$pid" 2>/dev/null
+        # The socket closes after the memory is released: a start now
+        # finds the port still held.
+        for _ in $(seq 30); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
+      fi
     elif kill -0 "$pid" 2>/dev/null; then
       echo "$name: pid $pid is something else now, leaving it alone" >&2
     fi
