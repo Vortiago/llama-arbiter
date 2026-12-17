@@ -1,8 +1,7 @@
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From 8712c684ffe3a77fb03127393be27b157310675c Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Thu, 17 Dec 2026 00:53:17 +0100
-Subject: [PATCH 11/21] CUDA: run two MMVF products of one activation as one
- launch
+Subject: [PATCH] CUDA: run two MMVF products of one activation as one launch
 
 The GDN alpha and beta projections are two [n_embd, n_v_heads] F32
 matrices applied to the same input. When both run as MMVF on weights and
@@ -14,6 +13,9 @@ columns of F32.
 
 test-backend-ops: MUL_MAT_VEC_PAIR (both outputs checked).
 
+On e14727229: ggml_cuda_should_use_mmvf takes the dst type (#33024), so
+the pair check passes the MUL_MAT's own type.
+
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01NqzAHJXsGE4PcbK3NPrPXL
 ---
@@ -24,10 +26,10 @@ Claude-Session: https://claude.ai/code/session_01NqzAHJXsGE4PcbK3NPrPXL
  4 files changed, 158 insertions(+)
 
 diff --git a/ggml/src/ggml-cuda/fusion.cu b/ggml/src/ggml-cuda/fusion.cu
-index 8584f99f7..14933288e 100644
+index 91f8e1de4..c38b22a6f 100644
 --- a/ggml/src/ggml-cuda/fusion.cu
 +++ b/ggml/src/ggml-cuda/fusion.cu
-@@ -210,6 +210,23 @@ static bool ggml_cuda_mul_mat_joins_mmvq(const ggml_tensor * first, const ggml_t
+@@ -215,6 +215,23 @@ static bool ggml_cuda_mul_mat_joins_mmvq(const ggml_tensor * first, const ggml_t
             node->src[0]->nb[1] == first->src[0]->nb[1];
  }
  
@@ -45,13 +47,13 @@ index 8584f99f7..14933288e 100644
 +           ggml_backend_buffer_get_usage(src0->buffer) != GGML_BACKEND_BUFFER_USAGE_COMPUTE &&
 +           src1->type == GGML_TYPE_F32 && node->type == GGML_TYPE_F32 &&
 +           !ggml_cuda_should_use_mmq_few(src0, src1, nullptr, node, cc) &&
-+           ggml_cuda_should_use_mmvf(src0, src1->type, cc, ggml_cuda_info().devices[device].warp_size, src1->ne[1], false);
++           ggml_cuda_should_use_mmvf(src0, src1->type, node->type, cc, ggml_cuda_info().devices[device].warp_size, src1->ne[1], false);
 +}
 +
  // A single-column MUL_MAT whose result an op right after it reads: the evaluator may fuse the two
  // (bias, scale, GLU), so the grouping below leaves it in place.
  static bool ggml_cuda_mul_mat_may_fuse_next(const ggml_cgraph * cgraph, int node_idx) {
-@@ -3269,6 +3286,26 @@ int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgrap
+@@ -2662,6 +2679,26 @@ int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgrap
          }
      }
  
@@ -79,10 +81,10 @@ index 8584f99f7..14933288e 100644
      if (ggml_cuda_mul_mat_is_mmvq_on_weight(node) && cuda_ctx->stream_context().concurrent_events.empty()) {
          ggml_tensor * multi[GGML_CUDA_MMVQ_MULTI_MAX - 1];
 diff --git a/ggml/src/ggml-cuda/mmvf.cu b/ggml/src/ggml-cuda/mmvf.cu
-index 0abef2385..13d7de1f5 100644
+index 3a0a311a4..96760cb74 100644
 --- a/ggml/src/ggml-cuda/mmvf.cu
 +++ b/ggml/src/ggml-cuda/mmvf.cu
-@@ -833,6 +833,59 @@ void ggml_cuda_mul_mat_vec_f(ggml_backend_cuda_context & ctx, const ggml_tensor
+@@ -959,6 +959,59 @@ void ggml_cuda_mul_mat_vec_f(ggml_backend_cuda_context & ctx, const ggml_tensor
      }
  }
  
@@ -143,10 +145,10 @@ index 0abef2385..13d7de1f5 100644
      ggml_backend_cuda_context & ctx,
      const ggml_tensor * src0, const ggml_tensor * src1, ggml_tensor * dst, const char * src0_dd_i, const float * src1_ddf_i,
 diff --git a/ggml/src/ggml-cuda/mmvf.cuh b/ggml/src/ggml-cuda/mmvf.cuh
-index 5d40bd07a..59ad9ee4d 100644
+index 9bb394b78..0ed5283be 100644
 --- a/ggml/src/ggml-cuda/mmvf.cuh
 +++ b/ggml/src/ggml-cuda/mmvf.cuh
-@@ -5,6 +5,8 @@
+@@ -6,6 +6,8 @@
  void ggml_cuda_mul_mat_vec_f(ggml_backend_cuda_context & ctx, const ggml_tensor * src0, const ggml_tensor * src1, const ggml_tensor * ids, ggml_tensor * dst,
      const ggml_cuda_mm_fusion_args_host * fusion = nullptr);
  
@@ -156,10 +158,10 @@ index 5d40bd07a..59ad9ee4d 100644
      ggml_backend_cuda_context & ctx,
      const ggml_tensor * src0, const ggml_tensor * src1, ggml_tensor * dst, const char * src0_dd_i, const float * src1_ddf_i,
 diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
-index 08d8df2d1..c20ece494 100644
+index 4573c4998..247ed2fd5 100644
 --- a/tests/test-backend-ops.cpp
 +++ b/tests/test-backend-ops.cpp
-@@ -7345,6 +7345,63 @@ struct test_mul_mat_hadamard_signed : public test_case {
+@@ -7483,6 +7483,63 @@ struct test_mul_mat_hadamard_signed : public test_case {
      }
  };
  
@@ -223,7 +225,7 @@ index 08d8df2d1..c20ece494 100644
  // FP4 W4A8 path (GGML_PREC_Q8 on src1 disallows 4-bit activations), or with prec = GGML_PREC_Q4 the W4A4 path requested by the graph
  struct test_mul_mat_w4a8 : public test_mul_mat {
      const ggml_prec prec;
-@@ -14790,6 +14847,15 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+@@ -15607,6 +15664,15 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
      }
      test_cases.emplace_back(new test_mul_mat_hadamard_signed(768, 256, 3));
      test_cases.emplace_back(new test_mul_mat_hadamard_signed(8192, 4096, 2));

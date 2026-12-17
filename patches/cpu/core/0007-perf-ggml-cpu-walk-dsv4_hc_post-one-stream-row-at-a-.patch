@@ -1,4 +1,4 @@
-From b3ac16e42f83f2ffde91398bdd9abc1229fdecaa Mon Sep 17 00:00:00 2001
+From 745354b24bb07046e98c40922f5adc2886b5191c Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Mon, 5 Oct 2026 16:36:33 +0200
 Subject: [PATCH] perf(ggml-cpu): walk dsv4_hc_post one stream row at a time
@@ -41,15 +41,15 @@ token count (33), and the decode and prefill shapes of qwen4exp.
 Co-Authored-By: Claude <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01PSPFwkoM7cKXVVQWfzQpjs
 ---
- ggml/src/ggml-cpu/ops.cpp  | 59 ++++++++++++++++++++++++++++++++++++++
+ ggml/src/ggml-cpu/ops.cpp  | 62 ++++++++++++++++++++++++++++++++++++++
  tests/test-backend-ops.cpp |  7 +++++
- 2 files changed, 66 insertions(+)
+ 2 files changed, 69 insertions(+)
 
 diff --git a/ggml/src/ggml-cpu/ops.cpp b/ggml/src/ggml-cpu/ops.cpp
-index 00df1ce31..39dded5f3 100644
+index 9090baa6a..dc40d9e65 100644
 --- a/ggml/src/ggml-cpu/ops.cpp
 +++ b/ggml/src/ggml-cpu/ops.cpp
-@@ -11820,6 +11820,58 @@ void ggml_compute_forward_dsv4_hc_pre(
+@@ -11856,6 +11856,58 @@ void ggml_compute_forward_dsv4_hc_pre(
  
  // ggml_compute_forward_dsv4_hc_post
  
@@ -105,28 +105,31 @@ index 00df1ce31..39dded5f3 100644
 +    }
 +}
 +
- static void ggml_compute_forward_dsv4_hc_post_f32(
+ template <typename T>
+ static void ggml_compute_forward_dsv4_hc_post_t(
          const ggml_compute_params * params,
-         ggml_tensor * dst) {
-@@ -11872,6 +11924,13 @@ static void ggml_compute_forward_dsv4_hc_post_f32(
+@@ -11908,6 +11960,16 @@ static void ggml_compute_forward_dsv4_hc_post_t(
      const int64_t ir0 = dr * ith;
      const int64_t ir1 = MIN(ir0 + dr, nr);
  
 +    // use_ref keeps the scalar loop, so a CPU-only test compares the row walk against it
-+    const bool rows_contiguous = nbx0 == sizeof(float) && nbr0 == sizeof(float) && nbd0 == sizeof(float);
-+    if (rows_contiguous && !params->use_ref) {
-+        ggml_compute_forward_dsv4_hc_post_rows(x, residual, post, comb, dst, ir0, ir1);
-+        return;
++    // F32 only: BF16 (#34062) keeps the scalar loop
++    if constexpr (std::is_same_v<T, float>) {
++        const bool rows_contiguous = nbx0 == sizeof(float) && nbr0 == sizeof(float) && nbd0 == sizeof(float);
++        if (rows_contiguous && !params->use_ref) {
++            ggml_compute_forward_dsv4_hc_post_rows(x, residual, post, comb, dst, ir0, ir1);
++            return;
++        }
 +    }
 +
      for (int64_t ir = ir0; ir < ir1; ++ir) {
          const int64_t i0     = ir % n_embd;
          const int64_t idst   = (ir / n_embd) % hc;
 diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
-index 94adfef7b..9cc6092a2 100644
+index 24ed62d81..b2d26da7f 100644
 --- a/tests/test-backend-ops.cpp
 +++ b/tests/test-backend-ops.cpp
-@@ -12993,6 +12993,13 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+@@ -13869,6 +13869,13 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
          test_cases.emplace_back(new test_top_k_mask(type, 1001, 4, 70, 16, 3, true, 7, 1, 1, false, true));
          test_cases.emplace_back(new test_top_k_mask(type, 512, 8, 16, 32, 7, true, 5, 1, 4, false, true));
      }
@@ -138,5 +141,5 @@ index 94adfef7b..9cc6092a2 100644
 +    test_cases.emplace_back(new test_dsv4_hc_post(2560, 1, true, true));
 +    test_cases.emplace_back(new test_dsv4_hc_post(2560, 64, true, true));
  
-     // glu ops
-     for (ggml_type type : {GGML_TYPE_F16, GGML_TYPE_F32, GGML_TYPE_BF16}) {
+     for (ggml_type type : {GGML_TYPE_I32, GGML_TYPE_F16, GGML_TYPE_F32}) {
+         test_cases.emplace_back(new test_top_k_rows(type));

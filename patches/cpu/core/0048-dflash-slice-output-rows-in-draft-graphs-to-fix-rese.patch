@@ -1,4 +1,4 @@
-From 20a441a0bac7e6f7e9f907561cc7ed17c251556d Mon Sep 17 00:00:00 2001
+From 83d0f43ee5ee83e9f1373b24f3658174461f23f1 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Wed, 2 Dec 2026 22:18:51 +0800
 Subject: [PATCH] dflash : slice output rows in draft graphs to fix reserve
@@ -33,13 +33,13 @@ with n_ubatch = 512, n_draft_max = 15).
  6 files changed, 49 insertions(+), 17 deletions(-)
 
 diff --git a/src/llama-model.cpp b/src/llama-model.cpp
-index fc63dcead..940cb2032 100644
+index 0d41abe18..876f45e95 100644
 --- a/src/llama-model.cpp
 +++ b/src/llama-model.cpp
-@@ -4158,8 +4158,7 @@ bool llama_model_has_encoder(const llama_model * model) {
-     switch (model->arch) {
+@@ -4200,8 +4200,7 @@ bool llama_model_has_encoder(const llama_model * model) {
          case LLM_ARCH_T5:
          case LLM_ARCH_T5ENCODER:
+         case LLM_ARCH_COHERE_ASR_V2:
 -        case LLM_ARCH_EAGLE3:
 -        case LLM_ARCH_DFLASH:    return true;
 +        case LLM_ARCH_EAGLE3:    return true;
@@ -47,10 +47,10 @@ index fc63dcead..940cb2032 100644
      }
  }
 diff --git a/src/models/dflash.cpp b/src/models/dflash.cpp
-index 04749dfad..a2eb80e38 100644
+index 547640ff3..355ffedd9 100644
 --- a/src/models/dflash.cpp
 +++ b/src/models/dflash.cpp
-@@ -440,7 +440,7 @@ ggml_tensor * llama_model_dflash::graph_base::build_inp_tokens() {
+@@ -485,7 +485,7 @@ ggml_tensor * llama_model_dflash::graph_base::build_inp_tokens() {
      return inp_tokens;
  }
  
@@ -59,7 +59,7 @@ index 04749dfad..a2eb80e38 100644
      const float kq_scale = hparams.f_attention_scale != 0.0f ? hparams.f_attention_scale : 1.0f/sqrtf(float(n_embd_head));
  
      ggml_tensor * inpL = model.dspark_mask_embd
-@@ -548,7 +548,12 @@ ggml_tensor * llama_model_dflash::graph_base::build_layers(ggml_tensor * inp_tok
+@@ -619,7 +619,12 @@ ggml_tensor * llama_model_dflash::graph_base::build_layers(ggml_tensor * inp_tok
          inpL = cur;
      }
  
@@ -73,7 +73,7 @@ index 04749dfad..a2eb80e38 100644
      cb(cur, "result_norm", -1);
  
      res->t_embd = cur;
-@@ -606,8 +611,9 @@ llama_model_dflash::graph_dflash::graph_dflash(const llm_graph_params & params)
+@@ -677,8 +682,9 @@ llama_model_dflash::graph_dflash::graph_dflash(const llm_graph_params & params)
          return;
      }
  
@@ -111,10 +111,10 @@ index c37e962b9..936b0d879 100644
 +    }
  }
 diff --git a/src/models/dspark.cpp b/src/models/dspark.cpp
-index 012d42bf3..ec760212d 100644
+index 445c2dee4..bc5fa48ad 100644
 --- a/src/models/dspark.cpp
 +++ b/src/models/dspark.cpp
-@@ -259,12 +259,11 @@ static void build_dspark_markov_head(llm_graph_context & g, const llama_model &
+@@ -287,12 +287,11 @@ static void build_dspark_markov_head(llm_graph_context & g, const llama_model &
      const int64_t i_draft_beg    = sample_from_anchor ? 0 : 1;
  
      const int64_t n_blocks = g.ubatch.n_seqs_unq;
@@ -130,7 +130,7 @@ index 012d42bf3..ec760212d 100644
  
      // anchor (committed last) token of every block: token 0 of each block, i.e. a strided view
      const size_t token_stride = (size_t) block_drafts * tokens->nb[0];
-@@ -483,7 +482,8 @@ llama_model_dflash::graph_dspark::graph_dspark(const llm_graph_params & params)
+@@ -530,7 +529,8 @@ llama_model_dflash::graph_dspark::graph_dspark(const llm_graph_params & params)
          inp_attn_iswa->self_attn_mask_swa.block_uniform = true;
      }
  
@@ -140,7 +140,7 @@ index 012d42bf3..ec760212d 100644
  
      build_logits(cur);
  
-@@ -554,6 +554,8 @@ llama_model_dflash::graph_dsv4::graph_dsv4(const llm_graph_params & params) :
+@@ -601,6 +601,8 @@ llama_model_dflash::graph_dsv4::graph_dsv4(const llm_graph_params & params) :
  
      res->add_input(std::move(inp));
  
@@ -149,7 +149,7 @@ index 012d42bf3..ec760212d 100644
      const int64_t hc = hparams.dsv4_hc_mult;
      inpL = ggml_reshape_3d(ctx0, inpL, n_embd, 1, n_tokens);
      inpL = ggml_repeat_4d(ctx0, inpL, n_embd, hc, n_tokens, 1);
-@@ -621,6 +623,10 @@ llama_model_dflash::graph_dsv4::graph_dsv4(const llm_graph_params & params) :
+@@ -668,6 +670,10 @@ llama_model_dflash::graph_dsv4::graph_dsv4(const llm_graph_params & params) :
      ggml_tensor * cur = build_hc_head(inpL, model.hc_head_fn, model.hc_head_scale, model.hc_head_base);
      cb(cur, "hc_head", -1);
  
@@ -160,7 +160,7 @@ index 012d42bf3..ec760212d 100644
      // confidence head input: the reference scores the pre-norm collapsed hidden state
      res->t_embd = cur;
  
-@@ -701,6 +707,8 @@ llama_model_dflash::graph_dsv41::graph_dsv41(const llm_graph_params & params) :
+@@ -748,6 +754,8 @@ llama_model_dflash::graph_dsv41::graph_dsv41(const llm_graph_params & params) :
  
      res->add_input(std::move(inp));
  
@@ -169,7 +169,7 @@ index 012d42bf3..ec760212d 100644
      const int64_t hc            = hparams.dsv4_hc_mult;
      const int64_t n_groups      = hparams.dsv4_o_group_count;
      const int64_t n_heads_group = n_head / n_groups;
-@@ -826,6 +834,10 @@ llama_model_dflash::graph_dsv41::graph_dsv41(const llm_graph_params & params) :
+@@ -873,6 +881,10 @@ llama_model_dflash::graph_dsv41::graph_dsv41(const llm_graph_params & params) :
      ggml_tensor * cur = build_hc_pre(inpL, pre_prev, -1);
      cb(cur, "hc_out", -1);
  
@@ -180,7 +180,7 @@ index 012d42bf3..ec760212d 100644
      // confidence head takes the un-normed collapsed state
      res->t_embd = cur;
  
-@@ -915,6 +927,8 @@ llama_model_dflash::graph_mistral_large4::graph_mistral_large4(const llm_graph_p
+@@ -962,6 +974,8 @@ llama_model_dflash::graph_mistral_large4::graph_mistral_large4(const llm_graph_p
  
      res->add_input(std::move(inp));
  
@@ -189,7 +189,7 @@ index 012d42bf3..ec760212d 100644
      ggml_tensor * inpL = build_dspark_inp_block(*this, model, inp_tokens);
      cb(inpL, "inp_noise_embd", -1);
  
-@@ -989,7 +1003,12 @@ llama_model_dflash::graph_mistral_large4::graph_mistral_large4(const llm_graph_p
+@@ -1036,7 +1050,12 @@ llama_model_dflash::graph_mistral_large4::graph_mistral_large4(const llm_graph_p
          cb(inpL, "l_out", il);
      }
  
@@ -218,7 +218,7 @@ index a60780d6a..67d3a5192 100644
      build_logits(cur);
  
 diff --git a/src/models/models.h b/src/models/models.h
-index ebb1f2113..8e6b88641 100644
+index 4c05b7d78..04f614d7e 100644
 --- a/src/models/models.h
 +++ b/src/models/models.h
 @@ -1689,7 +1689,7 @@ struct llama_model_dflash : public llama_model_base {

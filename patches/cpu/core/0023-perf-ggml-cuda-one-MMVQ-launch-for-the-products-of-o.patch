@@ -1,4 +1,4 @@
-From 4e74abfe05924737f98a047d2d19a343aca3e4ed Mon Sep 17 00:00:00 2001
+From 154bf74916bd83bc285a836e55718a4ddbb18bd9 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Wed, 7 Oct 2026 19:18:33 +0200
 Subject: [PATCH] perf(ggml-cuda): one MMVQ launch for the products of one src1
@@ -21,56 +21,25 @@ so the bias, scale and GLU fusions keep their adjacent nodes.
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01C6MCJC4HTKxvuGjKjqDuqQ
 ---
- ggml/src/ggml-cuda/common.cuh |  11 ++++
- ggml/src/ggml-cuda/fusion.cu  | 110 ++++++++++++++++++++++++++++++++++
- ggml/src/ggml-cuda/mmvq.cu    |  62 +++++++++++++++----
- tests/test-backend-ops.cpp    |  69 +++++++++++++++++++++
- 4 files changed, 240 insertions(+), 12 deletions(-)
+ ggml/src/ggml-cuda/fusion.cu | 109 +++++++++++++++++++++++++++++++++++
+ ggml/src/ggml-cuda/mm.cuh    |  10 ++++
+ ggml/src/ggml-cuda/mmvq.cu   |  65 ++++++++++++++++-----
+ tests/test-backend-ops.cpp   |  69 ++++++++++++++++++++++
+ 4 files changed, 240 insertions(+), 13 deletions(-)
 
-diff --git a/ggml/src/ggml-cuda/common.cuh b/ggml/src/ggml-cuda/common.cuh
-index d4ef6a8b7..b605986b7 100644
---- a/ggml/src/ggml-cuda/common.cuh
-+++ b/ggml/src/ggml-cuda/common.cuh
-@@ -1598,7 +1598,13 @@ struct ggml_cuda_mm_fusion_args_host {
-     const ggml_tensor * shared_up = nullptr;
-     const ggml_tensor * shared_gate = nullptr;
-     ggml_tensor * shared_dst = nullptr;
-+    // MUL_MAT nodes after this one with the same src1: one quantized src1, one launch for all
-+    ggml_tensor * const * multi = nullptr;
-+    int n_multi = 0;
- };
-+
-+#define GGML_CUDA_MMVQ_MULTI_MAX 4
-+
- struct ggml_cuda_mm_fusion_args_device {
-     const void * x_bias = nullptr;
-     const void * gate = nullptr;
-@@ -1611,6 +1617,11 @@ struct ggml_cuda_mm_fusion_args_device {
-     const void * shared_gate = nullptr;
-     float * shared_dst = nullptr;
-     uint32_t shared_stride_col_dst = 0;
-+    // matrices on one src1 in one launch: matrix k takes the CUDA blocks after those of matrices 0..k-1
-+    int multi_n = 0;
-+    const void * multi_x[GGML_CUDA_MMVQ_MULTI_MAX] = {};
-+    float * multi_dst[GGML_CUDA_MMVQ_MULTI_MAX] = {};
-+    uint32_t multi_nrows[GGML_CUDA_MMVQ_MULTI_MAX] = {};
- };
- 
- struct ggml_cuda_kernel_launch_params {
 diff --git a/ggml/src/ggml-cuda/fusion.cu b/ggml/src/ggml-cuda/fusion.cu
-index 168b230ae..f0ac39c70 100644
+index 24d8518ec..ab026f7c2 100644
 --- a/ggml/src/ggml-cuda/fusion.cu
 +++ b/ggml/src/ggml-cuda/fusion.cu
-@@ -21,6 +21,8 @@
- 
+@@ -25,6 +25,7 @@
  #include <cstring>
  #include <initializer_list>
-+#include <unordered_map>
+ #include <unordered_map>
 +#include <vector>
  
  // the weight scale forms that the fused gate/up/GLU kernels apply: per-tensor or per-expert, NVFP4 (mmvq/mmq) or F8 (mmvf)
  static bool ggml_cuda_mm_weight_scale_fusable(const ggml_tensor * mm) {
-@@ -182,6 +184,48 @@ bool ggml_cuda_should_fuse_mul_mat_vec_q(const ggml_tensor * tensor) {
+@@ -188,6 +189,48 @@ bool ggml_cuda_should_fuse_mul_mat_vec_q(const ggml_tensor * tensor) {
      return use_mul_mat_vec_q;
  }
  
@@ -119,7 +88,7 @@ index 168b230ae..f0ac39c70 100644
  static bool ggml_cuda_match_shared_expert(const ggml_cgraph * graph, int routed_idx, int shared_idx) {
      if (routed_idx + 2 >= graph->n_nodes || shared_idx + 2 >= graph->n_nodes || shared_idx < routed_idx + 3) {
          return false;
-@@ -3196,6 +3240,30 @@ int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgrap
+@@ -2590,6 +2633,30 @@ int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgrap
          return 2;
      }
  
@@ -150,7 +119,7 @@ index 168b230ae..f0ac39c70 100644
      return 0;
  }
  
-@@ -3238,6 +3306,48 @@ void ggml_cuda_fusion_add_alloc_deps(ggml_backend_cuda_context * cuda_ctx, ggml_
+@@ -2632,6 +2699,48 @@ void ggml_cuda_fusion_add_alloc_deps(ggml_backend_cuda_context * cuda_ctx, ggml_
              break;
          }
      }
@@ -199,11 +168,50 @@ index 168b230ae..f0ac39c70 100644
      for (int i = 0; i < cgraph->n_nodes; ++i) {
          // Keep the inputs of the fused gate/up/GLU MMQ kernel alive until the GLU so that they cannot alias its output (under op offload the weights are buffer copies).
          if (i + 2 < cgraph->n_nodes && cgraph->nodes[i + 2]->op == GGML_OP_GLU) {
+diff --git a/ggml/src/ggml-cuda/mm.cuh b/ggml/src/ggml-cuda/mm.cuh
+index e3f98d3dc..778e9ac06 100644
+--- a/ggml/src/ggml-cuda/mm.cuh
++++ b/ggml/src/ggml-cuda/mm.cuh
+@@ -14,8 +14,13 @@ struct ggml_cuda_mm_fusion_args_host {
+     const ggml_tensor * shared_up = nullptr;
+     const ggml_tensor * shared_gate = nullptr;
+     ggml_tensor * shared_dst = nullptr;
++    // MUL_MAT nodes after this one with the same src1: one quantized src1, one launch for all
++    ggml_tensor * const * multi = nullptr;
++    int n_multi = 0;
+ };
+ 
++#define GGML_CUDA_MMVQ_MULTI_MAX 4
++
+ struct ggml_cuda_mm_fusion_args_device {
+     const void * x_bias = nullptr;
+     const void * gate = nullptr;
+@@ -29,6 +34,11 @@ struct ggml_cuda_mm_fusion_args_device {
+     void * shared_dst = nullptr; // of the type of dst
+     uint32_t shared_stride_col_dst = 0;
+     ggml_type x_bias_type = GGML_TYPE_F32;
++    // matrices on one src1 in one launch: matrix k takes the CUDA blocks after those of matrices 0..k-1
++    int multi_n = 0;
++    const void * multi_x[GGML_CUDA_MMVQ_MULTI_MAX] = {};
++    float * multi_dst[GGML_CUDA_MMVQ_MULTI_MAX] = {}; // F32 only (the grouping requires an F32 result)
++    uint32_t multi_nrows[GGML_CUDA_MMVQ_MULTI_MAX] = {};
+ };
+ 
+ void ggml_cuda_op_mul_mat(ggml_backend_cuda_context & ctx, ggml_tensor * dst);
 diff --git a/ggml/src/ggml-cuda/mmvq.cu b/ggml/src/ggml-cuda/mmvq.cu
-index b1d560c52..c12c722cc 100644
+index a1c274227..a1f5869c4 100644
 --- a/ggml/src/ggml-cuda/mmvq.cu
 +++ b/ggml/src/ggml-cuda/mmvq.cu
-@@ -744,7 +744,22 @@ static __global__ void mul_mat_vec_q(
+@@ -762,7 +762,7 @@ template <ggml_type type, int ncols_dst, bool has_fusion, bool small_k = false,
+ __launch_bounds__(calc_nwarps(type, ncols_dst, get_device_table_id(), small_k, halve_iters)*ggml_cuda_get_physical_warp_size(), 1)
+ static __global__ void mul_mat_vec_q(
+         const void * vx_ptr, const void * vy_ptr, const int32_t * ids_ptr, const ggml_cuda_mm_fusion_args_device fusion, void * dst_ptr,
+-        const ggml_type type_dst, const uint32_t ncols_x, const uint32_t nrows_dst, const uint3 nchannels_y, const uint32_t stride_row_x, const uint32_t stride_col_y,
++        const ggml_type type_dst, const uint32_t ncols_x, uint32_t nrows_dst, const uint3 nchannels_y, const uint32_t stride_row_x, const uint32_t stride_col_y,
+         uint32_t stride_col_dst, const uint3 channel_ratio, const uint32_t stride_channel_x,
+         const uint32_t stride_channel_y, const uint32_t stride_channel_dst, const uint3 sample_ratio,
+         const uint32_t stride_sample_x, const uint32_t stride_sample_y, const uint32_t stride_sample_dst,
+@@ -783,7 +783,23 @@ static __global__ void mul_mat_vec_q(
      constexpr vec_dot_q_cuda_t vec_dot_q_cuda = get_vec_dot_q_cuda(type);
  
      const     int tid = warp_size*threadIdx.y + threadIdx.x;
@@ -218,6 +226,7 @@ index b1d560c52..c12c722cc 100644
 +                vx             = fusion.multi_x[k];
 +                dst            = fusion.multi_dst[k];
 +                stride_col_dst = fusion.multi_nrows[k];
++                nrows_dst      = fusion.multi_nrows[k];
 +                block_row      = blockIdx.x - block_end;
 +                block_end     += (fusion.multi_nrows[k] + rows_per_cuda_block - 1) / rows_per_cuda_block;
 +            }
@@ -227,7 +236,7 @@ index b1d560c52..c12c722cc 100644
      const     int blocks_per_row_x = ncols_x / qk;
      constexpr int blocks_per_iter = vdr * nwarps*warp_size / qi;
  
-@@ -1157,10 +1172,17 @@ static __global__ void mul_mat_vec_q_moe(
+@@ -1231,10 +1247,17 @@ static __global__ void mul_mat_vec_q_moe(
  template<ggml_type type>
  static std::pair<dim3, dim3> calc_launch_params(
          const int ncols_dst, const int nrows_x, const int nchannels_dst, const int nsamples_or_ntokens,
@@ -247,79 +256,79 @@ index b1d560c52..c12c722cc 100644
      const dim3 block_nums(nblocks, nchannels_dst, nsamples_or_ntokens);
      const dim3 block_dims(warp_size, nwarps, 1);
      return {block_nums, block_dims};
-@@ -1347,7 +1369,7 @@ static void mul_mat_vec_q_switch_ncols_dst(
+@@ -1434,7 +1457,7 @@ static void mul_mat_vec_q_switch_ncols_dst(
                  constexpr bool c_halve_iters = decltype(halve_iters_tag)::value && c_promoted;
  
                  const std::pair<dim3, dim3> dims = calc_launch_params<type>(c_ncols_dst, nrows_x, nchannels_dst + (fusion.shared_up != nullptr),
 -                                                                              nsamples_dst, warp_size, table_id, c_small_k, c_halve_iters);
 +                                                                              nsamples_dst, warp_size, table_id, fusion, c_small_k, c_halve_iters);
                  mul_mat_vec_q_switch_fusion<type, c_ncols_dst, c_small_k, c_halve_iters>(
-                     vx, vy, ids, fusion, dst, ncols_x, nchannels_y_fd, stride_row_x, stride_col_y, stride_col_dst,
+                     vx, vy, ids, fusion, dst, type_dst, ncols_x, nrows_dst, nchannels_y_fd, stride_row_x, stride_col_y, stride_col_dst,
                      channel_ratio_fd, stride_channel_x, stride_channel_y, stride_channel_dst, sample_ratio_fd,
-@@ -1365,7 +1387,7 @@ static void mul_mat_vec_q_switch_ncols_dst(
+@@ -1452,7 +1475,7 @@ static void mul_mat_vec_q_switch_ncols_dst(
          } break;
          case 2: {
              constexpr int c_ncols_dst = 2;
 -            std::pair<dim3, dim3> dims = calc_launch_params<type>(c_ncols_dst, nrows_x, nchannels_dst, nsamples_dst, warp_size, table_id);
 +            std::pair<dim3, dim3> dims = calc_launch_params<type>(c_ncols_dst, nrows_x, nchannels_dst, nsamples_dst, warp_size, table_id, fusion);
-             mul_mat_vec_q_switch_fusion<type, c_ncols_dst>(vx, vy, ids, fusion, dst, ncols_x, nchannels_y_fd, stride_row_x, stride_col_y, stride_col_dst,
+             mul_mat_vec_q_switch_fusion<type, c_ncols_dst>(vx, vy, ids, fusion, dst, type_dst, ncols_x, nrows_dst, nchannels_y_fd, stride_row_x, stride_col_y, stride_col_dst,
                   channel_ratio_fd, stride_channel_x, stride_channel_y, stride_channel_dst,
                   sample_ratio_fd, stride_sample_x, stride_sample_y, stride_sample_dst,
-@@ -1373,7 +1395,7 @@ static void mul_mat_vec_q_switch_ncols_dst(
+@@ -1460,7 +1483,7 @@ static void mul_mat_vec_q_switch_ncols_dst(
          } break;
          case 3: {
              constexpr int c_ncols_dst = 3;
 -            std::pair<dim3, dim3> dims = calc_launch_params<type>(c_ncols_dst, nrows_x, nchannels_dst, nsamples_dst, warp_size, table_id);
 +            std::pair<dim3, dim3> dims = calc_launch_params<type>(c_ncols_dst, nrows_x, nchannels_dst, nsamples_dst, warp_size, table_id, fusion);
-             mul_mat_vec_q_switch_fusion<type, c_ncols_dst>(vx, vy, ids, fusion, dst, ncols_x, nchannels_y_fd, stride_row_x, stride_col_y, stride_col_dst,
+             mul_mat_vec_q_switch_fusion<type, c_ncols_dst>(vx, vy, ids, fusion, dst, type_dst, ncols_x, nrows_dst, nchannels_y_fd, stride_row_x, stride_col_y, stride_col_dst,
                   channel_ratio_fd, stride_channel_x, stride_channel_y, stride_channel_dst,
                   sample_ratio_fd, stride_sample_x, stride_sample_y, stride_sample_dst,
-@@ -1381,7 +1403,7 @@ static void mul_mat_vec_q_switch_ncols_dst(
+@@ -1468,7 +1491,7 @@ static void mul_mat_vec_q_switch_ncols_dst(
          } break;
          case 4: {
              constexpr int c_ncols_dst = 4;
 -            std::pair<dim3, dim3> dims = calc_launch_params<type>(c_ncols_dst, nrows_x, nchannels_dst, nsamples_dst, warp_size, table_id);
 +            std::pair<dim3, dim3> dims = calc_launch_params<type>(c_ncols_dst, nrows_x, nchannels_dst, nsamples_dst, warp_size, table_id, fusion);
-             mul_mat_vec_q_switch_fusion<type, c_ncols_dst>(vx, vy, ids, fusion, dst, ncols_x, nchannels_y_fd, stride_row_x, stride_col_y, stride_col_dst,
+             mul_mat_vec_q_switch_fusion<type, c_ncols_dst>(vx, vy, ids, fusion, dst, type_dst, ncols_x, nrows_dst, nchannels_y_fd, stride_row_x, stride_col_y, stride_col_dst,
                   channel_ratio_fd, stride_channel_x, stride_channel_y, stride_channel_dst,
                   sample_ratio_fd, stride_sample_x, stride_sample_y, stride_sample_dst,
-@@ -1389,7 +1411,7 @@ static void mul_mat_vec_q_switch_ncols_dst(
+@@ -1476,7 +1499,7 @@ static void mul_mat_vec_q_switch_ncols_dst(
          } break;
          case 5: {
              constexpr int c_ncols_dst = 5;
 -            std::pair<dim3, dim3> dims = calc_launch_params<type>(c_ncols_dst, nrows_x, nchannels_dst, nsamples_dst, warp_size, table_id);
 +            std::pair<dim3, dim3> dims = calc_launch_params<type>(c_ncols_dst, nrows_x, nchannels_dst, nsamples_dst, warp_size, table_id, fusion);
-             mul_mat_vec_q_switch_fusion<type, c_ncols_dst>(vx, vy, ids, fusion, dst, ncols_x, nchannels_y_fd, stride_row_x, stride_col_y, stride_col_dst,
+             mul_mat_vec_q_switch_fusion<type, c_ncols_dst>(vx, vy, ids, fusion, dst, type_dst, ncols_x, nrows_dst, nchannels_y_fd, stride_row_x, stride_col_y, stride_col_dst,
                   channel_ratio_fd, stride_channel_x, stride_channel_y, stride_channel_dst,
                   sample_ratio_fd, stride_sample_x, stride_sample_y, stride_sample_dst,
-@@ -1397,7 +1419,7 @@ static void mul_mat_vec_q_switch_ncols_dst(
+@@ -1484,7 +1507,7 @@ static void mul_mat_vec_q_switch_ncols_dst(
          } break;
          case 6: {
              constexpr int c_ncols_dst = 6;
 -            std::pair<dim3, dim3> dims = calc_launch_params<type>(c_ncols_dst, nrows_x, nchannels_dst, nsamples_dst, warp_size, table_id);
 +            std::pair<dim3, dim3> dims = calc_launch_params<type>(c_ncols_dst, nrows_x, nchannels_dst, nsamples_dst, warp_size, table_id, fusion);
-             mul_mat_vec_q_switch_fusion<type, c_ncols_dst>(vx, vy, ids, fusion, dst, ncols_x, nchannels_y_fd, stride_row_x, stride_col_y, stride_col_dst,
+             mul_mat_vec_q_switch_fusion<type, c_ncols_dst>(vx, vy, ids, fusion, dst, type_dst, ncols_x, nrows_dst, nchannels_y_fd, stride_row_x, stride_col_y, stride_col_dst,
                   channel_ratio_fd, stride_channel_x, stride_channel_y, stride_channel_dst,
                   sample_ratio_fd, stride_sample_x, stride_sample_y, stride_sample_dst,
-@@ -1405,7 +1427,7 @@ static void mul_mat_vec_q_switch_ncols_dst(
+@@ -1492,7 +1515,7 @@ static void mul_mat_vec_q_switch_ncols_dst(
          } break;
          case 7: {
              constexpr int c_ncols_dst = 7;
 -            std::pair<dim3, dim3> dims = calc_launch_params<type>(c_ncols_dst, nrows_x, nchannels_dst, nsamples_dst, warp_size, table_id);
 +            std::pair<dim3, dim3> dims = calc_launch_params<type>(c_ncols_dst, nrows_x, nchannels_dst, nsamples_dst, warp_size, table_id, fusion);
-             mul_mat_vec_q_switch_fusion<type, c_ncols_dst>(vx, vy, ids, fusion, dst, ncols_x, nchannels_y_fd, stride_row_x, stride_col_y, stride_col_dst,
+             mul_mat_vec_q_switch_fusion<type, c_ncols_dst>(vx, vy, ids, fusion, dst, type_dst, ncols_x, nrows_dst, nchannels_y_fd, stride_row_x, stride_col_y, stride_col_dst,
                   channel_ratio_fd, stride_channel_x, stride_channel_y, stride_channel_dst,
                   sample_ratio_fd, stride_sample_x, stride_sample_y, stride_sample_dst,
-@@ -1413,7 +1435,7 @@ static void mul_mat_vec_q_switch_ncols_dst(
+@@ -1500,7 +1523,7 @@ static void mul_mat_vec_q_switch_ncols_dst(
          } break;
          case 8: {
              constexpr int c_ncols_dst = 8;
 -            std::pair<dim3, dim3> dims = calc_launch_params<type>(c_ncols_dst, nrows_x, nchannels_dst, nsamples_dst, warp_size, table_id);
 +            std::pair<dim3, dim3> dims = calc_launch_params<type>(c_ncols_dst, nrows_x, nchannels_dst, nsamples_dst, warp_size, table_id, fusion);
-             mul_mat_vec_q_switch_fusion<type, c_ncols_dst>(vx, vy, ids, fusion, dst, ncols_x, nchannels_y_fd, stride_row_x, stride_col_y, stride_col_dst,
+             mul_mat_vec_q_switch_fusion<type, c_ncols_dst>(vx, vy, ids, fusion, dst, type_dst, ncols_x, nrows_dst, nchannels_y_fd, stride_row_x, stride_col_y, stride_col_dst,
                   channel_ratio_fd, stride_channel_x, stride_channel_y, stride_channel_dst,
                   sample_ratio_fd, stride_sample_x, stride_sample_y, stride_sample_dst,
-@@ -1602,7 +1624,23 @@ void ggml_cuda_mul_mat_vec_q(
+@@ -1689,7 +1712,23 @@ void ggml_cuda_mul_mat_vec_q(
  
      ggml_cuda_mm_fusion_args_device fusion_local{};
  
@@ -345,7 +354,7 @@ index b1d560c52..c12c722cc 100644
          GGML_ASSERT( !ids || dst->ne[2] <= get_mmvq_mmid_max_batch(src0->type, cc));
          GGML_ASSERT(  ids || dst->ne[1] == 1);
 diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
-index d20da506d..9d6a7947c 100644
+index 2a1f1553d..40d3c54a4 100644
 --- a/tests/test-backend-ops.cpp
 +++ b/tests/test-backend-ops.cpp
 @@ -556,6 +556,19 @@ static std::string var_to_str(const std::array<T, N> & x) {
@@ -368,7 +377,7 @@ index d20da506d..9d6a7947c 100644
  static std::string var_to_str(ggml_type type) {
      return ggml_type_name(type);
  }
-@@ -7793,6 +7806,46 @@ struct test_mul_mat_id_fusion : public test_case {
+@@ -7963,6 +7976,46 @@ struct test_mul_mat_id_fusion : public test_case {
      }
  };
  
@@ -415,7 +424,7 @@ index d20da506d..9d6a7947c 100644
  struct test_mul_mat_id_shared : public test_case {
      const ggml_type type;
      const int64_t n;
-@@ -15235,6 +15288,13 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+@@ -16285,6 +16338,13 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
              test_cases.emplace_back(new test_mul_mat_id_shared(type, n, true));
          }
      }
@@ -429,7 +438,7 @@ index d20da506d..9d6a7947c 100644
  
      // gpt-oss issue with Vulkan mmq_id
      test_cases.emplace_back(new test_mul_mat_id(GGML_TYPE_MXFP4, GGML_TYPE_F32, 32, 2, false, 2880, 32, 2880));
-@@ -16980,6 +17040,15 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
+@@ -18289,6 +18349,15 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
          }
      }
  

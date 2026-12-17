@@ -1,4 +1,4 @@
-From 65159f6c5c5b4c177ee497c222bcbeb611b70067 Mon Sep 17 00:00:00 2001
+From bc8de4cbedb05d38ca5fd57b79d29730f30e32c9 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Mon, 5 Oct 2026 15:12:28 +0200
 Subject: [PATCH] perf(ggml-cpu): run tiny serial op runs on thread 0 without
@@ -43,10 +43,10 @@ Claude-Session: https://claude.ai/code/session_01PSPFwkoM7cKXVVQWfzQpjs
  1 file changed, 137 insertions(+), 13 deletions(-)
 
 diff --git a/ggml/src/ggml-cpu/ggml-cpu.c b/ggml/src/ggml-cpu/ggml-cpu.c
-index 27aa676a0..52b0507cd 100644
+index 799e34f2c..f199da85f 100644
 --- a/ggml/src/ggml-cpu/ggml-cpu.c
 +++ b/ggml/src/ggml-cpu/ggml-cpu.c
-@@ -3593,6 +3593,120 @@ static int ggml_cpu_try_fuse_ops(
+@@ -3634,6 +3634,120 @@ static int ggml_cpu_try_fuse_ops(
      return 0;
  }
  
@@ -167,7 +167,7 @@ index 27aa676a0..52b0507cd 100644
  static thread_ret_t ggml_graph_compute_thread(void * data) {
      struct ggml_compute_state * state = (struct ggml_compute_state *) data;
      struct ggml_threadpool    * tp    = state->threadpool;
-@@ -3621,25 +3735,28 @@ static thread_ret_t ggml_graph_compute_thread(void * data) {
+@@ -3662,25 +3776,28 @@ static thread_ret_t ggml_graph_compute_thread(void * data) {
      GGML_PRINT_DEBUG("thread #%d compute-start cplan %p last-graph %d\n", state->ith, (const void *)cplan, state->last_graph);
  #endif
  
@@ -209,7 +209,7 @@ index 27aa676a0..52b0507cd 100644
          }
  
          if (state->ith == 0 && cplan->abort_callback &&
-@@ -4431,6 +4548,13 @@ void ggml_cpu_init(void) {
+@@ -4472,6 +4589,13 @@ void ggml_cpu_init(void) {
              ggml_cpu_disable_fusion = (env != NULL && atoi(env) == 1);
          }
  

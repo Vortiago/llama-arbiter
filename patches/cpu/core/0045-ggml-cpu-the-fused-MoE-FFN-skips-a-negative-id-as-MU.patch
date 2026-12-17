@@ -1,4 +1,4 @@
-From d195d5f26119c3631fb4a02142c3ef144f6046c4 Mon Sep 17 00:00:00 2001
+From ae923e41cb2aee78697d289b719061e4a7e66050 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Tue, 13 Oct 2026 23:52:47 +0200
 Subject: [PATCH] ggml-cpu: the fused MoE FFN skips a negative id, as
@@ -25,10 +25,10 @@ Claude-Session: https://claude.ai/code/session_01C6MCJC4HTKxvuGjKjqDuqQ
  2 files changed, 83 insertions(+), 1 deletion(-)
 
 diff --git a/ggml/src/ggml-cpu/ggml-cpu.c b/ggml/src/ggml-cpu/ggml-cpu.c
-index 4020e8177..fbe22a551 100644
+index 3a65a385d..b059a5ee3 100644
 --- a/ggml/src/ggml-cpu/ggml-cpu.c
 +++ b/ggml/src/ggml-cpu/ggml-cpu.c
-@@ -2482,7 +2482,11 @@ static void ggml_compute_forward_moe_ffn(
+@@ -2523,7 +2523,11 @@ static void ggml_compute_forward_moe_ffn(
          for (int64_t iid1 = 0; iid1 < ids->ne[1]; ++iid1) {
              for (int id = 0; id < n_ids; ++id) {
                  const int32_t i02 = *(const int32_t *) ((const char *) ids->data + iid1*ids->nb[1] + id*ids->nb[0]);
@@ -41,7 +41,7 @@ index 4020e8177..fbe22a551 100644
                  MMID_MATRIX_ROW(i02, counts[i02]) = (struct mmid_row_mapping) {id, iid1};
                  counts[i02] += 1;
              }
-@@ -2504,6 +2508,16 @@ static void ggml_compute_forward_moe_ffn(
+@@ -2545,6 +2549,16 @@ static void ggml_compute_forward_moe_ffn(
          }
      }
  
