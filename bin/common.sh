@@ -235,6 +235,9 @@ COMMON=(
   --jinja
   --agent
   --metrics            # the router reads these for its dashboard
+  --fit off            # the rows set the layers and the context. The fit pass
+                       # changed nothing on any row (17 Dec) and took 1.5-2.5 s
+                       # of every start.
   --cache-ram "${CACHE_RAM:-0}"
                        # llama.cpp's own RAM copy of idle conversations. Off:
                        # the router parks every slot to disk instead. Two days
