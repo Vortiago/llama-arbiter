@@ -167,12 +167,12 @@ stop_server() {
     if kill -0 "$pid" 2>/dev/null && ours "$pid"; then
       echo "stopping $name ($pid)"
       kill "$pid" 2>/dev/null
-      for _ in $(seq "$patience"); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
+      for _ in $(seq $((patience * 5))); do kill -0 "$pid" 2>/dev/null || break; sleep 0.2; done
       if kill -0 "$pid" 2>/dev/null && ours "$pid"; then
         kill -9 "$pid" 2>/dev/null
         # The socket closes after the memory is released: a start now
         # finds the port still held.
-        for _ in $(seq 30); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
+        for _ in $(seq 150); do kill -0 "$pid" 2>/dev/null || break; sleep 0.2; done
       fi
     elif kill -0 "$pid" 2>/dev/null; then
       echo "$name: pid $pid is something else now, leaving it alone" >&2
