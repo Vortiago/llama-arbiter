@@ -276,6 +276,15 @@
 # (P1 0001-0021 in the old numbers, now 0001-0019):
 # at draft count 3, gen-bench 77.9/81.8 -> 80.4/84.3, depth 77.2/64.3 ->
 # 79.9/66.2 tok/s against batch3q, same temp-0 replies (e2e/batch6).
+# Since 17 Dec 2026 gpu_q4 also cuts its MTP draft head to the 32768 most
+# used tokens. The cut is a separate 71 MB shard, so the Qwen4 GGUF stays
+# as downloaded:
+#   gpu_q4 ... SERVER_MTP=.../exp-qwen-opt1/build/bin/llama-server
+#     LLAMA_ARG_SHARD=/mnt/nvme/qwen-opt/qwen4-d2t32k.gguf ...
+# The build is rel9.2 + the qwen4exp d2t port (as qwen35moe does, #29143).
+# Two rounds: gen-bench +2..+11% in 9 of 10 cells, depth step 38.8 -> 35.3
+# ms at 4k and 41.3 -> 37.6 at 32k, same temp-0 replies
+# (run/exp/qwen-opt/e2e/q4-d2t-r1).
 #
 # koishi sets CARD_TURN=900 (the default): one user switches models by the
 # kind of work, and a swap takes up to 100 s, so long turns beat short waits.
