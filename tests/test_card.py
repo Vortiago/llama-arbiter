@@ -237,6 +237,31 @@ class Turn(Scheduler):
         self.assertEqual(self.swaps, [], "nobody is left to swap for")
 
 
+    def test_a_retry_keeps_its_place_in_the_queue(self):
+        """A client that gives up and sends the same conversation again
+        keeps the arrival time of its first try (17 Dec 2026: /v1/systemone
+        retried every 900 s and each retry went to the back)."""
+        self.card = Card(["alpha", "beta", "gamma"], loaded="alpha", swap=self.swap,
+                         turn=30.0, idle=self.idle, events=self.events)
+        hold, slow = self.busy()
+        gone = threading.Event()
+        first = threading.Thread(target=lambda: self.assertRaises(
+            ClientGone, self.card.enter, "beta", alive=lambda: not gone.is_set(),
+            key="c1"), daemon=True)
+        first.start()
+        self.assertTrue(wait_for(lambda: self.card.status()["waiting"]["beta"] == 1))
+        time.sleep(0.1)
+        self.work("gamma")
+        self.assertTrue(wait_for(lambda: self.card.status()["waiting"]["gamma"] == 1))
+        gone.set()
+        first.join(5)
+        threading.Thread(target=lambda: self.card.enter("beta", key="c1"),
+                         daemon=True).start()
+        self.assertTrue(wait_for(lambda: self.card.status()["waiting"]["beta"] == 1))
+        self.assertEqual(self.card.status()["next"], "beta")
+        hold.set()
+
+
 class IdleGrace(Scheduler):
     """During its turn a model keeps the card for `idle` seconds after its
     last request ends: an agent's next request comes a few seconds after
