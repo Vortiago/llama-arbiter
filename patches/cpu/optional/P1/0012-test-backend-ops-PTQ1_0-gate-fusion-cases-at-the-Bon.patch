@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Wed, 16 Dec 2026 23:50:44 +0100
-Subject: [PATCH 12/16] test-backend-ops: PTQ1_0 gate fusion cases at the
+Subject: [PATCH 12/21] test-backend-ops: PTQ1_0 gate fusion cases at the
  Bonsai FFN shape, 1-4 columns
 
 - Eval: MUL_MAT_FUSION PTQ1_0 SWIGLU at 17408 x 5120, n = 1..4.

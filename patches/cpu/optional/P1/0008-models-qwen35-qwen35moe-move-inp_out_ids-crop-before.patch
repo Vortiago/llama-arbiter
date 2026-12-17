@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: stornic56 <71296607+stornic56@users.noreply.github.com>
 Date: Mon, 14 Dec 2026 13:11:04 -0500
-Subject: [PATCH 08/16] models: qwen35/qwen35moe: move inp_out_ids crop before
+Subject: [PATCH 08/21] models: qwen35/qwen35moe: move inp_out_ids crop before
  wo in last layer (#34046)
 
 Advance the ggml_get_rows(..., inp_out_ids) crop of the last layer to run

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Wed, 16 Dec 2026 23:47:39 +0100
-Subject: [PATCH 07/16] CUDA: MMVF for F32 matrices that MMF can not tile, up
+Subject: [PATCH 07/21] CUDA: MMVF for F32 matrices that MMF can not tile, up
  to 8 columns
 
 F16 and BF16 already take MMVF when src0 is small and MMF can not take it

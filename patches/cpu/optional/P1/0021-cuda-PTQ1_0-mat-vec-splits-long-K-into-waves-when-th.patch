@@ -1,0 +1,329 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Vortiago <atle@havso.net>
+Date: Thu, 17 Dec 2026 09:04:33 +0100
+Subject: [PATCH 21/21] cuda: PTQ1_0 mat-vec splits long K into waves when that
+ fills the CTA
+
+At K = 17408 (136 blocks) and 4 columns one CTA holds 4 rows: 136 items on
+128 threads, so 2 passes at 53% thread use. A second kernel takes the K
+blocks in waves (a multiple of 4 blocks), keeps the four k mod 4 sums per
+(row, column) in shared memory between waves, and so holds 12 rows per CTA.
+The sum order is that of one pass, so the results are bit-identical.
+
+A cost model (128-thread passes plus 0.75 pass per extra wave, per row)
+picks waves only when they cut the cost to 85% or less. Of the Bonsai
+shapes that is only the down projection at 4 and 8 columns. All other
+shapes launch the old kernel, with the same SASS.
+
+Harness, 5120x17408, us/run: 4 cols 92.8 -> 73.8, gated 4 cols
+208 -> 143, 8 cols 242 -> 156.
+
+Tests: mul_mat 300x17408 at 1-8 columns and gate fusion with bias at
+300x17408, 1-4 columns, which take the wave path at 4 and 8 columns.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01NqzAHJXsGE4PcbK3NPrPXL
+---
+ ggml/src/ggml-cuda/mmvq-ptq1_0.cuh | 238 +++++++++++++++++++++++++++--
+ tests/test-backend-ops.cpp         |   9 ++
+ 2 files changed, 238 insertions(+), 9 deletions(-)
+
+diff --git a/ggml/src/ggml-cuda/mmvq-ptq1_0.cuh b/ggml/src/ggml-cuda/mmvq-ptq1_0.cuh
+index 1bd03132e..c7e6917b7 100644
+--- a/ggml/src/ggml-cuda/mmvq-ptq1_0.cuh
++++ b/ggml/src/ggml-cuda/mmvq-ptq1_0.cuh
+@@ -288,12 +288,57 @@ static constexpr __host__ __device__ int ptq1_0_pt_rows_per_item(const int ncols
+     return ncols_dst <= 2 ? 4 : (ncols_dst <= 4 ? PTQ1_0_PT_ROWS_34 : 2);
+ }
+ 
+-// Bytes the launch requests: one fp32 partial per (column, row, K block + 1 pad) for the CTA,
+-// twice that with gate fusion. The +1 is the odd stride the epilogue uses to avoid bank conflicts.
++// CTA geometry with waves: the K blocks go in waves (see mul_mat_vec_ptq1_0_pt_waves), so a CTA can hold more rows
++// when K is long. Cost model: 128-thread iterations plus PTQ1_0_PT_WAVE_COST iterations per extra wave, per row.
++// Waves are used only when they cut that cost to PTQ1_0_PT_WAVE_GAIN of the single wave or less.
++// wave == blocks_per_row means one wave: the kernel above.
++struct ptq1_0_pt_geom {
++    int rows_per_cta;
++    int wave;
++};
++
++#define PTQ1_0_PT_WAVE_ROWS 32   // most rows per CTA with waves
++#define PTQ1_0_PT_WAVE_COST 0.75
++#define PTQ1_0_PT_WAVE_GAIN 0.85
++
++static __host__ double ptq1_0_pt_geom_cost(const int blocks_per_row, const int rows_per_item, const int r, const int wave) {
++    const int groups = r / rows_per_item;
++    const int nfull  = blocks_per_row / wave;
++    const int tail   = blocks_per_row - nfull*wave;
++    const int iters  = nfull*((groups*wave + PTQ1_0_PT_THREADS - 1) / PTQ1_0_PT_THREADS) +
++                       (tail ? (groups*tail + PTQ1_0_PT_THREADS - 1) / PTQ1_0_PT_THREADS : 0);
++    const int waves  = nfull + (tail ? 1 : 0);
++    return (iters + PTQ1_0_PT_WAVE_COST*(waves - 1)) / r;
++}
++
++static __host__ ptq1_0_pt_geom ptq1_0_pt_geometry(const int blocks_per_row, const int ncols_dst, const int nrows_x, const int rows_per_item) {
++    const int r1 = ptq1_0_pt_rows_per_cta(blocks_per_row, ncols_dst, nrows_x, rows_per_item);
++    const double cost1 = ptq1_0_pt_geom_cost(blocks_per_row, rows_per_item, r1, blocks_per_row);
++    ptq1_0_pt_geom best = {r1, blocks_per_row};
++    double best_cost = cost1;
++    for (int r = rows_per_item; r <= PTQ1_0_PT_WAVE_ROWS && r*ncols_dst <= PTQ1_0_PT_THREADS; r += rows_per_item) {
++        for (int wave = 4; wave < blocks_per_row; wave += 4) {
++            if (ncols_dst*r*(wave + 1 + 4) > PTQ1_0_PT_SMEM_FLOATS) {
++                break;
++            }
++            const double cost = ptq1_0_pt_geom_cost(blocks_per_row, rows_per_item, r, wave);
++            if (cost < best_cost - 1e-9 && cost < PTQ1_0_PT_WAVE_GAIN*cost1) {
++                best_cost = cost;
++                best = {r, wave};
++            }
++        }
++    }
++    return best;
++}
++
++// Bytes the launch requests: one fp32 partial per (column, row, K block of a wave + 1 pad) for the CTA,
++// plus 4 running sums per (row, column) with more than one wave, twice that with gate fusion.
++// The +1 is the odd stride the epilogue uses to avoid bank conflicts.
+ // Guard and launcher both call this so a shape that would exceed smpb falls back to the generic kernel.
+ static __host__ size_t ptq1_0_pt_smem_bytes(const int blocks_per_row, const int ncols_dst, const int nrows_x, const bool has_gate) {
+-    const int rows_per_cta = ptq1_0_pt_rows_per_cta(blocks_per_row, ncols_dst, nrows_x, ptq1_0_pt_rows_per_item(ncols_dst));
+-    return (size_t) ncols_dst * rows_per_cta * (blocks_per_row + 1) * sizeof(float) * (has_gate ? 2 : 1);
++    const ptq1_0_pt_geom geo = ptq1_0_pt_geometry(blocks_per_row, ncols_dst, nrows_x, ptq1_0_pt_rows_per_item(ncols_dst));
++    const size_t run = geo.wave < blocks_per_row ? (size_t) 4 * geo.rows_per_cta * ncols_dst : 0;
++    return ((size_t) ncols_dst * geo.rows_per_cta * (geo.wave + 1) + run) * sizeof(float) * (has_gate ? 2 : 1);
+ }
+ 
+ // Min blocks per SM for __launch_bounds__. The gate doubles the live accumulators, so the gated 2-4 column
+@@ -443,6 +488,171 @@ static __global__ void mul_mat_vec_ptq1_0_pt(
+     }
+ }
+ 
++template <int ncols, int ROWS, bool has_fusion, bool has_gate>
++__launch_bounds__(PTQ1_0_PT_THREADS, ptq1_0_pt_min_blocks(ncols, has_gate))
++static __global__ void mul_mat_vec_ptq1_0_pt_waves(
++        const void * vx_, const void * vy_, const ggml_cuda_mm_fusion_args_device fusion,
++        float * dst_,
++        const int ncols_x, const int nrows_x, const int stride_row_x, const int stride_col_y, const int stride_col_dst,
++        const int rows_per_cta, const int wave, const uint3 wave_fd, const uint3 wlast_fd, const uint3 rpc_fd) {
++    // GGML_CUDA_RESTRICT stays off the formal parameters: cudafe's host stub drops __restrict
++    // from the explicit specialization and MSVC/GCC then reject it (C2912 / "does not match
++    // any template declaration") when compiling sm_90/sm_120. Same pattern as mul_mat_vec_q.
++    const void * GGML_CUDA_RESTRICT vx = vx_;
++    const void * GGML_CUDA_RESTRICT vy = vy_;
++    float      * GGML_CUDA_RESTRICT dst = dst_;
++    // launched through ggml_cuda_kernel_launch, which opts into PDL on Hopper and newer: wait for the kernel
++    // that wrote vy (the q8_1 activation quantization) before reading it
++    ggml_cuda_pdl_sync();
++    const int bpr  = ncols_x / QK_PTQ1_0;      // K blocks per row
++    const int wp   = wave + 1;                 // partials row stride: odd, so the per-pair epilogue reads are bank-conflict-free
++    const int npair = rows_per_cta*ncols;
++    extern __shared__ float partials[];        // [ncols][rows_per_cta][wp], then partials_gate, then the running sums
++    [[maybe_unused]] float * partials_gate = partials + ncols*rows_per_cta*wp;
++    float * run = partials + ncols*rows_per_cta*wp*(has_gate ? 2 : 1); // [gate][k mod 4][pair], used with more than one wave
++
++    const int nblk = ptq1_0_pt_nblk(ncols_x);  // plane stride of the PT layout
++    const int row0 = rows_per_cta * blockIdx.x;
++    const int tid  = threadIdx.x;
++
++    // rows this CTA really owns (the last CTA may be short); clamped item rows read the last real row
++    const int n_rows_cta = min(rows_per_cta, nrows_x - row0);
++
++    const char * ycol[ncols];
++#pragma unroll
++    for (int j = 0; j < ncols; ++j) {
++        ycol[j] = (const char *) ((const block_q8_1 *) vy + j*stride_col_y);
++    }
++
++    // The K blocks go in waves of `wave` blocks (a multiple of 4, or all of K): the partials of one wave go to
++    // shared memory, then one thread per (row, column) adds them to its four interleaved accumulators (K block mod 4)
++    // in K order. Over all waves that is the order of a single pass, so the result does not depend on the wave length.
++    for (int k0 = 0; k0 < bpr; k0 += wave) {
++        const bool  last_wave = k0 + wave >= bpr;
++        const int   wlen      = last_wave ? bpr - k0 : wave;
++        const uint3 wfd       = last_wave ? wlast_fd : wave_fd;
++        const int   n_items   = (rows_per_cta / ROWS) * wlen;
++        for (int idx = tid; idx < n_items; idx += PTQ1_0_PT_THREADS) {
++            const int rg  = fastdiv((uint32_t) idx, wfd); // row group within the CTA
++            const int kk  = idx - rg*wlen;
++            const int kbx = k0 + kk;
++
++            const block_ptq1_0 * bq[ROWS];
++#pragma unroll
++            for (int i = 0; i < ROWS; ++i) {
++                int r = rg*ROWS + i;
++                r = r < n_rows_cta ? r : n_rows_cta - 1; // clamp the tail, that result is not written
++                bq[i] = (const block_ptq1_0 *) vx + (int64_t) (row0 + r)*stride_row_x + kbx;
++            }
++            float dots[ncols][ROWS];
++            ptq1_0_pt_block_dot<ncols, ROWS>(bq, ycol, kbx, nblk, dots);
++#pragma unroll
++            for (int j = 0; j < ncols; ++j) {
++#pragma unroll
++                for (int i = 0; i < ROWS; ++i) {
++                    partials[(j*rows_per_cta + rg*ROWS + i)*wp + kk] = dots[j][i];
++                }
++            }
++            if constexpr (has_gate) {
++                const block_ptq1_0 * bg[ROWS];
++#pragma unroll
++                for (int i = 0; i < ROWS; ++i) {
++                    int r = rg*ROWS + i;
++                    r = r < n_rows_cta ? r : n_rows_cta - 1;
++                    bg[i] = (const block_ptq1_0 *) fusion.gate + (int64_t) (row0 + r)*stride_row_x + kbx;
++                }
++                ptq1_0_pt_block_dot<ncols, ROWS>(bg, ycol, kbx, nblk, dots);
++#pragma unroll
++                for (int j = 0; j < ncols; ++j) {
++#pragma unroll
++                    for (int i = 0; i < ROWS; ++i) {
++                        partials_gate[(j*rows_per_cta + rg*ROWS + i)*wp + kk] = dots[j][i];
++                    }
++                }
++            }
++        }
++
++        __syncthreads();
++
++        // One thread per (row, column): four interleaved accumulators (k mod 4), then (s0+s1)+(s2+s3).
++        // The order depends only on K, not on the column count or the wave length.
++        for (int p = tid; p < npair; p += PTQ1_0_PT_THREADS) {
++            const int j   = fastdiv((uint32_t) p, rpc_fd); // column
++            const int r   = p - j*rows_per_cta;             // row within the CTA
++            const int row = row0 + r;
++            const float * src = partials + (j*rows_per_cta + r)*wp;
++            [[maybe_unused]] const float * srg = partials_gate + (j*rows_per_cta + r)*wp;
++
++            float s0 = 0.0f, s1 = 0.0f, s2 = 0.0f, s3 = 0.0f;
++            [[maybe_unused]] float g0 = 0.0f, g1 = 0.0f, g2 = 0.0f, g3 = 0.0f;
++            if (k0 > 0) {
++                s0 = run[0*npair + p]; s1 = run[1*npair + p]; s2 = run[2*npair + p]; s3 = run[3*npair + p];
++                if constexpr (has_gate) {
++                    g0 = run[4*npair + p]; g1 = run[5*npair + p]; g2 = run[6*npair + p]; g3 = run[7*npair + p];
++                }
++            }
++            int kk = 0;
++            for (; kk + 4 <= wlen; kk += 4) {
++                s0 += src[kk + 0]; s1 += src[kk + 1]; s2 += src[kk + 2]; s3 += src[kk + 3];
++                if constexpr (has_gate) {
++                    g0 += srg[kk + 0]; g1 += srg[kk + 1]; g2 += srg[kk + 2]; g3 += srg[kk + 3];
++                }
++            }
++            for (; kk < wlen; ++kk) { // only in the last wave: the K tail
++                s0 += src[kk];
++                if constexpr (has_gate) {
++                    g0 += srg[kk];
++                }
++            }
++            if (!last_wave) {
++                run[0*npair + p] = s0; run[1*npair + p] = s1; run[2*npair + p] = s2; run[3*npair + p] = s3;
++                if constexpr (has_gate) {
++                    run[4*npair + p] = g0; run[5*npair + p] = g1; run[6*npair + p] = g2; run[7*npair + p] = g3;
++                }
++                continue;
++            }
++            const float sum = (s0 + s1) + (s2 + s3);
++            [[maybe_unused]] const float sum_gate = (g0 + g1) + (g2 + g3);
++
++            if (row < nrows_x) {
++                float result = sum;
++                if constexpr (has_fusion) {
++                    if (fusion.x_bias) {
++                        result += ((const float *) fusion.x_bias)[j*stride_col_dst + row];
++                    }
++                    if constexpr (has_gate) {
++                        float gate_value = sum_gate;
++                        if (fusion.gate_bias) {
++                            gate_value += ((const float *) fusion.gate_bias)[j*stride_col_dst + row];
++                        }
++                        switch (fusion.glu_op) {
++                            case GGML_GLU_OP_SWIGLU:
++                                result *= ggml_cuda_op_silu_single(gate_value);
++                                break;
++                            case GGML_GLU_OP_GEGLU:
++                                result *= ggml_cuda_op_gelu_single(gate_value);
++                                break;
++                            case GGML_GLU_OP_SWIGLU_OAI:
++                                result = ggml_cuda_op_swiglu_oai_single(gate_value, result);
++                                break;
++                            case GGML_GLU_OP_SWIGLU_CLAMP:
++                                result = ggml_cuda_op_swiglu_clamp_single(gate_value, result, fusion.glu_limit);
++                                break;
++                            default:
++                                result = result * gate_value;
++                                break;
++                        }
++                    }
++                }
++                dst[j*stride_col_dst + row] = result;
++            }
++        }
++        if (!last_wave) {
++            __syncthreads(); // the next wave writes the partials again
++        }
++    }
++}
++
+ template <int ncols>
+ static void mul_mat_vec_ptq1_0_pt_launch(
+         const void * vx, const void * vy, const ggml_cuda_mm_fusion_args_device & fusion, float * dst,
+@@ -453,9 +663,13 @@ static void mul_mat_vec_ptq1_0_pt_launch(
+     const bool has_fusion = fusion.gate != nullptr || fusion.x_bias != nullptr || fusion.gate_bias != nullptr;
+     const bool has_gate   = fusion.gate != nullptr;
+ 
+-    const int rows_per_cta = ptq1_0_pt_rows_per_cta(bpr, ncols, nrows_x, ROWS);
+-    const uint3 bpr_fd = init_fastdiv_values((uint32_t) bpr);
+-    const uint3 rpc_fd = init_fastdiv_values((uint32_t) rows_per_cta);
++    const ptq1_0_pt_geom geo = ptq1_0_pt_geometry(bpr, ncols, nrows_x, ROWS);
++    const int rows_per_cta = geo.rows_per_cta;
++    const int wave         = geo.wave;
++    const uint3 bpr_fd   = init_fastdiv_values((uint32_t) bpr);
++    const uint3 wave_fd  = init_fastdiv_values((uint32_t) wave);
++    const uint3 wlast_fd = init_fastdiv_values((uint32_t) (bpr - ((bpr - 1) / wave) * wave));
++    const uint3 rpc_fd   = init_fastdiv_values((uint32_t) rows_per_cta);
+     const dim3 block_nums((nrows_x + rows_per_cta - 1) / rows_per_cta, 1, 1);
+     const dim3 block_dims(PTQ1_0_PT_THREADS, 1, 1);
+ 
+@@ -463,8 +677,14 @@ static void mul_mat_vec_ptq1_0_pt_launch(
+     const ggml_cuda_kernel_launch_params lp = ggml_cuda_kernel_launch_params(block_nums, block_dims, smem, stream);
+ 
+ #define PTQ1_0_PT_LAUNCH(FUS, GATE)                                                                                      \
+-    ggml_cuda_kernel_launch(mul_mat_vec_ptq1_0_pt<ncols, ROWS, FUS, GATE>, lp,                                           \
+-        vx, vy, fusion, dst, ncols_x, nrows_x, stride_row_x, stride_col_y, stride_col_dst, rows_per_cta, bpr_fd, rpc_fd)
++    if (wave < bpr) {                                                                                                    \
++        ggml_cuda_kernel_launch(mul_mat_vec_ptq1_0_pt_waves<ncols, ROWS, FUS, GATE>, lp,                                 \
++            vx, vy, fusion, dst, ncols_x, nrows_x, stride_row_x, stride_col_y, stride_col_dst,                           \
++            rows_per_cta, wave, wave_fd, wlast_fd, rpc_fd);                                                              \
++    } else {                                                                                                             \
++        ggml_cuda_kernel_launch(mul_mat_vec_ptq1_0_pt<ncols, ROWS, FUS, GATE>, lp,                                       \
++            vx, vy, fusion, dst, ncols_x, nrows_x, stride_row_x, stride_col_y, stride_col_dst, rows_per_cta, bpr_fd, rpc_fd); \
++    }
+ 
+     if constexpr (ncols <= PTQ1_0_PT_MAX_FUSED_COLS) {
+         if (has_fusion) {
+diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
+index 5ab14a8b9..7475d2661 100644
+--- a/tests/test-backend-ops.cpp
++++ b/tests/test-backend-ops.cpp
+@@ -15450,6 +15450,10 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+     for (int64_t n : {1, 4}) {
+         test_cases.emplace_back(new test_mul_mat(GGML_TYPE_PTQ1_0, GGML_TYPE_BF16, 300, n, 640, {1, 1}, {1, 1}));
+     }
++    // K = 17408 (136 blocks): 4 and 8 columns split K into waves, the rest take one wave
++    for (int64_t n = 1; n <= 8; ++n) {
++        test_cases.emplace_back(new test_mul_mat(GGML_TYPE_PTQ1_0, GGML_TYPE_F32, 300, n, 17408, {1, 1}, {1, 1}));
++    }
+     test_cases.emplace_back(new test_mul_mat_id(GGML_TYPE_PTQ1_0, GGML_TYPE_F32, 4, 2, false, 16, 4, 256));
+     // permuted and broadcast src0/src1 for the 2 byte aligned types
+     test_cases.emplace_back(new test_mul_mat(GGML_TYPE_Q6_K,  GGML_TYPE_F32, 64, 13, 2304, {2, 3}, {1, 1}, {0, 2, 1, 3}));
+@@ -17265,6 +17269,11 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+     }
+     test_cases.emplace_back(new test_mul_mat_fusion(GGML_TYPE_PTQ1_0, GGML_GLU_OP_SWIGLU, 1, 300, 640,
+         false, 1, 1, false, true, false, false, {1, 1}));
++    // gate fusion over K = 17408: 4 columns split K into waves
++    for (int64_t m_batch : {1, 2, 3, 4}) {
++        test_cases.emplace_back(new test_mul_mat_fusion(GGML_TYPE_PTQ1_0, GGML_GLU_OP_SWIGLU, m_batch, 300, 17408,
++            false, 1, 1, false, true, true, false, {1, 1}));
++    }
+     // Ternary-Bonsai-2.5-27B FFN gate/up + SWIGLU, 1 token and the MTP verify batches
+     for (int64_t m_batch : {1, 2, 3, 4}) {
+         test_cases.emplace_back(new test_mul_mat_fusion(GGML_TYPE_PTQ1_0, GGML_GLU_OP_SWIGLU, m_batch, 17408, 5120,

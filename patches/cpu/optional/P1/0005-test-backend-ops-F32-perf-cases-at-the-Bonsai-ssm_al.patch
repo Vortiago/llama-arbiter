@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Wed, 16 Dec 2026 23:01:55 +0100
-Subject: [PATCH 05/16] test-backend-ops: F32 perf cases at the Bonsai
+Subject: [PATCH 05/21] test-backend-ops: F32 perf cases at the Bonsai
  ssm_alpha/ssm_beta shape
 
 ssm_alpha and ssm_beta are F32 [5120, 48] in each of the 48 GDN layers of
