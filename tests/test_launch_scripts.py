@@ -225,6 +225,13 @@ class Draft(unittest.TestCase):
         self.assertIn("--spec-type draft-mtp --spec-draft-n-max 3", out)
         self.assertNotIn("--model-draft", out)
 
+    def test_a_row_sets_its_own_draft_count(self):
+        # Bonsai's verify step is cheap at 3 tokens and dear at 4: n-max 2
+        # was 2-10% faster there (17 Dec), the other models keep 3.
+        code, out, _ = launch("qwen-mtp.sh", DRAFT="none", DRAFT_N_MAX="2")
+        self.assertEqual(code, 0)
+        self.assertIn("--spec-type draft-mtp --spec-draft-n-max 2", out)
+
     def test_an_unknown_draft_type_is_refused(self):
         code, _, err = launch("qwen-mtp.sh", DRAFT_TYPE="eagle")
         self.assertNotEqual(code, 0)
