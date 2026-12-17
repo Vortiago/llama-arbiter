@@ -243,6 +243,21 @@ class ATurnThatLosesItsClientTakesNoSlot(unittest.TestCase):
         self.assertEqual(pool.backends[0]["busy"], 0)
         self.assertEqual([code for code, _ in client.failed], [503])
 
+    def test_a_client_that_goes_while_it_queues_is_told_so(self):
+        """The log must say the client left, not that no backend can
+        serve: the second sends the reader looking for a fault."""
+        pool = one_backend()
+        ahead = pool.begin_wait("conv", 10)
+        pool.claim_turn("conv", ahead)
+        pool.end_wait(ahead)
+
+        client = FakeClient(alive=False)
+        pool.turn(router.Ask("/v1/chat/completions", prompt(10), "conv"),
+                  client)
+
+        self.assertEqual(client.failed,
+                         [(503, "the client left while waiting for a backend")])
+
     def test_the_turn_ahead_keeps_the_conversation(self):
         """finish_turn matches on the ticket, so a turn that gave up waiting
         must not end the turn that is running."""
