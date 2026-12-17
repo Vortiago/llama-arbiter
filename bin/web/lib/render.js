@@ -467,8 +467,14 @@ export function reconcileList(host, items, keyOf, create, update) {
  * @param {() => void} update - the DOM mutation to animate
  * @returns {{ finished: Promise<unknown> }} the transition — await `.finished` */
 export function withTransition(update) {
-  const doc = /** @type {Document & { startViewTransition?: (cb: () => void) => { finished: Promise<unknown> } }} */ (document);
-  if (typeof doc.startViewTransition === "function") return doc.startViewTransition(update);
+  const doc = /** @type {Document & { startViewTransition?: (cb: () => void) => { ready: Promise<unknown>, finished: Promise<unknown> } }} */ (document);
+  if (typeof doc.startViewTransition === "function") {
+    const t = doc.startViewTransition(update);
+    // A hidden tab skips or aborts the animation and rejects `ready`
+    // (InvalidStateError). The update still runs, so that is not an error.
+    t.ready.catch(() => {});
+    return t;
+  }
   update();
   return { finished: Promise.resolve() };
 }
