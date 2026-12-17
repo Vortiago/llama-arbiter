@@ -244,9 +244,16 @@ rel8; `docs/GPU-FOLLOWUPS.md` has rel8's own A/B.
     0016 lets the signed FWHT also write the q8_1 input of its PTQ1_0
     mat-vecs. These four are bit-identical.
   - 0005, 0009, 0012, 0014 and 0015 are test-backend-ops cases for them.
+  - 0019 is upstream PR #34808 (open): the GDN gated norm and its SiLU gate
+    in one launch; 0017-0018 are its test cases. Drop 0017-0019 when the pin
+    has it. 0020 folds the PTQ1_0 sub-block sums without int-to-float
+    conversions. 0021 splits the K=17408 FFN-down mat-vec into waves at 4
+    and 8 columns (92.8 to 73.8 us at 4). All three are bit-identical.
+    0017-0021 together: 29.8 to 28.9 ms a step at draft count 3.
   Together, end to end at 129k context: 31.3 to 29.8 ms a step, gen-bench
   72.8/75.1 to 77.6/80.5 tok/s (temp 0/1), depth 4k/32k 73.9/62.5 to
-  77.3/64.3 tok/s (run/exp/bonsai-opt/e2e). koishi builds P1 as
+  77.3/64.3 tok/s (run/exp/bonsai-opt/e2e), and with 0017-0021
+  80.4/84.3 and 79.9/66.2. koishi builds P1 as
   `CPU_OPTIONAL="I1 P1 Q1"` for Bonsai alone.
 
 To build with both optional sets, run:

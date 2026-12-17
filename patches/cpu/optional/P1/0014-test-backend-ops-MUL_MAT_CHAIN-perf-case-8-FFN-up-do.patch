@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Wed, 16 Dec 2026 23:23:23 +0100
-Subject: [PATCH 14/16] test-backend-ops: MUL_MAT_CHAIN perf case, 8 FFN
+Subject: [PATCH 14/21] test-backend-ops: MUL_MAT_CHAIN perf case, 8 FFN
  up/down pairs with their own weights
 
 A repeated single op reads the same weights every run, so it cannot show
