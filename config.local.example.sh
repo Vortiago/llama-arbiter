@@ -267,6 +267,10 @@
 # Since 17 Dec 2026 gpu_bonsai's SERVER_MTP is exp-bonsai-batch3q, the tree of
 # P1 0001-0016 (verify-step kernels, patches/README.md): gen-bench 77.6/80.5,
 # depth 4k/32k 77.3/64.3 tok/s, same temp-0 replies as 0001-0015.
+# Since 17 Dec 2026 every row sets DRAFT_N_MAX itself, so a new default can
+# not move it: gpu_bonsai 2 (its 3-token verify step is cheap: gen-bench
+# 79.5/84.5 against 77.7/81.5 tok/s at 3, depth 4k/32k 84.3/67.6 against
+# 77.0/64.1), gpu_q38 and gpu_q4 3 (not tested at 2 yet).
 #
 # koishi sets CARD_TURN=900 (the default): one user switches models by the
 # kind of work, and a swap takes up to 100 s, so long turns beat short waits.
