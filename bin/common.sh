@@ -6,6 +6,7 @@
 # choices.
 
 ROOT=${ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}
+source "$ROOT/bin/bash4.sh"
 
 # Per-machine settings. Not tracked. See config.local.example.sh.
 # CONFIG_LOCAL names another file; the tests use it to read no machine config.
@@ -132,6 +133,17 @@ THREADS=${THREADS:-$(cores_on_node "$NODE")}
 # NODE may list nodes (0,1) for a backend that runs on both sockets with
 # --numa distribute; --preferred takes one, so the first.
 NUMACTL=(--cpunodebind="$NODE" --preferred="${NODE%%,*}")
+
+# macOS has one memory and no numactl, so it starts with no NUMA work: no
+# numactl, and no reading of the weights to place them (PRIME, PLACE_COPIES).
+# On unified memory that read only fills RAM the GPU needs, and the page
+# dropping that PLACE_COPIES starts with is a Linux call. The config sets any
+# of them back.
+if [[ $(uname) == Darwin ]]; then
+  NUMA_MODE=${NUMA_MODE:-off}
+  PRIME=${PRIME:-0}
+  PLACE_COPIES=${PLACE_COPIES:-0}
+fi
 
 # NUMA_MODE=off on a single-node machine. There is no remote node to bind away
 # from, and `--numa` is not free: llama.cpp then sets MADV_RANDOM and skips

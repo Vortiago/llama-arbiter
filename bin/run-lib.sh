@@ -15,13 +15,23 @@ alive() { [[ -f $RUN/$1.pid ]] && kill -0 "$(cat "$RUN/$1.pid")" 2>/dev/null; }
 # a server by hand, and Linux reuses pids.
 ours() {
   local cmd
-  cmd=$(tr '\0' ' ' < "/proc/$1/cmdline" 2>/dev/null) || return 1
+  # macOS has no /proc: it asks ps. PROCFS is a seam for the tests.
+  if [[ -e ${PROCFS:-/proc}/self/cmdline ]]; then
+    cmd=$(tr '\0' ' ' < "${PROCFS:-/proc}/$1/cmdline" 2>/dev/null) || return 1
+  else
+    cmd=$(ps -p "$1" -o command= 2>/dev/null) || return 1
+  fi
   [[ $cmd == *llama-server* || $cmd == *-m\ router* || $cmd == *qwen-mtp* ]]
 }
 
-# Who holds a port, from the kernel rather than a file.
+# Who holds a port, from the kernel rather than a file. macOS has no ss: lsof
+# lists the listener.
 pid_on_port() {
-  ss -ltnp 2>/dev/null | grep ":$1 " | grep -o 'pid=[0-9]*' | cut -d= -f2 | head -1
+  if command -v ss >/dev/null; then
+    ss -ltnp 2>/dev/null | grep ":$1 " | grep -o 'pid=[0-9]*' | cut -d= -f2 | head -1
+  else
+    lsof -nP -iTCP:"$1" -sTCP:LISTEN -t 2>/dev/null | head -1
+  fi
 }
 
 wait_for() { # wait_for <port> <name> <seconds> [path]
@@ -142,7 +152,7 @@ restart_backend() {
 # stop_server <name> [patience]: stop one backend's server by its pid file
 # and its port. The launch scripts exec, so the pid is the server itself, and
 # it needs time to release its memory: `patience` seconds (30), then SIGKILL.
-# Check /proc before each kill: a pid file goes stale when anyone starts a
+# Check `ours` before each kill: a pid file goes stale when anyone starts a
 # backend by hand, and Linux reuses pids.
 stop_server() {
   local name=$1 patience=${2:-30} file=$RUN/$1.pid pid port pids=()

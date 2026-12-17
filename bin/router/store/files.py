@@ -8,6 +8,10 @@ from ..identity import SHELF_MARKS
 # The file in the default model's slot directory that names that model.
 DEFAULT_MARK = "default-model"
 
+# Settling a slot file takes both calls. macOS has neither: it cannot be told
+# to drop a file's pages.
+CAN_DROP_PAGES = hasattr(os, "fdatasync") and hasattr(os, "posix_fadvise")
+
 # The endings of the files a store keeps: copies and openings, the pin and
 # opening maps, and a map while it is written.
 STORE_SUFFIXES = (".park", ".json", ".new")
@@ -109,7 +113,10 @@ class Store:
     def settle(self, name):
         """Drop a slot file's pages from the page cache, on a worker. The
         backend holds the cache in its own memory, and these pages push the
-        model's out. Returns at once: forcing a gigabyte down takes seconds."""
+        model's out. Returns at once: forcing a gigabyte down takes seconds.
+        Where the OS cannot drop pages (CAN_DROP_PAGES), it does nothing."""
+        if not CAN_DROP_PAGES:
+            return
         with self._settler_lock:
             if self._settler is None:
                 self._settler = threading.Thread(target=self._run_settles,

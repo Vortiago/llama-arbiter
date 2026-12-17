@@ -7,6 +7,7 @@ so no backend starts. stop_backend itself runs against a process that looks
 like a backend.
 """
 import os
+import shutil
 import subprocess
 import tempfile
 import time
@@ -19,6 +20,10 @@ sys.path.insert(0, sys_path_test)
 from test_end_to_end import wait_for
 
 BIN = Path(__file__).resolve().parent.parent / "bin"
+
+# The RAM copies of a model live in a tmpfs, and run-lib.sh finds one with
+# GNU stat. macOS has no /dev/shm.
+needs_tmpfs = unittest.skipUnless(os.path.isdir("/dev/shm"), "needs a tmpfs at /dev/shm")
 
 TABLE = """
 a0 8080 qwen-mtp.sh ALIAS=alpha CTX=1
@@ -119,6 +124,7 @@ class StopBackend(unittest.TestCase):
         self.assertFalse(alive(pid))
         self.assertFalse((self.run_dir / "b0.pid").exists())
 
+    @needs_tmpfs
     def test_stopping_drops_the_ram_copies_its_start_recorded(self):
         # stop-all.sh reads no config, and a box without card turns never
         # swaps: the record in RUN is what frees the RAM there.
@@ -132,22 +138,20 @@ class StopBackend(unittest.TestCase):
         self.assertFalse((self.run_dir / "b0.ram").exists())
 
     def listener(self, name):
-        """A process called `name` that listens on a free port. Returns
-        (pid, port)."""
+        """A process with `name` in its command line that listens on a free
+        port. Returns (pid, port). The name is an argument, not argv[0]: on
+        macOS python3 starts again under another name."""
         out = subprocess.run(["bash", "-c",
-            f"(exec -a {name} python3 -c 'import socket,sys,time; s=socket.socket(); "
-            "s.bind((\"127.0.0.1\",0)); s.listen(); print(s.getsockname()[1], flush=True); "
-            "time.sleep(60)' > \"$0\" 2>&1 &) ; sleep 0.5; echo", str(self.run_dir / "port.out")],
+            "(python3 -c 'import os,socket,time; s=socket.socket(); "
+            "s.bind((\"127.0.0.1\",0)); s.listen(); print(os.getpid(), s.getsockname()[1], flush=True); "
+            f"time.sleep(60)' {name} > \"$0\" 2>&1 &) ; sleep 0.5; echo", str(self.run_dir / "port.out")],
             capture_output=True, text=True, check=True)
         for _ in range(50):
             text = (self.run_dir / "port.out").read_text().strip()
             if text:
                 break
             time.sleep(0.1)
-        port = int(text)
-        ss = subprocess.run(["ss", "-ltnp"], capture_output=True, text=True).stdout
-        line = next(l for l in ss.splitlines() if f":{port} " in l)
-        pid = int(line.split("pid=")[1].split(",")[0])
+        pid, port = map(int, text.split())
         self.addCleanup(lambda: subprocess.run(["kill", "-9", str(pid)], capture_output=True))
         return pid, port
 
@@ -179,6 +183,87 @@ class StopBackend(unittest.TestCase):
 
 
 
+def tools_only(tmp, **stubs):
+    """A PATH of its own: `stubs` (name -> script body) and the real tools the
+    run-lib.sh functions under test use, and nothing else. A machine that has
+    ss or /proc still runs the macOS branches this way."""
+    tools = Path(tmp) / "tools"
+    tools.mkdir()
+    for name in ("grep", "cut", "head", "tr", "awk", "sed"):
+        (tools / name).symlink_to(shutil.which(name))
+    for name, body in stubs.items():
+        (tools / name).write_text(f"#!/bin/sh\n{body}\n")
+        (tools / name).chmod(0o755)
+    return str(tools)
+
+
+class WithoutProcAndSs(unittest.TestCase):
+    """macOS has no /proc and no ss. `ours` asks ps then, and `pid_on_port`
+    asks lsof. Where /proc and ss exist, nothing changes: they answer."""
+
+    SS_LINE = 'LISTEN 0 4096 127.0.0.1:8080 0.0.0.0:* users:(("llama-server",pid=4242,fd=3))'
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="no-proc-")
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+
+    def lib(self, script, path, **env):
+        return subprocess.run([shutil.which("bash"), "-c", f'source "{BIN}/run-lib.sh"; {script}'],
+                              env={"PATH": path, "RUN": self.tmp, "ROOT": str(BIN.parent), **env},
+                              capture_output=True, text=True, timeout=30)
+
+    def test_ours_asks_ps_when_there_is_no_proc(self):
+        path = tools_only(self.tmp, ps='echo "/opt/llama.cpp/build/bin/llama-server --port 8080"')
+        done = self.lib("ours 42", path, PROCFS="/no/such/proc")
+        self.assertEqual(done.returncode, 0, done.stderr)
+
+    def test_ours_leaves_another_program_when_there_is_no_proc(self):
+        path = tools_only(self.tmp, ps='echo "sleep 60"')
+        done = self.lib("ours 42", path, PROCFS="/no/such/proc")
+        self.assertNotEqual(done.returncode, 0)
+
+    def test_ours_is_not_a_pid_ps_does_not_know(self):
+        path = tools_only(self.tmp, ps="exit 1")
+        done = self.lib("ours 42", path, PROCFS="/no/such/proc")
+        self.assertNotEqual(done.returncode, 0)
+
+    def test_ours_with_the_real_ps_finds_a_backend_and_not_a_sleep(self):
+        backend = fake_backend(self)
+        other = subprocess.Popen(["sleep", "60"])
+        self.addCleanup(other.kill)
+        path = os.environ["PATH"]
+        self.assertEqual(self.lib(f"ours {backend}", path, PROCFS="/no/such/proc").returncode, 0)
+        self.assertNotEqual(self.lib(f"ours {other.pid}", path, PROCFS="/no/such/proc").returncode, 0)
+
+    def test_ours_reads_proc_where_there_is_one(self):
+        # ps would say a backend. /proc says it is a sleep, and /proc answers.
+        fake_proc = Path(self.tmp) / "proc"
+        for pid in ("self", "42"):
+            (fake_proc / pid).mkdir(parents=True)
+            (fake_proc / pid / "cmdline").write_bytes(b"sleep\x0060\x00")
+        path = tools_only(self.tmp, ps='echo "llama-server"')
+        done = self.lib("ours 42", path, PROCFS=str(fake_proc))
+        self.assertNotEqual(done.returncode, 0)
+
+    def test_pid_on_port_asks_ss_where_there_is_one(self):
+        path = tools_only(self.tmp, ss=f"echo '{self.SS_LINE}'", lsof="exit 1")
+        done = self.lib("pid_on_port 8080", path)
+        self.assertEqual(done.stdout.strip(), "4242", done.stderr)
+
+    def test_pid_on_port_asks_lsof_when_there_is_no_ss(self):
+        log = Path(self.tmp) / "lsof.log"
+        path = tools_only(self.tmp, lsof=f'echo "$@" > "{log}"; echo 4242; echo 4243')
+        done = self.lib("pid_on_port 8080", path)
+        self.assertEqual(done.stdout.strip(), "4242", done.stderr)
+        self.assertIn("-iTCP:8080", log.read_text())
+        self.assertIn("-sTCP:LISTEN", log.read_text())
+
+    def test_pid_on_port_names_nobody_for_a_free_port(self):
+        path = tools_only(self.tmp, lsof="exit 1")
+        done = self.lib("pid_on_port 8080", path)
+        self.assertEqual(done.stdout.strip(), "")
+
+
 class StartAll(unittest.TestCase):
     """start-all.sh in a root of its own: common.sh and run-lib.sh are stubs,
     so nothing starts. drop_cache says when it ran."""
@@ -208,6 +293,7 @@ class StartAll(unittest.TestCase):
                              PLACE_COPIES="0", CARD_TURNS="1")
         self.assertNotIn("started", out)
 
+    @unittest.skipUnless(hasattr(os, "posix_fadvise"), "dropping the page cache needs posix_fadvise")
     def test_placing_copies_drops_the_stale_cache_first(self):
         out = self.start_all(PLACE_COPIES="1")
         self.assertIn("dropped cache for", out)
@@ -304,8 +390,9 @@ class Lifecycle(unittest.TestCase):
     def setUp(self):
         self.root = fake_root(self)
         self.run_dir = self.root / "run"
-        self.ram = Path(tempfile.mkdtemp(prefix="ram-copies-", dir="/dev/shm"))
-        self.addCleanup(subprocess.run, ["rm", "-rf", str(self.ram)])
+        if os.path.isdir("/dev/shm"):        # only the tests of RAM copies use it
+            self.ram = Path(tempfile.mkdtemp(prefix="ram-copies-", dir="/dev/shm"))
+            self.addCleanup(subprocess.run, ["rm", "-rf", str(self.ram)])
 
     def lib(self, script, **env):
         return subprocess.run(["bash", "-c", f'source "{BIN}/run-lib.sh"; {script}'],
@@ -315,6 +402,7 @@ class Lifecycle(unittest.TestCase):
     def pid(self, name):
         return int((self.run_dir / f"{name}.pid").read_text())
 
+    @needs_tmpfs
     def test_a_restart_records_what_a_stop_needs(self):
         """restart-backend.sh started its own copy and recorded no port and
         no RAM copies: the next stop could not find them."""
@@ -323,6 +411,7 @@ class Lifecycle(unittest.TestCase):
         self.assertEqual((self.run_dir / "a0.port").read_text().strip(), "1")
         self.assertEqual((self.run_dir / "a0.ram").read_text().strip(), str(self.ram))
 
+    @needs_tmpfs
     def test_a_restart_stops_the_old_server_and_keeps_the_ram_copies(self):
         # prime reuses a copy that is there: a restart that dropped them
         # copied the model into RAM again.
@@ -339,6 +428,7 @@ class Lifecycle(unittest.TestCase):
         done = self.lib("restart_backend a0 1 dies.sh", HEALTH="7")
         self.assertNotEqual(done.returncode, 0)
 
+    @needs_tmpfs
     def test_a_restart_drops_the_ram_copies_its_launch_no_longer_names(self):
         # No record names the old folder after the restart: it stayed in RAM.
         old = Path(tempfile.mkdtemp(prefix="ram-old-", dir="/dev/shm"))
@@ -440,6 +530,7 @@ class Swap(unittest.TestCase):
         self.assertIn("PRIME=unset", done.stdout)
 
 
+@needs_tmpfs
 class RamCopies(unittest.TestCase):
     """A mirror copy in tmpfs is RAM the kernel cannot evict. start-all drops
     what a crash left, before it starts anything."""

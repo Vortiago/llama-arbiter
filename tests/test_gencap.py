@@ -380,8 +380,10 @@ class StubCase(unittest.TestCase):
         self.addCleanup(os.environ.pop, "STUB_FORGET", None)
         self.addCleanup(signal.signal, signal.SIGTERM, signal.getsignal(signal.SIGTERM))
         self.patch(gencap_cell.perf_ab, "conditions", lambda *key: ("0.00", 0.0))
-        # fincore would read the pages of a real model, if one is there.
+        # fincore would read the pages of a real model, if one is there, and
+        # macOS has neither fincore nor /proc/meminfo.
         self.patch(gencap_memory, "model_resident_bytes", lambda *paths: 0)
+        self.patch(gencap_memory, "read_meminfo", lambda: {"MemAvailable": 1 << 40})
         self.port = free_ports(8)
 
     def patch(self, module, name, value):
@@ -449,6 +451,8 @@ class WholeCell(StubCase):
         self.assertEqual(list(self.pid_dir.iterdir()), [])
 
 
+@unittest.skipUnless(Path("/proc/self/task").is_dir(),
+                     "a cell with a reader reads the threads of each backend from /proc")
 class Readers(StubCase):
     """Readers beside the streams. The stub reads 50 tok/s, and one read takes 40 s."""
 

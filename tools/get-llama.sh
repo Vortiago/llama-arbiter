@@ -25,6 +25,7 @@
 set -euo pipefail
 
 ROOT=${ROOT:-$(cd "$(dirname "$0")/.." && pwd)}
+source "$ROOT/bin/bash4.sh"
 DIR=${DIR:-$ROOT/llama.cpp-mtp}
 UPSTREAM=${UPSTREAM:-https://github.com/ggml-org/llama.cpp}
 

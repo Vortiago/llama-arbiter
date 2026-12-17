@@ -4,14 +4,18 @@ Each test runs a script with a fake llama-server that prints its niceness and
 its arguments, so no model loads and no server starts.
 """
 import os
+import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 BIN = Path(__file__).resolve().parent.parent / "bin"
 
-FAKE_SERVER = '#!/bin/sh\necho "nice=$(nice) $* kv_rows_disable=${LLAMA_KV_ROWS_DISABLE-unset}"\n'
+# `nice` with no argument prints the niceness on Linux and nothing on macOS: ask ps then.
+FAKE_SERVER = ('#!/bin/sh\nn=$(nice 2>/dev/null); [ -n "$n" ] || n=$(ps -o ni= -p $$ | tr -d " ")\n'
+               'echo "nice=$n $* kv_rows_disable=${LLAMA_KV_ROWS_DISABLE-unset}"\n')
 
 
 def niceness_after(increment):
@@ -22,7 +26,8 @@ def niceness_after(increment):
 def launch(script, config="", shell=None, **row):
     """Run a launch script with a row's variables, as start_backend hands them
     over, `config` as the machine's config.local.sh, and `shell` as what the
-    caller's shell exports. Return the exit code, stdout and stderr."""
+    caller's shell exports. A `shell` value of None leaves that name out of
+    the environment. Return the exit code, stdout and stderr."""
     row.setdefault("BACKEND_ROW", " ".join(f"{name}={value}"
                                            for name, value in row.items()))
     with tempfile.TemporaryDirectory() as tmp:
@@ -38,6 +43,7 @@ def launch(script, config="", shell=None, **row):
                "MODEL_Q8": str(server), "MODEL2_Q8": str(server), "DRAFT": "draft.gguf", "NUMA_MODE": "off", "PRIME": "0",
                "VISION": "0", "PORT": "8282", "THREADS": "12", **(shell or {}),
                **row}
+        env = {name: value for name, value in env.items() if value is not None}
         done = subprocess.run(["bash", str(BIN / script)], env=env, capture_output=True,
                               text=True, timeout=30)
         return done.returncode, done.stdout, done.stderr
@@ -45,6 +51,97 @@ def launch(script, config="", shell=None, **row):
 
 def flags_of(stdout):
     return stdout.split()
+
+
+def old_bash():
+    """A bash older than 4 that this machine has: macOS's own /bin/bash is 3.2."""
+    for path in ("/bin/bash", "/usr/bin/bash"):
+        if Path(path).exists():
+            major = subprocess.run([path, "-c", "echo ${BASH_VERSINFO[0]}"],
+                                   capture_output=True, text=True).stdout.strip()
+            if major.isdigit() and int(major) < 4:
+                return path
+    return None
+
+
+class NeedsBash4(unittest.TestCase):
+    """The scripts use declare -A and mapfile. Under bash 3.2, which macOS
+    ships, they failed a few lines in with `declare: -A: invalid option`."""
+
+    def test_bash_4_goes_on_without_a_word(self):
+        done = subprocess.run([shutil.which("bash"), "-c", f'source "{BIN}/bash4.sh"; echo went on'],
+                              capture_output=True, text=True, timeout=30)
+        self.assertEqual((done.returncode, done.stdout.strip(), done.stderr), (0, "went on", ""))
+
+    @unittest.skipUnless(old_bash(), "needs a bash older than 4, such as macOS's /bin/bash")
+    def test_an_older_bash_is_told_why_it_stops(self):
+        root = BIN.parent
+        # A RUN of its own: a guard that failed would start a router and write in run/.
+        with tempfile.TemporaryDirectory() as tmp:
+            for script in ("stop-all.sh", "start-all.sh", "restart-all.sh", "bin/qwen-mtp.sh",
+                           "tools/get-llama.sh"):
+                with self.subTest(script=script):
+                    done = subprocess.run([old_bash(), str(root / script)], capture_output=True,
+                                          text=True, timeout=30,
+                                          env={"PATH": os.environ["PATH"], "HOME": tmp, "RUN": tmp,
+                                               "CONFIG_LOCAL": "/dev/null"})
+                    self.assertEqual(done.returncode, 1)
+                    self.assertIn("needs bash 4 or newer", done.stderr)
+                    self.assertNotIn("invalid option", done.stderr)
+
+
+def system_named(tmp, name):
+    """A PATH in front of this machine's own, where `uname` answers `name`."""
+    stubs = Path(tmp) / "uname-stub"
+    stubs.mkdir()
+    (stubs / "uname").write_text(f"#!/bin/sh\necho {name}\n")
+    # A numactl that says when it is asked, so a test can tell it was not.
+    (stubs / "numactl").write_text('#!/bin/sh\necho "$@" >> "$0.log"\n')
+    for stub in ("uname", "numactl"):
+        (stubs / stub).chmod(0o755)
+    return f"{stubs}:{os.environ['PATH']}"
+
+
+class OnMacOS(unittest.TestCase):
+    """A Mac has one memory and no numactl. There the NUMA work starts off:
+    NUMA_MODE=off, no PRIME, no PLACE_COPIES. Elsewhere nothing is set, and
+    every default is the one it was."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="on-mac-")
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+
+    def settings(self, system, config=""):
+        """NUMA_MODE, PRIME and PLACE_COPIES after common.sh has run."""
+        config_file = Path(self.tmp) / "config.local.sh"
+        config_file.write_text(config)
+        done = subprocess.run(
+            [shutil.which("bash"), "-c", f'source "{BIN}/common.sh"; '
+             'echo "$NUMA_MODE ${PRIME-unset} ${PLACE_COPIES-unset}"'],
+            env={"PATH": system_named(self.tmp, system), "HOME": self.tmp, "RUN": self.tmp,
+                 "CONFIG_LOCAL": str(config_file)},
+            capture_output=True, text=True, timeout=30)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return done.stdout.split()
+
+    def test_a_mac_starts_with_no_numa_work(self):
+        self.assertEqual(self.settings("Darwin"), ["off", "0", "0"])
+
+    def test_linux_keeps_every_default(self):
+        self.assertEqual(self.settings("Linux"), ["numactl", "unset", "unset"])
+
+    def test_the_config_sets_them_back_on_a_mac(self):
+        self.assertEqual(self.settings("Darwin", "NUMA_MODE=distribute\nPRIME=1\nPLACE_COPIES=1\n"),
+                         ["distribute", "1", "1"])
+
+    def test_a_mac_starts_a_backend_without_numactl(self):
+        # A numactl is on the PATH, on any system, and nothing asks it.
+        with tempfile.TemporaryDirectory() as tmp:
+            code, out, err = launch("qwen-mtp.sh", shell={"PATH": system_named(tmp, "Darwin"),
+                                                          "NUMA_MODE": None, "PRIME": None})
+            self.assertFalse((Path(tmp) / "uname-stub" / "numactl.log").exists())
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("--numa", out)
 
 
 class Generator(unittest.TestCase):
@@ -286,6 +383,7 @@ class TheRowWinsOverTheConfigFile(unittest.TestCase):
             self.assertEqual((root / "row").read_text().strip(),
                              "CTX=32768 ALIAS=beta")
 
+    @unittest.skipUnless(os.path.isdir("/dev/shm"), "needs a tmpfs at /dev/shm")
     def test_start_backend_records_the_rows_ram_copies(self):
         """stop_backend drops what is recorded. A copy on disk is not."""
         with tempfile.TemporaryDirectory() as tmp:
@@ -384,6 +482,7 @@ class PlacePages(unittest.TestCase):
         return subprocess.run(["python3", str(BIN / "place-pages.py"), str(node), str(path)],
                               capture_output=True, text=True, timeout=60)
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "move_pages is a Linux call")
     def test_it_reads_a_file_in(self):
         with tempfile.TemporaryDirectory() as tmp:
             f = Path(tmp) / "w.gguf"

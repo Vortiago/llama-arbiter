@@ -2377,6 +2377,9 @@ class ASlotFileLeavesThePageCache(unittest.TestCase):
         self.assertEqual(self.store.settled, [])
 
 
+DONTNEED = getattr(os, "POSIX_FADV_DONTNEED", 4)    # Linux's value; macOS has none
+
+
 class SettlingAFile(unittest.TestCase):
     """What settle does on the disk. A backend wrote the file, so the router
     can only drop its pages after the write: forced down first, because
@@ -2392,24 +2395,33 @@ class SettlingAFile(unittest.TestCase):
         self.done = threading.Event()
         self.hold = threading.Event()
         self.hold.set()
-        real_fdatasync, real_fadvise = os.fdatasync, os.posix_fadvise
+        # macOS has neither call: the fakes stand in, and they call the real
+        # ones only where there are any. The file a call got is named by its
+        # inode, which is the same on every system.
+        real_fdatasync = getattr(os, "fdatasync", lambda fd: None)
+        real_fadvise = getattr(os, "posix_fadvise", lambda *args: None)
 
         def fdatasync(fd):
             self.hold.wait(10.0)
-            self.calls.append(("fdatasync", os.readlink(f"/proc/self/fd/{fd}")))
+            self.calls.append(("fdatasync", os.fstat(fd).st_ino))
             real_fdatasync(fd)
 
         def fadvise(fd, offset, length, advice):
-            self.calls.append(("fadvise", os.readlink(f"/proc/self/fd/{fd}"),
+            self.calls.append(("fadvise", os.fstat(fd).st_ino,
                                offset, length, advice))
             real_fadvise(fd, offset, length, advice)
             self.done.set()
 
-        for name, fake in (("fdatasync", fdatasync),
-                           ("posix_fadvise", fadvise)):
-            patcher = mock.patch.object(os, name, fake)
+        for target, name, value in ((os, "fdatasync", fdatasync),
+                                    (os, "posix_fadvise", fadvise),
+                                    (os, "POSIX_FADV_DONTNEED", DONTNEED),
+                                    (router.store.files, "CAN_DROP_PAGES", True)):
+            patcher = mock.patch.object(target, name, value, create=True)
             patcher.start()
             self.addCleanup(patcher.stop)
+
+    def inode(self, path):
+        return os.stat(path).st_ino
 
     def test_it_writes_the_file_down_then_drops_all_of_it(self):
         path = self.store.slots / "c.park"
@@ -2417,8 +2429,8 @@ class SettlingAFile(unittest.TestCase):
         self.store.settle("c.park")
         self.assertTrue(self.done.wait(10.0))
         self.assertEqual(self.calls, [
-            ("fdatasync", str(path)),
-            ("fadvise", str(path), 0, 0, os.POSIX_FADV_DONTNEED)])
+            ("fdatasync", self.inode(path)),
+            ("fadvise", self.inode(path), 0, 0, DONTNEED)])
 
     def test_it_settles_the_block_a_link_points_at(self):
         self.store.link_block("base-k.park")
@@ -2426,7 +2438,7 @@ class SettlingAFile(unittest.TestCase):
         self.store.settle("base-k.park")
         self.assertTrue(self.done.wait(10.0))
         self.assertEqual(self.calls[-1][1],
-                         str((self.store.blocks / "base-k.park").resolve()))
+                         self.inode(self.store.blocks / "base-k.park"))
 
     def test_the_caller_does_not_wait_for_the_disk(self):
         """A hand-off and an opening build settle inside a turn. The write
@@ -2447,6 +2459,17 @@ class SettlingAFile(unittest.TestCase):
         self.assertTrue(self.done.wait(10.0))
         self.assertEqual([call[0] for call in self.calls],
                          ["fdatasync", "fadvise"])
+
+    def test_where_the_os_cannot_drop_pages_it_does_nothing(self):
+        """macOS has no posix_fadvise. A settle that tried printed an error
+        for every park."""
+        from unittest import mock
+        (self.store.slots / "c.park").write_bytes(b"x" * 4096)
+        with mock.patch.object(router.store.files, "CAN_DROP_PAGES", False):
+            self.store.settle("c.park")
+        self.assertFalse(self.done.wait(0.3))
+        self.assertEqual(self.calls, [])
+        self.assertIsNone(self.store._settler)
 
 
 LONG = "You are a careful assistant. " * 400      # a client-sized system prompt
@@ -2996,7 +3019,7 @@ class BlockOnTheFasterDisk(unittest.TestCase):
     is the only way to keep one file on another disk."""
 
     def setUp(self):
-        self.root = Path(tempfile.mkdtemp())
+        self.root = Path(tempfile.mkdtemp()).resolve()    # macOS: /var is /private/var
         self.slots, self.blocks = self.root / "slots", self.root / "blocks"
         self.slots.mkdir()
         self.was = SANDBOX.store
