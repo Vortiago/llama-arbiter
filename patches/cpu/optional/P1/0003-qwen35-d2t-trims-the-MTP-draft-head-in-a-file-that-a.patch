@@ -1,8 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Wed, 16 Dec 2026 22:49:52 +0100
-Subject: [PATCH 3/4] qwen35: d2t trims the MTP draft head in a file that also
- holds the model
+Subject: [PATCH 03/16] qwen35: d2t trims the MTP draft head in a file that
+ also holds the model
 
 Upstream #29143 reads d2t only from an MTP-only file, which needs its own
 copy of the token embedding (278 MB on Bonsai 2.5 27B). Now d2t is read

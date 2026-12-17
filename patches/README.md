@@ -232,9 +232,22 @@ rel8; `docs/GPU-FOLLOWUPS.md` has rel8's own A/B.
   `tools/gguf-add-d2t.py` can cut Bonsai's draft head to the 32k most used
   tokens. The draft step reads 35 MB of head in place of 278 MB: 5.1 to
   3.5 ms a step, +4-6% tok/s, the same greedy replies. 0004 adds
-  test-backend-ops perf cases at Bonsai's matrix shapes. koishi builds P1 as
-  `CPU_OPTIONAL="I1 P1 Q1"`, the tree of `llama.cpp-rel92-bonsai`, for
-  Bonsai alone.
+  test-backend-ops perf cases at Bonsai's matrix shapes.
+  0005-0016 make Bonsai's MTP verify step (4 columns) faster:
+  - 0006 is upstream #34348 and 0008 is upstream #34046; drop them when
+    the pin has them. 0007 extends 0006: MMVF for F32 matrices that MMF
+    can not tile, up to 8 columns (ssm_alpha/ssm_beta: 9.8 to 6.9 us).
+    It is not bit-exact against cuBLAS.
+  - 0010 folds the Hadamard sign multiply into the FWHT launch. 0011 runs
+    two MMVF products of one activation (ssm_alpha and ssm_beta) as one
+    launch. 0013 fuses gate + up + SwiGLU at 2-4 columns, not only at 1.
+    0016 lets the signed FWHT also write the q8_1 input of its PTQ1_0
+    mat-vecs. These four are bit-identical.
+  - 0005, 0009, 0012, 0014 and 0015 are test-backend-ops cases for them.
+  Together, end to end at 129k context: 31.3 to 29.8 ms a step, gen-bench
+  72.8/75.1 to 77.6/80.5 tok/s (temp 0/1), depth 4k/32k 73.9/62.5 to
+  77.3/64.3 tok/s (run/exp/bonsai-opt/e2e). koishi builds P1 as
+  `CPU_OPTIONAL="I1 P1 Q1"` for Bonsai alone.
 
 To build with both optional sets, run:
 

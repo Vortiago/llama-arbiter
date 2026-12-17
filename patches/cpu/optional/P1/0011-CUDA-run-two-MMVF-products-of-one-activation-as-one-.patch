@@ -1,0 +1,241 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Vortiago <atle@havso.net>
+Date: Thu, 17 Dec 2026 00:53:17 +0100
+Subject: [PATCH 11/16] CUDA: run two MMVF products of one activation as one
+ launch
+
+The GDN alpha and beta projections are two [n_embd, n_v_heads] F32
+matrices applied to the same input. When both run as MMVF on weights and
+only views lie between them, the fusion runs them as one mul_mat_vec_f
+launch with two channels. Each output is computed as before.
+
+should_use_mmvf is not changed: on sm_86 the pair fires for up to 3
+columns of F32.
+
+test-backend-ops: MUL_MAT_VEC_PAIR (both outputs checked).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01NqzAHJXsGE4PcbK3NPrPXL
+---
+ ggml/src/ggml-cuda/fusion.cu | 37 ++++++++++++++++++++
+ ggml/src/ggml-cuda/mmvf.cu   | 53 +++++++++++++++++++++++++++++
+ ggml/src/ggml-cuda/mmvf.cuh  |  2 ++
+ tests/test-backend-ops.cpp   | 66 ++++++++++++++++++++++++++++++++++++
+ 4 files changed, 158 insertions(+)
+
+diff --git a/ggml/src/ggml-cuda/fusion.cu b/ggml/src/ggml-cuda/fusion.cu
+index 8584f99f7..14933288e 100644
+--- a/ggml/src/ggml-cuda/fusion.cu
++++ b/ggml/src/ggml-cuda/fusion.cu
+@@ -210,6 +210,23 @@ static bool ggml_cuda_mul_mat_joins_mmvq(const ggml_tensor * first, const ggml_t
+            node->src[0]->nb[1] == first->src[0]->nb[1];
+ }
+ 
++// A MUL_MAT that ggml_cuda_mul_mat runs as MMVF on a weight matrix.
++static bool ggml_cuda_mul_mat_is_mmvf_on_weight(const ggml_tensor * node) {
++    if (node->op != GGML_OP_MUL_MAT || ggml_get_src_scale(node, 0) || ggml_get_op_params_i32(node, 1) == GGML_HINT_SRC0_IS_HADAMARD) {
++        return false;
++    }
++    const ggml_tensor * src0 = node->src[0];
++    const ggml_tensor * src1 = node->src[1];
++    const int device = ggml_cuda_get_device();
++    const int cc     = ggml_cuda_info().devices[device].cc;
++
++    return src0->op == GGML_OP_NONE && src0->buffer &&
++           ggml_backend_buffer_get_usage(src0->buffer) != GGML_BACKEND_BUFFER_USAGE_COMPUTE &&
++           src1->type == GGML_TYPE_F32 && node->type == GGML_TYPE_F32 &&
++           !ggml_cuda_should_use_mmq_few(src0, src1, nullptr, node, cc) &&
++           ggml_cuda_should_use_mmvf(src0, src1->type, cc, ggml_cuda_info().devices[device].warp_size, src1->ne[1], false);
++}
++
+ // A single-column MUL_MAT whose result an op right after it reads: the evaluator may fuse the two
+ // (bias, scale, GLU), so the grouping below leaves it in place.
+ static bool ggml_cuda_mul_mat_may_fuse_next(const ggml_cgraph * cgraph, int node_idx) {
+@@ -3269,6 +3286,26 @@ int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgrap
+         }
+     }
+ 
++    // two MMVF products of one src1 (the GDN alpha and beta), only views between them: one launch
++    if (ggml_cuda_mul_mat_is_mmvf_on_weight(node) && cuda_ctx->stream_context().concurrent_events.empty()) {
++        int j = i + 1;
++        while (j < cgraph->n_nodes && ggml_cuda_is_view_or_noop(cgraph->nodes[j])) {
++            ++j;
++        }
++        ggml_tensor * next = j < cgraph->n_nodes ? cgraph->nodes[j] : nullptr;
++        if (next && (next->flags & GGML_TENSOR_FLAG_COMPUTE) && next->src[1] == node->src[1] &&
++            ggml_cuda_mul_mat_is_mmvf_on_weight(next) && !ggml_cuda_mul_mat_may_fuse_next(cgraph, j) &&
++            !ggml_cuda_tensors_overlap(node, next)) {
++            bool overlap = false;
++            for (const ggml_tensor * src : { node->src[0], next->src[0], node->src[1] }) {
++                overlap = overlap || ggml_cuda_tensors_overlap(node, src) || ggml_cuda_tensors_overlap(next, src);
++            }
++            if (!overlap && ggml_cuda_mul_mat_vec_f_pair(*cuda_ctx, node, next)) {
++                return j - i;
++            }
++        }
++    }
++
+     // adjacent MMVQ products of one src1: quantize it once and run them in one launch
+     if (ggml_cuda_mul_mat_is_mmvq_on_weight(node) && cuda_ctx->stream_context().concurrent_events.empty()) {
+         ggml_tensor * multi[GGML_CUDA_MMVQ_MULTI_MAX - 1];
+diff --git a/ggml/src/ggml-cuda/mmvf.cu b/ggml/src/ggml-cuda/mmvf.cu
+index 0abef2385..13d7de1f5 100644
+--- a/ggml/src/ggml-cuda/mmvf.cu
++++ b/ggml/src/ggml-cuda/mmvf.cu
+@@ -833,6 +833,59 @@ void ggml_cuda_mul_mat_vec_f(ggml_backend_cuda_context & ctx, const ggml_tensor
+     }
+ }
+ 
++// Two MMVF products of one src1 whose weights have the same type, shape and strides, as one launch: the second weight
++// is channel 1 (its offset from the first is the channel stride) and src1 is broadcast. Each product runs the same
++// kernel instance with the same block size as it would alone, so the results are bit-identical.
++// Returns false, and launches nothing, if the pair does not fit.
++bool ggml_cuda_mul_mat_vec_f_pair(ggml_backend_cuda_context & ctx, ggml_tensor * dst0, ggml_tensor * dst1) {
++    const ggml_tensor * x0   = dst0->src[0];
++    const ggml_tensor * x1   = dst1->src[0];
++    const ggml_tensor * src1 = dst0->src[1];
++
++    if (dst1->src[1] != src1 || x0->type != x1->type || !ggml_are_same_shape(x0, x1) || !ggml_are_same_stride(x0, x1) ||
++        (x0->type != GGML_TYPE_F32 && x0->type != GGML_TYPE_F16 && x0->type != GGML_TYPE_BF16) ||
++        x0->ne[2] != 1 || x0->ne[3] != 1 || src1->type != GGML_TYPE_F32 || src1->ne[2] != 1 || src1->ne[3] != 1 ||
++        dst0->type != GGML_TYPE_F32 || dst1->type != GGML_TYPE_F32 || !ggml_are_same_shape(dst0, dst1) ||
++        !ggml_are_same_stride(dst0, dst1) || ggml_prec_get_acc(dst0) != ggml_prec_get_acc(dst1)) {
++        return false;
++    }
++
++    const size_t  ts  = ggml_type_size(x0->type);
++    const int64_t dx  = (const char *) x1->data   - (const char *) x0->data;
++    const int64_t dd  = (const char *) dst1->data - (const char *) dst0->data;
++    if (dx % (int64_t) ts != 0 || dd % (int64_t) sizeof(float) != 0 ||
++        std::abs(dx / (int64_t) ts) > INT_MAX || std::abs(dd / (int64_t) sizeof(float)) > INT_MAX) {
++        return false;
++    }
++
++    const int cc = ggml_cuda_info().devices[ggml_cuda_get_device()].cc;
++    const enum ggml_prec prec = fast_fp16_available(cc) ? ggml_prec_get_acc(dst0) : GGML_PREC_F32;
++
++    const int64_t ne00 = x0->ne[0];
++    const int64_t ne01 = x0->ne[1];
++    const int64_t ne11 = src1->ne[1];
++    const int64_t s01  = x0->nb[1] / ts;
++    const int64_t s11  = src1->nb[1] / sizeof(float);
++    const int64_t s1   = dst0->nb[1] / sizeof(float);
++
++    const float * src1_d = (const float *) src1->data;
++    float       * dst_d  = (float *) dst0->data;
++    const ggml_cuda_mm_fusion_args_device fusion{};
++
++    // 2 channels: x and dst step by the offset of the second product, src1 by 0
++#define MMVF_PAIR(T) \
++    mul_mat_vec_f_cuda((const T *) x0->data, src1_d, nullptr, fusion, dst_d, ne00, ne01, ne11, s01, s11, s1, \
++        2, 2, 2, dx / (int64_t) ts, 0, dd / (int64_t) sizeof(float), 1, 1, 0, 0, 0, 0, prec, ctx.stream())
++    switch (x0->type) {
++        case GGML_TYPE_F32:  MMVF_PAIR(float);       break;
++        case GGML_TYPE_F16:  MMVF_PAIR(half);        break;
++        case GGML_TYPE_BF16: MMVF_PAIR(nv_bfloat16); break;
++        default:             return false;
++    }
++#undef MMVF_PAIR
++    return true;
++}
++
+ void ggml_cuda_op_mul_mat_vec_f(
+     ggml_backend_cuda_context & ctx,
+     const ggml_tensor * src0, const ggml_tensor * src1, ggml_tensor * dst, const char * src0_dd_i, const float * src1_ddf_i,
+diff --git a/ggml/src/ggml-cuda/mmvf.cuh b/ggml/src/ggml-cuda/mmvf.cuh
+index 5d40bd07a..59ad9ee4d 100644
+--- a/ggml/src/ggml-cuda/mmvf.cuh
++++ b/ggml/src/ggml-cuda/mmvf.cuh
+@@ -5,6 +5,8 @@
+ void ggml_cuda_mul_mat_vec_f(ggml_backend_cuda_context & ctx, const ggml_tensor * src0, const ggml_tensor * src1, const ggml_tensor * ids, ggml_tensor * dst,
+     const ggml_cuda_mm_fusion_args_host * fusion = nullptr);
+ 
++bool ggml_cuda_mul_mat_vec_f_pair(ggml_backend_cuda_context & ctx, ggml_tensor * dst0, ggml_tensor * dst1);
++
+ void ggml_cuda_op_mul_mat_vec_f(
+     ggml_backend_cuda_context & ctx,
+     const ggml_tensor * src0, const ggml_tensor * src1, ggml_tensor * dst, const char * src0_dd_i, const float * src1_ddf_i,
+diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
+index 08d8df2d1..c20ece494 100644
+--- a/tests/test-backend-ops.cpp
++++ b/tests/test-backend-ops.cpp
+@@ -7345,6 +7345,63 @@ struct test_mul_mat_hadamard_signed : public test_case {
+     }
+ };
+ 
++// two mat-vecs of one activation with same-shape float weights (the GDN alpha and beta projections), which the CUDA
++// backend runs as one launch. Both products are checked.
++struct test_mul_mat_vec_pair : public test_case {
++    const ggml_type type;
++    const int64_t   k;
++    const int64_t   m;
++    const int64_t   n;
++    std::vector<ggml_tensor *> outs;
++
++    std::string op_desc(ggml_tensor * t) override {
++        GGML_UNUSED(t);
++        return "MUL_MAT_VEC_PAIR";
++    }
++
++    std::string vars() override {
++        return VARS_TO_STR4(type, k, m, n);
++    }
++
++    bool run_whole_graph() override { return true; }
++
++    std::vector<ggml_tensor *> fusion_test_nodes() override { return outs; }
++
++    bool use_weight_context() override { return true; }
++
++    double max_nmse_err() override { return 5e-4; }
++
++    uint64_t op_flops(ggml_tensor * t) override {
++        GGML_UNUSED(t);
++        return 2 * 2 * (uint64_t) k * m * n;
++    }
++
++    ggml_tensor * build_graph(ggml_context * ctx) override {
++        GGML_UNUSED(ctx);
++        GGML_ABORT("needs the weight context");
++    }
++
++    test_mul_mat_vec_pair(ggml_type type = GGML_TYPE_F32, int64_t k = 1024, int64_t m = 8, int64_t n = 1)
++        : type(type), k(k), m(m), n(n) {}
++
++    ggml_tensor * build_graph(ggml_context * ctx, ggml_context * ctx_weights) override {
++        ggml_tensor * x = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, k, n);
++        ggml_set_name(x, "x");
++        ggml_tensor * wa = ggml_new_tensor_2d(ctx_weights, type, k, m);
++        ggml_set_name(wa, "wa");
++        ggml_tensor * wb = ggml_new_tensor_2d(ctx_weights, type, k, m);
++        ggml_set_name(wb, "wb");
++        ggml_tensor * a = ggml_mul_mat(ctx, wa, x);
++        ggml_set_name(a, "a");
++        ggml_tensor * b = ggml_mul_mat(ctx, wb, x);
++        ggml_set_name(b, "b");
++        ggml_tensor * out = ggml_concat(ctx, a, b, 0);
++        ggml_set_name(out, "out");
++        outs = { a, b };
++        return out;
++    }
++};
++
+ // FP4 W4A8 path (GGML_PREC_Q8 on src1 disallows 4-bit activations), or with prec = GGML_PREC_Q4 the W4A4 path requested by the graph
+ struct test_mul_mat_w4a8 : public test_mul_mat {
+     const ggml_prec prec;
+@@ -14790,6 +14847,15 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+     }
+     test_cases.emplace_back(new test_mul_mat_hadamard_signed(768, 256, 3));
+     test_cases.emplace_back(new test_mul_mat_hadamard_signed(8192, 4096, 2));
++
++    // the GDN alpha and beta projections of Ternary-Bonsai-2.5-27B ([5120, 48] F32), and other shapes and types
++    for (int n : {1, 2, 3, 4, 8}) {
++        test_cases.emplace_back(new test_mul_mat_vec_pair(GGML_TYPE_F32, 5120, 48, n));
++    }
++    for (ggml_type t : {GGML_TYPE_F32, GGML_TYPE_F16, GGML_TYPE_BF16}) {
++        test_cases.emplace_back(new test_mul_mat_vec_pair(t, 1024, 8, 1));
++        test_cases.emplace_back(new test_mul_mat_vec_pair(t, 130, 3, 2));
++    }
+     // Ternary-Bonsai-2.5-27B: 1024-wide blocks of the 5120, 6144 and 17408 inputs, 1 token and the MTP verify batches
+     for (int n_tok : {1, 2, 3, 4}) {
+         for (int n_blk : {5, 6, 17}) {

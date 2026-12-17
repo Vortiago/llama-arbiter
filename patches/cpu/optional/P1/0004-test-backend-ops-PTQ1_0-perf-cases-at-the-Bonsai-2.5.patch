@@ -1,8 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Wed, 16 Dec 2026 22:49:52 +0100
-Subject: [PATCH 4/4] test-backend-ops: PTQ1_0 perf cases at the Bonsai 2.5 27B
- shapes
+Subject: [PATCH 04/16] test-backend-ops: PTQ1_0 perf cases at the Bonsai 2.5
+ 27B shapes
 
 The FFN (5120 -> 17408, 17408 -> 5120), linear-attention (5120 -> 10240,
 5120 -> 6144, 6144 -> 5120) and output (5120 -> 248320) matrices, at 1

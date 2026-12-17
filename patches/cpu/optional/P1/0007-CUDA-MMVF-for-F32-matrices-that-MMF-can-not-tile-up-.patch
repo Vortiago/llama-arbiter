@@ -1,0 +1,51 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Vortiago <atle@havso.net>
+Date: Wed, 16 Dec 2026 23:47:39 +0100
+Subject: [PATCH 07/16] CUDA: MMVF for F32 matrices that MMF can not tile, up
+ to 8 columns
+
+F16 and BF16 already take MMVF when src0 is small and MMF can not take it
+(rows not a multiple of the 32-row MMF tile). F32 did not: on Ampere it
+took MMVF only up to 3 columns, then cuBLAS. Bonsai 2.5 27B's ssm_alpha
+and ssm_beta are F32 [5120, 48], so the 4-column MTP verify step ran 96
+cuBLAS GEMMs. F32 now follows the F16/BF16 rule.
+
+RTX A4000, test-backend-ops perf, F32 m=48 k=5120, one gap, 2 runs:
+  n=4: 9.78/9.83 -> 6.84/6.87 us
+  n=5: 9.78/9.87 -> 8.33/8.37 us
+  n=1-3: unchanged (MMVF before and after)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01NqzAHJXsGE4PcbK3NPrPXL
+---
+ ggml/src/ggml-cuda/mmvf.cu | 4 ++++
+ tests/test-backend-ops.cpp | 1 +
+ 2 files changed, 5 insertions(+)
+
+diff --git a/ggml/src/ggml-cuda/mmvf.cu b/ggml/src/ggml-cuda/mmvf.cu
+index 09433feff..0abef2385 100644
+--- a/ggml/src/ggml-cuda/mmvf.cu
++++ b/ggml/src/ggml-cuda/mmvf.cu
+@@ -952,6 +952,10 @@ bool ggml_cuda_should_use_mmvf(const ggml_tensor * src0, ggml_type type_src1, in
+     switch (type_src0) {
+         case GGML_TYPE_F32:
+             if (GGML_CUDA_CC_IS_NVIDIA(cc)) {
++                // MMF needs full row tiles, for other row counts MMVF still beats cuBLAS at small batch size
++                if (src0_small && !src0_mmf) {
++                    return ne11 <= MMVF_MAX_BATCH_SIZE;
++                }
+                 if (ampere_mma_available(cc)) {
+                     return ne11 <= 3;
+                 }
+diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
+index 0351bd905..0898f3ef5 100644
+--- a/tests/test-backend-ops.cpp
++++ b/tests/test-backend-ops.cpp
+@@ -15180,6 +15180,7 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+             test_cases.emplace_back(new test_mul_mat(type_a, GGML_TYPE_F32,  320, n, 10240, {1, 1}, {1, 1}));
+             test_cases.emplace_back(new test_mul_mat(type_a, GGML_TYPE_F32,  512, n,  2560, {1, 1}, {1, 1}));
+             test_cases.emplace_back(new test_mul_mat(type_a, GGML_TYPE_F32,  128, n,  2560, {1, 1}, {1, 1}));
++            test_cases.emplace_back(new test_mul_mat(type_a, GGML_TYPE_F32,   48, n,  5120, {1, 1}, {1, 1}));
+         }
+     }
+ 
