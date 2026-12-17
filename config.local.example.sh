@@ -261,6 +261,9 @@
 # tools/gguf-add-d2t.py ... 32768). +34 MiB of VRAM; 129k still fits.
 # 4k/32k depth 69.8/59.6 -> 73.7/62.3 tok/s, gen-bench 70.0/73.0 ->
 # 72.8/75.2 (temp 0/1), same temp-0 replies (run/exp/bonsai-opt/e2e/d2t).
+# Since 17 Dec 2026 gpu_bonsai's SERVER_MTP is exp-bonsai-batch3q, the tree of
+# P1 0001-0016 (verify-step kernels, patches/README.md): gen-bench 77.6/80.5,
+# depth 4k/32k 77.3/64.3 tok/s, same temp-0 replies as 0001-0015.
 #
 # koishi sets CARD_TURN=900 (the default): one user switches models by the
 # kind of work, and a swap takes up to 100 s, so long turns beat short waits.

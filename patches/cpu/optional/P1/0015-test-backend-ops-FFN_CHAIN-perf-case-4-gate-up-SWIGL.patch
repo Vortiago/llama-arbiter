@@ -1,0 +1,84 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Vortiago <atle@havso.net>
+Date: Thu, 17 Dec 2026 00:22:06 +0100
+Subject: [PATCH 15/16] test-backend-ops: FFN_CHAIN perf case, 4
+ gate/up/SWIGLU/down blocks at the Bonsai FFN shape
+
+The MUL_MAT_FUSION perf case repeats only its output op (the final ADD), so
+its time does not include the mat-vecs. FFN_CHAIN builds 4 FFN blocks with
+their own weights (about 220 MB, so it fits next to a loaded server) and one
+perf run is the whole chain, so fused and unfused gate/up/GLU can be
+compared. It replaces the MUL_MAT_FUSION Bonsai perf case.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01NqzAHJXsGE4PcbK3NPrPXL
+---
+ tests/test-backend-ops.cpp | 48 ++++++++++++++++++++++++++++++++++++--
+ 1 file changed, 46 insertions(+), 2 deletions(-)
+
+diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
+index 42bf7dd95..e362cf58b 100644
+--- a/tests/test-backend-ops.cpp
++++ b/tests/test-backend-ops.cpp
+@@ -10570,6 +10570,51 @@ struct test_mul_mat_fusion : public test_case {
+     }
+ };
+ 
++// A chain of L FFN blocks (gate, up, SWIGLU, down), each matrix with its own weights. Perf only: one run is the
++// whole chain, so the time includes every kernel of the block (the fused gate/up/GLU or the unfused ops).
++struct test_ffn_chain : public test_case {
++    const ggml_type type_a;
++    const int64_t m; // n_ff
++    const int64_t n; // tokens
++    const int64_t k; // n_embd
++    const int L;
++
++    std::string op_desc(ggml_tensor * t) override {
++        GGML_UNUSED(t);
++        return "FFN_CHAIN";
++    }
++
++    std::string vars() override {
++        return VARS_TO_STR5(type_a, m, n, k, L);
++    }
++
++    uint64_t op_flops(ggml_tensor * t) override {
++        GGML_UNUSED(t);
++        return (uint64_t) L * 3 * (2 * m * n * k);
++    }
++
++    bool perf_repeat_op() override {
++        return false;
++    }
++
++    test_ffn_chain(ggml_type type_a, int64_t m, int64_t n, int64_t k, int L)
++        : type_a(type_a), m(m), n(n), k(k), L(L) {}
++
++    ggml_tensor * build_graph(ggml_context * ctx) override {
++        ggml_tensor * x = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, k, n);
++        ggml_set_name(x, "x");
++        for (int l = 0; l < L; ++l) {
++            ggml_tensor * gate = ggml_new_tensor_2d(ctx, type_a, k, m);
++            ggml_tensor * up   = ggml_new_tensor_2d(ctx, type_a, k, m);
++            ggml_tensor * down = ggml_new_tensor_2d(ctx, type_a, m, k);
++            ggml_tensor * h    = ggml_swiglu_split(ctx, ggml_mul_mat(ctx, gate, x), ggml_mul_mat(ctx, up, x));
++            x = ggml_mul_mat(ctx, down, h);
++        }
++        ggml_set_name(x, "out");
++        return x;
++    }
++};
++
+ // Fused gate/up/GLU with GGML_PREC_Q8 on src1, e.g. a W4A16 NVFP4 checkpoint (W4A8, see test_mul_mat_w4a8)
+ struct test_mul_mat_fusion_w4a8 : public test_mul_mat_fusion {
+     using test_mul_mat_fusion::test_mul_mat_fusion;
+@@ -17777,8 +17822,7 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
+         for (const auto & [m, k] : std::vector<std::pair<int, int>>{{17408, 5120}, {5120, 17408}, {10240, 5120}, {6144, 5120}, {5120, 6144}, {248320, 5120}}) {
+             test_cases.emplace_back(new test_mul_mat(GGML_TYPE_PTQ1_0, GGML_TYPE_F32, m, n, k, {1, 1}, {1, 1}));
+         }
+-        test_cases.emplace_back(new test_mul_mat_fusion(GGML_TYPE_PTQ1_0, GGML_GLU_OP_SWIGLU, n, 17408, 5120,
+-            false, 1, 1, false, false, true, false, {1, 1}));
++        test_cases.emplace_back(new test_ffn_chain(GGML_TYPE_PTQ1_0, 17408, n, 5120, 4));
+     }
+ 
+     // Ternary-Bonsai-2.5-27B: F32 ssm_alpha and ssm_beta (5120 -> 48), 1 token, the MTP verify batches and up to 8 columns
