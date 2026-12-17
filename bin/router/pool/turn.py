@@ -266,7 +266,9 @@ class Turn:
                 pool.note_stage(conv, "done")
             pool.finish_turn(conv, ticket)
             client.settle()
-            return client.fail(503, "no backend can serve this request")
+            return client.fail(503, "no backend can serve this request"
+                               if client.alive()
+                               else "the client left while waiting for a backend")
         be, slot = got
         serving = be
         answered = False                       # a body reached a generator
