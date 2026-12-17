@@ -1,0 +1,431 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Vortiago <atle@havso.net>
+Date: Thu, 17 Dec 2026 01:19:23 +0100
+Subject: [PATCH 16/21] CUDA: the signed Hadamard transform also writes the
+ q8_1 src1 of its PTQ1_0 mat-vecs
+
+When the output of a fused sign multiply + FWHT is read by PTQ1_0 mat-vecs
+on the MMVQ path (one [K, ncols] shape, ncols <= 8), the FWHT block kernel
+also quantizes it in the planar layout of quantize_q8_1_ptq1_0_pt: each warp
+holds 32 consecutive outputs per register, which is one q8_1 group, so the
+quantization runs warp-local with the same operations. The q8_1 rows go to a
+pool block that the context holds until the next graph evaluation. They are
+registered by the consumers' src1 tensor, and the PTQ1_0 planar mat-vec then
+skips its quantize launch.
+
+The F32 output is still written, so every other reader (MMVF, cuBLAS, MMQ,
+a consumer that takes another MMVQ path) is unchanged. Bit-identical to the
+unfused path.
+
+test-backend-ops: HADAMARD_PTQ1_MATVEC (two PTQ1_0 mat-vecs, with and
+without an F32 reader).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01NqzAHJXsGE4PcbK3NPrPXL
+---
+ ggml/src/ggml-cuda/common.cuh   | 32 ++++++++++++++++
+ ggml/src/ggml-cuda/fusion.cu    | 68 +++++++++++++++++++++++++++++++--
+ ggml/src/ggml-cuda/fwht.cu      | 67 ++++++++++++++++++++++++++------
+ ggml/src/ggml-cuda/fwht.cuh     |  7 +++-
+ ggml/src/ggml-cuda/ggml-cuda.cu |  2 +
+ ggml/src/ggml-cuda/mmvq.cu      | 11 +++++-
+ tests/test-backend-ops.cpp      | 57 +++++++++++++++++++++++++++
+ 7 files changed, 227 insertions(+), 17 deletions(-)
+
+diff --git a/ggml/src/ggml-cuda/common.cuh b/ggml/src/ggml-cuda/common.cuh
+index 63822c36c..5e57f2821 100644
+--- a/ggml/src/ggml-cuda/common.cuh
++++ b/ggml/src/ggml-cuda/common.cuh
+@@ -1536,6 +1536,35 @@ struct ggml_cuda_graph_key_hash {
+ struct ggml_cuda_graph;
+ struct ggml_cuda_stream_context;
+ 
++// q8_1 rows (PTQ1_0 planar layout) that a Hadamard transform wrote next to its F32 output, keyed by the tensor
++// its PTQ1_0 mat-vecs take as src1. Valid for one graph evaluation. The blocks are freed newest first (the VMM
++// pool is LIFO).
++struct ggml_cuda_fwht_q8_registry {
++    struct entry {
++        const void * data;
++        int64_t      ne0;
++        int64_t      ncols;
++    };
++    std::unordered_map<const ggml_tensor *, entry>           entries;
++    std::vector<std::unique_ptr<ggml_cuda_pool_alloc<char>>> held;
++
++    ~ggml_cuda_fwht_q8_registry() {
++        reset();
++    }
++
++    void reset() {
++        entries.clear();
++        while (!held.empty()) {
++            held.pop_back();
++        }
++    }
++
++    const entry * find(const ggml_tensor * t) const {
++        const auto it = entries.find(t);
++        return it == entries.end() ? nullptr : &it->second;
++    }
++};
++
+ struct ggml_backend_cuda_context {
+     int device;
+     std::string name;
+@@ -1661,6 +1690,9 @@ public:
+     ggml_cuda_pool & pool() {
+         return pool(device);
+     }
++
++    // see ggml_cuda_fwht_q8_registry; declared after the pools, so it is destroyed before them
++    ggml_cuda_fwht_q8_registry fwht_q8;
+ };
+ 
+ struct ggml_cuda_mm_fusion_args_host {
+diff --git a/ggml/src/ggml-cuda/fusion.cu b/ggml/src/ggml-cuda/fusion.cu
+index 6cbb710e3..a8f39534d 100644
+--- a/ggml/src/ggml-cuda/fusion.cu
++++ b/ggml/src/ggml-cuda/fusion.cu
+@@ -217,6 +217,47 @@ static bool ggml_cuda_mul_mat_joins_mmvq(const ggml_tensor * first, const ggml_t
+            node->src[0]->nb[1] == first->src[0]->nb[1];
+ }
+ 
++// The tensors after node i_mm that are mm, or a whole contiguous view of it, and that a PTQ1_0 MUL_MAT on the
++// MMVQ path takes as src1, all with one shape [K, ncols]. Returns their number, 0 if there are none or more than
++// max_keys, or if a later op writes into mm.
++static int ggml_cuda_fwht_q8_consumers(const ggml_cgraph * cgraph, int i_mm, const ggml_tensor * mm, const ggml_tensor ** keys,
++        int max_keys, int64_t & K, int64_t & ncols) {
++    const int cc = ggml_cuda_info().devices[ggml_cuda_get_device()].cc;
++    int n_keys = 0;
++    K     = 0;
++    ncols = 0;
++    for (int j = i_mm + 1; j < cgraph->n_nodes; ++j) {
++        const ggml_tensor * t = cgraph->nodes[j];
++        if (t->view_src == mm && !ggml_cuda_is_view_or_noop(t)) {
++            return 0;
++        }
++        if (t->op != GGML_OP_MUL_MAT || !t->src[0] || t->src[0]->type != GGML_TYPE_PTQ1_0 ||
++            ggml_get_op_params_i32(t, 1) == GGML_HINT_SRC0_IS_HADAMARD) {
++            continue;
++        }
++        const ggml_tensor * src = t->src[1];
++        if ((src != mm && src->view_src != mm) || src->type != GGML_TYPE_F32 || src->data != mm->data ||
++            !ggml_is_contiguous(src) || ggml_nelements(src) != ggml_nelements(mm) || src->ne[2] != 1 || src->ne[3] != 1 ||
++            src->ne[1] > MMVQ_MAX_BATCH_SIZE || !ggml_cuda_should_use_mmvq(GGML_TYPE_PTQ1_0, cc, src->ne[1]) ||
++            (K != 0 && (src->ne[0] != K || src->ne[1] != ncols))) {
++            continue;
++        }
++        K     = src->ne[0];
++        ncols = src->ne[1];
++        bool known = false;
++        for (int k = 0; k < n_keys; ++k) {
++            known = known || keys[k] == src;
++        }
++        if (!known) {
++            if (n_keys == max_keys) {
++                return 0;
++            }
++            keys[n_keys++] = src;
++        }
++    }
++    return n_keys;
++}
++
+ // A MUL_MAT that ggml_cuda_mul_mat runs as MMVF on a weight matrix.
+ static bool ggml_cuda_mul_mat_is_mmvf_on_weight(const ggml_tensor * node) {
+     if (node->op != GGML_OP_MUL_MAT || ggml_get_src_scale(node, 0) || ggml_get_op_params_i32(node, 1) == GGML_HINT_SRC0_IS_HADAMARD) {
+@@ -3286,9 +3327,30 @@ int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgrap
+             const ggml_tensor * x     = node->src[0];
+             const ggml_tensor * signs = node->src[1];
+             if (ggml_can_fuse_subgraph_ext(cgraph, idxs, n, ops, &idxs[n - 1], 1) && ggml_are_same_shape(x, node) &&
+-                !ggml_cuda_tensors_overlap(mm, x) && !ggml_cuda_tensors_overlap(mm, signs) &&
+-                ggml_cuda_op_fwht_signed(*cuda_ctx, x, signs, (int) mm->src[0]->ne[0], mm)) {
+-                return j - i;
++                !ggml_cuda_tensors_overlap(mm, x) && !ggml_cuda_tensors_overlap(mm, signs)) {
++                // the PTQ1_0 mat-vecs that read the output: the transform also writes their q8_1 src1, which they
++                // then do not quantize. The F32 output stays for every other reader.
++                const int     n_had = (int) mm->src[0]->ne[0];
++                const ggml_tensor * keys[8];
++                int64_t K     = 0;
++                int64_t ncols = 0;
++                const int n_keys = cuda_ctx->stream_context().concurrent_events.empty() ?
++                    ggml_cuda_fwht_q8_consumers(cgraph, j, mm, keys, 8, K, ncols) : 0;
++                void * q8 = nullptr;
++                if (n_keys > 0 && ggml_cuda_fwht_q8_supported(n_had, K)) {
++                    auto blk = std::make_unique<ggml_cuda_pool_alloc<char>>(cuda_ctx->pool(), (size_t) (ncols * K * 9 / 8));
++                    q8 = blk->get();
++                    cuda_ctx->fwht_q8.held.push_back(std::move(blk));
++                }
++                if (ggml_cuda_op_fwht_signed(*cuda_ctx, x, signs, n_had, mm, q8, K)) {
++                    for (int k = 0; q8 && k < n_keys; ++k) {
++                        cuda_ctx->fwht_q8.entries[keys[k]] = { q8, K, ncols };
++                    }
++                    return j - i;
++                }
++                if (q8) {
++                    cuda_ctx->fwht_q8.held.pop_back();
++                }
+             }
+         }
+     }
+diff --git a/ggml/src/ggml-cuda/fwht.cu b/ggml/src/ggml-cuda/fwht.cu
+index 3cc27e5b2..933db7734 100644
+--- a/ggml/src/ggml-cuda/fwht.cu
++++ b/ggml/src/ggml-cuda/fwht.cu
+@@ -73,9 +73,13 @@ __global__ void fwht_cuda(const T * src, float * dst, const int64_t n_rows, cons
+ // Wide blocks: one row per thread block instead of per warp, so each thread keeps N/NT
+ // values rather than N/32. Stages below the warp width still shuffle, those up to the
+ // block width go through shared memory, and the rest stay in registers.
+-template <int N, int NT, typename T, bool has_signs>
++// q8: with has_q8 the output is also quantized to q8_1 in the planar PTQ1_0 layout of quantize_q8_1_ptq1_0_pt, the
++// same bytes: dst holds columns of K values (K a multiple of N and of QK_PTQ1_0), each warp holds 32 consecutive
++// outputs per register, which is one q8_1 group.
++template <int N, int NT, typename T, bool has_signs, bool has_q8>
+ __launch_bounds__(NT, 1)
+-__global__ void fwht_cuda_block(const T * src, float * dst, const int64_t n_rows, const float scale, const float * signs, const int n_blk) {
++__global__ void fwht_cuda_block(const T * src, float * dst, const int64_t n_rows, const float scale, const float * signs, const int n_blk,
++        void * q8, const int64_t K) {
+     constexpr int warp_size = ggml_cuda_get_physical_warp_size();
+     constexpr int NE        = N / NT;
+     static_assert(NE >= 1 && N % NT == 0 && NT % warp_size == 0, "bad FWHT block shape");
+@@ -156,24 +160,55 @@ __global__ void fwht_cuda_block(const T * src, float * dst, const int64_t n_rows
+     for (int i = 0; i < NE; ++i) {
+         dst[i * NT + tid] = reg[i];
+     }
++
++    if constexpr (has_q8) {
++        static_assert(NT % QK8_1 == 0 && N % QK_PTQ1_0 == 0, "bad FWHT q8_1 shape");
++        const int64_t col  = r * N / K;
++        const int     base = (int) (r * N - col * K);
++        const int     nblk = (int) (K / QK_PTQ1_0);
++        char * ycol = (char *) q8 + col * (K * 9 / 8);
++#pragma unroll
++        for (int i = 0; i < NE; ++i) {
++            const float xi   = reg[i];
++            const float amax = warp_reduce_max<QK8_1>(fabsf(xi));
++
++            const float  d = amax / 127.0f;
++            const int8_t q = amax == 0.0f ? 0 : roundf(xi / d);
++
++            const int isum = warp_reduce_sum<QK8_1, true>((int) q);
++
++            const int i0 = base + i * NT + tid;
++            const int kb = i0 / QK_PTQ1_0;
++            const int e  = i0 % QK_PTQ1_0;
++            ycol[((e / 16) * nblk + kb) * 16 + (e % 16)] = q;
++            if (lane == 0) {
++                half2 * ds = (half2 *) (ycol + 8 * nblk * 16) + kb * 4 + e / QK8_1;
++                *ds = make_half2(__float2half(d), __short_as_half((short) isum));
++            }
++        }
++    }
+ }
+ 
+ template <int N, typename T, bool has_signs>
+ static bool fwht_launch_block(const T * src_d, float * dst_d, const int64_t rows, const float scale, const float * signs, const int n_blk,
+-        cudaStream_t stream) {
++        void * q8, const int64_t K, cudaStream_t stream) {
+     constexpr int nt = GGML_CUDA_FWHT_BLOCK_NT;
+ 
+     const dim3 grid_dims(rows, 1, 1);
+     const dim3 block_dims(nt, 1, 1);
+     const ggml_cuda_kernel_launch_params launch_params = ggml_cuda_kernel_launch_params(grid_dims, block_dims, 0, stream);
+ 
+-    ggml_cuda_kernel_launch(fwht_cuda_block<N, nt, T, has_signs>, launch_params, src_d, dst_d, rows, scale, signs, n_blk);
++    if (q8) {
++        ggml_cuda_kernel_launch(fwht_cuda_block<N, nt, T, has_signs, true>, launch_params, src_d, dst_d, rows, scale, signs, n_blk, q8, K);
++    } else {
++        ggml_cuda_kernel_launch(fwht_cuda_block<N, nt, T, has_signs, false>, launch_params, src_d, dst_d, rows, scale, signs, n_blk, q8, K);
++    }
+     return true;
+ }
+ 
+ template <typename T, bool has_signs>
+ static bool ggml_cuda_op_fwht_impl(ggml_backend_cuda_context & ctx, const ggml_tensor * src, ggml_tensor * dst, const int n,
+-        const float * signs, const int n_blk) {
++        const float * signs, const int n_blk, void * q8 = nullptr, const int64_t K = 0) {
+     const int64_t rows = ggml_nelements(src) / n;
+ 
+     const T *     src_d = (const T *) src->data;
+@@ -192,6 +227,10 @@ static bool ggml_cuda_op_fwht_impl(ggml_backend_cuda_context & ctx, const ggml_t
+ 
+     const float scale = 1 / sqrtf(n);
+ 
++    if (q8 && !ggml_cuda_fwht_q8_supported(n, K)) {
++        return false;
++    }
++
+     switch (n) {
+         case 64:
+             ggml_cuda_kernel_launch(fwht_cuda<64, T, has_signs>, launch_params, src_d, dst_d, rows, scale, signs, n_blk);
+@@ -212,15 +251,15 @@ static bool ggml_cuda_op_fwht_impl(ggml_backend_cuda_context & ctx, const ggml_t
+     // wide blocks: one row per thread block
+     switch (n) {
+         case 1024:
+-            return fwht_launch_block<1024, T, has_signs>(src_d, dst_d, rows, scale, signs, n_blk, stream);
++            return fwht_launch_block<1024, T, has_signs>(src_d, dst_d, rows, scale, signs, n_blk, q8, K, stream);
+         case 2048:
+-            return fwht_launch_block<2048, T, has_signs>(src_d, dst_d, rows, scale, signs, n_blk, stream);
++            return fwht_launch_block<2048, T, has_signs>(src_d, dst_d, rows, scale, signs, n_blk, q8, K, stream);
+         case 4096:
+-            return fwht_launch_block<4096, T, has_signs>(src_d, dst_d, rows, scale, signs, n_blk, stream);
++            return fwht_launch_block<4096, T, has_signs>(src_d, dst_d, rows, scale, signs, n_blk, q8, K, stream);
+ #if !defined(GGML_USE_MUSA)
+         // 32 KB of shared memory, above the MUSA limit; falls back there
+         case 8192:
+-            return fwht_launch_block<8192, T, has_signs>(src_d, dst_d, rows, scale, signs, n_blk, stream);
++            return fwht_launch_block<8192, T, has_signs>(src_d, dst_d, rows, scale, signs, n_blk, q8, K, stream);
+ #endif // !defined(GGML_USE_MUSA)
+         default:
+             return false;
+@@ -256,12 +295,18 @@ bool ggml_cuda_op_fwht(ggml_backend_cuda_context & ctx, const ggml_tensor * src,
+     }
+ }
+ 
+-bool ggml_cuda_op_fwht_signed(ggml_backend_cuda_context & ctx, const ggml_tensor * x, const ggml_tensor * signs, int n, ggml_tensor * dst) {
++bool ggml_cuda_fwht_q8_supported(int n, int64_t K) {
++    return n >= 1024 && n <= 8192 && K > 0 && K % n == 0 && K % QK_PTQ1_0 == 0 && K == GGML_PAD(K, MATRIX_ROW_PADDING) &&
++           ggml_cuda_info().devices[ggml_cuda_get_device()].warp_size == QK8_1;
++}
++
++bool ggml_cuda_op_fwht_signed(ggml_backend_cuda_context & ctx, const ggml_tensor * x, const ggml_tensor * signs, int n, ggml_tensor * dst,
++        void * q8, int64_t K) {
+     const int64_t w = x->ne[0];
+     if (x->type != GGML_TYPE_F32 || signs->type != GGML_TYPE_F32 || dst->type != GGML_TYPE_F32 ||
+         !ggml_is_contiguous(x) || !ggml_is_contiguous(signs) || !ggml_is_contiguous(dst) ||
+         ggml_nelements(signs) != w || signs->ne[0] != w || n <= 0 || w % n != 0 || ggml_nelements(dst) != ggml_nelements(x)) {
+         return false;
+     }
+-    return ggml_cuda_op_fwht_impl<float, true>(ctx, x, dst, n, (const float *) signs->data, (int) (w / n));
++    return ggml_cuda_op_fwht_impl<float, true>(ctx, x, dst, n, (const float *) signs->data, (int) (w / n), q8, K);
+ }
+diff --git a/ggml/src/ggml-cuda/fwht.cuh b/ggml/src/ggml-cuda/fwht.cuh
+index f3f2350e4..02c6dd678 100644
+--- a/ggml/src/ggml-cuda/fwht.cuh
++++ b/ggml/src/ggml-cuda/fwht.cuh
+@@ -7,4 +7,9 @@ bool ggml_cuda_op_fwht(ggml_backend_cuda_context & ctx, const ggml_tensor * src,
+ 
+ // The transform of x * signs in blocks of n (x [w, ...], signs [w], w a multiple of n). Returns false, and launches
+ // nothing, if it does not apply.
+-bool ggml_cuda_op_fwht_signed(ggml_backend_cuda_context & ctx, const ggml_tensor * x, const ggml_tensor * signs, int n, ggml_tensor * dst);
++// With q8, also writes the output as q8_1 in the PTQ1_0 planar layout (quantize_q8_1_ptq1_0_pt), as columns of K values.
++bool ggml_cuda_op_fwht_signed(ggml_backend_cuda_context & ctx, const ggml_tensor * x, const ggml_tensor * signs, int n, ggml_tensor * dst,
++        void * q8 = nullptr, int64_t K = 0);
++
++// Whether the transform in blocks of n can write that q8_1 output for columns of K values.
++bool ggml_cuda_fwht_q8_supported(int n, int64_t K);
+diff --git a/ggml/src/ggml-cuda/ggml-cuda.cu b/ggml/src/ggml-cuda/ggml-cuda.cu
+index e227c1eef..376cc263f 100644
+--- a/ggml/src/ggml-cuda/ggml-cuda.cu
++++ b/ggml/src/ggml-cuda/ggml-cuda.cu
+@@ -3428,6 +3428,8 @@ static void ggml_cuda_graph_evaluate_and_capture(ggml_backend_cuda_context * cud
+                 stream_ctx.concurrent_events.clear();
+             }
+ 
++            cuda_ctx->fwht_q8.reset();
++
+             for (int i = 0; i < cgraph->n_nodes; i++) {
+                 ggml_tensor * node = cgraph->nodes[i];
+ #ifdef USE_CUDA_GRAPH
+diff --git a/ggml/src/ggml-cuda/mmvq.cu b/ggml/src/ggml-cuda/mmvq.cu
+index a9141583d..62290eb8f 100644
+--- a/ggml/src/ggml-cuda/mmvq.cu
++++ b/ggml/src/ggml-cuda/mmvq.cu
+@@ -1892,13 +1892,20 @@ void ggml_cuda_mul_mat_vec_q(
+         const int64_t s11 = src1->nb[1] / ts_src1;
+         const int64_t s12 = src1->nb[2] / ts_src1;
+         const int64_t s13 = src1->nb[3] / ts_src1;
+-        quantize_row_q8_1_ptq1_0_pt_cuda(src1->data, src1->type, src1_q8_1.get(), ne10, s11, s12, s13, ne10_padded, ne11, ne12, ne13, stream);
++        // a Hadamard transform may have written this src1 as q8_1 already (ggml_cuda_fwht_q8_registry)
++        const ggml_cuda_fwht_q8_registry::entry * pre = ctx.fwht_q8.find(src1);
++        const void * y_q8 = src1_q8_1.get();
++        if (pre && pre->ne0 == ne10_padded && pre->ncols == ne11) {
++            y_q8 = pre->data;
++        } else {
++            quantize_row_q8_1_ptq1_0_pt_cuda(src1->data, src1->type, src1_q8_1.get(), ne10, s11, s12, s13, ne10_padded, ne11, ne12, ne13, stream);
++        }
+ 
+         // a multi group: every matrix of it on the one quantized src1
+         for (int k = 0; k < std::max(1, fusion_local.multi_n); ++k) {
+             const bool multi = fusion_local.multi_n > 0;
+             const bool done = mul_mat_vec_ptq1_0_pt_switch(
+-                multi ? fusion_local.multi_x[k] : src0->data, src1_q8_1.get(), fusion_local,
++                multi ? fusion_local.multi_x[k] : src0->data, y_q8, fusion_local,
+                 multi ? fusion_local.multi_dst[k] : dst_d, ne00, multi ? (int) fusion_local.multi_nrows[k] : ne01, ne11,
+                 src0->nb[1] / ts_src0, ne10_padded / QK8_1, multi ? (int) fusion_local.multi_nrows[k] : dst->nb[1] / ts_dst,
+                 1, 1, stream);
+diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
+index e362cf58b..d7d84c392 100644
+--- a/tests/test-backend-ops.cpp
++++ b/tests/test-backend-ops.cpp
+@@ -7394,6 +7394,54 @@ struct test_mul_mat_hadamard_signed : public test_case {
+     }
+ };
+ 
++// the signed Hadamard input read by two PTQ1_0 mat-vecs (q8_1 written by the transform on CUDA), and with f32_reader
++// also by an F32 mat-vec, which needs the F32 output
++struct test_hadamard_ptq1_matvec : public test_mul_mat_hadamard_signed {
++    const int64_t m;
++    const bool    f32_reader;
++
++    std::string op_desc(ggml_tensor * t) override {
++        GGML_UNUSED(t);
++        return "HADAMARD_PTQ1_MATVEC";
++    }
++
++    std::string vars() override {
++        return VARS_TO_STR5(w, n, n_tok, m, f32_reader);
++    }
++
++    double max_nmse_err() override { return 5e-4; }
++
++    test_hadamard_ptq1_matvec(int64_t w = 5120, int64_t n = 1024, int64_t n_tok = 1, int64_t m = 256, bool f32_reader = false)
++        : test_mul_mat_hadamard_signed(w, n, n_tok), m(m), f32_reader(f32_reader) {}
++
++    ggml_tensor * build_graph(ggml_context * ctx, ggml_context * ctx_weights) override {
++        ggml_tensor * h = test_mul_mat_hadamard_signed::build_graph(ctx, ctx_weights);
++        ggml_set_name(h, "h");
++        ggml_tensor * xh = ggml_reshape_2d(ctx, h, w, n_tok);
++        ggml_tensor * wa = ggml_new_tensor_2d(ctx_weights, GGML_TYPE_PTQ1_0, w, m);
++        ggml_set_name(wa, "wa");
++        ggml_tensor * wb = ggml_new_tensor_2d(ctx_weights, GGML_TYPE_PTQ1_0, w, m/2);
++        ggml_set_name(wb, "wb");
++        ggml_tensor * out = ggml_concat(ctx, ggml_mul_mat(ctx, wa, xh), ggml_mul_mat(ctx, wb, xh), 0);
++        if (f32_reader) {
++            ggml_tensor * wf = ggml_new_tensor_2d(ctx_weights, GGML_TYPE_F32, w, 48);
++            ggml_set_name(wf, "wf");
++            out = ggml_concat(ctx, out, ggml_mul_mat(ctx, wf, xh), 0);
++        }
++        ggml_set_name(out, "out");
++        return out;
++    }
++
++    void initialize_tensors(ggml_context * ctx) override {
++        test_mul_mat_hadamard_signed::initialize_tensors(ctx);
++        for (ggml_tensor * t = ggml_get_first_tensor(ctx); t != NULL; t = ggml_get_next_tensor(ctx, t)) {
++            if (t->type == GGML_TYPE_PTQ1_0) {
++                init_tensor_uniform(t);
++            }
++        }
++    }
++};
++
+ // two mat-vecs of one activation with same-shape float weights (the GDN alpha and beta projections), which the CUDA
+ // backend runs as one launch. Both products are checked.
+ struct test_mul_mat_vec_pair : public test_case {
+@@ -14941,6 +14989,15 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+     }
+     test_cases.emplace_back(new test_mul_mat_hadamard_signed(768, 256, 3));
+     test_cases.emplace_back(new test_mul_mat_hadamard_signed(8192, 4096, 2));
++    // the same, read by PTQ1_0 mat-vecs, at the Bonsai widths and at 1-8 columns
++    for (int n_tok : {1, 2, 3, 4, 8}) {
++        for (int w : {5120, 6144, 17408}) {
++            test_cases.emplace_back(new test_hadamard_ptq1_matvec(w, 1024, n_tok, 256, false));
++        }
++        test_cases.emplace_back(new test_hadamard_ptq1_matvec(5120, 1024, n_tok, 256, true));
++    }
++    test_cases.emplace_back(new test_hadamard_ptq1_matvec(8192, 4096, 2, 128, false));
++    test_cases.emplace_back(new test_hadamard_ptq1_matvec(768, 256, 1, 128, false));
+ 
+     // the GDN alpha and beta projections of Ternary-Bonsai-2.5-27B ([5120, 48] F32), and other shapes and types
+     for (int n : {1, 2, 3, 4, 8}) {

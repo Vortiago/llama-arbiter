@@ -1,0 +1,229 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Vortiago <atle@havso.net>
+Date: Thu, 17 Dec 2026 00:17:01 +0100
+Subject: [PATCH 13/21] cuda: PTQ1_0 mat-vec fuses bias and gate + GLU at 2-4
+ columns
+
+The dedicated PTQ1_0 kernel already had the gate and bias code for any column
+count, but three checks kept fusion at one column: the graph check
+(ggml_cuda_should_fuse_mul_mat_vec_q), an assert in ggml_cuda_mul_mat_vec_q
+and an assert in the launcher. So an MTP verify step of 2-4 tokens ran gate,
+up and SWIGLU as three kernels in every FFN block.
+
+- ggml_cuda_mmvq_ptq1_0_can_fuse_mc: one rule for the graph check and the
+  launch (PTQ1_0, plain 2D, K a multiple of 128, 2-4 columns, gated shared
+  memory within the limit).
+- With more than one column a bias must be contiguous and have the shape of
+  dst, because the kernel reads it with the stride of dst.
+- The kernel applies SWIGLU_CLAMP, so the PT path takes every GLU op that the
+  mat-vec fusion accepts. Fused launches are compiled only up to 4 columns.
+- The MMVQ grouping leaves a 2-4 column PTQ1_0 mat-vec in place when the next
+  op may fuse with it, as it does at one column.
+- Tests: SWIGLU_OAI joins the PTQ1_0 GLU cases.
+
+Same approach as PrismML-Eng/llama.cpp #310. Not ported: its FWHT q8 pool
+block change, because this tree has no fused FWHT + quantize.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01NqzAHJXsGE4PcbK3NPrPXL
+---
+ ggml/src/ggml-cuda/fusion.cu       | 19 +++++++++++++------
+ ggml/src/ggml-cuda/fusion.cuh      |  2 +-
+ ggml/src/ggml-cuda/mmvq-ptq1_0.cuh | 20 +++++++++++++-------
+ ggml/src/ggml-cuda/mmvq.cu         | 21 ++++++++++++++++++---
+ ggml/src/ggml-cuda/mmvq.cuh        |  2 ++
+ tests/test-backend-ops.cpp         |  6 +++---
+ 6 files changed, 50 insertions(+), 20 deletions(-)
+
+diff --git a/ggml/src/ggml-cuda/fusion.cu b/ggml/src/ggml-cuda/fusion.cu
+index 14933288e..6cbb710e3 100644
+--- a/ggml/src/ggml-cuda/fusion.cu
++++ b/ggml/src/ggml-cuda/fusion.cu
+@@ -151,7 +151,7 @@ static bool ggml_cuda_should_fuse_mul_mat_vec_f(const ggml_tensor * tensor, cons
+     return use_mul_mat_vec_f;
+ }
+ 
+-bool ggml_cuda_should_fuse_mul_mat_vec_q(const ggml_tensor * tensor) {
++bool ggml_cuda_should_fuse_mul_mat_vec_q(const ggml_tensor * tensor, const ggml_tensor * bias0, const ggml_tensor * bias1) {
+     ggml_tensor *       src0 = tensor->src[0];
+     ggml_tensor *       src1 = tensor->src[1];
+     const ggml_tensor * dst  = tensor;
+@@ -168,9 +168,16 @@ bool ggml_cuda_should_fuse_mul_mat_vec_q(const ggml_tensor * tensor) {
+     if (cc < GGML_CUDA_CC_VOLTA) {
+         return false;
+     }
+-    //we only support fusion for ncols_dst = 1
++    // fusion only for ncols_dst = 1, except the dedicated PTQ1_0 kernel, which reads the biases with the stride of dst
+     if (tensor->op == GGML_OP_MUL_MAT && dst->ne[1] != 1) {
+-        return false;
++        if (!ggml_cuda_mmvq_ptq1_0_can_fuse_mc(src0, dst)) {
++            return false;
++        }
++        for (const ggml_tensor * bias : { bias0, bias1 }) {
++            if (bias && (!ggml_is_contiguous(bias) || !ggml_is_contiguous(dst) || !ggml_are_same_shape(bias, dst))) {
++                return false;
++            }
++        }
+     }
+ 
+     if (tensor->op == GGML_OP_MUL_MAT_ID && dst->ne[2] > get_mmvq_mmid_max_batch(src0->type, cc)) {
+@@ -231,7 +238,7 @@ static bool ggml_cuda_mul_mat_is_mmvf_on_weight(const ggml_tensor * node) {
+ // (bias, scale, GLU), so the grouping below leaves it in place.
+ static bool ggml_cuda_mul_mat_may_fuse_next(const ggml_cgraph * cgraph, int node_idx) {
+     const ggml_tensor * node = cgraph->nodes[node_idx];
+-    if (node->ne[1] != 1) {
++    if (node->ne[1] != 1 && !ggml_cuda_mmvq_ptq1_0_can_fuse_mc(node->src[0], node)) {
+         return false;
+     }
+     for (int j = node_idx + 1; j < std::min(node_idx + 3, cgraph->n_nodes); ++j) {
+@@ -3035,7 +3042,7 @@ int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgrap
+                 break;
+             }
+ 
+-            if (ggml_cuda_should_fuse_mul_mat_vec_q(up_n)) {
++            if (ggml_cuda_should_fuse_mul_mat_vec_q(up_n, up_bias_tensor, gate_bias_tensor)) {
+                 ggml_cuda_mm_fusion_args_host fusion_data{};
+                 fusion_data.gate       = gate_n->src[0];
+                 fusion_data.x_bias     = up_bias_tensor;
+@@ -3168,7 +3175,7 @@ int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgrap
+             break;
+         }
+ 
+-        if (ggml_cuda_should_fuse_mul_mat_vec_q(mm_node)) {
++        if (ggml_cuda_should_fuse_mul_mat_vec_q(mm_node, bias_tensor)) {
+             ggml_cuda_mul_mat_vec_q(*cuda_ctx, src0, src1, ids, bias_node, &fusion_data);
+             fused_mul_mat_vec = true;
+             fused_node_count  = 2;
+diff --git a/ggml/src/ggml-cuda/fusion.cuh b/ggml/src/ggml-cuda/fusion.cuh
+index c214fe56e..767fd3755 100644
+--- a/ggml/src/ggml-cuda/fusion.cuh
++++ b/ggml/src/ggml-cuda/fusion.cuh
+@@ -4,7 +4,7 @@
+ #include "ggml-backend-impl.h"
+ 
+ // whether a mat-vec node can use the fused MMVQ path
+-bool ggml_cuda_should_fuse_mul_mat_vec_q(const ggml_tensor * tensor);
++bool ggml_cuda_should_fuse_mul_mat_vec_q(const ggml_tensor * tensor, const ggml_tensor * bias0 = nullptr, const ggml_tensor * bias1 = nullptr);
+ 
+ // try and fuse nodes starting at node i and return the number of nodes to skip
+ int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgraph, int i);
+diff --git a/ggml/src/ggml-cuda/mmvq-ptq1_0.cuh b/ggml/src/ggml-cuda/mmvq-ptq1_0.cuh
+index 0f5b1f0de..94d190ca3 100644
+--- a/ggml/src/ggml-cuda/mmvq-ptq1_0.cuh
++++ b/ggml/src/ggml-cuda/mmvq-ptq1_0.cuh
+@@ -31,6 +31,7 @@
+ #define PTQ1_0_PT_THREADS      128
+ #define PTQ1_0_PT_MAX_ROWS     16
+ #define PTQ1_0_PT_MAX_COLS     8    // equals MMVQ_MAX_BATCH_SIZE, checked in mmvq.cu
++#define PTQ1_0_PT_MAX_FUSED_COLS 4  // bias / gate fusion up to this many columns
+ #define PTQ1_0_PT_SMEM_FLOATS  4096 // 16 KiB target when choosing rows per CTA; the launch may request more for one item
+ 
+ // the PT path is CUDA only; HIP keeps the block_q8_1 layout and the old vec_dot
+@@ -419,6 +420,9 @@ static __global__ void mul_mat_vec_ptq1_0_pt(
+                         case GGML_GLU_OP_SWIGLU_OAI:
+                             result = ggml_cuda_op_swiglu_oai_single(gate_value, result);
+                             break;
++                        case GGML_GLU_OP_SWIGLU_CLAMP:
++                            result = ggml_cuda_op_swiglu_clamp_single(gate_value, result, fusion.glu_limit);
++                            break;
+                         default:
+                             result = result * gate_value;
+                             break;
+@@ -453,15 +457,17 @@ static void mul_mat_vec_ptq1_0_pt_launch(
+     ggml_cuda_kernel_launch(mul_mat_vec_ptq1_0_pt<ncols, ROWS, FUS, GATE>, lp,                                           \
+         vx, vy, fusion, dst, ncols_x, nrows_x, stride_row_x, stride_col_y, stride_col_dst, rows_per_cta, bpr_fd, rpc_fd)
+ 
+-    if (has_fusion) {
+-        GGML_ASSERT(ncols == 1 && "fusion only supported for ncols_dst=1");
+-        if (has_gate) {
+-            PTQ1_0_PT_LAUNCH(true, true);
+-        } else {
+-            PTQ1_0_PT_LAUNCH(true, false);
++    if constexpr (ncols <= PTQ1_0_PT_MAX_FUSED_COLS) {
++        if (has_fusion) {
++            if (has_gate) {
++                PTQ1_0_PT_LAUNCH(true, true);
++            } else {
++                PTQ1_0_PT_LAUNCH(true, false);
++            }
++            return;
+         }
+-        return;
+     }
++    GGML_ASSERT(!has_fusion && "PTQ1_0 fusion only supported up to PTQ1_0_PT_MAX_FUSED_COLS columns");
+     PTQ1_0_PT_LAUNCH(false, false);
+ #undef PTQ1_0_PT_LAUNCH
+ }
+diff --git a/ggml/src/ggml-cuda/mmvq.cu b/ggml/src/ggml-cuda/mmvq.cu
+index 4758d2654..a9141583d 100644
+--- a/ggml/src/ggml-cuda/mmvq.cu
++++ b/ggml/src/ggml-cuda/mmvq.cu
+@@ -1750,6 +1750,19 @@ static void mul_mat_vec_q_switch_type(
+     }
+ }
+ 
++// true when the dedicated PTQ1_0 kernel runs a fused (bias, gate + GLU) mat-vec with 2 or more columns:
++// plain 2D, K a multiple of 128, at most PTQ1_0_PT_MAX_FUSED_COLS columns, shared memory with a gate within the limit.
++// The graph check and ggml_cuda_mul_mat_vec_q use the same rule.
++bool ggml_cuda_mmvq_ptq1_0_can_fuse_mc(const ggml_tensor * src0, const ggml_tensor * dst) {
++    const int64_t ncols_dst = dst->ne[1];
++    if (!ptq1_0_pt_enabled() || src0->type != GGML_TYPE_PTQ1_0 || ncols_dst < 2 || ncols_dst > PTQ1_0_PT_MAX_FUSED_COLS ||
++            src0->ne[2] != 1 || src0->ne[3] != 1 || dst->ne[2] != 1 || dst->ne[3] != 1 || src0->ne[0] % QK_PTQ1_0 != 0) {
++        return false;
++    }
++    const int device = ggml_cuda_get_device();
++    return ptq1_0_pt_smem_bytes(src0->ne[0] / QK_PTQ1_0, ncols_dst, src0->ne[1], true) <= ggml_cuda_info().devices[device].smpb;
++}
++
+ void ggml_cuda_mul_mat_vec_q(
+         ggml_backend_cuda_context & ctx, const ggml_tensor * src0, const ggml_tensor * src1, const ggml_tensor * ids, ggml_tensor * dst,
+         const ggml_cuda_mm_fusion_args_host * fusion) {
+@@ -1796,7 +1809,10 @@ void ggml_cuda_mul_mat_vec_q(
+     } else if (fusion) {
+         const int cc = ggml_cuda_info().devices[ggml_cuda_get_device()].cc;
+         GGML_ASSERT( !ids || dst->ne[2] <= get_mmvq_mmid_max_batch(src0->type, cc));
+-        GGML_ASSERT(  ids || dst->ne[1] == 1);
++        GGML_ASSERT(  ids || dst->ne[1] == 1 || ggml_cuda_mmvq_ptq1_0_can_fuse_mc(src0, dst));
++        // with more than one column the PTQ1_0 kernel reads the biases with the stride of dst
++        GGML_ASSERT(dst->ne[1] == 1 || !fusion->x_bias    || (ggml_is_contiguous(fusion->x_bias)    && fusion->x_bias->nb[1]    == dst->nb[1]));
++        GGML_ASSERT(dst->ne[1] == 1 || !fusion->gate_bias || (ggml_is_contiguous(fusion->gate_bias) && fusion->gate_bias->nb[1] == dst->nb[1]));
+         // Scale fusion is only allowed for NVFP4 currently as the cost of checking this at run-time in the prologue is
+         // non-negligible for some models such as gpt-oss-20b
+         GGML_ASSERT((fusion->x_scale == nullptr && fusion->gate_scale == nullptr) || src0->type == GGML_TYPE_NVFP4);
+@@ -1870,8 +1886,7 @@ void ggml_cuda_mul_mat_vec_q(
+             ne11 >= 1 && ne11 <= PTQ1_0_PT_MAX_COLS && ne00 % QK_PTQ1_0 == 0 &&
+             fusion_local.x_scale == nullptr && fusion_local.gate_scale == nullptr &&
+             fusion_local.shared_up == nullptr && fusion_local.shared_gate == nullptr && fusion_local.shared_dst == nullptr &&
+-            (fusion_local.gate == nullptr || fusion_local.glu_op == GGML_GLU_OP_SWIGLU || fusion_local.glu_op == GGML_GLU_OP_GEGLU) &&
+-            (ne11 == 1 || (fusion_local.gate == nullptr && fusion_local.x_bias == nullptr && fusion_local.gate_bias == nullptr)) &&
++            (ne11 <= PTQ1_0_PT_MAX_FUSED_COLS || (fusion_local.gate == nullptr && fusion_local.x_bias == nullptr && fusion_local.gate_bias == nullptr)) &&
+             ptq1_0_pt_smem_bytes(ne00 / QK_PTQ1_0, ne11, ne01, fusion_local.gate != nullptr) <=
+                 ggml_cuda_info().devices[ggml_cuda_get_device()].smpb) {
+         const int64_t s11 = src1->nb[1] / ts_src1;
+diff --git a/ggml/src/ggml-cuda/mmvq.cuh b/ggml/src/ggml-cuda/mmvq.cuh
+index 5605bf7a4..9f6e98c16 100644
+--- a/ggml/src/ggml-cuda/mmvq.cuh
++++ b/ggml/src/ggml-cuda/mmvq.cuh
+@@ -16,3 +16,5 @@ void ggml_cuda_op_mul_mat_vec_q(
+     const ggml_tensor * src0, const ggml_tensor * src1, ggml_tensor * dst, const char * src0_dd_i, const float * src1_ddf_i,
+     const char * src1_ddq_i, float * dst_dd_i, const int64_t row_low, const int64_t row_high, const int64_t src1_ncols,
+     const int64_t src1_padded_row_size, cudaStream_t stream);
++
++bool ggml_cuda_mmvq_ptq1_0_can_fuse_mc(const ggml_tensor * src0, const ggml_tensor * dst);
+diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
+index fd9d373eb..3cf7cd695 100644
+--- a/tests/test-backend-ops.cpp
++++ b/tests/test-backend-ops.cpp
+@@ -16945,9 +16945,9 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+         }
+     }
+ 
+-    // PTQ1_0 dedicated mat-vec: gate fusion with SWIGLU/GEGLU (and SWIGLU_CLAMP, which falls back), with and
+-    // without biases, single and multi-token, plus the expert path.
+-    for (ggml_glu_op glu_op : {GGML_GLU_OP_SWIGLU, GGML_GLU_OP_GEGLU, GGML_GLU_OP_SWIGLU_CLAMP}) {
++    // PTQ1_0 dedicated mat-vec: gate fusion with every fused GLU op, with and without biases, single and
++    // multi-token, plus the expert path.
++    for (ggml_glu_op glu_op : {GGML_GLU_OP_SWIGLU, GGML_GLU_OP_GEGLU, GGML_GLU_OP_SWIGLU_OAI, GGML_GLU_OP_SWIGLU_CLAMP}) {
+         for (bool with_bias : {false, true}) {
+             for (int64_t m_batch : {1, 2, 3, 4}) {
+                 test_cases.emplace_back(new test_mul_mat_fusion(GGML_TYPE_PTQ1_0, glu_op, m_batch, 300, 640,

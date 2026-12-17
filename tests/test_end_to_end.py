@@ -1197,6 +1197,32 @@ class ADrainedBackendThatRestarts(EndToEnd):
         self.assertTrue(wait_for(lambda: box, patience=30), "it never finished")
         self.assertNotIn("error", box, f"{box.get('error')}")
 
+    def test_a_resume_before_the_next_poll_does_not_fail_the_waiters(self):
+        """restart-backend.sh resumes as soon as the backend answers. The
+        router's own poll had not seen it yet, so every waiting turn got 503
+        "no backend can serve this request" at the moment of the resume
+        (koishi, 17 Dec 2026). The polls here are run by hand, so the resume
+        always comes before the next one."""
+        pool = self.pool([self.stub("gpu", 0)], watch=False)
+        be = self.backend(pool, "gpu")
+        pool._poll(be)
+        self.assertTrue(be["up"])
+        url = self.serve(pool)
+        pool.drain("gpu", deadline=PATIENCE)
+        self.gpu.down = True
+        pool._poll(be)
+        pool._poll(be)                    # two misses before down
+        self.assertFalse(be["up"])
+
+        box = self.start_turn(url, "waiter")
+        self.assertFalse(wait_for(lambda: box, patience=1.5),
+                         f"it did not wait for the drained backend: {box}")
+
+        self.gpu.down = False
+        pool.resume("gpu")
+        self.assertTrue(wait_for(lambda: box, patience=30), "it never finished")
+        self.assertNotIn("error", box, f"{box.get('error')}")
+
     def test_a_backend_that_is_down_and_not_drained_still_fails_at_once(self):
         pool = self.pool([self.stub("gpu", 0)])
         url = self.serve(pool)

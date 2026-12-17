@@ -1,0 +1,63 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Vortiago <atle@havso.net>
+Date: Thu, 17 Dec 2026 08:35:03 +0100
+Subject: [PATCH 20/21] cuda: PTQ1_0 mat-vec folds the sub-block sums without
+ I2F
+
+Each dp4a sum starts at the float bits of 1.5*2^23 minus the exact activation
+sum, so one FADD gives (float) (dot - isum) exactly. This removes one I2F and
+one ISUB per (row, column, sub-block). Bit-identical results.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01NqzAHJXsGE4PcbK3NPrPXL
+---
+ ggml/src/ggml-cuda/mmvq-ptq1_0.cuh | 21 +++++++++++++++------
+ 1 file changed, 15 insertions(+), 6 deletions(-)
+
+diff --git a/ggml/src/ggml-cuda/mmvq-ptq1_0.cuh b/ggml/src/ggml-cuda/mmvq-ptq1_0.cuh
+index 94d190ca3..1bd03132e 100644
+--- a/ggml/src/ggml-cuda/mmvq-ptq1_0.cuh
++++ b/ggml/src/ggml-cuda/mmvq-ptq1_0.cuh
+@@ -97,13 +97,23 @@ static __device__ __forceinline__ void ptq1_0_pt_block_dot(
+         dsraw[j] = *((const int4 *) ycol[j] + 8*nblk + kbx);
+     }
+ 
++    // Each sumi starts at the float bit pattern of 1.5*2^23 minus the activation sum of its sub-block.
++    // The dp4a sums stay below 2^22 in magnitude, so the bits stay a float of value 1.5*2^23 + (dot - isum),
++    // and one FADD gives (float) (dot - isum) exactly: no I2F and no ISUB per (row, column).
++    constexpr int   magic_i = 0x4B400000;
++    constexpr float magic_f = 12582912.0f;
++    auto sumi_base = [&](const int j, const int k) {
++        return magic_i - (int) __half_as_short(__high2half(((const half2 *) &dsraw[j])[k])); // exact sum of the 32 quantized activations
++    };
++
+     int   sumi[ncols][nrows];
+     float acc[ncols][nrows];
+ #pragma unroll
+     for (int j = 0; j < ncols; ++j) {
++        const int base = sumi_base(j, 0);
+ #pragma unroll
+         for (int i = 0; i < nrows; ++i) {
+-            sumi[j][i] = 0;
++            sumi[j][i] = base;
+             acc[j][i]  = 0.0f;
+         }
+     }
+@@ -111,13 +121,12 @@ static __device__ __forceinline__ void ptq1_0_pt_block_dot(
+     auto fold = [&](const int k) {
+ #pragma unroll
+         for (int j = 0; j < ncols; ++j) {
+-            const half2 ds   = ((const half2 *) &dsraw[j])[k];
+-            const float d8   = __low2float(ds);
+-            const int   isum = __half_as_short(__high2half(ds)); // exact sum of the 32 quantized activations
++            const float d8   = __low2float(((const half2 *) &dsraw[j])[k]);
++            const int   base = k < 3 ? sumi_base(j, k + 1) : 0;
+ #pragma unroll
+             for (int i = 0; i < nrows; ++i) {
+-                acc[j][i] = __fmaf_rn(d8, (float) (sumi[j][i] - isum), acc[j][i]); // one FFMA in every instantiation
+-                sumi[j][i] = 0;
++                acc[j][i] = __fmaf_rn(d8, __int_as_float(sumi[j][i]) - magic_f, acc[j][i]); // one FFMA in every instantiation
++                sumi[j][i] = base;
+             }
+         }
+     };

@@ -1,0 +1,363 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Vortiago <atle@havso.net>
+Date: Thu, 17 Dec 2026 00:45:18 +0100
+Subject: [PATCH 10/21] CUDA: fold the Hadamard sign multiply into the FWHT
+ launch
+
+The folded-weight input is MUL(x, signs) -> reshape -> Hadamard MUL_MAT.
+The fusion matches that chain and runs one FWHT kernel that multiplies
+by the signs as it loads x. A multiply by +1/-1 is exact, so the result
+is bit-identical to the unfused pair.
+
+test-backend-ops: MUL_MAT_HADAMARD_SIGNED at the Bonsai widths.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01NqzAHJXsGE4PcbK3NPrPXL
+---
+ ggml/src/ggml-cuda/fusion.cu |  29 ++++++++++
+ ggml/src/ggml-cuda/fwht.cu   | 107 +++++++++++++++++++++--------------
+ ggml/src/ggml-cuda/fwht.cuh  |   4 ++
+ tests/test-backend-ops.cpp   |  72 +++++++++++++++++++++++
+ 4 files changed, 171 insertions(+), 41 deletions(-)
+
+diff --git a/ggml/src/ggml-cuda/fusion.cu b/ggml/src/ggml-cuda/fusion.cu
+index f0ac39c70..8584f99f7 100644
+--- a/ggml/src/ggml-cuda/fusion.cu
++++ b/ggml/src/ggml-cuda/fusion.cu
+@@ -3,6 +3,7 @@
+ #include "binbcast.cuh"
+ #include "dsv4-hc.cuh"
+ #include "fp8.cuh"
++#include "fwht.cuh"
+ #include "gated_delta_net.cuh"
+ #include "inkling2.cuh"
+ #include "mmq.cuh"
+@@ -3240,6 +3241,34 @@ int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgrap
+         return 2;
+     }
+ 
++    // MUL(x, signs) -> views -> the Hadamard MUL_MAT: one FWHT launch that multiplies by the signs as it reads x
++    if (node->op == GGML_OP_MUL) {
++        int idxs[8];
++        ggml_op ops[8];
++        int n = 0;
++        idxs[n] = i;
++        ops[n++] = GGML_OP_MUL;
++        int j = i + 1;
++        while (n < 7 && j < cgraph->n_nodes && (cgraph->nodes[j]->op == GGML_OP_RESHAPE || cgraph->nodes[j]->op == GGML_OP_VIEW)) {
++            idxs[n] = j;
++            ops[n++] = cgraph->nodes[j]->op;
++            ++j;
++        }
++        ggml_tensor * mm = j < cgraph->n_nodes ? cgraph->nodes[j] : nullptr;
++        if (mm && mm->op == GGML_OP_MUL_MAT && ggml_cuda_op_mul_mat_use_fwht(mm) && mm->src[1]->data == node->data &&
++            ggml_nelements(mm->src[1]) == ggml_nelements(node)) {
++            idxs[n] = j;
++            ops[n++] = GGML_OP_MUL_MAT;
++            const ggml_tensor * x     = node->src[0];
++            const ggml_tensor * signs = node->src[1];
++            if (ggml_can_fuse_subgraph_ext(cgraph, idxs, n, ops, &idxs[n - 1], 1) && ggml_are_same_shape(x, node) &&
++                !ggml_cuda_tensors_overlap(mm, x) && !ggml_cuda_tensors_overlap(mm, signs) &&
++                ggml_cuda_op_fwht_signed(*cuda_ctx, x, signs, (int) mm->src[0]->ne[0], mm)) {
++                return j - i;
++            }
++        }
++    }
++
+     // adjacent MMVQ products of one src1: quantize it once and run them in one launch
+     if (ggml_cuda_mul_mat_is_mmvq_on_weight(node) && cuda_ctx->stream_context().concurrent_events.empty()) {
+         ggml_tensor * multi[GGML_CUDA_MMVQ_MULTI_MAX - 1];
+diff --git a/ggml/src/ggml-cuda/fwht.cu b/ggml/src/ggml-cuda/fwht.cu
+index 0ee3da6a3..3cc27e5b2 100644
+--- a/ggml/src/ggml-cuda/fwht.cu
++++ b/ggml/src/ggml-cuda/fwht.cu
+@@ -5,9 +5,10 @@
+ // wide FWHT blocks use one row per thread block with this many threads
+ #define GGML_CUDA_FWHT_BLOCK_NT 256
+ 
+-template <int N, typename T>
++// signs: with has_signs the input is first multiplied by a +1/-1 vector of n_blk*N values, row r takes its block r % n_blk
++template <int N, typename T, bool has_signs>
+ __launch_bounds__(4*ggml_cuda_get_physical_warp_size(), 1)
+-__global__ void fwht_cuda(const T * src, float * dst, const int64_t n_rows, const float scale) {
++__global__ void fwht_cuda(const T * src, float * dst, const int64_t n_rows, const float scale, const float * signs, const int n_blk) {
+     constexpr int warp_size = ggml_cuda_get_physical_warp_size();
+ 
+     const int64_t r = (int64_t) blockIdx.x * blockDim.y + threadIdx.y;
+@@ -18,6 +19,9 @@ __global__ void fwht_cuda(const T * src, float * dst, const int64_t n_rows, cons
+ 
+     src += r * N;
+     dst += r * N;
++    if constexpr (has_signs) {
++        signs += (r % n_blk) * N;
++    }
+ 
+     static constexpr int el_w = N / warp_size;
+     float     reg[el_w];
+@@ -26,7 +30,11 @@ __global__ void fwht_cuda(const T * src, float * dst, const int64_t n_rows, cons
+     ggml_cuda_pdl_sync();
+ #pragma unroll
+     for (int i = 0; i < el_w; ++i) {
+-        reg[i] = ggml_cuda_cast<float>(src[i * warp_size + lane]) * scale;
++        float v = ggml_cuda_cast<float>(src[i * warp_size + lane]);
++        if constexpr (has_signs) {
++            v *= signs[i * warp_size + lane];
++        }
++        reg[i] = v * scale;
+     }
+ 
+ #pragma unroll
+@@ -65,9 +73,9 @@ __global__ void fwht_cuda(const T * src, float * dst, const int64_t n_rows, cons
+ // Wide blocks: one row per thread block instead of per warp, so each thread keeps N/NT
+ // values rather than N/32. Stages below the warp width still shuffle, those up to the
+ // block width go through shared memory, and the rest stay in registers.
+-template <int N, int NT, typename T>
++template <int N, int NT, typename T, bool has_signs>
+ __launch_bounds__(NT, 1)
+-__global__ void fwht_cuda_block(const T * src, float * dst, const int64_t n_rows, const float scale) {
++__global__ void fwht_cuda_block(const T * src, float * dst, const int64_t n_rows, const float scale, const float * signs, const int n_blk) {
+     constexpr int warp_size = ggml_cuda_get_physical_warp_size();
+     constexpr int NE        = N / NT;
+     static_assert(NE >= 1 && N % NT == 0 && NT % warp_size == 0, "bad FWHT block shape");
+@@ -81,6 +89,9 @@ __global__ void fwht_cuda_block(const T * src, float * dst, const int64_t n_rows
+ 
+     src += r * N;
+     dst += r * N;
++    if constexpr (has_signs) {
++        signs += (r % n_blk) * N;
++    }
+ 
+     const int tid  = threadIdx.x;
+     const int lane = tid % warp_size;
+@@ -90,7 +101,11 @@ __global__ void fwht_cuda_block(const T * src, float * dst, const int64_t n_rows
+     float reg[NE];
+ #pragma unroll
+     for (int i = 0; i < NE; ++i) {
+-        reg[i] = ggml_cuda_cast<float>(src[i * NT + tid]) * scale;
++        float v = ggml_cuda_cast<float>(src[i * NT + tid]);
++        if constexpr (has_signs) {
++            v *= signs[i * NT + tid];
++        }
++        reg[i] = v * scale;
+     }
+ 
+     // stages within a warp: partner differs in the lane bits
+@@ -143,10 +158,23 @@ __global__ void fwht_cuda_block(const T * src, float * dst, const int64_t n_rows
+     }
+ }
+ 
+-template <typename T>
+-static bool ggml_cuda_op_fwht_impl(ggml_backend_cuda_context & ctx, const ggml_tensor * src, ggml_tensor * dst) {
+-    const int     n    = src->ne[0];
+-    const int64_t rows = ggml_nrows(src);
++template <int N, typename T, bool has_signs>
++static bool fwht_launch_block(const T * src_d, float * dst_d, const int64_t rows, const float scale, const float * signs, const int n_blk,
++        cudaStream_t stream) {
++    constexpr int nt = GGML_CUDA_FWHT_BLOCK_NT;
++
++    const dim3 grid_dims(rows, 1, 1);
++    const dim3 block_dims(nt, 1, 1);
++    const ggml_cuda_kernel_launch_params launch_params = ggml_cuda_kernel_launch_params(grid_dims, block_dims, 0, stream);
++
++    ggml_cuda_kernel_launch(fwht_cuda_block<N, nt, T, has_signs>, launch_params, src_d, dst_d, rows, scale, signs, n_blk);
++    return true;
++}
++
++template <typename T, bool has_signs>
++static bool ggml_cuda_op_fwht_impl(ggml_backend_cuda_context & ctx, const ggml_tensor * src, ggml_tensor * dst, const int n,
++        const float * signs, const int n_blk) {
++    const int64_t rows = ggml_nelements(src) / n;
+ 
+     const T *     src_d = (const T *) src->data;
+     float *       dst_d = (float *) dst->data;
+@@ -166,49 +194,36 @@ static bool ggml_cuda_op_fwht_impl(ggml_backend_cuda_context & ctx, const ggml_t
+ 
+     switch (n) {
+         case 64:
+-            ggml_cuda_kernel_launch(fwht_cuda<64, T>, launch_params, src_d, dst_d, rows, scale);
++            ggml_cuda_kernel_launch(fwht_cuda<64, T, has_signs>, launch_params, src_d, dst_d, rows, scale, signs, n_blk);
+             return true;
+         case 128:
+-            ggml_cuda_kernel_launch(fwht_cuda<128, T>, launch_params, src_d, dst_d, rows, scale);
++            ggml_cuda_kernel_launch(fwht_cuda<128, T, has_signs>, launch_params, src_d, dst_d, rows, scale, signs, n_blk);
+             return true;
+         case 256:
+-            ggml_cuda_kernel_launch(fwht_cuda<256, T>, launch_params, src_d, dst_d, rows, scale);
++            ggml_cuda_kernel_launch(fwht_cuda<256, T, has_signs>, launch_params, src_d, dst_d, rows, scale, signs, n_blk);
+             return true;
+         case 512:
+-            ggml_cuda_kernel_launch(fwht_cuda<512, T>, launch_params, src_d, dst_d, rows, scale);
++            ggml_cuda_kernel_launch(fwht_cuda<512, T, has_signs>, launch_params, src_d, dst_d, rows, scale, signs, n_blk);
+             return true;
+         default:
+             break;
+     }
+ 
+     // wide blocks: one row per thread block
+-    {
+-        constexpr int nt = GGML_CUDA_FWHT_BLOCK_NT;
+-
+-        dim3 grid_dims_w(rows, 1, 1);
+-        dim3 block_dims_w(nt, 1, 1);
+-        const ggml_cuda_kernel_launch_params launch_params_w =
+-            ggml_cuda_kernel_launch_params(grid_dims_w, block_dims_w, 0, stream);
+-
+-        switch (n) {
+-            case 1024:
+-                ggml_cuda_kernel_launch(fwht_cuda_block<1024, nt, T>, launch_params_w, src_d, dst_d, rows, scale);
+-                return true;
+-            case 2048:
+-                ggml_cuda_kernel_launch(fwht_cuda_block<2048, nt, T>, launch_params_w, src_d, dst_d, rows, scale);
+-                return true;
+-            case 4096:
+-                ggml_cuda_kernel_launch(fwht_cuda_block<4096, nt, T>, launch_params_w, src_d, dst_d, rows, scale);
+-                return true;
++    switch (n) {
++        case 1024:
++            return fwht_launch_block<1024, T, has_signs>(src_d, dst_d, rows, scale, signs, n_blk, stream);
++        case 2048:
++            return fwht_launch_block<2048, T, has_signs>(src_d, dst_d, rows, scale, signs, n_blk, stream);
++        case 4096:
++            return fwht_launch_block<4096, T, has_signs>(src_d, dst_d, rows, scale, signs, n_blk, stream);
+ #if !defined(GGML_USE_MUSA)
+-            // 32 KB of shared memory, above the MUSA limit; falls back there
+-            case 8192:
+-                ggml_cuda_kernel_launch(fwht_cuda_block<8192, nt, T>, launch_params_w, src_d, dst_d, rows, scale);
+-                return true;
++        // 32 KB of shared memory, above the MUSA limit; falls back there
++        case 8192:
++            return fwht_launch_block<8192, T, has_signs>(src_d, dst_d, rows, scale, signs, n_blk, stream);
+ #endif // !defined(GGML_USE_MUSA)
+-            default:
+-                return false;
+-        }
++        default:
++            return false;
+     }
+ }
+ 
+@@ -233,10 +248,20 @@ bool ggml_cuda_op_fwht(ggml_backend_cuda_context & ctx, const ggml_tensor * src,
+ 
+     switch (src->type) {
+         case GGML_TYPE_F32:
+-            return ggml_cuda_op_fwht_impl<float>(ctx, src, dst);
++            return ggml_cuda_op_fwht_impl<float, false>(ctx, src, dst, src->ne[0], nullptr, 1);
+         case GGML_TYPE_F16:
+-            return ggml_cuda_op_fwht_impl<half>(ctx, src, dst);
++            return ggml_cuda_op_fwht_impl<half, false>(ctx, src, dst, src->ne[0], nullptr, 1);
+         default:
+             return false;
+     }
+ }
++
++bool ggml_cuda_op_fwht_signed(ggml_backend_cuda_context & ctx, const ggml_tensor * x, const ggml_tensor * signs, int n, ggml_tensor * dst) {
++    const int64_t w = x->ne[0];
++    if (x->type != GGML_TYPE_F32 || signs->type != GGML_TYPE_F32 || dst->type != GGML_TYPE_F32 ||
++        !ggml_is_contiguous(x) || !ggml_is_contiguous(signs) || !ggml_is_contiguous(dst) ||
++        ggml_nelements(signs) != w || signs->ne[0] != w || n <= 0 || w % n != 0 || ggml_nelements(dst) != ggml_nelements(x)) {
++        return false;
++    }
++    return ggml_cuda_op_fwht_impl<float, true>(ctx, x, dst, n, (const float *) signs->data, (int) (w / n));
++}
+diff --git a/ggml/src/ggml-cuda/fwht.cuh b/ggml/src/ggml-cuda/fwht.cuh
+index e7ad53475..f3f2350e4 100644
+--- a/ggml/src/ggml-cuda/fwht.cuh
++++ b/ggml/src/ggml-cuda/fwht.cuh
+@@ -4,3 +4,7 @@ bool ggml_cuda_op_mul_mat_use_fwht(const struct ggml_tensor * op);
+ 
+ // Returns whether the Fast Walsh-Hadamard transform could be used.
+ bool ggml_cuda_op_fwht(ggml_backend_cuda_context & ctx, const ggml_tensor * src, ggml_tensor * dst);
++
++// The transform of x * signs in blocks of n (x [w, ...], signs [w], w a multiple of n). Returns false, and launches
++// nothing, if it does not apply.
++bool ggml_cuda_op_fwht_signed(ggml_backend_cuda_context & ctx, const ggml_tensor * x, const ggml_tensor * signs, int n, ggml_tensor * dst);
+diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
+index d45280a47..08d8df2d1 100644
+--- a/tests/test-backend-ops.cpp
++++ b/tests/test-backend-ops.cpp
+@@ -7281,6 +7281,70 @@ struct test_mul_mat_hadamard : public test_mul_mat {
+     }
+ };
+ 
++// the Hadamard input of a folded weight: MUL by the +1/-1 signs, then the transform in blocks of n (llama_mul_mat_hadamard)
++struct test_mul_mat_hadamard_signed : public test_case {
++    const int64_t w;
++    const int64_t n;
++    const int64_t n_tok;
++
++    std::string op_desc(ggml_tensor * t) override {
++        GGML_UNUSED(t);
++        return "MUL_MAT_HADAMARD_SIGNED";
++    }
++
++    std::string vars() override {
++        return VARS_TO_STR3(w, n, n_tok);
++    }
++
++    bool run_whole_graph() override { return true; }
++
++    bool use_weight_context() override { return true; }
++
++    ggml_tensor * build_graph(ggml_context * ctx) override {
++        GGML_UNUSED(ctx);
++        GGML_ABORT("needs the weight context");
++    }
++
++    test_mul_mat_hadamard_signed(int64_t w = 5120, int64_t n = 1024, int64_t n_tok = 1) : w(w), n(n), n_tok(n_tok) {}
++
++    ggml_tensor * build_graph(ggml_context * ctx, ggml_context * ctx_weights) override {
++        ggml_tensor * rot = ggml_new_tensor_2d(ctx_weights, GGML_TYPE_F32, n, n);
++        ggml_set_name(rot, "rot");
++        ggml_tensor * signs = ggml_new_tensor_1d(ctx_weights, GGML_TYPE_F32, w);
++        ggml_set_name(signs, "signs");
++        ggml_tensor * x = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, w, n_tok);
++        ggml_set_name(x, "x");
++
++        ggml_tensor * xs = ggml_mul(ctx, x, signs);
++        ggml_tensor * h  = ggml_mul_mat(ctx, rot, ggml_reshape_2d(ctx, xs, n, ggml_nelements(xs)/n));
++        ggml_mul_mat_set_hint(h, GGML_HINT_SRC0_IS_HADAMARD);
++        ggml_set_name(h, "out");
++        return h;
++    }
++
++    void initialize_tensors(ggml_context * ctx) override {
++        for (ggml_tensor * t = ggml_get_first_tensor(ctx); t != NULL; t = ggml_get_next_tensor(ctx, t)) {
++            if (strcmp(t->name, "rot") == 0) {
++                std::vector<float> data(n*n);
++                for (int64_t r = 0; r < n; r++) {
++                    for (int64_t i = 0; i < n; i++) {
++                        data[r*n + i] = (__builtin_popcountll(r & i) % 2 == 0 ? 1.0f : -1.0f) / sqrtf((float) n);
++                    }
++                }
++                ggml_backend_tensor_set(t, data.data(), 0, data.size() * sizeof(float));
++            } else if (strcmp(t->name, "signs") == 0) {
++                std::vector<float> data(w);
++                for (int64_t i = 0; i < w; i++) {
++                    data[i] = ((i * 7919) % 3) == 0 ? -1.0f : 1.0f;
++                }
++                ggml_backend_tensor_set(t, data.data(), 0, data.size() * sizeof(float));
++            } else if (t->type == GGML_TYPE_F32) {
++                init_tensor_uniform(t);
++            }
++        }
++    }
++};
++
+ // FP4 W4A8 path (GGML_PREC_Q8 on src1 disallows 4-bit activations), or with prec = GGML_PREC_Q4 the W4A4 path requested by the graph
+ struct test_mul_mat_w4a8 : public test_mul_mat {
+     const ggml_prec prec;
+@@ -14718,6 +14782,14 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+     test_cases.emplace_back(new test_mul_mat_hadamard(GGML_TYPE_F32, GGML_TYPE_F16, 4096, 1, 4096));
+     test_cases.emplace_back(new test_mul_mat_hadamard(GGML_TYPE_F32, GGML_TYPE_F16, 8192, 1, 8192));
+     test_cases.emplace_back(new test_mul_mat_hadamard(GGML_TYPE_F32, GGML_TYPE_F16, 1024, 7, 1024));  // many rows
++    // the signed Hadamard input at the Bonsai widths, and at narrower blocks
++    for (int n_tok : {1, 2, 3, 4}) {
++        for (int w : {5120, 6144, 17408}) {
++            test_cases.emplace_back(new test_mul_mat_hadamard_signed(w, 1024, n_tok));
++        }
++    }
++    test_cases.emplace_back(new test_mul_mat_hadamard_signed(768, 256, 3));
++    test_cases.emplace_back(new test_mul_mat_hadamard_signed(8192, 4096, 2));
+     // Ternary-Bonsai-2.5-27B: 1024-wide blocks of the 5120, 6144 and 17408 inputs, 1 token and the MTP verify batches
+     for (int n_tok : {1, 2, 3, 4}) {
+         for (int n_blk : {5, 6, 17}) {

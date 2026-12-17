@@ -1,0 +1,50 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Vortiago <atle@havso.net>
+Date: Wed, 16 Dec 2026 23:50:44 +0100
+Subject: [PATCH 12/21] test-backend-ops: PTQ1_0 gate fusion cases at the
+ Bonsai FFN shape, 1-4 columns
+
+- Eval: MUL_MAT_FUSION PTQ1_0 SWIGLU at 17408 x 5120, n = 1..4.
+- Eval: the 300 x 640 PTQ1_0 GLU cases also run at 3 columns.
+- Perf: the same Bonsai FFN case next to the PTQ1_0 MUL_MAT perf cases.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01NqzAHJXsGE4PcbK3NPrPXL
+---
+ tests/test-backend-ops.cpp | 9 ++++++++-
+ 1 file changed, 8 insertions(+), 1 deletion(-)
+
+diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
+index c20ece494..fd9d373eb 100644
+--- a/tests/test-backend-ops.cpp
++++ b/tests/test-backend-ops.cpp
+@@ -16949,7 +16949,7 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+     // without biases, single and multi-token, plus the expert path.
+     for (ggml_glu_op glu_op : {GGML_GLU_OP_SWIGLU, GGML_GLU_OP_GEGLU, GGML_GLU_OP_SWIGLU_CLAMP}) {
+         for (bool with_bias : {false, true}) {
+-            for (int64_t m_batch : {1, 2, 4}) {
++            for (int64_t m_batch : {1, 2, 3, 4}) {
+                 test_cases.emplace_back(new test_mul_mat_fusion(GGML_TYPE_PTQ1_0, glu_op, m_batch, 300, 640,
+                     false, 1, 1, false, with_bias, true, false, {1, 1}));
+             }
+@@ -16959,6 +16959,11 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+     }
+     test_cases.emplace_back(new test_mul_mat_fusion(GGML_TYPE_PTQ1_0, GGML_GLU_OP_SWIGLU, 1, 300, 640,
+         false, 1, 1, false, true, false, false, {1, 1}));
++    // Ternary-Bonsai-2.5-27B FFN gate/up + SWIGLU, 1 token and the MTP verify batches
++    for (int64_t m_batch : {1, 2, 3, 4}) {
++        test_cases.emplace_back(new test_mul_mat_fusion(GGML_TYPE_PTQ1_0, GGML_GLU_OP_SWIGLU, m_batch, 17408, 5120,
++            false, 1, 1, false, false, true, false, {1, 1}));
++    }
+ 
+     for (bool b : {false, true}) {
+         test_cases.emplace_back(new test_mul_mat_fusion(GGML_TYPE_IQ2_S, GGML_GLU_OP_SWIGLU_CLAMP, 1, 32, 256,
+@@ -17718,6 +17723,8 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
+         for (const auto & [m, k] : std::vector<std::pair<int, int>>{{17408, 5120}, {5120, 17408}, {10240, 5120}, {6144, 5120}, {5120, 6144}, {248320, 5120}}) {
+             test_cases.emplace_back(new test_mul_mat(GGML_TYPE_PTQ1_0, GGML_TYPE_F32, m, n, k, {1, 1}, {1, 1}));
+         }
++        test_cases.emplace_back(new test_mul_mat_fusion(GGML_TYPE_PTQ1_0, GGML_GLU_OP_SWIGLU, n, 17408, 5120,
++            false, 1, 1, false, false, true, false, {1, 1}));
+     }
+ 
+     // Ternary-Bonsai-2.5-27B: F32 ssm_alpha and ssm_beta (5120 -> 48), 1 token, the MTP verify batches and up to 8 columns

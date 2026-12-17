@@ -43,7 +43,10 @@
   .chart .swapdot { fill: var(--surface); stroke: var(--text); stroke-width: 1.5; }
   .chart .cross { stroke: var(--text-dim); stroke-width: 1; stroke-dasharray: 2 3; pointer-events: none; }
 
-  .rows.swaps { --cols: repeat(5, max-content); column-gap: 1.6rem; }
+  /* The swap column takes the free width and wraps, so a long failure text
+     does not widen the page. */
+  .rows.swaps { --cols: max-content minmax(0, 1fr) repeat(3, max-content); column-gap: 1.6rem; }
+  .swap [data-slot="what"] { overflow-wrap: anywhere; }
   .swap .failed { color: var(--bad); }
 
 

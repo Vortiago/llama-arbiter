@@ -84,6 +84,8 @@ class Pool:
         table names none. A backend that reports another model is kept out
         of service."""
         self.cv = threading.Condition()
+        # One poll at a time: resume polls too, beside the watch loop.
+        self.polling = threading.Lock()
         self.store = store
         self.model = model
         # Where a turn writes down what the client sent, or None.
@@ -595,6 +597,10 @@ class Pool:
 
     def _poll(self, be):
         """Check one backend, and put it in or out of service."""
+        with self.polling:
+            self._poll_once(be)
+
+    def _poll_once(self, be):
         try:
             props = self.link.props(be)
             if props is None:
@@ -898,10 +904,13 @@ class Pool:
         return {"backend": name, "quiet": quiet, "parked": parked, "left": left}
 
     def resume(self, name):
-        """Put a backend back in service."""
+        """Put a backend back in service. It is polled first: a restart
+        resumes once the backend answers, and the last poll may still say
+        down. Down and not draining, every turn waiting for it fails."""
         be = next((b for b in self.backends if b["name"] == name), None)
         if be is None:
             return False
+        self._poll(be)
         with self.cv:
             be["draining"] = False
             self.cv.notify_all()
