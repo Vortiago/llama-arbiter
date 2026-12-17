@@ -1,4 +1,4 @@
-From ca772830801d5b4e157b6b223f35b86434c61c0a Mon Sep 17 00:00:00 2001
+From 2891873eb4ee017b01286a96e4eeed8b8b84c779 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Wed, 7 Oct 2026 15:54:36 +0200
 Subject: [PATCH] perf(ggml-cpu): read each Q8_0 expert row once for up to 4
@@ -31,10 +31,10 @@ outputs found no difference.
  5 files changed, 128 insertions(+)
 
 diff --git a/ggml/src/ggml-cpu/arch-fallback.h b/ggml/src/ggml-cpu/arch-fallback.h
-index a503b85d9..ee9aae8a5 100644
+index 496efdea5..06396739e 100644
 --- a/ggml/src/ggml-cpu/arch-fallback.h
 +++ b/ggml/src/ggml-cpu/arch-fallback.h
-@@ -14,6 +14,7 @@
+@@ -15,6 +15,7 @@
  #define ggml_vec_dot_q5_0_q8_0_generic ggml_vec_dot_q5_0_q8_0
  #define ggml_vec_dot_q5_1_q8_1_generic ggml_vec_dot_q5_1_q8_1
  #define ggml_vec_dot_q8_0_q8_0_generic ggml_vec_dot_q8_0_q8_0
@@ -42,50 +42,50 @@ index a503b85d9..ee9aae8a5 100644
  #define ggml_vec_dot_mxfp4_q8_0_generic ggml_vec_dot_mxfp4_q8_0
  #define ggml_vec_dot_nvfp4_q8_0_generic ggml_vec_dot_nvfp4_q8_0
  #define ggml_vec_dot_f8_e4m3_f32_generic ggml_vec_dot_f8_e4m3_f32
-@@ -79,6 +80,7 @@
- #elif defined(__aarch64__) || defined(__arm__) || defined(_M_ARM) || defined(_M_ARM64) || defined(_M_ARM64EC)
+@@ -81,6 +82,7 @@
  // quants.c
  #define ggml_vec_dot_f8_e4m3_f32_generic ggml_vec_dot_f8_e4m3_f32
+ #define ggml_vec_dot_ptq1_0_q8_0_generic ggml_vec_dot_ptq1_0_q8_0
 +#define ggml_vec_dot_q8_0_q8_0_ncols_generic ggml_vec_dot_q8_0_q8_0_ncols
  // repack.cpp
  #define ggml_quantize_mat_q8_K_4x4_generic ggml_quantize_mat_q8_K_4x4
  #define ggml_quantize_mat_q8_K_4x8_generic ggml_quantize_mat_q8_K_4x8
-@@ -119,6 +121,7 @@
- #define ggml_gemm_q8_0_4x4_q8_0_generic ggml_gemm_q8_0_4x4_q8_0
+@@ -123,6 +125,7 @@
  #define ggml_gemm_q8_0_4x8_q8_0_generic ggml_gemm_q8_0_4x8_q8_0
  #elif defined(__POWERPC__) || defined(__powerpc__)
+ #define ggml_vec_dot_ptq1_0_q8_0_generic ggml_vec_dot_ptq1_0_q8_0
 +#define ggml_vec_dot_q8_0_q8_0_ncols_generic ggml_vec_dot_q8_0_q8_0_ncols
  // ref: https://github.com/ggml-org/llama.cpp/pull/14146#issuecomment-2972561679
  // quants.c
  #define quantize_row_q8_K_generic quantize_row_q8_K
-@@ -171,6 +174,7 @@
- #define ggml_gemm_q8_0_4x4_q8_0_generic ggml_gemm_q8_0_4x4_q8_0
+@@ -176,6 +179,7 @@
  #define ggml_gemm_q8_0_4x8_q8_0_generic ggml_gemm_q8_0_4x8_q8_0
  #elif defined(__loongarch64)
+ #define ggml_vec_dot_ptq1_0_q8_0_generic ggml_vec_dot_ptq1_0_q8_0
 +#define ggml_vec_dot_q8_0_q8_0_ncols_generic ggml_vec_dot_q8_0_q8_0_ncols
  // quants.c
  #define quantize_row_q8_K_generic quantize_row_q8_K
  #define ggml_vec_dot_tq1_0_q8_K_generic ggml_vec_dot_tq1_0_q8_K
-@@ -223,6 +227,7 @@
- #define ggml_gemm_q8_0_4x4_q8_0_generic ggml_gemm_q8_0_4x4_q8_0
+@@ -229,6 +233,7 @@
  #define ggml_gemm_q8_0_4x8_q8_0_generic ggml_gemm_q8_0_4x8_q8_0
  #elif defined(__riscv)
+ #define ggml_vec_dot_ptq1_0_q8_0_generic ggml_vec_dot_ptq1_0_q8_0
 +#define ggml_vec_dot_q8_0_q8_0_ncols_generic ggml_vec_dot_q8_0_q8_0_ncols
  // quants.c
  #define ggml_vec_dot_nvfp4_q8_0_generic ggml_vec_dot_nvfp4_q8_0
- #define ggml_vec_dot_f8_e4m3_f32_generic ggml_vec_dot_f8_e4m3_f32
-@@ -268,6 +273,7 @@
- #define ggml_gemm_q8_0_4x4_q8_0_generic ggml_gemm_q8_0_4x4_q8_0
+ #define ggml_vec_dot_q2_0_q8_0_generic ggml_vec_dot_q2_0_q8_0
+@@ -274,6 +279,7 @@
  #define ggml_gemm_q8_0_4x8_q8_0_generic ggml_gemm_q8_0_4x8_q8_0
  #elif defined(__s390x__)
+ #define ggml_vec_dot_ptq1_0_q8_0_generic ggml_vec_dot_ptq1_0_q8_0
 +#define ggml_vec_dot_q8_0_q8_0_ncols_generic ggml_vec_dot_q8_0_q8_0_ncols
  // quants.c
  #define quantize_row_q8_K_generic quantize_row_q8_K
  #define ggml_vec_dot_nvfp4_q8_0_generic ggml_vec_dot_nvfp4_q8_0
-@@ -322,6 +328,7 @@
- #define ggml_gemm_q8_0_4x4_q8_0_generic ggml_gemm_q8_0_4x4_q8_0
+@@ -329,6 +335,7 @@
  #define ggml_gemm_q8_0_4x8_q8_0_generic ggml_gemm_q8_0_4x8_q8_0
  #elif defined(__wasm__)
+ #define ggml_vec_dot_ptq1_0_q8_0_generic ggml_vec_dot_ptq1_0_q8_0
 +#define ggml_vec_dot_q8_0_q8_0_ncols_generic ggml_vec_dot_q8_0_q8_0_ncols
  // quants.c
  #define ggml_vec_dot_tq1_0_q8_K_generic ggml_vec_dot_tq1_0_q8_K
@@ -173,10 +173,10 @@ index 72a75191f..4fe3630e4 100644
      assert(nrc == 1);
      UNUSED(nrc);
 diff --git a/ggml/src/ggml-cpu/ggml-cpu.c b/ggml/src/ggml-cpu/ggml-cpu.c
-index 0ec15cccb..b2bd7a832 100644
+index 14f8dec23..cba162fc7 100644
 --- a/ggml/src/ggml-cpu/ggml-cpu.c
 +++ b/ggml/src/ggml-cpu/ggml-cpu.c
-@@ -1622,6 +1622,44 @@ static void ggml_compute_forward_mul_mat_id_one_chunk(
+@@ -1654,6 +1654,44 @@ static void ggml_compute_forward_mul_mat_id_one_chunk(
      const int64_t blck_0 = 16;
      const int64_t blck_1 = 16;
  
@@ -222,10 +222,10 @@ index 0ec15cccb..b2bd7a832 100644
  
      for (int64_t iir1 = ir1_start; iir1 < ir1_end; iir1 += blck_1) {
 diff --git a/ggml/src/ggml-cpu/quants.c b/ggml/src/ggml-cpu/quants.c
-index 77850abd8..5c7b999d2 100644
+index 267fb111d..331bd019a 100644
 --- a/ggml/src/ggml-cpu/quants.c
 +++ b/ggml/src/ggml-cpu/quants.c
-@@ -517,6 +517,14 @@ void ggml_vec_dot_q8_0_q8_0_generic(int n, float * GGML_RESTRICT s, size_t bs, c
+@@ -589,6 +589,14 @@ void ggml_vec_dot_ptq1_0_q8_0_generic(int n, float * GGML_RESTRICT s, size_t bs,
      *s = sumf;
  }
  
@@ -241,10 +241,10 @@ index 77850abd8..5c7b999d2 100644
      assert(nrc == 1);
      UNUSED(nrc);
 diff --git a/ggml/src/ggml-cpu/quants.h b/ggml/src/ggml-cpu/quants.h
-index 2459b768d..e1f1d9419 100644
+index a3059af2a..2f3e01508 100644
 --- a/ggml/src/ggml-cpu/quants.h
 +++ b/ggml/src/ggml-cpu/quants.h
-@@ -47,6 +47,9 @@ void ggml_vec_dot_q4_1_q8_1(int n, float * GGML_RESTRICT s, size_t bs, const voi
+@@ -48,6 +48,9 @@ void ggml_vec_dot_q4_1_q8_1(int n, float * GGML_RESTRICT s, size_t bs, const voi
  void ggml_vec_dot_q5_0_q8_0(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc);
  void ggml_vec_dot_q5_1_q8_1(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc);
  void ggml_vec_dot_q8_0_q8_0(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc);
@@ -254,7 +254,7 @@ index 2459b768d..e1f1d9419 100644
  
  void ggml_vec_dot_mxfp4_q8_0(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc);
  void ggml_vec_dot_nvfp4_q8_0(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc);
-@@ -81,6 +84,7 @@ void ggml_vec_dot_q4_1_q8_1_generic(int n, float * GGML_RESTRICT s, size_t bs, c
+@@ -83,6 +86,7 @@ void ggml_vec_dot_q4_1_q8_1_generic(int n, float * GGML_RESTRICT s, size_t bs, c
  void ggml_vec_dot_q5_0_q8_0_generic(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc);
  void ggml_vec_dot_q5_1_q8_1_generic(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc);
  void ggml_vec_dot_q8_0_q8_0_generic(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc);

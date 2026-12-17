@@ -119,7 +119,8 @@ To write `patches/cpu/` again, give `export-cpu-patches.sh` the branch and one
 `-o <name>=<pattern>` for each optional set:
 
     LLAMA=<llama.cpp checkout> tools/export-cpu-patches.sh \
-        -o 'I1=sigmoid|dsv4_hc_pre' -o 'Q1=top-k|argsort' perf/stack4
+        -o 'I1=sigmoid|dsv4_hc_pre' -o 'P1=PTQ1_0|Bonsai|d2t|MMVF|Hadamard|gated norm|MUL_MAT_CHAIN' \
+        -o 'Q1=top-k|argsort' perf/stack4
 
 The pattern is an extended regular expression. It matches the subject of each
 commit between the base and the branch. Each commit that no pattern matches

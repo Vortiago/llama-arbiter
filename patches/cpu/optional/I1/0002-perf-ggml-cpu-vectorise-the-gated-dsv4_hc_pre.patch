@@ -1,4 +1,4 @@
-From 9376f2c7efe0a245a448d57132c29feece9866b5 Mon Sep 17 00:00:00 2001
+From 8dd0537eb3407cc10888063dd3c44769cb21afcf Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Mon, 5 Oct 2026 13:41:22 +0200
 Subject: [PATCH] perf(ggml-cpu): vectorise the gated dsv4_hc_pre
@@ -6,7 +6,7 @@ MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit
 
-The gated branch of ggml_compute_forward_dsv4_hc_pre_f32 ran one scalar
+The gated branch of ggml_compute_forward_dsv4_hc_pre_t<float> ran one scalar
 expf per element and stream. It now walks the thread's element range one
 token segment at a time with row kernels: zero the segment, add
 x*sigmoid(gate) for each stream with the new ggml_vec_mad_sigmoid_f32,
@@ -30,16 +30,16 @@ for its fused sigmoid-mul op.
 Co-Authored-By: Claude <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01PSPFwkoM7cKXVVQWfzQpjs
 ---
- ggml/src/ggml-cpu/ops.cpp | 38 +++++++++++++++++++++++++++++++++
+ ggml/src/ggml-cpu/ops.cpp | 41 ++++++++++++++++++++++++++++++++++++
  ggml/src/ggml-cpu/vec.cpp | 44 +++++++++++++++++++++++++++++++++++++++
  ggml/src/ggml-cpu/vec.h   |  3 +++
- 3 files changed, 85 insertions(+)
+ 3 files changed, 88 insertions(+)
 
 diff --git a/ggml/src/ggml-cpu/ops.cpp b/ggml/src/ggml-cpu/ops.cpp
-index faed045c1..84f0c7d92 100644
+index 3f219d5b9..20634c34b 100644
 --- a/ggml/src/ggml-cpu/ops.cpp
 +++ b/ggml/src/ggml-cpu/ops.cpp
-@@ -12309,6 +12309,37 @@ void ggml_compute_forward_dsv4_hc_comb(
+@@ -12342,6 +12342,37 @@ void ggml_compute_forward_dsv4_hc_comb(
  
  // ggml_compute_forward_dsv4_hc_pre
  
@@ -74,28 +74,31 @@ index faed045c1..84f0c7d92 100644
 +    }
 +}
 +
- static void ggml_compute_forward_dsv4_hc_pre_f32(
+ template <typename T>
+ static void ggml_compute_forward_dsv4_hc_pre_t(
          const ggml_compute_params * params,
-         ggml_tensor * dst) {
-@@ -12349,6 +12380,13 @@ static void ggml_compute_forward_dsv4_hc_pre_f32(
+@@ -12382,6 +12413,16 @@ static void ggml_compute_forward_dsv4_hc_pre_t(
      const int64_t ir0 = dr * ith;
      const int64_t ir1 = MIN(ir0 + dr, nr);
  
 +    // use_ref keeps the scalar libm path, so a CPU-only test compares the SIMD path against it
-+    const bool rows_contiguous = nbx0 == sizeof(float) && nbw0 == sizeof(float) && nbd0 == sizeof(float);
-+    if (gated && rows_contiguous && !params->use_ref) {
-+        ggml_compute_forward_dsv4_hc_pre_gated_rows(x, weights, dst, scale, ir0, ir1);
-+        return;
++    // F32 only: BF16 (#34062) keeps the scalar loop
++    if constexpr (std::is_same_v<T, float>) {
++        const bool rows_contiguous = nbx0 == sizeof(float) && nbw0 == sizeof(float) && nbd0 == sizeof(float);
++        if (gated && rows_contiguous && !params->use_ref) {
++            ggml_compute_forward_dsv4_hc_pre_gated_rows(x, weights, dst, scale, ir0, ir1);
++            return;
++        }
 +    }
 +
      for (int64_t ir = ir0; ir < ir1; ++ir) {
          const int64_t i0 = ir % n_embd;
          const int64_t it = ir / n_embd;
 diff --git a/ggml/src/ggml-cpu/vec.cpp b/ggml/src/ggml-cpu/vec.cpp
-index 023c156ca..2c7277704 100644
+index 1491e7085..63db1f2eb 100644
 --- a/ggml/src/ggml-cpu/vec.cpp
 +++ b/ggml/src/ggml-cpu/vec.cpp
-@@ -534,6 +534,50 @@ void ggml_vec_sigmoid_f32(const int n, float * y, const float * x) {
+@@ -543,6 +543,50 @@ void ggml_vec_sigmoid_f32(const int n, float * y, const float * x) {
      }
  }
  
@@ -147,10 +150,10 @@ index 023c156ca..2c7277704 100644
      int i = 0;
  #if defined(__AVX512F__) && defined(__AVX512DQ__)
 diff --git a/ggml/src/ggml-cpu/vec.h b/ggml/src/ggml-cpu/vec.h
-index 6129e4d19..721aee633 100644
+index 904426539..a77257491 100644
 --- a/ggml/src/ggml-cpu/vec.h
 +++ b/ggml/src/ggml-cpu/vec.h
-@@ -1768,6 +1768,9 @@ inline static void ggml_vec_geglu_bf16(const int n, ggml_bf16_t * y, const ggml_
+@@ -1766,6 +1766,9 @@ inline static void ggml_vec_geglu_bf16(const int n, ggml_bf16_t * y, const ggml_
  
  void ggml_vec_swiglu_f32(const int n, float * y, const float * x, const float * g);
  

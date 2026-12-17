@@ -1,8 +1,8 @@
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From 27db2ace4bbab5ce91839a669ff0b296caf0f94d Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Thu, 17 Dec 2026 09:04:33 +0100
-Subject: [PATCH 21/21] cuda: PTQ1_0 mat-vec splits long K into waves when that
- fills the CTA
+Subject: [PATCH] cuda: PTQ1_0 mat-vec splits long K into waves when that fills
+ the CTA
 
 At K = 17408 (136 blocks) and 4 columns one CTA holds 4 rows: 136 items on
 128 threads, so 2 passes at 53% thread use. A second kernel takes the K
@@ -29,10 +29,10 @@ Claude-Session: https://claude.ai/code/session_01NqzAHJXsGE4PcbK3NPrPXL
  2 files changed, 238 insertions(+), 9 deletions(-)
 
 diff --git a/ggml/src/ggml-cuda/mmvq-ptq1_0.cuh b/ggml/src/ggml-cuda/mmvq-ptq1_0.cuh
-index 1bd03132e..c7e6917b7 100644
+index ef770d0c3..8976d637e 100644
 --- a/ggml/src/ggml-cuda/mmvq-ptq1_0.cuh
 +++ b/ggml/src/ggml-cuda/mmvq-ptq1_0.cuh
-@@ -288,12 +288,57 @@ static constexpr __host__ __device__ int ptq1_0_pt_rows_per_item(const int ncols
+@@ -279,12 +279,57 @@ static constexpr __host__ __device__ int ptq1_0_pt_rows_per_item(const int ncols
      return ncols_dst <= 2 ? 4 : (ncols_dst <= 4 ? PTQ1_0_PT_ROWS_34 : 2);
  }
  
@@ -94,7 +94,7 @@ index 1bd03132e..c7e6917b7 100644
  }
  
  // Min blocks per SM for __launch_bounds__. The gate doubles the live accumulators, so the gated 2-4 column
-@@ -443,6 +488,171 @@ static __global__ void mul_mat_vec_ptq1_0_pt(
+@@ -434,6 +479,171 @@ static __global__ void mul_mat_vec_ptq1_0_pt(
      }
  }
  
@@ -266,7 +266,7 @@ index 1bd03132e..c7e6917b7 100644
  template <int ncols>
  static void mul_mat_vec_ptq1_0_pt_launch(
          const void * vx, const void * vy, const ggml_cuda_mm_fusion_args_device & fusion, float * dst,
-@@ -453,9 +663,13 @@ static void mul_mat_vec_ptq1_0_pt_launch(
+@@ -444,9 +654,13 @@ static void mul_mat_vec_ptq1_0_pt_launch(
      const bool has_fusion = fusion.gate != nullptr || fusion.x_bias != nullptr || fusion.gate_bias != nullptr;
      const bool has_gate   = fusion.gate != nullptr;
  
@@ -283,7 +283,7 @@ index 1bd03132e..c7e6917b7 100644
      const dim3 block_nums((nrows_x + rows_per_cta - 1) / rows_per_cta, 1, 1);
      const dim3 block_dims(PTQ1_0_PT_THREADS, 1, 1);
  
-@@ -463,8 +677,14 @@ static void mul_mat_vec_ptq1_0_pt_launch(
+@@ -454,8 +668,14 @@ static void mul_mat_vec_ptq1_0_pt_launch(
      const ggml_cuda_kernel_launch_params lp = ggml_cuda_kernel_launch_params(block_nums, block_dims, smem, stream);
  
  #define PTQ1_0_PT_LAUNCH(FUS, GATE)                                                                                      \
@@ -301,10 +301,10 @@ index 1bd03132e..c7e6917b7 100644
      if constexpr (ncols <= PTQ1_0_PT_MAX_FUSED_COLS) {
          if (has_fusion) {
 diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
-index 5ab14a8b9..7475d2661 100644
+index ae5938c9b..0c825a404 100644
 --- a/tests/test-backend-ops.cpp
 +++ b/tests/test-backend-ops.cpp
-@@ -15450,6 +15450,10 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+@@ -16304,6 +16304,10 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
      for (int64_t n : {1, 4}) {
          test_cases.emplace_back(new test_mul_mat(GGML_TYPE_PTQ1_0, GGML_TYPE_BF16, 300, n, 640, {1, 1}, {1, 1}));
      }
@@ -315,7 +315,7 @@ index 5ab14a8b9..7475d2661 100644
      test_cases.emplace_back(new test_mul_mat_id(GGML_TYPE_PTQ1_0, GGML_TYPE_F32, 4, 2, false, 16, 4, 256));
      // permuted and broadcast src0/src1 for the 2 byte aligned types
      test_cases.emplace_back(new test_mul_mat(GGML_TYPE_Q6_K,  GGML_TYPE_F32, 64, 13, 2304, {2, 3}, {1, 1}, {0, 2, 1, 3}));
-@@ -17265,6 +17269,11 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+@@ -18374,6 +18378,11 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
      }
      test_cases.emplace_back(new test_mul_mat_fusion(GGML_TYPE_PTQ1_0, GGML_GLU_OP_SWIGLU, 1, 300, 640,
          false, 1, 1, false, true, false, false, {1, 1}));

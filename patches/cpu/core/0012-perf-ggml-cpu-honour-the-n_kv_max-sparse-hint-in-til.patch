@@ -1,4 +1,4 @@
-From 40da09aae77b6a824f9a4938846c3d2b4d573bb0 Mon Sep 17 00:00:00 2001
+From 0ca998f817e58cde9ba366de2a2c48f73d88829c Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Mon, 5 Oct 2026 16:40:29 +0200
 Subject: [PATCH] perf(ggml-cpu): honour the n_kv_max sparse hint in tiled
@@ -31,10 +31,11 @@ union is a subset of the dense cells, so the FLOPs never rise.
 
 The gate is the CUDA one (F16 mask with ne[2] == 1, no ALiBi, no
 softcap, n_kv >= 4096) on top of the tiled path's own (at least 64 query
-rows, F32 Q, F16 or F32 K/V). This first version also needs head sizes
-up to 256 and K/V with the same head counts. DeepSeek (512) and the MLA
-shape (576/512) keep the tiled path. Decode and MTP verify (fewer than
-64 rows) do not change.
+rows, F32 Q). The sparse gate itself asks for F16 or F32 on both K and
+V, since the tiled path also takes quantized and mixed K/V (#33664).
+This first version also needs head sizes up to 256 and K/V with the same
+head counts. DeepSeek (512) and the MLA shape (576/512) keep the tiled
+path. Decode and MTP verify (fewer than 64 rows) do not change.
 
 The plan reserves the per-thread scratch and the lists through one size
 helper in common.h, ggml_fa_sparse_wsize. The kernel takes the path only
@@ -49,11 +50,12 @@ change, because simd_gemm accumulates each element in the same order.
 Ops outside the gate run the old code and stay bit-exact.
 
 Tests: eval cases for a partial token group, sinks, two mask sequences,
-F32 K/V, head blocks of 1, 8 and 7+6 query heads, large logits and a
-pool-shaped QSA-like mask, plus two gate cases (ALiBi and softcap) that
-must keep the tiled path. Perf cases for 256/256 gqa 12 at kv 4096,
-32768 and 131072, with a random mask (worst-case union), a pool-shaped
-mask and the dense tiled path to compare.
+F32 K/V, mixed K/V (which must keep the tiled path), head blocks of 1, 8
+and 7+6 query heads, large logits and a pool-shaped QSA-like mask, plus
+two gate cases (ALiBi and softcap) that must keep the tiled path. Perf
+cases for 256/256 gqa 12 at kv 4096, 32768 and 131072, with a random
+mask (worst-case union), a pool-shaped mask and the dense tiled path to
+compare.
 
 Credits: CUDA sparse flash attention (ggml-org #29298 and earlier),
 Vulkan #28105, Metal #28098, and the gather idea of ik_llama.cpp #2404.
@@ -63,14 +65,14 @@ Vulkan #28105, Metal #28098, and the gather idea of ik_llama.cpp #2404.
 Co-Authored-By: Claude <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01PSPFwkoM7cKXVVQWfzQpjs
 ---
- ggml/src/ggml-cpu/common.h   |  29 +++
+ ggml/src/ggml-cpu/common.h   |  35 +++
  ggml/src/ggml-cpu/ggml-cpu.c |  11 +-
- ggml/src/ggml-cpu/ops.cpp    | 426 ++++++++++++++++++++++++++++++++++-
- tests/test-backend-ops.cpp   | 105 +++++++++
- 4 files changed, 562 insertions(+), 9 deletions(-)
+ ggml/src/ggml-cpu/ops.cpp    | 427 ++++++++++++++++++++++++++++++++++-
+ tests/test-backend-ops.cpp   | 108 +++++++++
+ 4 files changed, 572 insertions(+), 9 deletions(-)
 
 diff --git a/ggml/src/ggml-cpu/common.h b/ggml/src/ggml-cpu/common.h
-index ae3658f93..eba1ed0e2 100644
+index ae3658f93..918c0a6b4 100644
 --- a/ggml/src/ggml-cpu/common.h
 +++ b/ggml/src/ggml-cpu/common.h
 @@ -5,6 +5,7 @@
@@ -81,7 +83,7 @@ index ae3658f93..eba1ed0e2 100644
  
  #define GGML_FA_TILE_Q  64
  #define GGML_FA_TILE_KV 64
-@@ -12,6 +13,34 @@
+@@ -12,6 +13,40 @@
  // KV block size for the single query (decode) path. The tiled path needs GGML_FA_TILE_Q query rows, so it cannot serve this case.
  #define GGML_FA_KQ_BLK  32
  
@@ -113,14 +115,20 @@ index ae3658f93..eba1ed0e2 100644
 +           sizeof(int32_t)*(size_t) (n_lists*(1 + ggml_fa_sparse_list_cap(n_kv, n_kv_max)));
 +}
 +
++// The sparse kernel packs K and V both as F16 or both as F32. The tiled path also takes quantized and mixed K/V;
++// those stay on it, and the plan reserves no sparse work buffer for them.
++static inline bool ggml_fa_sparse_kv_types_ok(const struct ggml_tensor * k, const struct ggml_tensor * v) {
++    return (k->type == GGML_TYPE_F16 || k->type == GGML_TYPE_F32) && v->type == k->type;
++}
++
  #ifdef __cplusplus
  
  #include <utility>
 diff --git a/ggml/src/ggml-cpu/ggml-cpu.c b/ggml/src/ggml-cpu/ggml-cpu.c
-index d939a6e04..366d20e49 100644
+index e21456dd6..0270738e5 100644
 --- a/ggml/src/ggml-cpu/ggml-cpu.c
 +++ b/ggml/src/ggml-cpu/ggml-cpu.c
-@@ -3519,7 +3519,16 @@ struct ggml_cplan ggml_graph_plan(
+@@ -3560,7 +3560,16 @@ struct ggml_cplan ggml_graph_plan(
                          size_t n_chunks = n_tasks;
                          size_t decode   = sizeof(float)*(neq2*n_chunks*(2+DV) + n_tasks*(DK + 2*DV + GGML_FA_KQ_BLK));
  
@@ -129,7 +137,7 @@ index d939a6e04..366d20e49 100644
 +
 +                        // Sparse prefill (n_kv_max hint): the kernel takes this path only if the work buffer holds it.
 +                        const int32_t n_kv_max = ggml_get_op_params_i32(node, 4);
-+                        if (n_kv_max > 0 && node->src[3] != NULL) {
++                        if (n_kv_max > 0 && node->src[3] != NULL && ggml_fa_sparse_kv_types_ok(node->src[1], node->src[2])) {
 +                            const size_t sparse = ggml_fa_sparse_wsize(DK, DV, node->src[0]->ne[1], node->src[1]->ne[1], n_kv_max, node->src[3]->ne[3], n_tasks);
 +                            fa = MAX(fa, sparse);
 +                        }
@@ -139,10 +147,10 @@ index d939a6e04..366d20e49 100644
                  case GGML_OP_FLASH_ATTN_BACK:
                      {
 diff --git a/ggml/src/ggml-cpu/ops.cpp b/ggml/src/ggml-cpu/ops.cpp
-index 6fb9ccd1f..bb7495f25 100644
+index 91465235f..2b456050a 100644
 --- a/ggml/src/ggml-cpu/ops.cpp
 +++ b/ggml/src/ggml-cpu/ops.cpp
-@@ -9710,6 +9710,386 @@ static void ggml_compute_forward_flash_attn_ext_tiled(
+@@ -9701,6 +9701,387 @@ static void ggml_compute_forward_flash_attn_ext_tiled(
      }
  }
  
@@ -166,7 +174,8 @@ index 6fb9ccd1f..bb7495f25 100644
 +
 +    // Head sizes up to 256 (Qwen QSA) for now. DeepSeek (512) and the MLA shape (576/512) keep the tiled path.
 +    // The 4096 floor is the CUDA one: a shallow context stays on the tiled path, bit for bit.
-+    return mask->type == GGML_TYPE_F16 && mask->ne[2] == 1 && mask->ne[0] >= k->ne[1] &&
++    return ggml_fa_sparse_kv_types_ok(k, v) &&
++           mask->type == GGML_TYPE_F16 && mask->ne[2] == 1 && mask->ne[0] >= k->ne[1] &&
 +           max_bias == 0.0f && logit_softcap == 0.0f &&
 +           k->ne[0] <= 256 && v->ne[0] <= 256 &&
 +           k->ne[2] == v->ne[2] && k->ne[3] == v->ne[3] &&
@@ -529,7 +538,7 @@ index 6fb9ccd1f..bb7495f25 100644
  // Reduction function: combines partial results across KV chunks
  // Partials layout in wdata: [n_q_heads][n_chunks][2 + DV]
  static void ggml_flash_attn_ext_reduce_partials(
-@@ -9887,14 +10267,6 @@ static void ggml_compute_forward_flash_attn_ext_f16(
+@@ -9878,14 +10259,6 @@ static void ggml_compute_forward_flash_attn_ext_f16(
              nchunk = nth;
          }
  
@@ -542,9 +551,9 @@ index 6fb9ccd1f..bb7495f25 100644
 -        const int64_t dr = (nr + nchunk - 1) / nchunk;
 -
          static constexpr int64_t Q_TILE_SZ  = ggml_fa_tile_config::Q;
-         bool use_tiled = !use_ref &&
-                                (q->type == GGML_TYPE_F32 &&
-@@ -9909,6 +10281,44 @@ static void ggml_compute_forward_flash_attn_ext_f16(
+         const bool k_can_to_float = (k->type == GGML_TYPE_F32 || k->type == GGML_TYPE_F16 ||
+                                      ggml_get_type_traits(k->type)->to_float != nullptr);
+@@ -9904,6 +10277,44 @@ static void ggml_compute_forward_flash_attn_ext_f16(
  #endif
          use_tiled &= (DV % f32_epr == 0);
  #endif
@@ -590,7 +599,7 @@ index 6fb9ccd1f..bb7495f25 100644
  
          while (current_chunk < nchunk) {
 diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
-index 35a56ebbd..84af216b0 100644
+index 833eb91a9..c2713d936 100644
 --- a/tests/test-backend-ops.cpp
 +++ b/tests/test-backend-ops.cpp
 @@ -244,6 +244,70 @@ static void init_tensor_kq_mask_sparse(ggml_tensor * tensor, int64_t n_kv_max) {
@@ -664,7 +673,7 @@ index 35a56ebbd..84af216b0 100644
  // generate a lower triangular matrix
  static void init_tensor_tril(ggml_tensor * tensor, float min = -1.0f, float max = 1.0f) {
      GGML_ASSERT(tensor->type == GGML_TYPE_F32);
-@@ -11323,6 +11387,20 @@ struct test_flash_attn_ext_bias_indexed : public test_case {
+@@ -12097,6 +12161,20 @@ struct test_flash_attn_ext_bias_indexed : public test_case {
      }
  };
  
@@ -685,7 +694,7 @@ index 35a56ebbd..84af216b0 100644
  // GGML_OP_CROSS_ENTROPY_LOSS
  struct test_cross_entropy_loss : public test_case {
      const ggml_type type;
-@@ -16114,6 +16192,21 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+@@ -17305,6 +17383,24 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
      test_cases.emplace_back(new test_flash_attn_ext(256, 256, 2, {12, 1}, 8192, 64, true, false, 0, 0, GGML_PREC_F32, GGML_TYPE_F16, GGML_TYPE_F16, {0, 1, 2, 3}, true, false,  512));
      test_cases.emplace_back(new test_flash_attn_ext(256, 256, 1, {12, 2}, 8192, 67, true, false, 0, 0, GGML_PREC_F32, GGML_TYPE_F16, GGML_TYPE_F16, {0, 1, 2, 3}, true, false,  512));
  
@@ -695,6 +704,9 @@ index 35a56ebbd..84af216b0 100644
 +    test_cases.emplace_back(new test_flash_attn_ext(256, 256, 2, {12, 1}, 4096, 100, true, true,  0, 0, GGML_PREC_F32, GGML_TYPE_F16, GGML_TYPE_F16, {0, 1, 2, 3}, true, false,  512));
 +    test_cases.emplace_back(new test_flash_attn_ext(256, 256, 1, {12, 2}, 4096,  72, true, true,  0, 0, GGML_PREC_F32, GGML_TYPE_F16, GGML_TYPE_F16, {0, 1, 2, 3}, true, false,  512));
 +    test_cases.emplace_back(new test_flash_attn_ext(128, 128, 2, {12, 1}, 4096,  64, true, false, 0, 0, GGML_PREC_F32, GGML_TYPE_F32, GGML_TYPE_F32, {0, 1, 2, 3}, true, false, 512));
++    // Mixed K/V types keep the tiled path: the sparse kernel would read V as K's type.
++    test_cases.emplace_back(new test_flash_attn_ext(128, 128, 1, { 8, 1}, 4096,  64, true, false, 0, 0, GGML_PREC_F32, GGML_TYPE_F16, GGML_TYPE_Q8_0, {0, 1, 2, 3}, true, false, 512));
++    test_cases.emplace_back(new test_flash_attn_ext(128, 128, 1, { 8, 1}, 4096,  64, true, false, 0, 0, GGML_PREC_F32, GGML_TYPE_F16, GGML_TYPE_F32,  {0, 1, 2, 3}, true, false, 512));
 +    test_cases.emplace_back(new test_flash_attn_ext(128, 128, 4, { 1, 1}, 4096,  64, true, false, 0, 0, GGML_PREC_F32, GGML_TYPE_F16, GGML_TYPE_F16, {0, 1, 2, 3}, true, false,  256));
 +    test_cases.emplace_back(new test_flash_attn_ext(128, 128, 2, {16, 1}, 4096,  64, true, false, 0, 0, GGML_PREC_F32, GGML_TYPE_F16, GGML_TYPE_F16, {0, 1, 2, 3}, true, false,  512));
 +    test_cases.emplace_back(new test_flash_attn_ext( 64,  64, 1, {13, 1}, 4096,  64, true, false, 0, 0, GGML_PREC_F32, GGML_TYPE_F16, GGML_TYPE_F16, {0, 1, 2, 3}, true, false,  512));
@@ -707,7 +719,7 @@ index 35a56ebbd..84af216b0 100644
      // sparse mask + quantized cache
      test_cases.emplace_back(new test_flash_attn_ext(128, 128, 1, { 8, 1}, 4096,  1, true, false, 0, 0, GGML_PREC_F32, GGML_TYPE_Q8_0, GGML_TYPE_Q8_0, {0, 1, 2, 3}, true, false, 512));
      test_cases.emplace_back(new test_flash_attn_ext(128, 128, 1, { 8, 1}, 4096, 64, true, false, 0, 0, GGML_PREC_F32, GGML_TYPE_Q8_0, GGML_TYPE_Q8_0, {0, 1, 2, 3}, true, false, 512));
-@@ -17162,6 +17255,18 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
+@@ -18497,6 +18593,18 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
          }
      }
  

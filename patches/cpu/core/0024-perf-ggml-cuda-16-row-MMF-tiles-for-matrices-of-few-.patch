@@ -1,4 +1,4 @@
-From a47cd795a11f9cd68406fe8f1d06936ce867e03d Mon Sep 17 00:00:00 2001
+From 0e4868e598ab07ffa72c89c0d620803217686c1d Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Wed, 7 Oct 2026 19:19:27 +0200
 Subject: [PATCH] perf(ggml-cuda): 16-row MMF tiles for matrices of few row
@@ -14,15 +14,15 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01C6MCJC4HTKxvuGjKjqDuqQ
 ---
  ggml/src/ggml-cuda/mmf.cu  |  8 +++++++-
- ggml/src/ggml-cuda/mmf.cuh | 35 ++++++++++++++++++++++++++++++++++-
+ ggml/src/ggml-cuda/mmf.cuh | 36 +++++++++++++++++++++++++++++++++---
  tests/test-backend-ops.cpp | 13 +++++++++++++
- 3 files changed, 54 insertions(+), 2 deletions(-)
+ 3 files changed, 53 insertions(+), 4 deletions(-)
 
 diff --git a/ggml/src/ggml-cuda/mmf.cu b/ggml/src/ggml-cuda/mmf.cu
-index 0219b297f..951c13e0f 100644
+index ebc838f81..643ee65fd 100644
 --- a/ggml/src/ggml-cuda/mmf.cu
 +++ b/ggml/src/ggml-cuda/mmf.cu
-@@ -101,7 +101,13 @@ void ggml_cuda_mul_mat_f(ggml_backend_cuda_context & ctx, const ggml_tensor * sr
+@@ -103,7 +103,13 @@ void ggml_cuda_mul_mat_f(ggml_backend_cuda_context & ctx, const ggml_tensor * sr
  
      const int device    = ggml_cuda_get_device();
      const int cc        = ggml_cuda_info().devices[device].cc;
@@ -38,10 +38,10 @@ index 0219b297f..951c13e0f 100644
      switch (src0->type) {
          case GGML_TYPE_F32: {
 diff --git a/ggml/src/ggml-cuda/mmf.cuh b/ggml/src/ggml-cuda/mmf.cuh
-index 101c247fe..4ead4ff9a 100644
+index 254bc8079..09bfb105f 100644
 --- a/ggml/src/ggml-cuda/mmf.cuh
 +++ b/ggml/src/ggml-cuda/mmf.cuh
-@@ -8,6 +8,7 @@
+@@ -12,6 +12,7 @@
  using namespace ggml_cuda_mma;
  
  #define MMF_ROWS_PER_BLOCK 32
@@ -92,44 +92,38 @@ index 101c247fe..4ead4ff9a 100644
  #else
      GGML_UNUSED_VARS(x, y, dst,
          ncols, stride_row, stride_col_y, stride_col_dst,
-@@ -757,6 +778,12 @@ static void mul_mat_f_switch_rows_per_block(
+@@ -757,7 +778,14 @@ static void mul_mat_f_switch_rows_per_block(
                  nchannels_x, nchannels_y, nchannels_dst, stride_channel_x, stride_channel_y, stride_channel_dst,
                  nsamples_x, nsamples_dst, stride_sample_x, stride_sample_y, stride_sample_dst, stream, ids_data);
          } break;
+-#ifdef GGML_USE_HIP
++#ifndef GGML_USE_HIP
 +        case MMF_ROWS_PER_BLOCK_SMALL: {
 +            mul_mat_f_switch_cols_per_block<T, MMF_ROWS_PER_BLOCK_SMALL>(
 +                x, y, ids, dst, ncols_x, nrows_x, ncols_dst, stride_row, stride_col_y, stride_col_dst,
 +                nchannels_x, nchannels_y, nchannels_dst, stride_channel_x, stride_channel_y, stride_channel_dst,
 +                nsamples_x, nsamples_dst, stride_sample_x, stride_sample_y, stride_sample_dst, stream, ids_data);
 +        } break;
++#else
          case MMF_ROWS_PER_BLOCK_CDNA: {
              mul_mat_f_switch_cols_per_block<T, MMF_ROWS_PER_BLOCK_CDNA>(
                  x, y, ids, dst, ncols_x, nrows_x, ncols_dst, stride_row, stride_col_y, stride_col_dst,
-@@ -782,6 +809,9 @@ static void mul_mat_f_switch_rows_per_block(
-     extern DECL_MMF_CASE_HELPER(float, MMF_ROWS_PER_BLOCK, ncols_dst) \
-     extern DECL_MMF_CASE_HELPER(half2, MMF_ROWS_PER_BLOCK, ncols_dst) \
-     extern DECL_MMF_CASE_HELPER(nv_bfloat162, MMF_ROWS_PER_BLOCK, ncols_dst) \
-+    extern DECL_MMF_CASE_HELPER(float, MMF_ROWS_PER_BLOCK_SMALL, ncols_dst) \
-+    extern DECL_MMF_CASE_HELPER(half2, MMF_ROWS_PER_BLOCK_SMALL, ncols_dst) \
-+    extern DECL_MMF_CASE_HELPER(nv_bfloat162, MMF_ROWS_PER_BLOCK_SMALL, ncols_dst) \
-     extern DECL_MMF_CASE_HELPER(float, MMF_ROWS_PER_BLOCK_CDNA, ncols_dst) \
-     extern DECL_MMF_CASE_HELPER(half2, MMF_ROWS_PER_BLOCK_CDNA, ncols_dst) \
-     extern DECL_MMF_CASE_HELPER(nv_bfloat162, MMF_ROWS_PER_BLOCK_CDNA, ncols_dst)
-@@ -790,6 +820,9 @@ static void mul_mat_f_switch_rows_per_block(
-     DECL_MMF_CASE_HELPER(float, MMF_ROWS_PER_BLOCK, ncols_dst) \
-     DECL_MMF_CASE_HELPER(half2, MMF_ROWS_PER_BLOCK, ncols_dst) \
-     DECL_MMF_CASE_HELPER(nv_bfloat162, MMF_ROWS_PER_BLOCK, ncols_dst) \
-+    DECL_MMF_CASE_HELPER(float, MMF_ROWS_PER_BLOCK_SMALL, ncols_dst) \
-+    DECL_MMF_CASE_HELPER(half2, MMF_ROWS_PER_BLOCK_SMALL, ncols_dst) \
-+    DECL_MMF_CASE_HELPER(nv_bfloat162, MMF_ROWS_PER_BLOCK_SMALL, ncols_dst) \
-     DECL_MMF_CASE_HELPER(float, MMF_ROWS_PER_BLOCK_CDNA, ncols_dst) \
-     DECL_MMF_CASE_HELPER(half2, MMF_ROWS_PER_BLOCK_CDNA, ncols_dst) \
-     DECL_MMF_CASE_HELPER(nv_bfloat162, MMF_ROWS_PER_BLOCK_CDNA, ncols_dst)
+@@ -790,7 +818,9 @@ static void mul_mat_f_switch_rows_per_block(
+     DECL_MMF_CASE_ROWS(prefix, MMF_ROWS_PER_BLOCK, cols) \
+     DECL_MMF_CASE_ROWS(prefix, MMF_ROWS_PER_BLOCK_CDNA, cols)
+ #else
+-#define DECL_MMF_CASE_ALL(prefix, cols) DECL_MMF_CASE_ROWS(prefix, MMF_ROWS_PER_BLOCK, cols)
++#define DECL_MMF_CASE_ALL(prefix, cols) \
++    DECL_MMF_CASE_ROWS(prefix, MMF_ROWS_PER_BLOCK, cols) \
++    DECL_MMF_CASE_ROWS(prefix, MMF_ROWS_PER_BLOCK_SMALL, cols)
+ #endif
+ 
+ #define DECL_MMF_CASE_EXTERN(cols) DECL_MMF_CASE_ALL(extern, cols)
 diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
-index 9d6a7947c..6052ad1b8 100644
+index 40d3c54a4..ae50e58b1 100644
 --- a/tests/test-backend-ops.cpp
 +++ b/tests/test-backend-ops.cpp
-@@ -15288,6 +15288,14 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+@@ -16338,6 +16338,14 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
              test_cases.emplace_back(new test_mul_mat_id_shared(type, n, true));
          }
      }
@@ -144,7 +138,7 @@ index 9d6a7947c..6052ad1b8 100644
      for (ggml_type type : { GGML_TYPE_Q4_0, GGML_TYPE_Q4_K, GGML_TYPE_Q8_0 }) {
          for (int64_t n : { 1, 2, 4, 8, 9 }) {
              test_cases.emplace_back(new test_mul_mat_multi(type, 256, n, { 64, 5 }));
-@@ -17040,6 +17048,11 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
+@@ -18349,6 +18357,11 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
          }
      }
  

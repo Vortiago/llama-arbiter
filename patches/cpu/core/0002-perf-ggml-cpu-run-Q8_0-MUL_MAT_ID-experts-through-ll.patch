@@ -1,4 +1,4 @@
-From c007fc03461864661bda90998c78a6d62efb4ef7 Mon Sep 17 00:00:00 2001
+From 8abbf2b3ffe8ce7bfc43724ebe1312df977af957 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Mon, 5 Oct 2026 15:41:53 +0200
 Subject: [PATCH] perf(ggml-cpu): run Q8_0 MUL_MAT_ID experts through
@@ -55,10 +55,10 @@ Claude-Session: https://claude.ai/code/session_01PSPFwkoM7cKXVVQWfzQpjs
  1 file changed, 240 insertions(+)
 
 diff --git a/ggml/src/ggml-cpu/ggml-cpu.c b/ggml/src/ggml-cpu/ggml-cpu.c
-index 2dcb345ae..2be3f887d 100644
+index 425aaf318..507f1b455 100644
 --- a/ggml/src/ggml-cpu/ggml-cpu.c
 +++ b/ggml/src/ggml-cpu/ggml-cpu.c
-@@ -1690,6 +1690,227 @@ static void ggml_compute_forward_mul_mat_id_scale(
+@@ -1730,6 +1730,227 @@ static void ggml_compute_forward_mul_mat_id_scale(
      }
  }
  
@@ -286,7 +286,7 @@ index 2dcb345ae..2be3f887d 100644
  static void ggml_compute_forward_mul_mat_id(
          const struct ggml_compute_params * params,
                struct ggml_tensor * dst) {
-@@ -1746,6 +1967,10 @@ static void ggml_compute_forward_mul_mat_id(
+@@ -1787,6 +2008,10 @@ static void ggml_compute_forward_mul_mat_id(
      // reservation is unconditional, the per expert eligibility is decided at dispatch time
      char * tiled_scratch = incr_ptr_aligned(&wdata_cur, ggml_tiled_wdata_size(nth, dst), 64);
  
@@ -297,7 +297,7 @@ index 2dcb345ae..2be3f887d 100644
      GGML_ASSERT(params->wsize >= (size_t)((char *) wdata_cur - (char *) params->wdata));
  
      if (src1->type != vec_dot_type) {
-@@ -1819,6 +2044,11 @@ static void ggml_compute_forward_mul_mat_id(
+@@ -1860,6 +2085,11 @@ static void ggml_compute_forward_mul_mat_id(
  
      ggml_barrier(params->threadpool);
  
@@ -309,7 +309,7 @@ index 2dcb345ae..2be3f887d 100644
      for (int cur_a = 0; cur_a < n_as; ++cur_a) {
          const int64_t cne1 = matrix_row_counts[cur_a];
  
-@@ -1826,6 +2056,12 @@ static void ggml_compute_forward_mul_mat_id(
+@@ -1867,6 +2097,12 @@ static void ggml_compute_forward_mul_mat_id(
              continue;
          }
  
@@ -322,7 +322,7 @@ index 2dcb345ae..2be3f887d 100644
          // tiled takes over if profitable for this expert (see tiled.h)
          if (ggml_compute_forward_mul_mat_id_tiled(params, dst, cur_a, cne1, (const int32_t *) &MMID_MATRIX_ROW(cur_a, 0), tiled_scratch)) {
              continue;
-@@ -3066,6 +3302,10 @@ struct ggml_cplan ggml_graph_plan(
+@@ -3107,6 +3343,10 @@ struct ggml_cplan ggml_graph_plan(
                          // Workspace for tiled (see tiled.h)
                          cur = GGML_PAD(cur, 64);
                          cur += ggml_tiled_wdata_size(n_tasks, node);

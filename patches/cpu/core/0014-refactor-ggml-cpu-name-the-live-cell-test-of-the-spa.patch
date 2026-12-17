@@ -1,4 +1,4 @@
-From b632721d8bf9e66544f1f5b5d81d5bcbca07fc99 Mon Sep 17 00:00:00 2001
+From 0ab03110c62726d57fb9581f6719cde0a6bf8013 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Mon, 5 Oct 2026 21:37:17 +0200
 Subject: [PATCH] refactor(ggml-cpu): name the live-cell test of the sparse
@@ -24,10 +24,10 @@ Claude-Session: https://claude.ai/code/session_01PSPFwkoM7cKXVVQWfzQpjs
  1 file changed, 15 insertions(+), 7 deletions(-)
 
 diff --git a/ggml/src/ggml-cpu/ops.cpp b/ggml/src/ggml-cpu/ops.cpp
-index 6b6a7a7e6..8e5e9a94d 100644
+index 5e3f423e8..3fb7ec814 100644
 --- a/ggml/src/ggml-cpu/ops.cpp
 +++ b/ggml/src/ggml-cpu/ops.cpp
-@@ -9744,18 +9744,23 @@ static int64_t ggml_fa_sparse_n_head_blocks(int64_t rk2) {
+@@ -9736,18 +9736,23 @@ static int64_t ggml_fa_sparse_n_head_blocks(int64_t rk2) {
      return (rk2 + hb_max - 1)/hb_max;
  }
  
@@ -55,7 +55,7 @@ index 6b6a7a7e6..8e5e9a94d 100644
      for (; i + 16 <= n_kv; i += 16) {
          __m256i dead = _mm256_set1_epi16(-1);
          for (int t = 0; t < n_rows; ++t) {
-@@ -9780,7 +9785,7 @@ static int64_t ggml_fa_sparse_compact_rows(
+@@ -9772,7 +9777,7 @@ static int64_t ggml_fa_sparse_compact_rows(
      for (; i < n_kv; ++i) {
          bool live = false;
          for (int t = 0; t < n_rows; ++t) {
@@ -64,7 +64,7 @@ index 6b6a7a7e6..8e5e9a94d 100644
          }
          if (live) {
              if (n == cap) {
-@@ -9823,9 +9828,12 @@ static void ggml_compute_forward_flash_attn_ext_sparse_compact(
+@@ -9815,9 +9820,12 @@ static void ggml_compute_forward_flash_attn_ext_sparse_compact(
          for (int t = 0; t < n_rows; ++t) {
              int64_t n_live = 0;
              for (int64_t i = 0; i < n_kv; ++i) {

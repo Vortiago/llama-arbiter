@@ -1,4 +1,4 @@
-From b4e730c844dbc1c75fdcfe961a77fcb7466f1440 Mon Sep 17 00:00:00 2001
+From 82e886d05bfc7384adfb197bac886d4e47093c4a Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Mon, 5 Oct 2026 13:41:14 +0200
 Subject: [PATCH] perf(ggml-cpu): vectorise the f32 sigmoid
@@ -87,10 +87,10 @@ index f5d57d6f9..2b3a6a94b 100644
  }
  
 diff --git a/ggml/src/ggml-cpu/vec.cpp b/ggml/src/ggml-cpu/vec.cpp
-index 9ff7335b8..023c156ca 100644
+index 2d771b76d..1491e7085 100644
 --- a/ggml/src/ggml-cpu/vec.cpp
 +++ b/ggml/src/ggml-cpu/vec.cpp
-@@ -497,6 +497,43 @@ void ggml_vec_silu_f32(const int n, float * y, const float * x) {
+@@ -506,6 +506,43 @@ void ggml_vec_silu_f32(const int n, float * y, const float * x) {
      }
  }
  
@@ -135,7 +135,7 @@ index 9ff7335b8..023c156ca 100644
      int i = 0;
  #if defined(__AVX512F__) && defined(__AVX512DQ__)
 diff --git a/ggml/src/ggml-cpu/vec.h b/ggml/src/ggml-cpu/vec.h
-index 08f2d307d..6129e4d19 100644
+index dbd690999..904426539 100644
 --- a/ggml/src/ggml-cpu/vec.h
 +++ b/ggml/src/ggml-cpu/vec.h
 @@ -73,6 +73,7 @@ void ggml_vec_dot_f16(int n, float * GGML_RESTRICT s, size_t bs, ggml_fp16_t * G
@@ -146,7 +146,7 @@ index 08f2d307d..6129e4d19 100644
  ggml_float ggml_vec_cvar_f32(const int n, float * y, const float * x, const float mean); //it will also center y ( y = y - mean )
  ggml_float ggml_vec_soft_max_f32(const int n, float * y, const float * x, float max);
  ggml_float ggml_vec_log_soft_max_f32(const int n, float * y, const float * x, float max);
-@@ -1048,7 +1049,12 @@ inline static void ggml_vec_relu_f16 (const int n, ggml_fp16_t * y, const ggml_f
+@@ -1046,7 +1047,12 @@ inline static void ggml_vec_relu_f16 (const int n, ggml_fp16_t * y, const ggml_f
      }
  }
  inline static void ggml_vec_leaky_relu_f32 (const int n, float * y, const float * x, const float ns) { for (int i = 0; i < n; ++i) y[i] = ((x[i] > 0.f) ? x[i] : 0.f) + ns * ((x[i] < 0.0f) ? x[i] : 0.f); }
@@ -160,7 +160,7 @@ index 08f2d307d..6129e4d19 100644
  inline static void ggml_vec_sigmoid_f16 (const int n, ggml_fp16_t * y, const ggml_fp16_t * x) {
      for (int i = 0; i < n; ++i) {
          y[i] = GGML_CPU_FP32_TO_FP16(1.f / (1.f + expf(-GGML_CPU_FP16_TO_FP32(x[i]))));
-@@ -1261,6 +1267,16 @@ inline static svfloat32_t ggml_v_gelu_quick(svbool_t pg, svfloat32_t x) {
+@@ -1259,6 +1265,16 @@ inline static svfloat32_t ggml_v_gelu_quick(svbool_t pg, svfloat32_t x) {
      return svdiv_f32_x(pg, x, svadd_f32_x(pg, one, exp_cx));
  }
  
@@ -177,7 +177,7 @@ index 08f2d307d..6129e4d19 100644
  #elif defined(__ARM_NEON) && defined(__aarch64__)
  
  // adapted from arm limited optimized routine
-@@ -1307,6 +1323,16 @@ inline static float32x4_t ggml_v_gelu_quick(float32x4_t x) {
+@@ -1305,6 +1321,16 @@ inline static float32x4_t ggml_v_gelu_quick(float32x4_t x) {
      return vdivq_f32(x, vaddq_f32(one, exp_cx));
  }
  
@@ -194,7 +194,7 @@ index 08f2d307d..6129e4d19 100644
  #elif defined(__AVX512F__) && defined(__AVX512DQ__)
  
  // adapted from arm limited optimized routine
-@@ -1357,6 +1383,16 @@ inline static __m512 ggml_v_gelu_quick(__m512 x) {
+@@ -1355,6 +1381,16 @@ inline static __m512 ggml_v_gelu_quick(__m512 x) {
      return _mm512_div_ps(x, _mm512_add_ps(one, exp_cx));
  }
  
@@ -211,7 +211,7 @@ index 08f2d307d..6129e4d19 100644
  #elif defined(__AVX2__) && defined(__FMA__)
  
  // adapted from arm limited optimized routine
-@@ -1419,6 +1455,16 @@ inline static __m256 ggml_v_gelu_quick(__m256 x) {
+@@ -1417,6 +1453,16 @@ inline static __m256 ggml_v_gelu_quick(__m256 x) {
      return _mm256_div_ps(x, _mm256_add_ps(one, exp_cx));
  }
  
@@ -228,7 +228,7 @@ index 08f2d307d..6129e4d19 100644
  #elif defined(__SSE2__) // __AVX2__ / __ARM_NEON
  
  #if defined(__FMA__)
-@@ -1480,6 +1526,16 @@ inline static __m128 ggml_v_gelu_quick(__m128 x) {
+@@ -1478,6 +1524,16 @@ inline static __m128 ggml_v_gelu_quick(__m128 x) {
      return _mm_div_ps(x, _mm_add_ps(one, exp_cx));
  }
  
@@ -245,7 +245,7 @@ index 08f2d307d..6129e4d19 100644
  #elif defined(__VXE__) || defined(__VXE2__)
  
  // adapted from arm limited optimized routine
-@@ -1585,6 +1641,14 @@ inline static vfloat32m2_t ggml_v_gelu_quick_m2(vfloat32m2_t x, int vl) {
+@@ -1583,6 +1639,14 @@ inline static vfloat32m2_t ggml_v_gelu_quick_m2(vfloat32m2_t x, int vl) {
      return __riscv_vfdiv_vv_f32m2(x, __riscv_vfadd_vf_f32m2(exp_cx, 1.0f, vl), vl);
  }
  

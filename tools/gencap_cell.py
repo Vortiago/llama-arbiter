@@ -378,7 +378,7 @@ def record_rep(args, rep, streams, aggregate):
         perf_ab.record(args, "gencap", case, rep, "prompt_n", stream.prompt_n, stream.prompt_n)
         perf_ab.record(args, "gencap", case, rep, "acceptance", stream.acceptance,
                        stream.timings.get("draft_n", 0))
-        # The step timings of patch 0049, when the build has it.
+        # The step timings of core/0043, when the build has it.
         for name, value in stream.timings.items():
             if name.startswith("gen_"):
                 perf_ab.record(args, "gencap", case, rep, name, value, stream.predicted_n)

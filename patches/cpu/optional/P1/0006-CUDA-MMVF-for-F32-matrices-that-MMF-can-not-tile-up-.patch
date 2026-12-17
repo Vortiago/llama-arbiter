@@ -1,8 +1,8 @@
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From a8cf72f17bddf3cbef9b657e6a1c260d785c568c Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Wed, 16 Dec 2026 23:47:39 +0100
-Subject: [PATCH 07/21] CUDA: MMVF for F32 matrices that MMF can not tile, up
- to 8 columns
+Subject: [PATCH] CUDA: MMVF for F32 matrices that MMF can not tile, up to 8
+ columns
 
 F16 and BF16 already take MMVF when src0 is small and MMF can not take it
 (rows not a multiple of the 32-row MMF tile). F32 did not: on Ampere it
@@ -23,10 +23,10 @@ Claude-Session: https://claude.ai/code/session_01NqzAHJXsGE4PcbK3NPrPXL
  2 files changed, 5 insertions(+)
 
 diff --git a/ggml/src/ggml-cuda/mmvf.cu b/ggml/src/ggml-cuda/mmvf.cu
-index 09433feff..0abef2385 100644
+index 292aa143f..3a0a311a4 100644
 --- a/ggml/src/ggml-cuda/mmvf.cu
 +++ b/ggml/src/ggml-cuda/mmvf.cu
-@@ -952,6 +952,10 @@ bool ggml_cuda_should_use_mmvf(const ggml_tensor * src0, ggml_type type_src1, in
+@@ -1079,6 +1079,10 @@ bool ggml_cuda_should_use_mmvf(const ggml_tensor * src0, ggml_type type_src1, gg
      switch (type_src0) {
          case GGML_TYPE_F32:
              if (GGML_CUDA_CC_IS_NVIDIA(cc)) {
@@ -38,10 +38,10 @@ index 09433feff..0abef2385 100644
                      return ne11 <= 3;
                  }
 diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
-index 0351bd905..0898f3ef5 100644
+index 7b05edda2..fa3aada66 100644
 --- a/tests/test-backend-ops.cpp
 +++ b/tests/test-backend-ops.cpp
-@@ -15180,6 +15180,7 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+@@ -16034,6 +16034,7 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
              test_cases.emplace_back(new test_mul_mat(type_a, GGML_TYPE_F32,  320, n, 10240, {1, 1}, {1, 1}));
              test_cases.emplace_back(new test_mul_mat(type_a, GGML_TYPE_F32,  512, n,  2560, {1, 1}, {1, 1}));
              test_cases.emplace_back(new test_mul_mat(type_a, GGML_TYPE_F32,  128, n,  2560, {1, 1}, {1, 1}));

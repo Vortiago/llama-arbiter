@@ -1,4 +1,4 @@
-From f54500154cf86cf8f94faef6ebef5722fa2beba8 Mon Sep 17 00:00:00 2001
+From 0f74e9631020f8a0ee99407e1a28c544aa4041e2 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Thu, 3 Dec 2026 18:06:33 +0100
 Subject: [PATCH] speculative: DFlash2 drafts picked with a copy of the
@@ -27,10 +27,10 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  create mode 100644 tests/test-spec-pick.cpp
 
 diff --git a/common/speculative.cpp b/common/speculative.cpp
-index 9debe8240..0dc0f9118 100644
+index 3cb1a3c32..bc8fb873e 100644
 --- a/common/speculative.cpp
 +++ b/common/speculative.cpp
-@@ -1627,6 +1627,26 @@ public:
+@@ -1684,6 +1684,26 @@ public:
      }
  };
  
@@ -57,7 +57,7 @@ index 9debe8240..0dc0f9118 100644
  // DFlash2: walks the lattice of the selector over the top-k candidates of the block
  struct common_speculative_impl_draft_dflash2 final : public common_speculative_impl_draft_dflash {
      int32_t selector_top_k = 0;
-@@ -1635,12 +1655,16 @@ struct common_speculative_impl_draft_dflash2 final : public common_speculative_i
+@@ -1692,12 +1712,16 @@ struct common_speculative_impl_draft_dflash2 final : public common_speculative_i
      std::vector<std::mt19937> dflash2_rng;
      std::vector<int64_t>      dflash2_seed;
  
@@ -74,7 +74,7 @@ index 9debe8240..0dc0f9118 100644
  
          // DFlash2 reads its selector lattice from h_nextn and never consumes raw logits
          init({
-@@ -1726,6 +1750,9 @@ struct common_speculative_impl_draft_dflash2 final : public common_speculative_i
+@@ -1783,6 +1807,9 @@ struct common_speculative_impl_draft_dflash2 final : public common_speculative_i
                  dflash2_rng[seq_id].seed(dp.seed == LLAMA_DEFAULT_SEED ? std::random_device{}() : dp.seed ^ 0x85ebca6bu);
              }
  
@@ -84,7 +84,7 @@ index 9debe8240..0dc0f9118 100644
              std::vector<float>   probs;
              std::vector<int32_t> sorted_idx;
  
-@@ -1752,6 +1779,10 @@ struct common_speculative_impl_draft_dflash2 final : public common_speculative_i
+@@ -1809,6 +1836,10 @@ struct common_speculative_impl_draft_dflash2 final : public common_speculative_i
                          probs[k] /= sum;
                      }
                  }
@@ -112,12 +112,12 @@ index 03659f3c0..61fea5662 100644
  
  // optionally call once at the beginning of a new generation
 diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
-index df2c7db0f..01a15efe2 100644
+index 65dee736d..f588c6ccd 100644
 --- a/tests/CMakeLists.txt
 +++ b/tests/CMakeLists.txt
 @@ -185,6 +185,7 @@ if (NOT WIN32 OR NOT BUILD_SHARED_LIBS)
      # these tests are disabled on Windows because they use internal functions not exported with LLAMA_API (when building with shared libraries)
-     llama_build_and_test(test-unicode.cpp  LABEL behavior  LINK llama)
+     llama_build_and_test(test-unicode.cpp  LABEL behavior  LINK llama  ARGS ${PROJECT_SOURCE_DIR}/tests/pre-tokenizer)
      llama_build_and_test(test-sampling.cpp  LABEL behavior  LINK llama)
 +    llama_build_and_test(test-spec-pick.cpp  LABEL behavior)
      llama_build_and_test(test-reasoning-budget.cpp  LABEL behavior)

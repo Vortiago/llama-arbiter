@@ -1,4 +1,4 @@
-From 766b7ae09927a05c60e5249800e44ceca7ef770a Mon Sep 17 00:00:00 2001
+From fe71182c6366bb93bfeb8ad2f1eeea959ce9ea8b Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Thu, 8 Oct 2026 02:58:29 +0200
 Subject: [PATCH] perf(ggml-cpu): longer row runs in the fused MoE op
@@ -25,10 +25,10 @@ Claude-Session: https://claude.ai/code/session_01C6MCJC4HTKxvuGjKjqDuqQ
  1 file changed, 5 insertions(+), 4 deletions(-)
 
 diff --git a/ggml/src/ggml-cpu/ggml-cpu.c b/ggml/src/ggml-cpu/ggml-cpu.c
-index 096936782..74e8d260c 100644
+index 9944e2c53..52a7c853a 100644
 --- a/ggml/src/ggml-cpu/ggml-cpu.c
 +++ b/ggml/src/ggml-cpu/ggml-cpu.c
-@@ -2291,10 +2291,11 @@ static void ggml_compute_forward_mul_mat_id(
+@@ -2332,10 +2332,11 @@ static void ggml_compute_forward_mul_mat_id(
  // and the down quantization works per block, so the result is bit-exact.
  
  // Rows in a block of step 2. A multiple of 16, and of the block size of down's vec_dot type,
@@ -42,7 +42,7 @@ index 096936782..74e8d260c 100644
  }
  
  static size_t ggml_moe_ffn_wsize(const struct ggml_tensor * gate, const struct ggml_tensor * glu, const struct ggml_tensor * down) {
-@@ -2441,9 +2442,9 @@ static void ggml_compute_forward_moe_ffn(
+@@ -2482,9 +2483,9 @@ static void ggml_compute_forward_moe_ffn(
  
      ggml_barrier(params->threadpool);
  

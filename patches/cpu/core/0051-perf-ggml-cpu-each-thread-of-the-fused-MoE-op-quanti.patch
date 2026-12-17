@@ -1,4 +1,4 @@
-From 579e8e465a7b44f00a5dcb0f8aef1b2b6f52ad9d Mon Sep 17 00:00:00 2001
+From 6b1b88b363efd2d0dad699f8e6367fa71acda09f Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Thu, 10 Dec 2026 09:18:16 +0100
 Subject: [PATCH] perf(ggml-cpu): each thread of the fused MoE op quantizes the
@@ -31,10 +31,10 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  1 file changed, 21 insertions(+), 18 deletions(-)
 
 diff --git a/ggml/src/ggml-cpu/ggml-cpu.c b/ggml/src/ggml-cpu/ggml-cpu.c
-index 719193a57..46e8f0bfb 100644
+index b059a5ee3..83c4ea22a 100644
 --- a/ggml/src/ggml-cpu/ggml-cpu.c
 +++ b/ggml/src/ggml-cpu/ggml-cpu.c
-@@ -2366,13 +2366,20 @@ static void ggml_compute_forward_mul_mat_id(
+@@ -2407,13 +2407,20 @@ static void ggml_compute_forward_mul_mat_id(
  // The routed experts of a MoE FFN in one op: up and gate MUL_MAT_ID, the SWIGLU of the two,
  // and the down MUL_MAT_ID. Used for small batches (decode and MTP verify), where the unfused
  // ops run with seven barriers and the expert reads leave threads idle at each one. Here:
@@ -56,7 +56,7 @@ index 719193a57..46e8f0bfb 100644
  
  // Rows in a block of step 2. A multiple of 16, and of the block size of down's vec_dot type,
  // so that the quantization of a block is whole. A thread reads each block of gate and up rows
-@@ -2382,14 +2389,14 @@ static int64_t ggml_moe_ffn_block_rows(const struct ggml_tensor * down) {
+@@ -2423,14 +2430,14 @@ static int64_t ggml_moe_ffn_block_rows(const struct ggml_tensor * down) {
      return MAX(128, ggml_blck_size(vdt));
  }
  
@@ -73,7 +73,7 @@ index 719193a57..46e8f0bfb 100644
             ggml_row_size(vdt_dn, ggml_nelements(glu)) + CACHE_LINE_SIZE +
             n_as*sizeof(int64_t) + CACHE_LINE_SIZE +
             n_as*ids->ne[0]*ids->ne[1]*sizeof(struct mmid_row_mapping) + CACHE_LINE_SIZE +
-@@ -2438,7 +2445,9 @@ static void ggml_compute_forward_moe_ffn(
+@@ -2479,7 +2486,9 @@ static void ggml_compute_forward_moe_ffn(
      const size_t row_dn = ggml_row_size(vdt_dn, glu->ne[0]);
  
      void * wdata_cur = params->wdata;
@@ -84,7 +84,7 @@ index 719193a57..46e8f0bfb 100644
      char * wg = incr_ptr_aligned(&wdata_cur, ggml_row_size(vdt_dn, ggml_nelements(glu)), CACHE_LINE_SIZE);
      int64_t * counts = incr_ptr_aligned(&wdata_cur, n_as*sizeof(int64_t), CACHE_LINE_SIZE);
      struct mmid_row_mapping * matrix_rows =
-@@ -2460,19 +2469,13 @@ static void ggml_compute_forward_moe_ffn(
+@@ -2501,19 +2510,13 @@ static void ggml_compute_forward_moe_ffn(
  
      GGML_ASSERT(params->wsize >= (size_t) ((char *) wdata_cur - (char *) params->wdata));
  
@@ -111,7 +111,7 @@ index 719193a57..46e8f0bfb 100644
              }
          }
      }
-@@ -3794,7 +3797,7 @@ struct ggml_cplan ggml_graph_plan(
+@@ -3830,7 +3833,7 @@ struct ggml_cplan ggml_graph_plan(
                          // ggml_compute_forward_moe_ffn, which runs at the up node, holds both
                          // converted inputs: reserve it at the down node
                          if (src1->op == GGML_OP_GLU && src1->src[0] != NULL && src1->src[0]->op == GGML_OP_MUL_MAT_ID) {

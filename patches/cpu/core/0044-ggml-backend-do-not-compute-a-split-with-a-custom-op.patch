@@ -1,4 +1,4 @@
-From ed8f422a08b12a6275d7ca4320e8723071ffe39c Mon Sep 17 00:00:00 2001
+From 9397fae82f05c62975abfea7f4100134b1fd76a9 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Tue, 13 Oct 2026 23:52:47 +0200
 Subject: [PATCH] ggml-backend: do not compute a split with a custom op behind
@@ -41,10 +41,10 @@ Claude-Session: https://claude.ai/code/session_01C6MCJC4HTKxvuGjKjqDuqQ
  create mode 100644 tests/test-backend-sched-gate.cpp
 
 diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
-index 520a5d67d..a8121d7b1 100644
+index 97df47a1d..454cdf558 100644
 --- a/ggml/src/ggml-backend.cpp
 +++ b/ggml/src/ggml-backend.cpp
-@@ -2381,6 +2381,14 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
+@@ -2458,6 +2458,14 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
              qb->iface.host_gate_wait == NULL || qb->iface.get_tensor_async == NULL) {
              return false;
          }
@@ -58,15 +58,15 @@ index 520a5d67d..a8121d7b1 100644
 +        }
          // every input is a queued copy from the backend's own buffer to host memory
          for (int input_id = 0; input_id < split->n_inputs; input_id++) {
-             struct ggml_tensor * input = split->inputs[input_id];
+             struct ggml_tensor * input = split->inputs[input_id].tensor;
 diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
-index 2b4105efd..df2c7db0f 100644
+index 90443d3b9..65dee736d 100644
 --- a/tests/CMakeLists.txt
 +++ b/tests/CMakeLists.txt
-@@ -448,6 +448,9 @@ if (NOT LLAMA_USE_SYSTEM_GGML)
- 
-     # Needs non-public ggml{,-backend}-impl.h
+@@ -450,6 +450,9 @@ if (NOT LLAMA_USE_SYSTEM_GGML)
+     llama_build_and_test(test-gguf.cpp  LABEL behavior  LINK ggml)
      llama_build_and_test(test-alloc.cpp  LABEL "behavior backend"  LINK ggml)
+     llama_build_and_test(test-backend-tensor.cpp LINK ggml)
 +
 +    # Needs non-public ggml-backend-impl.h
 +    llama_build_and_test(test-backend-sched-gate.cpp  LABEL "behavior backend"  LINK ggml)

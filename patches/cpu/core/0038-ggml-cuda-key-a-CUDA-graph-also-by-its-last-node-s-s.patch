@@ -1,4 +1,4 @@
-From c2a41ba0b7645f64923ca648571af9202b13fcfe Mon Sep 17 00:00:00 2001
+From 8fd92d374d9d041405b626ef7839b55d64695c4c Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Wed, 2 Dec 2026 22:46:39 +0100
 Subject: [PATCH] ggml-cuda: key a CUDA graph also by its last node's shape
@@ -15,15 +15,15 @@ of the first and the last node.
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01C6MCJC4HTKxvuGjKjqDuqQ
 ---
- ggml/src/ggml-cuda/common.cuh   | 12 ++++++------
- ggml/src/ggml-cuda/ggml-cuda.cu |  3 ++-
+ ggml/src/ggml-cuda/common-context.cuh | 12 ++++++------
+ ggml/src/ggml-cuda/ggml-cuda.cu       |  3 ++-
  2 files changed, 8 insertions(+), 7 deletions(-)
 
-diff --git a/ggml/src/ggml-cuda/common.cuh b/ggml/src/ggml-cuda/common.cuh
-index 0727bff78..9bdafe4dd 100644
---- a/ggml/src/ggml-cuda/common.cuh
-+++ b/ggml/src/ggml-cuda/common.cuh
-@@ -1464,12 +1464,12 @@ struct ggml_tensor_extra_gpu {
+diff --git a/ggml/src/ggml-cuda/common-context.cuh b/ggml/src/ggml-cuda/common-context.cuh
+index d2fda490e..19ededb88 100644
+--- a/ggml/src/ggml-cuda/common-context.cuh
++++ b/ggml/src/ggml-cuda/common-context.cuh
+@@ -155,12 +155,12 @@ struct ggml_tensor_extra_gpu {
  #define USE_CUDA_GRAPH
  #endif
  
@@ -40,7 +40,7 @@ index 0727bff78..9bdafe4dd 100644
  
      bool operator==(const ggml_cuda_graph_key & other) const {
          return node == other.node && memcmp(ne, other.ne, sizeof(ne)) == 0;
-@@ -1479,8 +1479,8 @@ struct ggml_cuda_graph_key {
+@@ -170,8 +170,8 @@ struct ggml_cuda_graph_key {
  struct ggml_cuda_graph_key_hash {
      size_t operator()(const ggml_cuda_graph_key & key) const {
          size_t h = std::hash<const void *>()(key.node);
@@ -52,10 +52,10 @@ index 0727bff78..9bdafe4dd 100644
          return h;
      }
 diff --git a/ggml/src/ggml-cuda/ggml-cuda.cu b/ggml/src/ggml-cuda/ggml-cuda.cu
-index c341b91c7..eb3b58f18 100644
+index 412a81e59..22492cef1 100644
 --- a/ggml/src/ggml-cuda/ggml-cuda.cu
 +++ b/ggml/src/ggml-cuda/ggml-cuda.cu
-@@ -3154,7 +3154,8 @@ static bool ggml_cuda_graph_check_compability(ggml_cgraph * cgraph) {
+@@ -2501,7 +2501,8 @@ static bool ggml_cuda_graph_check_compability(ggml_cgraph * cgraph) {
  static ggml_cuda_graph_key ggml_cuda_graph_get_key(ggml_cgraph * cgraph) {
      ggml_cuda_graph_key key;
      key.node = cgraph->nodes[0];

@@ -1,8 +1,7 @@
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From fed2c05ec06d45b3bda9316893ce683121f0ed2b Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Thu, 17 Dec 2026 08:35:03 +0100
-Subject: [PATCH 20/21] cuda: PTQ1_0 mat-vec folds the sub-block sums without
- I2F
+Subject: [PATCH] cuda: PTQ1_0 mat-vec folds the sub-block sums without I2F
 
 Each dp4a sum starts at the float bits of 1.5*2^23 minus the exact activation
 sum, so one FADD gives (float) (dot - isum) exactly. This removes one I2F and
@@ -15,10 +14,10 @@ Claude-Session: https://claude.ai/code/session_01NqzAHJXsGE4PcbK3NPrPXL
  1 file changed, 15 insertions(+), 6 deletions(-)
 
 diff --git a/ggml/src/ggml-cuda/mmvq-ptq1_0.cuh b/ggml/src/ggml-cuda/mmvq-ptq1_0.cuh
-index 94d190ca3..1bd03132e 100644
+index 0956d6f1c..ef770d0c3 100644
 --- a/ggml/src/ggml-cuda/mmvq-ptq1_0.cuh
 +++ b/ggml/src/ggml-cuda/mmvq-ptq1_0.cuh
-@@ -97,13 +97,23 @@ static __device__ __forceinline__ void ptq1_0_pt_block_dot(
+@@ -88,13 +88,23 @@ static __device__ __forceinline__ void ptq1_0_pt_block_dot(
          dsraw[j] = *((const int4 *) ycol[j] + 8*nblk + kbx);
      }
  
@@ -43,7 +42,7 @@ index 94d190ca3..1bd03132e 100644
              acc[j][i]  = 0.0f;
          }
      }
-@@ -111,13 +121,12 @@ static __device__ __forceinline__ void ptq1_0_pt_block_dot(
+@@ -102,13 +112,12 @@ static __device__ __forceinline__ void ptq1_0_pt_block_dot(
      auto fold = [&](const int k) {
  #pragma unroll
          for (int j = 0; j < ncols; ++j) {

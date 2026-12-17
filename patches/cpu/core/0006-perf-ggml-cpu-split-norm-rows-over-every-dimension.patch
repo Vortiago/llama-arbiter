@@ -1,4 +1,4 @@
-From 71bd11e4157f9b758e165e60f8c62ed924e5a78a Mon Sep 17 00:00:00 2001
+From 64147aa9b596515cff2e8f43eda3e69767bb586f Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Mon, 5 Oct 2026 16:34:45 +0200
 Subject: [PATCH] perf(ggml-cpu): split norm rows over every dimension
@@ -33,10 +33,10 @@ Claude-Session: https://claude.ai/code/session_01PSPFwkoM7cKXVVQWfzQpjs
  2 files changed, 95 insertions(+), 91 deletions(-)
 
 diff --git a/ggml/src/ggml-cpu/ops.cpp b/ggml/src/ggml-cpu/ops.cpp
-index 5699cd86d..00df1ce31 100644
+index 011e3a36b..9090baa6a 100644
 --- a/ggml/src/ggml-cpu/ops.cpp
 +++ b/ggml/src/ggml-cpu/ops.cpp
-@@ -4170,9 +4170,6 @@ static void ggml_compute_forward_norm_f32(
+@@ -4196,9 +4196,6 @@ static void ggml_compute_forward_norm_f32(
  
      GGML_ASSERT(ggml_are_same_shape(src0, dst));
  
@@ -46,7 +46,7 @@ index 5699cd86d..00df1ce31 100644
      GGML_TENSOR_UNARY_OP_LOCALS
  
      float eps;
-@@ -4180,52 +4177,54 @@ static void ggml_compute_forward_norm_f32(
+@@ -4206,52 +4203,54 @@ static void ggml_compute_forward_norm_f32(
  
      GGML_ASSERT(eps >= 0.0f);
  
@@ -137,7 +137,7 @@ index 5699cd86d..00df1ce31 100644
              }
          }
      }
-@@ -4277,49 +4276,48 @@ static void ggml_compute_forward_rms_norm_f32(
+@@ -4303,49 +4302,48 @@ static void ggml_compute_forward_rms_norm_f32(
  
      GGML_ASSERT(src0->nb[0] == sizeof(float));
  
@@ -215,7 +215,7 @@ index 5699cd86d..00df1ce31 100644
          }
      }
  }
-@@ -4694,9 +4692,6 @@ static void ggml_compute_forward_l2_norm_f32(
+@@ -4720,9 +4718,6 @@ static void ggml_compute_forward_l2_norm_f32(
  
      GGML_ASSERT(ggml_are_same_shape(src0, dst));
  
@@ -225,7 +225,7 @@ index 5699cd86d..00df1ce31 100644
      GGML_TENSOR_UNARY_OP_LOCALS
  
      float eps;
-@@ -4704,31 +4699,33 @@ static void ggml_compute_forward_l2_norm_f32(
+@@ -4730,31 +4725,33 @@ static void ggml_compute_forward_l2_norm_f32(
  
      GGML_ASSERT(eps >= 0.0f);
  
@@ -280,10 +280,10 @@ index 5699cd86d..00df1ce31 100644
          }
      }
 diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
-index 5dfc6349f..94adfef7b 100644
+index 3671d0713..24ed62d81 100644
 --- a/tests/test-backend-ops.cpp
 +++ b/tests/test-backend-ops.cpp
-@@ -14024,6 +14024,13 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+@@ -14941,6 +14941,13 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
          }
      }
  

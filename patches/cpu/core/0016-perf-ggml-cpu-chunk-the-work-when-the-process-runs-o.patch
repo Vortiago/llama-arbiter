@@ -1,4 +1,4 @@
-From 800d7263e690d10ed84243fd9499e76b43ffa55d Mon Sep 17 00:00:00 2001
+From fc075d9a167ef1e8e5b49c66988ba4094729e37b Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Wed, 7 Oct 2026 11:54:58 +0200
 Subject: [PATCH] perf(ggml-cpu): chunk the work when the process runs on one
@@ -48,10 +48,10 @@ index 35aa0c3cf..dfcc2e886 100644
  }
  #endif
 diff --git a/ggml/src/ggml-cpu/ggml-cpu.c b/ggml/src/ggml-cpu/ggml-cpu.c
-index a6d1cb5f5..0ec15cccb 100644
+index 703d09b3a..14f8dec23 100644
 --- a/ggml/src/ggml-cpu/ggml-cpu.c
 +++ b/ggml/src/ggml-cpu/ggml-cpu.c
-@@ -563,6 +563,7 @@ struct ggml_numa_nodes {
+@@ -569,6 +569,7 @@ struct ggml_numa_nodes {
      enum ggml_numa_strategy numa_strategy;
      struct ggml_numa_node nodes[GGML_NUMA_MAX_NODES];
      uint32_t n_nodes;
@@ -59,7 +59,7 @@ index a6d1cb5f5..0ec15cccb 100644
      uint32_t total_cpus; // hardware threads on system
      uint32_t current_node; // node on which main process is execting
  #if defined(__gnu_linux__)
-@@ -715,6 +716,17 @@ void ggml_numa_init(enum ggml_numa_strategy numa_flag) {
+@@ -721,6 +722,17 @@ void ggml_numa_init(enum ggml_numa_strategy numa_flag) {
          GGML_PRINT_DEBUG("\n");
      }
  
@@ -77,7 +77,7 @@ index a6d1cb5f5..0ec15cccb 100644
      if (ggml_is_numa()) {
          FILE *fptr = fopen("/proc/sys/kernel/numa_balancing", "r");
          if (fptr != NULL) {
-@@ -735,6 +747,18 @@ bool ggml_is_numa(void) {
+@@ -741,6 +753,18 @@ bool ggml_is_numa(void) {
      return g_state.numa.n_nodes > 1;
  }
  
@@ -96,7 +96,7 @@ index a6d1cb5f5..0ec15cccb 100644
  #if defined(__ARM_ARCH)
  #if defined(__aarch64__) && defined(__ARM_FEATURE_SVE)
  #include <arm_sve.h>
-@@ -1520,7 +1544,7 @@ UseGgmlGemm2:;
+@@ -1546,7 +1570,7 @@ UseGgmlGemm2:;
      // If the chunking is poor for the number of threads on this setup, scrap the whole plan.  Re-chunk it by thread.
      //   Also, chunking by thread was measured to have perform better on NUMA systems.  See https://github.com/ggml-org/llama.cpp/pull/6915
      //   In theory, chunking should be just as useful on NUMA and non NUMA systems, but testing disagreed with that.
@@ -105,7 +105,7 @@ index a6d1cb5f5..0ec15cccb 100644
          // distribute the thread work across the inner or outer loop based on which one is larger
          nchunk0 = nr0 > nr1 ? nth : 1; // parallelize by src0 rows
          nchunk1 = nr0 > nr1 ? 1 : nth; // parallelize by src1 rows
-@@ -1845,7 +1869,7 @@ static bool ggml_compute_forward_mul_mat_id_sgemm(
+@@ -1885,7 +1909,7 @@ static bool ggml_compute_forward_mul_mat_id_sgemm(
  
      // On NUMA, threads take fixed items as the vec_dot path does, so no shared counter
      // moves between nodes.
@@ -114,7 +114,7 @@ index a6d1cb5f5..0ec15cccb 100644
  
      // a thread claims items in increasing order, so its expert cursor only moves forward
      int64_t cur_a    = -1;
-@@ -2090,7 +2114,7 @@ static void ggml_compute_forward_mul_mat_id(
+@@ -2131,7 +2155,7 @@ static void ggml_compute_forward_mul_mat_id(
      }
  
      // NUMA keeps the per thread slices, as mul_mat does (see ggml_compute_forward_mul_mat)
@@ -124,7 +124,7 @@ index a6d1cb5f5..0ec15cccb 100644
  
      // the flat work list counter; every thread starts at its own chunk ith
 diff --git a/ggml/src/ggml-cpu/ops.cpp b/ggml/src/ggml-cpu/ops.cpp
-index a9d4f628c..ff82806f2 100644
+index 4d8b53890..3f219d5b9 100644
 --- a/ggml/src/ggml-cpu/ops.cpp
 +++ b/ggml/src/ggml-cpu/ops.cpp
 @@ -2,6 +2,7 @@
@@ -135,7 +135,7 @@ index a9d4f628c..ff82806f2 100644
  #include "binary-ops.h"
  #include "simd-gemm.h"
  #include "ggml.h"
-@@ -10251,7 +10252,7 @@ static void ggml_compute_forward_flash_attn_ext_f16(
+@@ -10243,7 +10244,7 @@ static void ggml_compute_forward_flash_attn_ext_f16(
          const int64_t nr = neq1*neq2*neq3;
  
          // disable for NUMA
@@ -144,7 +144,7 @@ index a9d4f628c..ff82806f2 100644
  
          // 4x chunks per thread
          int nth_scaled = nth * 4;
-@@ -12117,7 +12118,7 @@ static void ggml_compute_forward_gated_delta_net_f32(
+@@ -12146,7 +12147,7 @@ static void ggml_compute_forward_gated_delta_net_t(
      int64_t nr = V->ne[1] * V->ne[3];
  
      // disable for NUMA
@@ -154,10 +154,10 @@ index a9d4f628c..ff82806f2 100644
      int nth = params->nth;
      int ith = params->ith;
 diff --git a/ggml/src/ggml-cpu/repack.cpp b/ggml/src/ggml-cpu/repack.cpp
-index f515c577c..dbfc2766f 100644
+index 662439880..2f5c4bca9 100644
 --- a/ggml/src/ggml-cpu/repack.cpp
 +++ b/ggml/src/ggml-cpu/repack.cpp
-@@ -4706,7 +4706,7 @@ template <typename BLOC_TYPE, int64_t INTER_SIZE, int64_t NB_COLS, ggml_type PAR
+@@ -4705,7 +4705,7 @@ template <typename BLOC_TYPE, int64_t INTER_SIZE, int64_t NB_COLS, ggml_type PAR
          }
  
          // disable for NUMA
