@@ -46,5 +46,31 @@ class WaitFor(unittest.TestCase):
         self.assertLess(took, 1.5)
 
 
+class StopServer(unittest.TestCase):
+    def test_a_server_that_exits_at_once_is_seen_gone_at_once(self):
+        """A swap stops the old backend here. A 1 s sleep between checks
+        added up to 1 s to every swap (17 Dec 2026)."""
+        with tempfile.TemporaryDirectory() as run:
+            server = Path(run, "llama-server")
+            server.write_text("#!/bin/bash\ntrap 'exit 0' TERM\nwhile :; do sleep 0.05; done\n")
+            server.chmod(0o755)
+            proc = subprocess.Popen([str(server)])
+            # Reaped at once, as the server's real parent does: a zombie
+            # still answers kill -0.
+            threading.Thread(target=proc.wait, daemon=True).start()
+            Path(run, "fake.pid").write_text(str(proc.pid))
+            time.sleep(0.2)
+            start = time.monotonic()
+            done = subprocess.run(
+                ["bash", "-c", f'source "{BIN}/run-lib.sh"; stop_server fake'],
+                env={"PATH": "/usr/bin:/bin", "RUN": run, "ROOT": str(BIN.parent)},
+                capture_output=True, text=True)
+            took = time.monotonic() - start
+            proc.wait(5)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("stopping fake", done.stdout)
+        self.assertLess(took, 0.6)
+
+
 if __name__ == "__main__":
     unittest.main()
