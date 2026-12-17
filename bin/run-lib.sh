@@ -35,13 +35,14 @@ pid_on_port() {
 }
 
 wait_for() { # wait_for <port> <name> <seconds> [path]
-  local port=$1 name=$2 limit=$3 path=${4:-/health} waited=0
-  while (( waited < limit )); do
+  local port=$1 name=$2 limit=$3 path=${4:-/health} end=$((SECONDS + $3))
+  # A swap waits here: check 4 times a second, not every 3 s.
+  while (( SECONDS < end )); do
     alive "$name" || { echo "$name stopped. See $RUN/$name.log" >&2; return 1; }
     # -m: a server that takes the connection and never answers must not hang
     # the wait.
     curl -sf -m 3 "http://127.0.0.1:$port$path" >/dev/null 2>&1 && { echo "  $name ready on :$port"; return 0; }
-    sleep 3; waited=$((waited + 3))
+    sleep 0.25
   done
   echo "$name did not start within ${limit}s" >&2; return 1
 }
