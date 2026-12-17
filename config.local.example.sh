@@ -259,6 +259,9 @@
 # llama.cpp-rel92-bonsai (P1 0003): the same model with a draft head cut to
 # the 32768 most used tokens (tools/slot-token-counts.py run/slots, then
 # tools/gguf-add-d2t.py ... 32768). +34 MiB of VRAM; 129k still fits.
+# The counts used are kept beside the model as <model>.token-counts.txt
+# (not in git: they come from private traffic). With them, gguf-add-d2t.py
+# remakes the same file for a new download of the same model.
 # 4k/32k depth 69.8/59.6 -> 73.7/62.3 tok/s, gen-bench 70.0/73.0 ->
 # 72.8/75.2 (temp 0/1), same temp-0 replies (run/exp/bonsai-opt/e2e/d2t).
 # Since 17 Dec 2026 gpu_bonsai's SERVER_MTP is exp-bonsai-batch3q, the tree of
