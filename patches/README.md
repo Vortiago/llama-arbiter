@@ -258,8 +258,20 @@ on, not from rel8; `docs/GPU-FOLLOWUPS.md` has rel8's own A/B.
   80.4/84.3 and 79.9/66.2. These figures are from `94c8dd337`, where the
   set had two more patches (upstream #34348 and #34046, both in the pin
   now) and 0006-0019 were 0007 and 0009-0021; `config.local.example.sh`
-  uses those numbers. koishi builds P1 as `CPU_OPTIONAL="I1 P1 Q1"` for
-  Bonsai alone.
+  uses those numbers.
+  0020-0024 (batch7) fuse more of the verify step. 0020 holds their
+  test-backend-ops cases. 0021 runs a group of PTQ1_0 mat-vecs on one
+  activation as one launch, also across a reshape. 0022 runs RMS_NORM, MUL
+  and the signed Hadamard transform as one launch. 0023 runs the GET_ROWS
+  of one index vector (the GDN replay gathers) as one launch. 0024 runs
+  the grouped-head permute CONT and the signed Hadamard transform as one
+  launch. All keep the sum order. Measured on `94c8dd337` in two runs in
+  reverse order: 25.45 to 25.2 ms a step at draft count 2, gen-bench
+  81.4/86.5 to 82.1/87.1, depth 4k/32k 85.6/71.1 to 86.5/71.8 tok/s, the
+  same temp-0 replies (run/exp/bonsai-opt/e2e/batch7-r*). 0023 and the
+  grouping rule of 0021 also run for Q8_0 models.
+  Since 17 Dec 2026 koishi builds one tree, `CPU_OPTIONAL="I1 P1 Q1"`, for
+  every model.
 
 To build with both optional sets, run:
 
@@ -268,7 +280,8 @@ To build with both optional sets, run:
 On `e14727229` the server patches and core give tree
 `a3d2c8b01814e0d9d12f68740ca9b045bd3ec2e2`; with I1 and Q1,
 `dd03742ba596b59b1fce8cb832cc552737cfecca`; with I1, P1 and Q1,
-`5f68f9cbd2751451b51ebc027d60567dfad4854d`. To get the branch back for
+`be180989196c5cbbb688b58eb60b1daf4c25a344` (P1 0001-0024; with P1
+0001-0019 it was `5f68f9cbd2751451b51ebc027d60567dfad4854d`). To get the branch back for
 `tools/export-cpu-patches.sh`, check out `e14727229`, `git apply` the server
 patches and commit them as one base commit (`export-cpu-patches.sh` takes
 that commit as its base; the server patches are plain diffs, so `git am`
