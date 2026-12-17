@@ -232,6 +232,14 @@ class Draft(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("--spec-type draft-mtp --spec-draft-n-max 2", out)
 
+    def test_every_backend_starts_without_the_fit_pass(self):
+        # The scripts set the layers and the context. On 17 Dec the fit
+        # pass changed nothing on any row and took 1.5-2.5 s of each swap.
+        for script in ("qwen-mtp.sh", "qwen-mtp-cpu.sh"):
+            code, out, _ = launch(script)
+            self.assertEqual(code, 0, script)
+            self.assertIn("--fit off", out, script)
+
     def test_an_unknown_draft_type_is_refused(self):
         code, _, err = launch("qwen-mtp.sh", DRAFT_TYPE="eagle")
         self.assertNotEqual(code, 0)
