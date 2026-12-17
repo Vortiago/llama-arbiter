@@ -25,6 +25,7 @@ the loaded model goes on. A request for another model waits:
 The swap itself is the caller's (__main__): park the old model's caches,
 stop its backends and start the new model's.
 """
+import bisect
 import threading
 import time
 
@@ -65,6 +66,7 @@ class Card:
         self.held = None                              # the model a hold keeps
         self.hold_count = 0                           # holds so far, to time each out
         self.hold_entered = 0                         # the hold number that is in
+        self.left = {}                                # key -> (arrival, when its client left)
 
     def _deadline(self):
         """When the loaded model closes: at the end of its turn, or at once
@@ -84,7 +86,7 @@ class Card:
                  if times and m != self.loaded]
         return min(heads)[1] if heads else None
 
-    def enter(self, want=None, alive=None, wait=True):
+    def enter(self, want=None, alive=None, wait=True, key=None):
         """Wait until `want` (None: any) is loaded and open. Returns the model
         to run on; call leave() after the turn. Raises SwapFailed when the
         swap this request waited for failed, and ClientGone when alive()
@@ -93,12 +95,19 @@ class Card:
         if want is not None and want not in self.waiting:
             raise ValueError(f"no model {want!r}")
         with self.cv:
-            key = want or self.loaded
+            queue = want or self.loaded
             arrived = time.monotonic()
-            self.waiting[key].append(arrived)
+            # A retry of a request whose client left within a turn keeps the
+            # first try's place.
+            self.left = {k: v for k, v in self.left.items() if arrived - v[1] < self.turn}
+            if key is not None and key in self.left:
+                arrived = self.left.pop(key)[0]
+            bisect.insort(self.waiting[queue], arrived)
             try:
                 while True:
                     if alive is not None and not alive():
+                        if key is not None:
+                            self.left[key] = (arrived, time.monotonic())
                         raise ClientGone()
                     fail = self.failed.get(want)
                     if fail and arrived <= fail[0]:
@@ -127,7 +136,7 @@ class Card:
                              if w is not None]
                     self.cv.wait(min(waits) if waits else None)
             finally:
-                self.waiting[key].remove(arrived)
+                self.waiting[queue].remove(arrived)
                 self.cv.notify_all()
 
     def leave(self):

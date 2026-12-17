@@ -6,6 +6,7 @@ from .card import ClientGone
 from .protocol.body import wants_stream
 from .protocol.sse import opening_event
 from .pool.pool import Pool
+from .pool.turn import name_conversation
 from .settings import model_tuning
 from .store.files import Store, store_for
 
@@ -113,7 +114,8 @@ class Models:
             if wants_stream(ask.body):
                 client.open(opening_event(ask.path, ask.body))
             try:
-                model = self.card.enter(want, alive=client.alive)
+                model = self.card.enter(want, alive=client.alive,
+                                        key=name_conversation(ask)[0])
             except ClientGone:
                 client.settle()
                 return client.fail(503, "the client left while waiting for its model's turn")
