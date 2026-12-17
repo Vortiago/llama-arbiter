@@ -285,6 +285,13 @@
 # Two rounds: gen-bench +2..+11% in 9 of 10 cells, depth step 38.8 -> 35.3
 # ms at 4k and 41.3 -> 37.6 at 32k, same temp-0 replies
 # (run/exp/qwen-opt/e2e/q4-d2t-r1).
+# Since 17 Dec 2026 gpu_bonsai's SERVER_MTP is exp-bonsai-batch7/bin-c3b
+# with LD_LIBRARY_PATH set to the same dir. That is the snapshot measured,
+# byte for byte. batch7 = batch6 + four fusions: grouped PTQ1_0 mat-vecs
+# across a reshape, RMS_NORM+MUL+Hadamard, one GET_ROWS for the GDN replay
+# gathers, and permute+Hadamard. Two runs in reverse order: 25.45 -> 25.2
+# ms/step, gen-bench 81.4/86.5 -> 82.1/87.1, depth 4k/32k 85.6/71.1 ->
+# 86.5/71.8 tok/s, same temp-0 replies (run/exp/bonsai-opt/e2e/batch7-r*).
 #
 # koishi sets CARD_TURN=900 (the default): one user switches models by the
 # kind of work, and a swap takes up to 100 s, so long turns beat short waits.
