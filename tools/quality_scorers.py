@@ -221,11 +221,56 @@ def score_checks(sc, text):
     return sum(res) / len(res) if res else 0.0
 
 
+# argv: module under test, the reply's tests. Prints [tests, failures].
+MUTANT_RUNNER = r'''
+import sys, json
+ns = {}
+exec(open(sys.argv[1]).read(), ns)
+exec(open(sys.argv[2]).read(), ns)
+fails = 0
+n = 0
+for k, v in list(ns.items()):
+    if k.startswith("test") and callable(v):
+        n += 1
+        try:
+            v()
+        except Exception:
+            fails += 1
+print(json.dumps([n, fails]))
+'''
+
+
+def mutate(source, old, new):
+    """source with the last `old` replaced: the code, not the docstring."""
+    if old not in source:
+        raise ValueError(f"mutant does not apply: {old!r}")
+    i = source.rindex(old)
+    return source[:i] + new + source[i + len(old):]
+
+
+def score_mutants(sc, text):
+    """The share of mutants the reply's tests kill. 0 when the tests find
+    nothing to run or fail on the correct source."""
+    tests = code_block(text)
+    if tests is None:
+        return 0.0
+    timeout = sc.get("timeout", 30)
+    base = run_sandboxed(MUTANT_RUNNER, [sc["source"], tests], timeout)
+    if not base or base[0] == 0 or base[1] != 0:
+        return 0.0
+    killed = 0
+    for old, new in sc["mutants"]:
+        m = run_sandboxed(MUTANT_RUNNER, [mutate(sc["source"], old, new), tests], timeout)
+        killed += bool(m and m[1] > 0)
+    return killed / len(sc["mutants"])
+
+
 METHODS = {
     "answer": score_answer,
     "review_line": score_review_line,
     "choice": score_choice,
     "checks": score_checks,
+    "mutants": score_mutants,
 }
 
 

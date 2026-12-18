@@ -179,5 +179,59 @@ class Checks(unittest.TestCase):
         self.assertEqual(Q.score(sc, reply), 1.0)
 
 
+BACKOFF = '''
+def backoff(attempts, base=1.0, cap=30.0):
+    """base, 2*base, 4*base ... each capped at cap; attempts < 0 raises ValueError."""
+    if attempts < 0:
+        raise ValueError("bad")
+    return [min(base * 2 ** i, cap) for i in range(attempts)]
+'''
+STRONG = '''
+def test_values():
+    assert backoff(3) == [1.0, 2.0, 4.0]
+
+def test_cap():
+    assert backoff(7, cap=30.0)[-1] == 30.0
+
+def test_raises():
+    try:
+        backoff(-1)
+    except ValueError:
+        return
+    assert False
+
+def test_zero():
+    assert backoff(0) == []
+'''
+
+
+class Mutants(unittest.TestCase):
+    S = {"method": "mutants", "source": BACKOFF,
+         "mutants": [["attempts < 0", "attempts < -1"],
+                     ["min(base * 2 ** i, cap)", "base * 2 ** i"],
+                     ["2 ** i", "2 ** (i + 1)"]]}
+
+    def test_oracle_kills_every_mutant(self):
+        self.assertEqual(Q.score(self.S, block(STRONG)), 1.0)
+
+    def test_empty_no_tests_and_failing_tests_score_0(self):
+        self.assertEqual(Q.score(self.S, ""), 0.0)
+        self.assertEqual(Q.score(self.S, block("x = 1")), 0.0)
+        self.assertEqual(Q.score(self.S, block(STRONG + "\ndef test_wrong():\n    assert backoff(1) == [2.0]\n")), 0.0)
+
+    def test_the_share_of_mutants_killed(self):
+        weak = "def test_values():\n    assert backoff(3) == [1.0, 2.0, 4.0]\n"
+        self.assertAlmostEqual(Q.score(self.S, block(weak)), 1 / 3)
+
+    def test_a_mutant_replaces_the_last_match_so_the_docstring_stays(self):
+        sc = dict(self.S, mutants=[["attempts < 0", "attempts < -1"]])
+        self.assertEqual(Q.mutate(BACKOFF, "attempts < 0", "attempts < -1").count("attempts < 0"), 1)
+        self.assertEqual(Q.score(sc, block(STRONG)), 1.0)
+
+    def test_a_mutant_that_does_not_apply_is_an_error(self):
+        with self.assertRaises(ValueError):
+            Q.mutate(BACKOFF, "no such text", "x")
+
+
 if __name__ == "__main__":
     unittest.main()
