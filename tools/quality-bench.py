@@ -322,6 +322,17 @@ def task_seconds(r):
     return None
 
 
+def speed(rows):
+    """(gen tok/s, draft acceptance) over rows with the server's timings,
+    weighted by tokens; None where no row has them."""
+    t = [r["timings"] for r in rows if r.get("timings")]
+    n = sum(x.get("predicted_n") or 0 for x in t)
+    ms = sum(x.get("predicted_ms") or 0 for x in t)
+    dn = sum(x.get("draft_n") or 0 for x in t)
+    da = sum(x.get("draft_n_accepted") or 0 for x in t)
+    return (1000 * n / ms if ms else None), (da / dn if dn else None)
+
+
 def p90(values):
     """Nearest rank."""
     v = sorted(values)
@@ -346,6 +357,7 @@ def summarize(rows, by="category"):
         times = [x for x in map(task_seconds, ok) if x is not None]
         secs = [x[0] for x in times]
         out = [x for x in map(output_tokens, ok) if x is not None]
+        gen_tps, draft_acc = speed(ok)
         lines.append({"model": model, "set": set_, "group": group, "by": by,
                       "mean": statistics.mean(r["score"] for r in ok) if ok else None,
                       "spread": max(per_run) - min(per_run) if len(per_run) > 1 else None,
@@ -356,7 +368,8 @@ def summarize(rows, by="category"):
                       "time_p90": p90(secs) if secs else None,
                       "time_from_wall": sum(1 for x in times if x[1]),
                       "out_median": statistics.median(out) if out else None, "out_p90": p90(out) if out else None,
-                      "out_max": max(out) if out else None, "out_sum": sum(out) if out else None})
+                      "out_max": max(out) if out else None, "out_sum": sum(out) if out else None,
+                      "gen_tps": gen_tps, "draft_acc": draft_acc})
     return lines
 
 
@@ -381,11 +394,13 @@ def table(lines, build=None, settings=None, models=None, judge=None):
             out.append("| " + " | ".join([m["model"], str(m["max_tokens"]), m["sampling"], m["effort"], *qcols]) + " |")
     out += ["", "time s: seconds from request to the last token, less the router's wait for the queue and "
             "for swaps (X-Router-Wait-Ms). * marks a group where some rows have no wait: their time is "
-            "wall time, which includes any wait. out tok: completion tokens, thinking included.",
+            "wall time, which includes any wait. out tok: completion tokens, thinking included. "
+            "gen tok/s: the server's generated tokens over its generation time, all rows pooled. "
+            "draft acc %: accepted over drafted tokens.",
             *(["", "judge %: the blind pairwise judge's win % (judge-score), runs pooled."] if judge else []),
             "", f"| model | set | {by} | mean % | {'judge % | ' if judge else ''}spread pp | runs | n | cut-offs | errors | time s median | "
-            "time s p90 | out tok median | out tok p90 | out tok max | out tok sum |",
-            "|---|---|---|" + "---:|" * (13 if judge else 12)]
+            "time s p90 | out tok median | out tok p90 | out tok max | out tok sum | gen tok/s | draft acc % |",
+            "|---|---|---|" + "---:|" * (15 if judge else 14)]
 
     def pct(x):
         return "-" if x is None else f"{100 * x:.1f}"
@@ -402,7 +417,8 @@ def table(lines, build=None, settings=None, models=None, judge=None):
                    f"{x['runs']} | {x['n']} | {x['cutoffs']} | {x['errors']} | "
                    f"{secs(x, 'time_median')} | {secs(x, 'time_p90')} | "
                    f"{num(x.get('out_median'), '.0f')} | {num(x.get('out_p90'), '.0f')} | "
-                   f"{num(x.get('out_max'), '.0f')} | {num(x.get('out_sum'), '.0f')} |")
+                   f"{num(x.get('out_max'), '.0f')} | {num(x.get('out_sum'), '.0f')} | "
+                   f"{num(x.get('gen_tps'), '.1f')} | {pct(x.get('draft_acc'))} |")
     return "\n".join(out).lstrip("\n") + "\n"
 
 
