@@ -387,6 +387,24 @@ class Report(unittest.TestCase):
         self.assertEqual((line["time_median"], line["time_from_wall"]), (3.0, 1))
         self.assertIn("| 3.0* |", bench.table([line]))
 
+    def test_gen_speed_and_draft_acceptance_from_the_servers_timings(self):
+        rs = [row("m", "a", 0, 1.0, timings={"predicted_n": 300, "predicted_ms": 10000.0,
+                                             "draft_n": 200, "draft_n_accepted": 150}),
+              row("m", "b", 0, 1.0, timings={"predicted_n": 100, "predicted_ms": 10000.0,
+                                             "draft_n": 100, "draft_n_accepted": 30}),
+              row("m", "c", 0, 1.0)]
+        [line] = bench.summarize(rs, by="category")
+        self.assertAlmostEqual(line["gen_tps"], 20.0)
+        self.assertAlmostEqual(line["draft_acc"], 0.6)
+        text = bench.table([line])
+        self.assertIn("gen tok/s | draft acc % |", text)
+        self.assertIn("| 20.0 | 60.0 |", text)
+
+    def test_rows_without_timings_show_a_dash_for_speed(self):
+        [line] = bench.summarize([row("m", "a", 0, 1.0)], by="category")
+        self.assertEqual((line["gen_tps"], line["draft_acc"]), (None, None))
+        self.assertIn("| - | - |\n", bench.table([line]))
+
     def test_a_table_of_model_settings(self):
         q = {"file": "m.gguf", "size_gb": 36.9, "groups": {"experts": "Q8_0", "attention": "Q8_0",
                                                            "shared_expert": "Q8_0", "embeddings": "Q8_0", "mtp": "BF16"}}
