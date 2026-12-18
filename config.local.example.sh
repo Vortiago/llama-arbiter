@@ -274,6 +274,11 @@
 # not move it: gpu_bonsai 2 (its 3-token verify step is cheap: gen-bench
 # 79.5/84.5 against 77.7/81.5 tok/s at 3, depth 4k/32k 84.3/67.6 against
 # 77.0/64.1), gpu_q38 and gpu_q4 3 (not tested at 2 yet).
+# Since 19 Dec 2026 every row also sets NGRAM_N_MIN=4 NGRAM_N_MAX=16: it
+# drafts from the context first (ngram-mod, a 24-token match), the model
+# draft otherwise. The user wants it in normal use on every model. Upstream's
+# n-min 48 / n-max 64 drafted 57-64 tokens with about 5 accepted on Nano
+# (run/exp/nano-speed/card, 18 Dec).
 # Since 17 Dec 2026 gpu_bonsai's SERVER_MTP is exp-bonsai-batch6
 # (P1 0001-0021 in the old numbers, now 0001-0019):
 # at draft count 3, gen-bench 77.9/81.8 -> 80.4/84.3, depth 77.2/64.3 ->
