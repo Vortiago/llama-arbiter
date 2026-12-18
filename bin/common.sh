@@ -282,7 +282,9 @@ fi
 die() { echo "${0##*/}: $*" >&2; exit 1; }
 
 # Read the weights once, so the server maps pages already in memory: under
-# --numa it never does this itself (see NUMA_MODE above). PRIME_SKIP names
+# --numa it never does this itself (see NUMA_MODE above). The files are the
+# model's shards, its draft, and each file LLAMA_ARG_SHARD appends (--shard,
+# comma separated): Nano's weights are all in such files. PRIME_SKIP names
 # shards not worth reading. The default is the shard with the 50 GiB
 # per_layer_token_embd tensor of the model under MODELS, which --lazy-mode
 # leaves on disk. A row that sets MODEL skips nothing unless it says so. Best
@@ -290,10 +292,11 @@ die() { echo "${0##*/}: $*" >&2; exit 1; }
 # starting.
 if [[ -z ${MODEL:-} ]]; then PRIME_SKIP=${PRIME_SKIP:-'*00003-of-00006.gguf'}; fi
 prime() {
-  local shard keep=() head=${MODEL%%-[0-9][0-9][0-9][0-9][0-9]-of-[0-9][0-9][0-9][0-9][0-9].gguf}
+  local shard keep=() head=${MODEL%%-[0-9][0-9][0-9][0-9][0-9]-of-[0-9][0-9][0-9][0-9][0-9].gguf} appended=()
   local -A seen=()
+  IFS=, read -ra appended <<< "${LLAMA_ARG_SHARD:-}"
   shopt -s nullglob
-  for shard in "$head"*.gguf "$MODEL" "$DRAFT"; do
+  for shard in "$head"*.gguf "$MODEL" "$DRAFT" "${appended[@]}"; do
     [[ -f $shard && -z ${seen[$shard]:-} ]] || continue
     seen[$shard]=1
     # shellcheck disable=SC2053  # PRIME_SKIP is a pattern, by design
