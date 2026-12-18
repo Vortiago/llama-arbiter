@@ -324,5 +324,27 @@ class Stories(unittest.TestCase):
         self.assertEqual(Q.score(sc, nb), 1.0)
 
 
+class Backlog(unittest.TestCase):
+    SET = {"method": "selected", "want": ["A", "D", "E", "G"]}
+    ORDER = {"method": "order", "want": ["T1", "T5", "T4", "T2"]}
+
+    def test_oracle(self):
+        self.assertEqual(Q.score(self.SET, "Value 20.\nSELECTED: G, E, D, A"), 1.0)
+        self.assertEqual(Q.score(self.SET, "VALGT: A, D, E, G"), 1.0)
+        self.assertEqual(Q.score(self.ORDER, "ORDER: T1, T5, T4, T2"), 1.0)
+
+    def test_empty_and_wrong(self):
+        for sc in (self.SET, self.ORDER):
+            self.assertEqual(Q.score(sc, ""), 0.0)
+        self.assertEqual(Q.score(self.SET, "SELECTED: A, D, E"), 0.0)
+        self.assertEqual(Q.score(self.ORDER, "ORDER: T2, T4, T5, T1"), 0.0)
+
+    def test_an_order_gets_half_credit_for_each_place_right(self):
+        self.assertEqual(Q.score(self.ORDER, "ORDER: T1, T5, T2, T4"), 0.25)
+
+    def test_the_last_line_counts(self):
+        self.assertEqual(Q.score(self.SET, "SELECTED: A, D, E, G\nSELECTED: C"), 0.0)
+
+
 if __name__ == "__main__":
     unittest.main()

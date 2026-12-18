@@ -389,6 +389,26 @@ def score_stories(sc, text):
     return 0.2 * fmt + 0.6 * cov + 0.2 * scope
 
 
+def _ids(value):
+    return [x.upper() for x in re.findall(r"[A-Za-z]+\d*", value)]
+
+
+def score_selected(sc, text):
+    got = tagged(text, ["SELECTED", "VALGT"])
+    return 1.0 if got and set(_ids(got[-1])) == set(sc["want"]) else 0.0
+
+
+def score_order(sc, text):
+    """1 for the exact order, else half the share of places right."""
+    got = tagged(text, ["ORDER"])
+    if not got:
+        return 0.0
+    g = _ids(got[-1])
+    if g == sc["want"]:
+        return 1.0
+    return sum(1 for a, b in zip(g, sc["want"]) if a == b) / len(sc["want"]) * 0.5
+
+
 METHODS = {
     "answer": score_answer,
     "review_line": score_review_line,
@@ -397,6 +417,8 @@ METHODS = {
     "mutants": score_mutants,
     "constraints": score_constraints,
     "stories": score_stories,
+    "selected": score_selected,
+    "order": score_order,
 }
 
 
