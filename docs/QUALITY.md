@@ -81,11 +81,29 @@ Then run:
 
 The run writes one JSON line per task run: `id`, `set`, `category`, `kind`,
 `rep`, `model`, `sampling`, `effort`, `max_tokens`, `quant`, `score`,
-`finish`, `wall_s`, `prompt_tokens`, `completion_tokens`,
+`finish`, `wall_s`, `queue_ms`, `swap_ms`, `wait_ms`, `model_s`,
+`prompt_ms`, `predicted_ms`, `prompt_tokens`, `completion_tokens`,
 `reasoning_tokens` (when the server reports them apart; llama-server does
 not, and its `completion_tokens` include the thinking), `reasoning_len`
 (characters of thinking), `content`, `usage` and `timings`. A request that
-fails writes a row with `error`. Run the same command again to resume: it
+fails writes a row with `error`.
+
+The time fields:
+
+- `wall_s`: seconds from the request to the last token, as the bench
+  measures it.
+- `queue_ms`, `swap_ms`, `wait_ms`: what the router says the request waited
+  for before a backend took it, from its reply headers `X-Router-Queue-Ms`,
+  `X-Router-Swap-Ms` and `X-Router-Wait-Ms`. `swap_ms` is the time a model
+  swap ran while the request waited. `queue_ms` is the rest of the wait: for
+  its model's turn on the card, and for a slot. `wait_ms` is the sum. `null`
+  without the router.
+- `model_s`: `wall_s` less `wait_ms`. `null` without the router.
+- `prompt_ms`, `predicted_ms`: the server's own prompt and generate time,
+  from `timings` in the reply. Through the router the reply is a second
+  request: the router reads the prompt in a request of its own first. So
+  `prompt_ms` leaves most of the prompt out, and `model_s` is the better
+  time. Run the same command again to resume: it
 skips every task run that has a row without an error, and retries the rest.
 
 The scorecard:
@@ -107,8 +125,11 @@ The scorecard:
 - `cut-offs`: task runs that stopped at `max_tokens` (`finish` is `length`).
   They are scored as they are; most score 0.
 - `errors`: task runs whose request failed. They are not scored.
-- `wall s median` and `wall s p90`: seconds from the request to the last
-  token, per task run. p90 is the nearest rank.
+- `time s median` and `time s p90`: seconds per task run, from `model_s`:
+  the time from the request to the last token, less the router's wait. A
+  row without `model_s` (no router, or a run before the router reported its
+  wait) counts its `wall_s`, and a `*` marks the group. p90 is the nearest
+  rank.
 - `out tok median`, `p90`, `max` and `sum`: completion tokens per task run,
   thinking included. `sum` is the total for the set.
 - When a task run has more than one row, the last one counts.
@@ -116,10 +137,10 @@ The scorecard:
 Time per task depends on more than the model: the build, the knobs (draft
 depth, context, placement) and the state of the card (a swap to the other
 model, other requests in the queue). `--build` and `--settings` put them on
-the scorecard. Through the router, `wall s` includes any wait for a swap or
-the queue: the router does not report that wait per request. Compare time
-only between runs with the same build, knobs and card state, or on a test
-port with nothing else running.
+the scorecard. `time s` leaves out the router's wait for a swap or the
+queue. It still includes the router's own work for the request: a cache
+copied back from disk, a prompt moved to the generating backend. Compare
+time only between runs with the same build and knobs.
 
 ## Scoring rules
 
