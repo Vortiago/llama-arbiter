@@ -265,12 +265,119 @@ def score_mutants(sc, text):
     return killed / len(sc["mutants"])
 
 
+def words(text):
+    return re.findall(r"[A-Za-zÆØÅæøåéÉ0-9'’-]+", text)
+
+
+def sentences(text):
+    return [s for s in re.split(r"(?<=[.!?])\s+", text.strip()) if s.strip()]
+
+
+def body(text):
+    """The reply without a code fence around it."""
+    return re.sub(r"^```[a-z]*\n|```$", "", text.strip()).strip()
+
+
+BOKMAL_WORDS = set("og i er det som på en ikke at for med til av har de vi jeg seg kan om var men så eller fra "
+                   "nå når der hun han et den vil skal blir være også mer bare etter hvor hva".split())
+ENGLISH_WORDS = {"the", "and", "is", "of", "to", "with", "this", "that"}
+
+
+def norwegian(text):
+    """Whether text reads as Norwegian: common Norwegian words are over 12%
+    of all words, and at most one common English word."""
+    w = [x.lower() for x in words(text)]
+    if not w:
+        return False
+    hits = sum(1 for x in w if x in BOKMAL_WORDS)
+    eng = sum(1 for x in w if x in ENGLISH_WORDS)
+    return hits / len(w) > 0.12 and eng <= 1
+
+
+def _lines(text):
+    return [line.strip() for line in text.splitlines() if line.strip()]
+
+
+def _answer_text(text):
+    a = answer_line(text)
+    return None if a is None else a.strip("`*. ").strip()
+
+
+def _acrostic(t, letters):
+    lines = _lines(t)
+    if len(lines) != len(letters):
+        return 0.0
+    return sum(1 for line, c in zip(lines, letters) if line.lstrip("*_#- ").upper().startswith(c)) / len(letters)
+
+
+def _answer_list(t, want):
+    got = (_answer_text(t) or "").lower().replace(" ", "").split(",")
+    return sum(1 for g, w in zip(got, want) if g.strip() == w) / len(want)
+
+
+def _answer_words(t, want):
+    got = set(re.findall(r"[a-zæøå]+", (_answer_text(t) or "").lower()))
+    return sum(1 for alt in want if got & set(alt)) / len(want)
+
+
+def _sentence_words(t, count, n):
+    s = sentences(t)
+    if len(s) != count:
+        return 0.0
+    return sum(1 for x in s if len(words(x)) == n) / count
+
+
+def _marker_words(t, ws, lo=None, hi=None):
+    k = sum(1 for x in words(t) if x.lower() in set(ws))
+    return (lo is None or k >= lo) and (hi is None or k <= hi)
+
+
+CHECKS = {
+    "sentences": lambda t, c: len(sentences(t)) == c["n"],
+    "lines": lambda t, c: len(_lines(t)) == c["n"],
+    "paragraphs": lambda t, c: len([p for p in re.split(r"\n\s*\n", t) if p.strip()
+                                    and not p.strip().startswith(tuple(c.get("ignore", [])))]) == c["n"],
+    "min_words": lambda t, c: len(words(t)) >= c["n"],
+    "max_words": lambda t, c: len(words(t)) <= c["n"],
+    "contains": lambda t, c: c["text"] in t if c.get("case") else c["text"].lower() in t.lower(),
+    "absent": lambda t, c: c["text"].lower() not in t.lower(),
+    "count_min": lambda t, c: t.lower().count(c["text"].lower()) >= c["n"],
+    "starts_with": lambda t, c: t.startswith(c["text"]),
+    "ends_with": lambda t, c: t.rstrip().endswith(c["text"]),
+    "norwegian": lambda t, c: norwegian(t),
+    "marker_words": lambda t, c: _marker_words(t, c["words"], c.get("min"), c.get("max")),
+    "acrostic": lambda t, c: _acrostic(t, c["letters"]),
+    "pangram": lambda t, c: len({ch for ch in t.lower() if "a" <= ch <= "z"}) == 26,
+    "answer_list": lambda t, c: _answer_list(t, c["want"]),
+    "answer_words": lambda t, c: _answer_words(t, c["want"]),
+    "sentence_words": lambda t, c: _sentence_words(t, c["count"], c["n"]),
+    "sentence_max_words": lambda t, c: all(len(words(x)) <= c["n"] for x in sentences(t)),
+    "sentence_starts": lambda t, c: len(sentences(t)) > c["index"]
+                                    and sentences(t)[c["index"]].lstrip("«\"*").startswith(c["text"]),
+    "bullets": lambda t, c: len(_lines(t)) == c["n"] and all(x.startswith(c.get("prefix", "- ")) for x in _lines(t)),
+    "bullet_max_words": lambda t, c: all(len(words(x)) <= c["n"] for x in _lines(t)),
+    "first_line_contains": lambda t, c: bool(_lines(t)) and c["text"].lower() in _lines(t)[0].lower(),
+    "no_regex": lambda t, c: not re.search(c["pattern"], t.lower() if c.get("lower") else t),
+}
+
+
+def score_constraints(sc, text):
+    """The mean of the constraints met; a constraint may give a share. A
+    reply under min_words words scores 0."""
+    t = body(text)
+    if len(words(t)) < sc.get("min_words", 1):
+        return 0.0
+    parts = [float(CHECKS[c["check"]](t, c)) for c in sc["constraints"]]
+    return sum(parts) / len(parts)
+
+
 METHODS = {
     "answer": score_answer,
     "review_line": score_review_line,
     "choice": score_choice,
     "checks": score_checks,
     "mutants": score_mutants,
+    "constraints": score_constraints,
 }
 
 

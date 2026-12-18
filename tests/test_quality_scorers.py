@@ -233,5 +233,67 @@ class Mutants(unittest.TestCase):
             Q.mutate(BACKOFF, "no such text", "x")
 
 
+def con(*checks, min_words=3):
+    return {"method": "constraints", "min_words": min_words, "constraints": list(checks)}
+
+
+class Constraints(unittest.TestCase):
+    def test_oracle(self):
+        sc = con({"check": "sentences", "n": 2}, {"check": "contains", "text": "regn"},
+                 {"check": "norwegian"}, {"check": "absent", "text": ","})
+        self.assertEqual(Q.score(sc, "Det er regn i dag og det er kaldt. Vi kan ikke gå ut nå."), 1.0)
+
+    def test_too_few_words_scores_0(self):
+        sc = con({"check": "absent", "text": "e"})
+        self.assertEqual(Q.score(sc, ""), 0.0)
+        self.assertEqual(Q.score(sc, "Hi you"), 0.0)
+
+    def test_the_share_of_constraints_met(self):
+        sc = con({"check": "max_words", "n": 5}, {"check": "min_words", "n": 2},
+                 {"check": "contains", "text": "2027"}, {"check": "ends_with", "text": "?"})
+        self.assertEqual(Q.score(sc, "The bridge waits until 2027, sadly, for steel."), 0.5)
+
+    def test_a_code_fence_around_the_reply_does_not_count(self):
+        sc = con({"check": "lines", "n": 2}, {"check": "starts_with", "text": "Hei"})
+        self.assertEqual(Q.score(sc, "```\nHei der du\nHade bra alle sammen\n```"), 1.0)
+
+    def test_acrostic(self):
+        sc = con({"check": "acrostic", "letters": "ABC"})
+        self.assertEqual(Q.score(sc, "Always here\n**Be** calm\nCome home"), 1.0)
+        self.assertAlmostEqual(Q.score(sc, "Always here\nNot calm\nCome home"), 2 / 3)
+        self.assertEqual(Q.score(sc, "Always here\nBe calm"), 0.0)
+
+    def test_paragraphs_ignore_greeting_and_sign_off(self):
+        sc = con({"check": "paragraphs", "n": 2, "ignore": ["Hei", "Vennlig hilsen"]})
+        self.assertEqual(Q.score(sc, "Hei,\n\nEn to tre.\n\nFire fem.\n\nVennlig hilsen\nKari"), 1.0)
+
+    def test_answer_list_and_answer_words(self):
+        sc = con({"check": "answer_list", "want": ["bøkene", "barna"]})
+        self.assertEqual(Q.score(sc, "Her er svaret mitt.\nANSWER: Bøkene, barn"), 0.5)
+        sc = con({"check": "answer_words", "want": [["eg"], ["gjere", "gjera"]]})
+        self.assertEqual(Q.score(sc, "Omsett slik:\nANSWER: Eg veit ikkje kva eg skal gjera."), 1.0)
+
+    def test_sentence_shape(self):
+        sc = con({"check": "sentence_words", "count": 2, "n": 3}, {"check": "sentence_max_words", "n": 3},
+                 {"check": "sentence_starts", "index": 1, "text": "Ø"})
+        self.assertEqual(Q.score(sc, "Æ er fin. «Øl er godt."), 1.0)
+        self.assertEqual(Q.score(sc, "One two three. Four five six. Seven."), 1 / 3)
+
+    def test_pangram_count_and_marker_words(self):
+        sc = con({"check": "pangram"}, {"check": "count_min", "text": "fox", "n": 1},
+                 {"check": "marker_words", "words": ["ikkje", "eg"], "min": 2},
+                 {"check": "marker_words", "words": ["ikke"], "max": 0})
+        self.assertEqual(Q.score(sc, "The quick brown fox jumps over the lazy dog, eg ikkje."), 1.0)
+        self.assertEqual(Q.score(sc, "Eg ser ikke ein fox her i dag."), 0.25)
+
+    def test_bullets(self):
+        sc = con({"check": "bullets", "n": 2}, {"check": "bullet_max_words", "n": 5},
+                 {"check": "first_line_contains", "text": "29 march"},
+                 {"check": "no_regex", "pattern": "\\b[A-Z]{2,}-\\d+\\b"},
+                 {"check": "no_regex", "pattern": "\\bapi\\b", "lower": True}, min_words=4)
+        self.assertEqual(Q.score(sc, "- Moves to 29 March\n- costs NOK 48 000"), 1.0)
+        self.assertAlmostEqual(Q.score(sc, "- Moves to 29 March, INV-204\n- the API is done now"), 0.4)
+
+
 if __name__ == "__main__":
     unittest.main()
