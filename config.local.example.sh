@@ -227,7 +227,9 @@
 # export SWAP_CMD=$ROOT/bin/swap-model.sh   # run as SWAP_CMD OLD NEW
 # export CARD_TURN=900         # s each model keeps the card while others wait
 # export CARD_IDLE=60          # s idle before a model hands the card over early
-# export SWAP_UP_TIMEOUT=600   # s a swap waits for the new model's backends
+# export SWAP_UP_TIMEOUT=600   # s a swap waits, after SWAP_CMD, for the router
+#                              # to see the new backends up. SWAP_CMD itself
+#                              # waits up to 2400 s for each backend's start.
 #
 # Each model's template knows its own effort levels, and refuses the others.
 # Qwen4's knows xhigh, high (its default), low and off; without a map the
@@ -319,6 +321,34 @@
 # reverse order against batch7: same temp-0 replies, 25.23 -> 25.35
 # ms/step (+0.5%), gen-bench 81.8/86.9 -> 81.3/86.5, prefill equal, 194
 # MiB less VRAM at start (run/exp/rel10-gate/e2e/bonsai-one).
+# koishi's fourth model (18 Dec 2026): Mistral 5 Nano (NemoChonk Nano
+# 95B-A7B, arch nemochonk), as mistral5-nano-mtp on gpu_nano :8083.
+# BF16 trunk on the card, MXFP4 experts on the CPU, repacked at load into
+# 45.7 GiB of RAM that the halves patch splits by node. Its MTP head loads
+# from the draft file without its two duplicate heads, with the main
+# weights appended as shards, and no --model-draft:
+#   gpu_nano 8083 qwen-mtp.sh SERVER_MTP=.../exp-nano-one/build/bin/llama-server
+#     MODEL=/mnt/nvme/nano/mtp-noheads-NemoChonk-Nano-95B-A7B-Preview-BF16.gguf
+#     LLAMA_ARG_SHARD=<main 00001-of-00002>,<main 00002-of-00002>
+#     LLAMA_ARG_LOAD_MODE=auto DRAFT_TYPE=mtp DRAFT=none DRAFT_N_MAX=1
+#     CPU_MOE_DRAFT=0 N_CPU_MOE=40 NGL=99 CTX=262144 BATCH=2048 UBATCH=512
+#     NODE=0,1 NUMA_MODE=distribute THREADS=36 ... TEMP=1.0 TOP_P=1.0
+#     TOP_K=0 MIN_P=0.005 VISION=0
+# N_CPU_MOE=40 of 41 layers: the MTP layer's experts sit on the card.
+# Card test at CTX 262144 and these knobs: 13867 MiB VRAM, up in 6 s with
+# the files cached, 19.4 tok/s on a refactor and 17.2 on chat, draft
+# acceptance 0.73/0.52 (run/exp/nano-speed/card, combined-mtpexp-card).
+# Its template knows low, high (default) and max, and raises on any other
+# level, so its table entry maps the rest:
+#   "mistral5-nano-mtp": {"effort_map": "medium=high,xhigh=max,max=max"}
+# prime reads the LLAMA_ARG_SHARD files too, so a swap reads all 59.9 GB.
+# Page cache, all four models' files: Qwen3.8 135.4 GB (shard 3 is read
+# lazily and not counted), Qwen4 61.0, Nano 59.9, Bonsai 7.2: 263.5 GB of
+# 404 GB, beside about 22.5 GB of other use. With Qwen3.8 loaded its
+# node-1 copy in /dev/shm adds 134.5 GB, and about 16 GB of the other
+# models' files must leave the cache; a later swap reads them from disk
+# again. Loaded Qwen4 (+60.0 GB in /dev/shm) leaves 58 GB free, Nano
+# (+49.1 GB of repacked experts) 69 GB, Bonsai 118 GB.
 #
 # koishi sets CARD_TURN=900 (the default): one user switches models by the
 # kind of work, and a swap takes up to 100 s, so long turns beat short waits.
