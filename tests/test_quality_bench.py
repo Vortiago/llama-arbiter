@@ -9,11 +9,11 @@ import io
 import json
 import shutil
 import struct
-import subprocess
 import tempfile
 import threading
 import unittest
 from contextlib import redirect_stdout
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -144,29 +144,27 @@ class TaskFiles(unittest.TestCase):
         [t] = bench.load_tasks(task_dir(CODE_TASK))
         self.assertEqual(bench.render(t), "Here:\ndef f():\n    return 1\nAdd g.")
 
-    def test_a_corpus_comes_from_a_git_commit_and_its_hash_is_checked(self):
-        repo = tmp()
-        git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t"]
-        subprocess.run(git[:3] + ["init", "-q"], check=True)
-        (repo / "a.py").write_text("x = 1\n")
-        subprocess.run(git + ["add", "a.py"], check=True)
-        subprocess.run(git + ["commit", "-qm", "a"], check=True)
-        commit = subprocess.run(git + ["rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+    def test_a_corpus_comes_from_its_file_and_its_hash_is_checked(self):
+        d = task_dir()
+        (d / "c").mkdir()
         text = "=== FILE: a.py ===\nx = 1\n\n"
+        (d / "c" / "a.txt").write_bytes(text.encode())
         t = {"prompt": "Read:\n{corpus}\nQ?", "scoring": {"method": "answer", "want": ["1"]},
-             "corpus": {"commit": commit, "files": ["a.py"], "sha256": bench.sha256(text)}}
-        self.assertEqual(bench.render(t, repo), "Read:\n" + text + "\nQ?")
+             "corpus": {"file": "c/a.txt", "sha256": bench.sha256(text)}}
+        self.assertEqual(bench.render(t, d), "Read:\n" + text + "\nQ?")
         t["corpus"]["sha256"] = "0" * 64
         with self.assertRaises(SystemExit):
-            bench.render(t, repo)
+            bench.render(t, d)
 
-    def test_the_router_corpus_renders_here(self):
+    def test_the_router_corpus_renders_from_a_plain_checkout_without_git(self):
         long = [t for t in bench.load_tasks(bench.TASK_DIR, sets=["x2"]) if "corpus" in t]
-        self.assertTrue(long)
-        commit = long[0]["corpus"]["commit"]
-        if subprocess.run(["git", "-C", str(ROOT), "cat-file", "-e", commit], capture_output=True).returncode:
-            self.skipTest(f"commit {commit} is not in this clone")
-        self.assertIn("=== FILE: bin/router/card.py ===", bench.render(long[0]))
+        self.assertEqual(len(long), 4)
+
+        def no_git(*a, **k):
+            raise AssertionError("the corpus must not call git")
+        with mock.patch("subprocess.run", no_git):
+            for t in long:
+                self.assertIn("=== FILE: bin/router/card.py ===", bench.render(t))
 
 
 class Run(unittest.TestCase):

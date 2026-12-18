@@ -18,7 +18,6 @@ import json
 import re
 import statistics
 import struct
-import subprocess
 import sys
 import time
 import tomllib
@@ -28,7 +27,6 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import quality_scorers as Q  # noqa: E402
 
-ROOT = Path(__file__).resolve().parent.parent
 TASK_DIR = Path(__file__).resolve().parent / "quality-tasks"
 
 # Production sampling per model: bin/common.sh for the Qwen rows, the model
@@ -64,29 +62,23 @@ def sha256(text):
     return hashlib.sha256(text.encode()).hexdigest()
 
 
-def corpus_text(corpus, repo=ROOT):
-    parts = []
-    for path in corpus["files"]:
-        r = subprocess.run(["git", "-C", str(repo), "cat-file", "blob", f"{corpus['commit']}:{path}"],
-                           capture_output=True, text=True)
-        if r.returncode:
-            raise SystemExit(f"cannot read {path} at {corpus['commit']}: fetch that commit first "
-                             f"(git fetch origin {corpus['commit']})")
-        parts.append(f"=== FILE: {path} ===\n{r.stdout}\n")
-    text = "".join(parts)
+def corpus_text(corpus, task_dir=TASK_DIR):
+    """The corpus file, relative to the task dir, checked by its sha256."""
+    path = Path(task_dir) / corpus["file"]
+    text = path.read_bytes().decode()
     if sha256(text) != corpus["sha256"]:
-        raise SystemExit(f"corpus at {corpus['commit']} does not match its sha256")
+        raise SystemExit(f"{path} does not match its sha256")
     return text
 
 
-def render(task, repo=ROOT):
-    """The prompt as sent: {source} is the task's source, {corpus} the files
-    of its corpus at the pinned commit."""
+def render(task, task_dir=TASK_DIR):
+    """The prompt as sent: {source} is the task's source, {corpus} the text
+    of its corpus file."""
     p = task["prompt"]
     if "source" in task["scoring"]:
         p = p.replace("{source}", task["scoring"]["source"].strip())
     if "corpus" in task:
-        p = p.replace("{corpus}", corpus_text(task["corpus"], repo))
+        p = p.replace("{corpus}", corpus_text(task["corpus"], task_dir))
     return p
 
 

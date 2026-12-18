@@ -13,14 +13,7 @@ Question: With every setting at its default, for how many seconds does a refused
 End with one line `ANSWER: <answer>`.'''
 
 [corpus]
-commit = "cd765cce09129d6e9b81e66a1e594991caea3eb7"
-files = [
-  "bin/router/settings.py",
-  "bin/router/backend/link.py",
-  "bin/router/card.py",
-  "bin/router/pool/turn.py",
-  "bin/router/pool/pool.py",
-]
+file = "x2/corpus/router-cd765cce.txt"
 sha256 = "f0a70906f4f85aafce9d49bd68db4ee09e21cb72f6339fdaa0b93f47692d704a"
 
 [scoring]

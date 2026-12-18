@@ -189,10 +189,10 @@ namespaces it stops, because every code task would score 0.
 ## The long-context corpus
 
 The `longctx` prompts hold five files of `bin/router/` at commit
-`cd765cce09129d6e9b81e66a1e594991caea3eb7`. The bench reads them from git
-and checks their SHA-256 against the task file, so the repository does not
-store a copy. A clone without that commit cannot run these tasks: fetch it
-first with `git fetch origin cd765cce09129d6e9b81e66a1e594991caea3eb7`.
+`cd765cce09129d6e9b81e66a1e594991caea3eb7`. A frozen copy is in
+`tools/quality-tasks/x2/corpus/router-cd765cce.txt`, so a plain checkout
+runs these tasks without git. The bench checks the file's SHA-256 against
+the task file. Never change the file: a new corpus is a new file.
 
 ## Changing the tasks
 
