@@ -1,0 +1,14 @@
+id = "w02"
+set = "s1"
+category = "writing"
+kind = "writing"
+language = "en"
+prompt = "Write a six-line poem about a server room at night. The first letters of the lines must spell KOISHI (line 1 starts with K, line 2 with O, and so on). Reply with the poem only, no title."
+
+[scoring]
+method = "constraints"
+min_words = 3
+
+[[scoring.constraints]]
+check = "acrostic"
+letters = "KOISHI"

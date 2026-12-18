@@ -1,0 +1,58 @@
+id = "b05"
+set = "x2"
+category = "coding"
+kind = "bugfix"
+language = "en"
+prompt = '''
+This module has a bug. A test fails:
+
+```
+def test_cycle():
+    with pytest.raises(ValueError):
+        install_order({"a": ["b"], "b": ["a"]}, "a")
+
+  File "deps.py", line 12, in visit
+    visit(d)
+  [Previous line repeated 996 more times]
+RecursionError: maximum recursion depth exceeded
+```
+
+The module:
+
+```python
+{source}
+```
+
+Fix the module so it does what its docstrings say, in every case, not only the failing test.
+
+Reply with the complete updated module in one Python code block. Keep all existing names and behaviour unless the task says otherwise.'''
+
+[scoring]
+method = "checks"
+source = '''
+
+def install_order(graph, root):
+    """graph: dict package -> list of dependencies. Return the order to
+    install root and everything it needs: each package after all of its
+    dependencies, each package once, dependencies visited in list order.
+    A package missing from graph has no dependencies. On a cycle raise
+    ValueError('cycle: a -> b -> a') naming the cycle path as found."""
+    order = []
+
+    def visit(p):
+        for d in graph.get(p, []):
+            visit(d)
+        if p not in order:
+            order.append(p)
+
+    visit(root)
+    return order
+'''
+checks = [
+  "install_order({'a': ['b', 'c'], 'b': ['c'], 'c': []}, 'a') == ['c', 'b', 'a']",
+  "install_order({}, 'x') == ['x']",
+  "_raises(lambda: install_order({'a': ['b'], 'b': ['a']}, 'a'))",
+  "_msg(lambda: install_order({'a': ['b'], 'b': ['a']}, 'a')) == 'cycle: a -> b -> a'",
+  "_msg(lambda: install_order({'r': ['a'], 'a': ['b'], 'b': ['c'], 'c': ['a']}, 'r')) == 'cycle: a -> b -> c -> a'",
+  "install_order({'a': ['b', 'd'], 'b': ['c'], 'd': ['c'], 'c': []}, 'a') == ['c', 'b', 'd', 'a']",
+]

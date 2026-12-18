@@ -1,0 +1,26 @@
+id = "k03"
+set = "h"
+category = "code"
+kind = "code"
+language = "en"
+prompt = '''
+Write a Python function `parse_csv_line(line: str) -> list[str]` that splits one CSV line on commas. A field may be wrapped in double quotes; inside quotes, commas are literal and a doubled quote "" stands for one quote. An empty line gives ['']. Raise ValueError for an unterminated quote or for characters after a closing quote other than a comma. Do not use the csv module.
+
+Reply with one Python code block holding the complete solution (imports included). Do not include tests or example usage.'''
+
+[scoring]
+method = "checks"
+setup = '''
+import sys
+sys.setrecursionlimit(1500)
+from fractions import Fraction
+'''
+checks = [
+  "_eq(parse_csv_line('a,b,c'), ['a', 'b', 'c'])",
+  "_eq(parse_csv_line('\"a,b\",c'), ['a,b', 'c'])",
+  "_eq(parse_csv_line('\"he said \"\"hi\"\"\",x'), ['he said \"hi\"', 'x'])",
+  "_eq(parse_csv_line(''), [''])",
+  "_eq(parse_csv_line('a,,'), ['a', '', ''])",
+  "_raises(lambda: parse_csv_line('\"abc'), ValueError)",
+  "_raises(lambda: parse_csv_line('\"a\"b,c'), ValueError)",
+]

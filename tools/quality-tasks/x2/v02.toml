@@ -1,0 +1,37 @@
+id = "v02"
+set = "x2"
+category = "coding"
+kind = "review"
+language = "en"
+prompt = '''
+Review this diff. Exactly one changed line introduces a real bug (wrong behaviour, not style). Find it.
+
+```diff
+--- a/worker/jobs.py
++++ b/worker/jobs.py
+@@ -30,12 +30,13 @@ class Runner:
+     def run_one(self, job):
+-        self.lock.acquire()
+-        try:
+-            self.running[job.id] = job
+-            result = job.execute(timeout=self.timeout)
+-        finally:
+-            del self.running[job.id]
+-            self.lock.release()
++        self.lock.acquire()
++        self.running[job.id] = job
++        started = time.monotonic()
++        try:
++            result = job.execute(timeout=self.timeout)
++        finally:
++            del self.running[job.id]
++        self.lock.release()
++        self.metrics.observe("job_seconds", time.monotonic() - started)
+         return result
+```
+
+End with one line `ANSWER: <that line, copied exactly as it appears after the + sign>`.'''
+
+[scoring]
+method = "review_line"
+want = ["self.lock.release()"]

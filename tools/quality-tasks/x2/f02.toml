@@ -1,0 +1,48 @@
+id = "f02"
+set = "x2"
+category = "coding"
+kind = "feature"
+language = "en"
+prompt = '''
+Here is a module:
+
+```python
+{source}
+```
+
+Task: Extend `parse_config` with (1) sections: a line `[name]` starts a section, and later keys are stored as `name.key` until the next section; keys before any section have no prefix; `[]` or a section name with spaces raises ValueError; (2) interpolation: a new keyword argument `env=None` (a dict); `${VAR}` inside a value is replaced by env[VAR]; an unknown VAR (or any `${...}` when env is None) raises KeyError; `$$` stands for a literal `$`.
+
+Reply with the complete updated module in one Python code block. Keep all existing names and behaviour unless the task says otherwise.'''
+
+[scoring]
+method = "checks"
+source = '''
+
+"""Tiny config parser: `key = value` lines, `#` comments, blank lines."""
+
+
+def parse_config(text):
+    out = {}
+    for n, raw in enumerate(text.splitlines(), 1):
+        line = raw.split("#", 1)[0].strip()
+        if not line:
+            continue
+        if "=" not in line:
+            raise ValueError(f"line {n}: expected key = value")
+        key, value = (p.strip() for p in line.split("=", 1))
+        if not key:
+            raise ValueError(f"line {n}: empty key")
+        out[key] = value
+    return out
+'''
+checks = [
+  "parse_config('a = 1\\n# c\\nb=2') == {'a': '1', 'b': '2'}",
+  "parse_config('x=1\\n[db]\\nhost = h\\nport=5\\n[web]\\nport = 8') == {'x': '1', 'db.host': 'h', 'db.port': '5', 'web.port': '8'}",
+  "_raises(lambda: parse_config('[]\\na=1'))",
+  "_raises(lambda: parse_config('[my sec]\\na=1'))",
+  "parse_config('p = ${HOME}/x', env={'HOME': '/h'}) == {'p': '/h/x'}",
+  "_raises(lambda: parse_config('p = ${NOPE}', env={}), KeyError)",
+  "_raises(lambda: parse_config('p = ${A}'), KeyError)",
+  "parse_config('price = $$5 and ${A}$$', env={'A': 'x'}) == {'price': '$5 and x$'}",
+  "_raises(lambda: parse_config('novalue'))",
+]

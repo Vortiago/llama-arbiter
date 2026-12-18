@@ -1,0 +1,49 @@
+id = "b01"
+set = "x2"
+category = "coding"
+kind = "bugfix"
+language = "en"
+prompt = '''
+This module has a bug. A test fails:
+
+```
+def test_split():
+    assert split_cost(1000, 3) == [334, 333, 333]
+
+    assert split_cost(1000, 3) == [334, 333, 333]
+AssertionError: assert [333, 333, 334] == [334, 333, 333]
+```
+
+The module:
+
+```python
+{source}
+```
+
+Fix the module so it does what its docstrings say, in every case, not only the failing test.
+
+Reply with the complete updated module in one Python code block. Keep all existing names and behaviour unless the task says otherwise.'''
+
+[scoring]
+method = "checks"
+source = '''
+
+def split_cost(total_cents, n):
+    """Split total_cents among n people. Shares are whole cents, sum to
+    total_cents, differ by at most one cent, and the larger shares come first.
+    n < 1 raises ValueError."""
+    if n < 1:
+        raise ValueError("n must be >= 1")
+    share = round(total_cents / n)
+    return [share] * (n - 1) + [total_cents - share * (n - 1)]
+'''
+checks = [
+  "split_cost(1000, 3) == [334, 333, 333]",
+  "split_cost(10, 4) == [3, 3, 2, 2]",
+  "split_cost(5, 1) == [5]",
+  "split_cost(0, 3) == [0, 0, 0]",
+  "split_cost(7, 7) == [1]*7",
+  "sum(split_cost(123457, 13)) == 123457 and max(split_cost(123457, 13)) - min(split_cost(123457, 13)) <= 1",
+  "_raises(lambda: split_cost(5, 0))",
+  "split_cost(2, 5) == [1, 1, 0, 0, 0]",
+]

@@ -1,0 +1,23 @@
+id = "k06"
+set = "h"
+category = "code"
+kind = "code"
+language = "en"
+prompt = '''
+Write a Python function `business_days(start: datetime.date, end: datetime.date, holidays: set) -> int` that counts the dates d with start <= d <= end that are Monday to Friday and not in holidays. If end < start, return 0.
+
+Reply with one Python code block holding the complete solution (imports included). Do not include tests or example usage.'''
+
+[scoring]
+method = "checks"
+setup = '''
+import sys
+sys.setrecursionlimit(1500)
+from fractions import Fraction
+'''
+checks = [
+  "_eq(business_days(__import__('datetime').date(2026,12,18), __import__('datetime').date(2026,12,31), {__import__('datetime').date(2026,12,24), __import__('datetime').date(2026,12,25)}), 8)",
+  "_eq(business_days(__import__('datetime').date(2026,12,19), __import__('datetime').date(2026,12,20), set()), 0)",
+  "_eq(business_days(__import__('datetime').date(2026,12,31), __import__('datetime').date(2026,12,1), set()), 0)",
+  "_eq(business_days(__import__('datetime').date(2024,1,1), __import__('datetime').date(2024,12,31), set()), 262)",
+]

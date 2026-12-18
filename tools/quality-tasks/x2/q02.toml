@@ -1,0 +1,27 @@
+id = "q02"
+set = "x2"
+category = "pm"
+kind = "spec"
+language = "en"
+prompt = '''
+Review this spec for a shopping cart discount feature.
+
+R1. A discount code gives a percentage off the cart total.
+R2. Only one discount code can be used per order.
+R3. Codes expire at a date set by marketing.
+R4. Customers can combine up to three discount codes on one order.
+R5. Discounts do not apply to gift cards in the cart.
+R6. The discount is shown as a separate line on the receipt.
+R7. The cart total can never go below zero.
+R8. Codes are case-insensitive.
+R9. Marketing can limit how many times a code is used in total.
+R10. The discount is calculated after shipping is added.
+R11. Shipping is never discounted.
+R12. Some codes only apply to selected product categories.
+
+List every pair of requirements that contradict each other as a line `CONFLICT: Rx, Ry`, and every requirement that cannot be built or tested as written because information is missing as a line `MISSING: Rx`. List only real problems. After the lines you may add one short sentence per line explaining it.'''
+
+[scoring]
+method = "spec_f1"
+conflicts = [["R2", "R4"], ["R10", "R11"]]
+missing = ["R12"]

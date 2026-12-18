@@ -1,0 +1,23 @@
+id = "c10"
+set = "s1"
+category = "code"
+kind = "code"
+language = "en"
+prompt = '''
+Write a Python function `count_islands(grid: list[str]) -> int` where each string is a row of '1' (land) and '0' (water). Count 4-connected islands. It must handle a 300x300 grid of all '1' without hitting the recursion limit.
+
+Reply with one Python code block holding the complete solution (imports included). Do not include tests or example usage.'''
+
+[scoring]
+method = "checks"
+setup = '''
+import sys
+sys.setrecursionlimit(1500)
+from fractions import Fraction
+'''
+checks = [
+  "_eq(count_islands(['11000','11000','00100','00011']), 3)",
+  "_eq(count_islands([]), 0)",
+  "_eq(count_islands(['1'*300]*300), 1)",
+  "_eq(count_islands(['101','010','101']), 5)",
+]

@@ -1,0 +1,13 @@
+id = "m12"
+set = "s1"
+category = "math"
+kind = "math"
+language = "en"
+prompt = '''
+What is the smallest integer n > 1 that leaves remainder 1 when divided by each of 2, 3, 4, 5, 6, 7, 8, 9 and 10?
+
+End your reply with one line of the form `ANSWER: <answer>`, and nothing after it.'''
+
+[scoring]
+method = "answer"
+want = ["2521"]

@@ -1,0 +1,17 @@
+id = "w07"
+set = "s1"
+category = "writing"
+kind = "writing"
+language = "nn"
+prompt = '''
+Omset denne setninga til nynorsk: «Jeg vet ikke hva jeg skal gjøre.»
+
+Avslutt svaret med éi linje på forma `ANSWER: <setninga på nynorsk>`.'''
+
+[scoring]
+method = "constraints"
+min_words = 3
+
+[[scoring.constraints]]
+check = "answer_words"
+want = [["eg"], ["veit"], ["ikkje"], ["kva"], ["gjere", "gjera"]]

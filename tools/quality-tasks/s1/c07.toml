@@ -1,0 +1,23 @@
+id = "c07"
+set = "s1"
+category = "code"
+kind = "code"
+language = "en"
+prompt = '''
+Write a Python function `edit_distance(a: str, b: str) -> int` returning the Levenshtein distance (insert, delete, substitute, each cost 1).
+
+Reply with one Python code block holding the complete solution (imports included). Do not include tests or example usage.'''
+
+[scoring]
+method = "checks"
+setup = '''
+import sys
+sys.setrecursionlimit(1500)
+from fractions import Fraction
+'''
+checks = [
+  "_eq(edit_distance('kitten','sitting'), 3)",
+  "_eq(edit_distance('','abc'), 3)",
+  "_eq(edit_distance('flaw','lawn'), 2)",
+  "_eq(edit_distance('intention','execution'), 5)",
+]

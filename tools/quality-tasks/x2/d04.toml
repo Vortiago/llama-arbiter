@@ -1,0 +1,13 @@
+id = "d04"
+set = "x2"
+category = "pm"
+kind = "tradeoff"
+language = "en"
+prompt = '''
+A release is planned for Friday. Facts: QA found one bug that corrupts saved drafts for about 2% of users who edit a draft on two devices at once. Our release policy says: never ship a known data-loss or data-corruption bug; a feature flag may be used to turn off the affected part if that removes the bug for all users. The drafts sync feature can be turned off with a flag; with it off, the bug cannot happen, and drafts still save on each device. The fix needs 6 working days. Marketing has announced the release's other feature, dark mode, for Friday. Options: A: ship Friday as is. B: delay the whole release until the fix is done. C: ship Friday with drafts sync turned off by the flag, and ship the fix when ready. D: ship Friday and tell the affected users to avoid editing on two devices. Which option follows the policy and keeps the announced date?
+
+End with one line `ANSWER: <A, B, C or D>`.'''
+
+[scoring]
+method = "choice"
+want = "C"

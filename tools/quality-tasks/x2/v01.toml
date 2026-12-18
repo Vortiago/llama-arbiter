@@ -1,0 +1,31 @@
+id = "v01"
+set = "x2"
+category = "coding"
+kind = "review"
+language = "en"
+prompt = '''
+Review this diff. Exactly one changed line introduces a real bug (wrong behaviour, not style). Find it.
+
+```diff
+--- a/store/pages.py
++++ b/store/pages.py
+@@ -10,14 +10,15 @@ def list_orders(db, user_id, page=1, per_page=20):
+-    """Page numbers start at 1."""
+-    rows = db.query("SELECT * FROM orders WHERE user_id = ? ORDER BY id",
+-                    (user_id,))
+-    start = (page - 1) * per_page
+-    return rows[start:start + per_page]
++    """Page numbers start at 1. Pages past the end are empty."""
++    if per_page > MAX_PER_PAGE:
++        per_page = MAX_PER_PAGE
++    rows = db.query("SELECT * FROM orders WHERE user_id = ? ORDER BY id LIMIT ? OFFSET ?",
++                    (user_id, per_page, page * per_page))
++    log.debug("orders page %d for %s: %d rows", page, user_id, len(rows))
++    return rows
+```
+
+End with one line `ANSWER: <that line, copied exactly as it appears after the + sign>`.'''
+
+[scoring]
+method = "review_line"
+want = ["(user_id, per_page, page * per_page))"]

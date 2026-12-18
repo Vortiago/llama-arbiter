@@ -1,0 +1,32 @@
+id = "x04"
+set = "h"
+category = "writing"
+kind = "writing"
+language = "nb"
+prompt = "Skriv tre setninger på norsk bokmål om vinteren. Første setning skal begynne med bokstaven Æ, andre med Ø og tredje med Å. Svar bare med setningene."
+
+[scoring]
+method = "constraints"
+min_words = 3
+
+[[scoring.constraints]]
+check = "sentences"
+n = 3
+
+[[scoring.constraints]]
+check = "sentence_starts"
+index = 0
+text = "Æ"
+
+[[scoring.constraints]]
+check = "sentence_starts"
+index = 1
+text = "Ø"
+
+[[scoring.constraints]]
+check = "sentence_starts"
+index = 2
+text = "Å"
+
+[[scoring.constraints]]
+check = "norwegian"

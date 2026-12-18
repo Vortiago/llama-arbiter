@@ -1,0 +1,31 @@
+id = "v04"
+set = "x2"
+category = "coding"
+kind = "review"
+language = "en"
+prompt = '''
+Review this diff. Exactly one changed line introduces a real bug (wrong behaviour, not style). Find it.
+
+```diff
+--- a/billing/invoice.py
++++ b/billing/invoice.py
+@@ -18,11 +18,11 @@ def invoice_total(lines, vat_rate):
+-    """Sum of lines in øre, VAT added per line, each line rounded half up."""
+-    total = 0
+-    for qty, unit_ore in lines:
+-        net = qty * unit_ore
+-        total += (net * (100 + vat_rate) + 50) // 100
+-    return total
++    """Sum of lines in øre, VAT added per line, each line rounded half up."""
++    total = 0
++    for qty, unit_ore in lines:
++        net = qty * unit_ore
++        total += round(net * (100 + vat_rate) / 100)
++    return int(total)
+```
+
+End with one line `ANSWER: <that line, copied exactly as it appears after the + sign>`.'''
+
+[scoring]
+method = "review_line"
+want = ["total += round(net * (100 + vat_rate) / 100)"]

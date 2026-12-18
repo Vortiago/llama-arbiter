@@ -1,0 +1,23 @@
+id = "c06"
+set = "s1"
+category = "code"
+kind = "code"
+language = "en"
+prompt = '''
+Write a Python function `word_break_count(s: str, words: list[str]) -> int` that returns the number of ways to split s into a sequence of words from the list (words may repeat), modulo 1_000_000_007.
+
+Reply with one Python code block holding the complete solution (imports included). Do not include tests or example usage.'''
+
+[scoring]
+method = "checks"
+setup = '''
+import sys
+sys.setrecursionlimit(1500)
+from fractions import Fraction
+'''
+checks = [
+  "_eq(word_break_count('catsanddog', ['cat','cats','and','sand','dog']), 2)",
+  "_eq(word_break_count('aaaa', ['a','aa']), 5)",
+  "_eq(word_break_count('abc', ['ab']), 0)",
+  "_eq(word_break_count('a'*200, ['a','aa']), 529309711)",
+]

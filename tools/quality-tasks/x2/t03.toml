@@ -1,0 +1,38 @@
+id = "t03"
+set = "x2"
+category = "coding"
+kind = "tests"
+language = "en"
+prompt = '''
+Write unit tests for `backoff_delays` below. Use plain `assert` statements inside functions named `test_...`, with no test framework (no pytest import, no fixtures). The tests must pass on this code and should catch any change to its documented behaviour, including edge cases and the exceptions it raises.
+
+```python
+{source}
+```
+
+Reply with one Python code block holding only the test functions (and any imports they need); do not repeat the function under test.'''
+
+[scoring]
+method = "mutants"
+source = '''
+
+def backoff_delays(attempts, base=1.0, factor=2.0, cap=30.0):
+    """Delays in seconds before each retry: base, base*factor, base*factor**2,
+    ... each capped at cap; `attempts` values in all. attempts < 0, base <= 0,
+    factor < 1 or cap < base raise ValueError."""
+    if attempts < 0 or base <= 0 or factor < 1 or cap < base:
+        raise ValueError("bad arguments")
+    out, d = [], base
+    for _ in range(attempts):
+        out.append(min(d, cap))
+        d *= factor
+    return out
+'''
+mutants = [
+  ["attempts < 0", "attempts < 1"],
+  ["factor < 1", "factor <= 1"],
+  ["cap < base", "cap <= base"],
+  ["out.append(min(d, cap))", "out.append(d)"],
+  ["for _ in range(attempts):", "for _ in range(attempts - 1):"],
+  ["out, d = [], base", "out, d = [], base * factor"],
+]

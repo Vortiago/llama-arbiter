@@ -1,0 +1,28 @@
+id = "L02"
+set = "x2"
+category = "coding"
+kind = "longctx"
+language = "en"
+prompt = '''
+Below is source code from an HTTP router for local LLM backends. Answer the question at the end from the code.
+
+{corpus}
+
+Question: With the Card defaults, a request waiting for another model's turn loses its client, and the client retries with the same key. Up to how many seconds after the client left does the retry keep the first try's place in the queue? Give a number.
+
+End with one line `ANSWER: <answer>`.'''
+
+[corpus]
+commit = "cd765cce09129d6e9b81e66a1e594991caea3eb7"
+files = [
+  "bin/router/settings.py",
+  "bin/router/backend/link.py",
+  "bin/router/card.py",
+  "bin/router/pool/turn.py",
+  "bin/router/pool/pool.py",
+]
+sha256 = "f0a70906f4f85aafce9d49bd68db4ee09e21cb72f6339fdaa0b93f47692d704a"
+
+[scoring]
+method = "answer"
+want = ["900", "900.0"]

@@ -1,0 +1,55 @@
+id = "f01"
+set = "x2"
+category = "coding"
+kind = "feature"
+language = "en"
+prompt = '''
+Here is a module:
+
+```python
+{source}
+```
+
+Task: Add a `cost` parameter to `TokenBucket.allow(now, cost=1)` (it takes `cost` tokens at once, all or nothing) and a new method `retry_after(now, cost=1) -> float` that returns how many seconds from `now` until `allow(now + t, cost)` would succeed (0.0 if it would succeed now), without consuming tokens. Both raise ValueError if cost <= 0 or cost > capacity.
+
+Reply with the complete updated module in one Python code block. Keep all existing names and behaviour unless the task says otherwise.'''
+
+[scoring]
+method = "checks"
+source = '''
+
+"""Token bucket rate limiter. Time is passed in, in seconds."""
+
+
+class TokenBucket:
+    def __init__(self, capacity, rate):
+        if capacity <= 0 or rate <= 0:
+            raise ValueError("capacity and rate must be positive")
+        self.capacity = capacity
+        self.rate = rate            # tokens added per second
+        self.tokens = capacity
+        self.last = None
+
+    def _refill(self, now):
+        if self.last is not None:
+            self.tokens = min(self.capacity, self.tokens + (now - self.last) * self.rate)
+        self.last = now
+
+    def allow(self, now):
+        self._refill(now)
+        if self.tokens >= 1:
+            self.tokens -= 1
+            return True
+        return False
+'''
+checks = [
+  "(lambda b: [b.allow(0), b.allow(0), b.allow(0)])(TokenBucket(2, 1)) == [True, True, False]",
+  "(lambda b: (b.allow(0, cost=3), b.allow(0, cost=3)))(TokenBucket(5, 1)) == (True, False)",
+  "(lambda b: (b.allow(0, cost=4), abs(b.retry_after(0, cost=3) - 1.5) < 1e-9))(TokenBucket(4, 2))[1]",
+  "(lambda b: b.retry_after(0))(TokenBucket(3, 1)) == 0.0",
+  "abs((lambda b: (b.allow(0, 3), b.retry_after(0.5, 2)))(TokenBucket(3, 1))[1] - 1.5) < 1e-9",
+  "(lambda b: (b.allow(0, 3), b.retry_after(0.5, 2), b.allow(0.5, 1)))(TokenBucket(3, 1))[2] is False",
+  "_raises(lambda: TokenBucket(3, 1).allow(0, cost=4))",
+  "_raises(lambda: TokenBucket(3, 1).retry_after(0, cost=0))",
+  "(lambda b: (b.allow(0, 2), b.allow(10, 2)))(TokenBucket(2, 0.1)) == (True, False)",
+]

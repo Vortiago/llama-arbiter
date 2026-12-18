@@ -1,0 +1,52 @@
+id = "f06"
+set = "x2"
+category = "coding"
+kind = "feature"
+language = "en"
+prompt = '''
+Here is a module:
+
+```python
+{source}
+```
+
+Task: Add a time-to-live to `Cache`: `__init__(self, capacity, clock=time.monotonic)`; `put(key, value, ttl=None)` where ttl is seconds (None = never expires); an expired entry acts as absent for `get` (and is removed), and `__len__` counts only entries not expired. When the cache is over capacity, evict expired entries first, then the least recently used. Use `clock()` for all time reads.
+
+Reply with the complete updated module in one Python code block. Keep all existing names and behaviour unless the task says otherwise.'''
+
+[scoring]
+method = "checks"
+source = '''
+
+"""A small LRU cache."""
+from collections import OrderedDict
+
+
+class Cache:
+    def __init__(self, capacity):
+        self.capacity = capacity
+        self.data = OrderedDict()
+
+    def get(self, key, default=None):
+        if key not in self.data:
+            return default
+        self.data.move_to_end(key)
+        return self.data[key]
+
+    def put(self, key, value):
+        self.data[key] = value
+        self.data.move_to_end(key)
+        while len(self.data) > self.capacity:
+            self.data.popitem(last=False)
+
+    def __len__(self):
+        return len(self.data)
+'''
+checks = [
+  "(lambda c: (c.put('a', 1), c.put('b', 2), c.get('a'), c.put('c', 3), c.get('b')))(Cache(2))[2:] == (1, None, None)",
+  "(lambda t: (lambda c: (c.put('a', 1, ttl=5), t.__setitem__(0, 4), c.get('a'), t.__setitem__(0, 5), c.get('a', 'gone')))(Cache(2, clock=lambda: t[0])))([0])[2::2] == (1, 'gone')",
+  "(lambda t: (lambda c: (c.put('a', 1, ttl=1), c.put('b', 2), t.__setitem__(0, 2), len(c)))(Cache(5, clock=lambda: t[0])))([0])[3] == 1",
+  "(lambda t: (lambda c: (c.put('old', 1), c.put('x', 2, ttl=1), c.get('old'), t.__setitem__(0, 3), c.put('new', 3), c.get('old'), c.get('new')))(Cache(2, clock=lambda: t[0])))([0])[5:] == (1, 3)",
+  "(lambda c: (c.put('a', 1), c.put('a', 2), len(c), c.get('a')))(Cache(1))[2:] == (1, 2)",
+  "(lambda t: (lambda c: (c.put('a', 1, ttl=10), c.put('a', 2), t.__setitem__(0, 100), c.get('a')))(Cache(2, clock=lambda: t[0])))([0])[3] == 2",
+]

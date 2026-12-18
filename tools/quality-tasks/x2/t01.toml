@@ -1,0 +1,51 @@
+id = "t01"
+set = "x2"
+category = "coding"
+kind = "tests"
+language = "en"
+prompt = '''
+Write unit tests for `slugify` below. Use plain `assert` statements inside functions named `test_...`, with no test framework (no pytest import, no fixtures). The tests must pass on this code and should catch any change to its documented behaviour, including edge cases and the exceptions it raises.
+
+```python
+{source}
+```
+
+Reply with one Python code block holding only the test functions (and any imports they need); do not repeat the function under test.'''
+
+[scoring]
+method = "mutants"
+source = '''
+
+import re
+import unicodedata
+
+
+def slugify(text, max_len=50):
+    """Lower-case ASCII slug: letters and digits kept, every run of other
+    characters becomes one '-', no leading or trailing '-'. Accents are
+    stripped (é -> e), æ -> ae, ø -> o, å -> a. The result is cut to max_len
+    characters, with no trailing '-' after the cut. max_len < 1 raises
+    ValueError."""
+    if max_len < 1:
+        raise ValueError("max_len must be >= 1")
+    text = text.lower().replace("æ", "ae").replace("ø", "o").replace("å", "a")
+    text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode()
+    text = re.sub(r"[^a-z0-9]+", "-", text).strip("-")
+    return text[:max_len].rstrip("-")
+'''
+mutants = [
+  ["max_len < 1", "max_len < 0"],
+  [
+    '''
+.strip("-")
+''',
+    '''
+.rstrip("-")
+''',
+  ],
+  ['return text[:max_len].rstrip("-")', "return text[:max_len]"],
+  ['r"[^a-z0-9]+"', 'r"[^a-z0-9]"'],
+  ['.replace("ø", "o")', '.replace("ø", "oe")'],
+  ["text = text.lower()", "text = text"],
+  ['return text[:max_len].rstrip("-")', 'return text[:max_len + 1].rstrip("-")'],
+]

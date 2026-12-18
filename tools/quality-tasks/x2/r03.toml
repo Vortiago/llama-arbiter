@@ -1,0 +1,45 @@
+id = "r03"
+set = "x2"
+category = "coding"
+kind = "refactor"
+language = "en"
+prompt = '''
+Here is a module:
+
+```python
+{source}
+```
+
+Task: Refactor this module to remove the global mutable state: put the state in a class `IdGenerator` with methods `set_prefix`, `next_id` and `reset`, and keep the three module-level functions working as before by delegating to one module-level default instance. The module must not use the `global` statement. Separate IdGenerator instances must not share state.
+
+Reply with the complete updated module in one Python code block. Keep all existing names and behaviour unless the task says otherwise.'''
+
+[scoring]
+method = "checks"
+source = '''
+
+_counter = 0
+_prefix = "id"
+
+
+def set_prefix(p):
+    global _prefix
+    _prefix = p
+
+
+def next_id():
+    global _counter
+    _counter += 1
+    return f"{_prefix}-{_counter:04d}"
+
+
+def reset():
+    global _counter
+    _counter = 0
+'''
+checks = [
+  "(reset(), next_id(), next_id())[1:] == ('id-0001', 'id-0002')",
+  "(reset(), set_prefix('x'), next_id(), set_prefix('id'))[2] == 'x-0001'",
+  "(lambda a, b: (a.next_id(), a.next_id(), b.next_id()))(IdGenerator(), IdGenerator()) == ('id-0001', 'id-0002', 'id-0001')",
+  "'global' not in [type(n).__name__.lower() for n in __import__('ast').walk(__import__('ast').parse(_SRC))]",
+]

@@ -1,0 +1,33 @@
+id = "s01"
+set = "x2"
+category = "pm"
+kind = "stories"
+language = "en"
+prompt = '''
+Turn this request from our head of finance into user stories:
+
+"hey, so customers keep phoning us for copies of invoices. we want them to be able to download any invoice as a PDF from the portal. they also need to filter their invoice list by a date range because some have hundreds. when an invoice is created it should go by email to the customer's billing contact, not the account owner like today. our admins must be able to resend an invoice email if the customer says it never arrived. legal says we must keep an audit log of who downloaded or resent which invoice and when. some invoices have up to 500 lines, the PDF must handle that. Danish and Norwegian customers want their own number format (decimal comma). someone asked for dark mode, that's NOT for this quarter. and please don't touch the payment provider integration, that's another team."
+
+Write each story as a block that starts with a line `Story: <title>`, then `As a ..., I want ..., so that ...`, then acceptance criteria as lines starting with Given / When / Then (And is allowed). Cover every requirement in the request, add nothing the request does not ask for, and leave out what it rules out.'''
+
+[scoring]
+method = "stories"
+reqs = [
+  ["pdf"],
+  [
+    "date range",
+    "from date",
+    "start date",
+    "between",
+    "date filter",
+    "filter by date",
+    "filter their invoice",
+    "filter invoices",
+  ],
+  ["billing contact"],
+  ["resend", "re-send", "send again", "send the invoice again"],
+  ["audit"],
+  ["500"],
+  ["decimal comma", "number format", "locale"],
+]
+banned = ["dark mode", "csv", "excel", "sms", "payment provider", "payment"]

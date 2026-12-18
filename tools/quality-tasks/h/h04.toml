@@ -1,0 +1,13 @@
+id = "h04"
+set = "h"
+category = "math"
+kind = "math"
+language = "en"
+prompt = '''
+In how many ways can 10 identical balls be put into 4 distinct boxes if no box may hold more than 4 balls?
+
+End your reply with one line of the form `ANSWER: <answer>`, and nothing after it.'''
+
+[scoring]
+method = "answer"
+want = ["68"]

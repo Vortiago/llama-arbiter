@@ -1,0 +1,23 @@
+id = "p03"
+set = "x2"
+category = "pm"
+kind = "backlog"
+language = "nb"
+prompt = '''
+Sprintplanlegging. Teamet har 20 poeng kapasitet. Velg de backlog-elementene som gir høyest total verdi innenfor kapasiteten. Et element kan bare tas hvis alle elementene det avhenger av også tas i samme sprint. P6 er et lovkrav som må være med.
+
+| Element | Poeng | Verdi | Avhenger av |
+|---|---|---|---|
+| P1 | 8 | 10 | - |
+| P2 | 5 | 9 | P1 |
+| P3 | 13 | 20 | - |
+| P4 | 3 | 4 | - |
+| P5 | 5 | 8 | P4 |
+| P6 | 2 | 1 | - |
+| P7 | 8 | 11 | P3 |
+
+Avslutt med én linje `VALGT: <elementer, kommaseparert>`.'''
+
+[scoring]
+method = "selected"
+want = ["P3", "P4", "P6"]

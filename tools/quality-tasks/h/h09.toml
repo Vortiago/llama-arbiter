@@ -1,0 +1,13 @@
+id = "h09"
+set = "h"
+category = "math"
+kind = "math"
+language = "en"
+prompt = '''
+On which day of the week will 29 February 2400 fall? Answer with the English weekday name.
+
+End your reply with one line of the form `ANSWER: <answer>`, and nothing after it.'''
+
+[scoring]
+method = "answer"
+want = ["tuesday"]
