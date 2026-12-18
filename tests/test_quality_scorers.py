@@ -346,5 +346,25 @@ class Backlog(unittest.TestCase):
         self.assertEqual(Q.score(self.SET, "SELECTED: A, D, E, G\nSELECTED: C"), 0.0)
 
 
+class SpecIssues(unittest.TestCase):
+    S = {"method": "spec_f1", "conflicts": [["R2", "R8"], ["R3", "R4"]], "missing": ["R5", "R9"]}
+
+    def test_oracle(self):
+        reply = "CONFLICT: R8, R2\nCONFLICT: R3, R4\nMISSING: R5\n- MISSING: R9\nR2 says 30 min, R8 says 24 h."
+        self.assertEqual(Q.score(self.S, reply), 1.0)
+
+    def test_empty_and_wrong(self):
+        self.assertEqual(Q.score(self.S, ""), 0.0)
+        self.assertEqual(Q.score(self.S, "CONFLICT: R1, R6\nMISSING: R12"), 0.0)
+
+    def test_f1_of_precision_and_recall(self):
+        reply = "CONFLICT: R2, R8\nCONFLICT: R1, R6\nMISSING: R5"
+        p, r = 2 / 3, 2 / 4
+        self.assertAlmostEqual(Q.score(self.S, reply), 2 * p * r / (p + r))
+
+    def test_norwegian_tags_and_a_conflict_needs_two_ids(self):
+        self.assertAlmostEqual(Q.score(self.S, "KONFLIKT: R3, R4\nKONFLIKT: R2\nMANGLER: R9"), 2 * 1 * 0.5 / 1.5)
+
+
 if __name__ == "__main__":
     unittest.main()

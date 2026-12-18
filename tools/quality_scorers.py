@@ -409,6 +409,25 @@ def score_order(sc, text):
     return sum(1 for a, b in zip(g, sc["want"]) if a == b) / len(sc["want"]) * 0.5
 
 
+def score_spec_f1(sc, text):
+    """F1 of the planted issues found: conflicting pairs and requirements
+    with information missing."""
+    want = {("C",) + tuple(sorted(c)) for c in sc["conflicts"]} | {("M", m) for m in sc["missing"]}
+    got = set()
+    for v in tagged(text, ["CONFLICT", "KONFLIKT"]):
+        r = sorted(set(re.findall(r"R\d+", v.upper())))
+        if len(r) == 2:
+            got.add(("C",) + tuple(r))
+    for v in tagged(text, ["MISSING", "MANGLER"]):
+        for r in set(re.findall(r"R\d+", v.upper())):
+            got.add(("M", r))
+    tp = len(got & want)
+    if tp == 0:
+        return 0.0
+    p, r = tp / len(got), tp / len(want)
+    return 2 * p * r / (p + r)
+
+
 METHODS = {
     "answer": score_answer,
     "review_line": score_review_line,
@@ -419,6 +438,7 @@ METHODS = {
     "stories": score_stories,
     "selected": score_selected,
     "order": score_order,
+    "spec_f1": score_spec_f1,
 }
 
 
