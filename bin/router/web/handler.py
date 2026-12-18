@@ -11,7 +11,8 @@ from ..protocol.body import request_shape
 from ..protocol.splice import (AnthropicSplice, OaiUsageSplice, read_oai,
                                reply_facts, take_timings, wants_usage,
                                with_cache_write, with_usage)
-from ..protocol.sse import _say, anthropic, ping_for, sse_event, wants_ping
+from ..protocol.sse import (_say, anthropic, ping_for, sse_event, wait_comment,
+                             wants_ping)
 from ..protocol.systemone import SYSTEMONE, Refused, systemone_body, systemone_plan
 from ..transport import said_in
 from .config import CONFIG_FILES, client_config, host_only
@@ -566,6 +567,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.stop_ping = None
 
     def relay(self, be, body, conv, prefilled=None):
+        if self.streaming:
+            # The headers went out before the wait ended.
+            try:
+                with self.sending:
+                    self._chunk(wait_comment(self.wait.fields()))
+            except OSError:
+                pass                           # the client left
         self._forward(be, body, conv, opened=self.streaming,
                       prefilled=prefilled)
 

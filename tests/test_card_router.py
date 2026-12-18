@@ -7,6 +7,7 @@ swap does to the backends is bin/swap-model.sh's (test_launch_scripts.py).
 """
 import http.client
 import json
+import re
 import sys
 import threading
 import time
@@ -378,13 +379,13 @@ class AStreamWaitingForItsModelIsKeptAlive(TwoModels):
         self.models.card.hold("alpha", 60)       # beta waits until the release
         self.addCleanup(self.models.card.release)
 
-    def stream(self, model):
+    def stream(self, model, path="/v1/chat/completions"):
         body = json.dumps({"model": model, "stream": True, "max_tokens": 2,
                            "messages": [{"role": "user", "content": "hello"}]})
         port = int(self.url.rsplit(":", 1)[1])
         conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
         self.addCleanup(conn.close)
-        conn.request("POST", "/v1/chat/completions", body,
+        conn.request("POST", path, body,
                      {"content-type": "application/json"})
         return conn.getresponse()
 
@@ -397,6 +398,24 @@ class AStreamWaitingForItsModelIsKeptAlive(TwoModels):
         rest = reply.read()
         self.assertIn(b"[DONE]", rest)
         self.assertEqual(self.swaps, [("alpha", "beta")])
+
+    def test_the_stream_says_how_long_it_waited_before_the_reply(self):
+        """Its headers went out before the wait ended, so an SSE comment
+        says it, ahead of the backend's first event."""
+        self.swap_takes = 0.3
+        for path, first in (("/v1/chat/completions", b"data: {"),
+                            ("/v1/messages", b"event: content_block")):
+            reply = self.stream("beta", path)
+            reply.read(1)
+            self.models.card.release()
+            rest = reply.read()
+            said = re.search(rb": router queue_ms=(\d+) swap_ms=(\d+) wait_ms=(\d+)\n\n", rest)
+            self.assertIsNotNone(said, path)
+            queue, swap, wait = map(int, said.groups())
+            self.assertEqual(wait, queue + swap)
+            self.assertLess(said.start(), rest.index(first), path)
+            self.models.card.hold("alpha", 60)
+        self.assertGreaterEqual(swap, 300)
 
     def test_a_swap_that_fails_after_the_stream_opened_says_so_in_it(self):
         self.failing = "beta"

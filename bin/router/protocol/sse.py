@@ -11,6 +11,13 @@ PING = b": ping\n\n"
 ANTHROPIC_PING = b'event: ping\ndata: {"type": "ping"}\n\n'
 
 
+def wait_comment(fields):
+    """An SSE comment with what a request waited for. Clients of both
+    protocols skip a comment line."""
+    return (": router " + " ".join(f"{k}={v}" for k, v in fields.items())
+            + "\n\n").encode()
+
+
 def anthropic(path):
     """True for the endpoint that speaks the anthropic protocol."""
     return "/messages" in (path or "")
