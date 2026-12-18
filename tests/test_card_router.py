@@ -9,6 +9,7 @@ import http.client
 import json
 import sys
 import threading
+import time
 import unittest
 from dataclasses import replace
 import urllib.error
@@ -44,9 +45,11 @@ class TwoModels(EndToEnd):
         self.assertTrue(wait_for(lambda: all(be["up"] for be in self.models.backends())))
         self.swaps = []
         self.failing = None
+        self.swap_takes = 0.0
 
         def swap(old, new):
             self.swaps.append((old, new))
+            time.sleep(self.swap_takes)
             if new == self.failing:
                 raise RuntimeError(f"{new} did not start")
 
@@ -97,6 +100,24 @@ class CardInFrontOfTwoModels(TwoModels):
         # Now beta holds the card: a name it does not know stays there.
         self.assertEqual(self.ask("a-client-name"), 200)
         self.assertEqual(len(self.b0.answers), 2)
+
+    def requests(self):
+        return [r for r in self.models.default_pool.events.rows
+                if r["event"] == "request"]
+
+    def test_the_request_event_counts_the_swap_it_waited_for(self):
+        self.swap_takes = 0.3
+        self.assertEqual(self.ask("beta"), 200)
+        self.assertTrue(wait_for(self.requests))
+        row = self.requests()[-1]
+        self.assertGreaterEqual(row["swap_ms"], 300)
+        self.assertLess(row["queue_ms"], 300)
+        self.assertEqual(row["wait_ms"], row["queue_ms"] + row["swap_ms"])
+
+    def test_a_request_for_the_loaded_model_waits_for_no_swap(self):
+        self.assertEqual(self.ask("alpha"), 200)
+        self.assertTrue(wait_for(self.requests))
+        self.assertEqual(self.requests()[-1]["swap_ms"], 0)
 
     def test_a_failed_swap_answers_503(self):
         self.failing = "beta"
