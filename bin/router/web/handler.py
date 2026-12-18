@@ -108,6 +108,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         pass                                   # the router prints its own line
 
     def do_GET(self):
+        self.wait = None                       # one handler serves a keep-alive connection
         if self.path.rstrip("/") == "/router/json":
             return self._send(200, json.dumps(self._models().status(), indent=2).encode())
         if self.command == "GET" and self.path.split("?")[0] in ("", "/", "/router"):

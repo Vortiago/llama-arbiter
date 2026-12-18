@@ -145,6 +145,22 @@ class CardInFrontOfTwoModels(TwoModels):
             self.assertEqual(got["Swap"], 0, path)
             self.assertEqual(got["Wait"], got["Queue"], path)
 
+    def test_a_later_status_request_on_the_connection_has_no_wait_headers(self):
+        port = int(self.url.rsplit(":", 1)[1])
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        self.addCleanup(conn.close)
+        conn.request("POST", "/v1/chat/completions", json.dumps(
+            {"model": "alpha", "max_tokens": 2,
+             "messages": [{"role": "user", "content": "hello"}]}),
+            {"content-type": "application/json"})
+        reply = conn.getresponse()
+        reply.read()
+        self.assertIsNotNone(reply.getheader("X-Router-Wait-Ms"))
+        conn.request("GET", "/router/json")
+        reply = conn.getresponse()
+        reply.read()
+        self.assertIsNone(reply.getheader("X-Router-Wait-Ms"))
+
     def test_a_failed_swap_says_how_long_it_waited(self):
         self.failing = "beta"
         self.swap_takes = 0.2
