@@ -43,14 +43,27 @@ from a real conversation. Task `k01` uses synthetic Norwegian ID numbers
 The bench sends one chat request at a time to an OpenAI-compatible
 endpoint: the router (`http://127.0.0.1:8090`) or a test server.
 
+First record the model's quant, once per model file:
+
+    python3 tools/quality-bench.py quant /models/Qwen4-35B-A3B-Q8_0-00001-of-00002.gguf > q4-quant.json
+
+It reads the GGUF header of every shard (and of `--draft`, a separate MTP
+draft file), and writes the file name, the size in GB, and the quant type
+of each tensor group: experts, attention (including the linear-attention
+`ssm_` tensors), shared expert, embeddings, output and MTP draft. A group
+of mixed types lists each type with its share of the elements.
+
+Then run:
+
     python3 tools/quality-bench.py run --url http://127.0.0.1:8090 \
-        --model qwen4-35b-a3b-mtp --out q4-x2.jsonl --sets x2 --runs 3
+        --model qwen4-35b-a3b-mtp --out q4-x2.jsonl --sets x2 --runs 3 \
+        --quant q4-quant.json --effort '{"reasoning_effort": "high"}'
 
 - `--sets`: comma separated, default `x2`.
 - `--runs`: runs of each task, default 3. Run 1 of every task comes before
   run 2.
-- `--max-tokens`: default 16384, the same for every model. Thinking counts
-  against it.
+- `--max-tokens`: default 32768, the same for every model. Thinking counts
+  against it. Sets `s1` and `h` first ran at 16384.
 - `--sampling`: JSON. Without it, the model's production sampling is sent:
 
   | model | temperature | top_p | top_k | min_p |
@@ -59,22 +72,34 @@ endpoint: the router (`http://127.0.0.1:8090`) or a test server.
   | nano | 1.0 | 1.0 | 0 | 0.005 |
 
   A model not in the table needs `--sampling`.
+- `--effort`: JSON added to every request as given: `reasoning_effort`,
+  `chat_template_kwargs` (for example `{"enable_thinking": false}`), a
+  thinking budget, or any other key the server reads. Without it, nothing
+  is sent and the server's default applies.
+- `--quant`: the JSON file of `quant`. It is recorded, not sent.
 - `--only`: comma separated task ids.
 
 The run writes one JSON line per task run: `id`, `set`, `category`, `kind`,
-`rep`, `model`, `sampling`, `max_tokens`, `score`, `finish`, `content`,
-`reasoning_len`, `usage`, `timings`, `wall_s`. A request that fails writes a
-row with `error`. Run the same command again to resume: it skips every task
-run that has a row without an error, and retries the rest.
+`rep`, `model`, `sampling`, `effort`, `max_tokens`, `quant`, `score`,
+`finish`, `wall_s`, `prompt_tokens`, `completion_tokens`,
+`reasoning_tokens` (when the server reports them apart; llama-server does
+not, and its `completion_tokens` include the thinking), `reasoning_len`
+(characters of thinking), `content`, `usage` and `timings`. A request that
+fails writes a row with `error`. Run the same command again to resume: it
+skips every task run that has a row without an error, and retries the rest.
 
 The scorecard:
 
     python3 tools/quality-bench.py report q4-x2.jsonl q38-x2.jsonl \
-        --build rel10-one --settings "max_tokens 16384, production sampling"
+        --build rel10-one --settings "router :8090, card turns"
 
 - The report scores every row again by the current rules. A rule fixed
   after a run thus counts for old rows too.
-- One line per model, set and category. `--by kind` splits the categories.
+- First, one line per model: `max_tokens`, sampling, effort, quant file,
+  size and quant types, as the rows recorded them. Several values are
+  joined by `/`.
+- Then one line per model, set and category. `--by kind` splits the
+  categories.
 - `mean %`: the mean score of all task runs.
 - `spread pp`: the highest run mean minus the lowest, in percentage points.
   `-` with one run.
@@ -82,7 +107,19 @@ The scorecard:
 - `cut-offs`: task runs that stopped at `max_tokens` (`finish` is `length`).
   They are scored as they are; most score 0.
 - `errors`: task runs whose request failed. They are not scored.
+- `wall s median` and `wall s p90`: seconds from the request to the last
+  token, per task run. p90 is the nearest rank.
+- `out tok median`, `p90`, `max` and `sum`: completion tokens per task run,
+  thinking included. `sum` is the total for the set.
 - When a task run has more than one row, the last one counts.
+
+Time per task depends on more than the model: the build, the knobs (draft
+depth, context, placement) and the state of the card (a swap to the other
+model, other requests in the queue). `--build` and `--settings` put them on
+the scorecard. Through the router, `wall s` includes any wait for a swap or
+the queue: the router does not report that wait per request. Compare time
+only between runs with the same build, knobs and card state, or on a test
+port with nothing else running.
 
 ## Scoring rules
 
@@ -151,60 +188,75 @@ first with `git fetch origin cd765cce09129d6e9b81e66a1e594991caea3eb7`.
 Sets `s1` and `h`, 18 December 2026. These runs used the pilot of this bench
 with the same tasks and rules. `report` scores them the same.
 
-- Qwen3.8, Qwen4 and Bonsai ran on the live router. The config of that day
-  ran them on the one build (rel10-one).
+- Qwen3.8, Qwen4 and Bonsai ran through the live router, with both models
+  of the card in turn. The config of that day ran them on the one build
+  (rel10-one). Their `wall s` includes any swap and queue wait.
 - Nano ran on a test server with an upstream llama.cpp build, not on the
   router.
-- Settings: `max_tokens` 16384, production sampling (table above).
+- `max_tokens` 16384, production sampling (table above). No effort setting
+  was sent: each server's default applied.
 - Set `s1`: one run of each model.
 - Set `h`: two runs of Qwen3.8, Qwen4 and Bonsai. Nano: one run of 5 of the
   22 tasks (h01 to h05, math), cut short by its time slot. Its `h` line is
   not comparable.
-- Set `x2`: pending. A pilot on Qwen3.8 comes first, then 3 runs per model.
+- Set `x2`: pending. A pilot on Qwen3.8 comes first, then 3 runs per model,
+  at `max_tokens` 32768.
+
+The models, read from the GGUF headers with `quant`. These rows predate
+`--quant`, so the table is written here, not by `report`. The Qwen4 row
+also loads a separate shard with a cut MTP output head, not listed.
+`-`: the model has no such group.
+
+| model | max_tokens | effort | quant file | GB | experts | attention | shared_expert | embeddings | mtp |
+|---|---:|---|---|---:|---|---|---|---|---|
+| qwen3.8-flash-next-mtp | 16384 | none sent | Qwen3.8-Flash-Next-Q8_0-00001-of-00006.gguf + mtp-Qwen3.8-Flash-Next-Q8_0.gguf | 192.4 | Q8_0 | Q8_0 | Q8_0 | Q8_0 | Q8_0 |
+| qwen4-35b-a3b-mtp | 16384 | none sent | Qwen4-35B-A3B-Q8_0-00001-of-00002.gguf | 60.0 | Q8_0 | Q8_0 | Q8_0 | Q8_0 | Q8_0 |
+| bonsai-2.5-27b-mtp | 16384 | none sent | Ternary-Bonsai-2.5-27B-PTQ1_0-mtp-d2t32k.gguf | 6.3 | - | PTQ1_0 | - | PTQ1_0 | Q4_0 72%, PTQ1_0 28% |
+| nano | 16384 | none sent | NemoChonk-Nano-95B-A7B-Preview-BF16-MXFP4-00001-of-00002.gguf + mtp-NemoChonk-Nano-95B-A7B-Preview-BF16.gguf | 63.1 | MXFP4 | BF16 | BF16 | BF16 | MXFP4 66%, BF16 34% |
 
 Per set:
 
-| model | set | mean % | spread pp | runs | n | cut-offs |
-|---|---|---:|---:|---:|---:|---:|
-| qwen3.8-flash-next-mtp | s1 | 99.4 | - | 1 | 40 | 0 |
-| qwen4-35b-a3b-mtp | s1 | 98.1 | - | 1 | 40 | 0 |
-| bonsai-2.5-27b-mtp | s1 | 85.6 | - | 1 | 40 | 2 |
-| nano | s1 | 100.0 | - | 1 | 40 | 0 |
-| qwen3.8-flash-next-mtp | h | 98.1 | 0.8 | 2 | 44 | 0 |
-| qwen4-35b-a3b-mtp | h | 96.6 | 4.5 | 2 | 44 | 0 |
-| bonsai-2.5-27b-mtp | h | 83.3 | 3.0 | 2 | 44 | 6 |
-| nano | h | 100.0 | - | 1 | 5 | 0 |
+| model | set | all | mean % | spread pp | runs | n | cut-offs | errors | wall s median | wall s p90 | out tok median | out tok p90 | out tok max | out tok sum |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| bonsai-2.5-27b-mtp | h | h | 83.3 | 3.0 | 2 | 44 | 6 | 0 | 34.1 | 190.9 | 2864 | 16384 | 16384 | 238492 |
+| bonsai-2.5-27b-mtp | s1 | s1 | 85.6 | - | 1 | 40 | 2 | 0 | 17.0 | 185.6 | 1102 | 11857 | 16384 | 147452 |
+| nano | h | h | 100.0 | - | 1 | 5 | 0 | 0 | 53.0 | 109.5 | 1086 | 2401 | 2401 | 6051 |
+| nano | s1 | s1 | 100.0 | - | 1 | 40 | 0 | 0 | 28.6 | 125.7 | 468 | 2378 | 4321 | 37599 |
+| qwen3.8-flash-next-mtp | h | h | 98.1 | 0.8 | 2 | 44 | 0 | 0 | 62.1 | 204.9 | 2192 | 6474 | 9690 | 131280 |
+| qwen3.8-flash-next-mtp | s1 | s1 | 99.4 | - | 1 | 40 | 0 | 0 | 19.8 | 345.7 | 456 | 7512 | 12038 | 79822 |
+| qwen4-35b-a3b-mtp | h | h | 96.6 | 4.5 | 2 | 44 | 0 | 0 | 15.2 | 43.5 | 1220 | 3916 | 10313 | 77626 |
+| qwen4-35b-a3b-mtp | s1 | s1 | 98.1 | - | 1 | 40 | 0 | 0 | 7.7 | 34.0 | 605 | 1768 | 3531 | 35054 |
 
-Per category (`report` output):
+Per category:
 
-| model | set | category | mean % | spread pp | runs | n | cut-offs | errors |
-|---|---|---|---:|---:|---:|---:|---:|---:|
-| bonsai-2.5-27b-mtp | h | code | 66.7 | 33.3 | 2 | 12 | 4 | 0 |
-| bonsai-2.5-27b-mtp | h | math | 90.9 | 18.2 | 2 | 22 | 1 | 0 |
-| bonsai-2.5-27b-mtp | h | writing | 86.7 | 13.3 | 2 | 10 | 1 | 0 |
-| bonsai-2.5-27b-mtp | s1 | code | 81.2 | - | 1 | 12 | 2 | 0 |
-| bonsai-2.5-27b-mtp | s1 | logic | 75.0 | - | 1 | 8 | 0 | 0 |
-| bonsai-2.5-27b-mtp | s1 | math | 100.0 | - | 1 | 12 | 0 | 0 |
-| bonsai-2.5-27b-mtp | s1 | writing | 81.2 | - | 1 | 8 | 0 | 0 |
-| nano | h | math | 100.0 | - | 1 | 5 | 0 | 0 |
-| nano | s1 | code | 100.0 | - | 1 | 12 | 0 | 0 |
-| nano | s1 | logic | 100.0 | - | 1 | 8 | 0 | 0 |
-| nano | s1 | math | 100.0 | - | 1 | 12 | 0 | 0 |
-| nano | s1 | writing | 100.0 | - | 1 | 8 | 0 | 0 |
-| qwen3.8-flash-next-mtp | h | code | 95.8 | 8.3 | 2 | 12 | 0 | 0 |
-| qwen3.8-flash-next-mtp | h | math | 100.0 | 0.0 | 2 | 22 | 0 | 0 |
-| qwen3.8-flash-next-mtp | h | writing | 96.7 | 6.7 | 2 | 10 | 0 | 0 |
-| qwen3.8-flash-next-mtp | s1 | code | 100.0 | - | 1 | 12 | 0 | 0 |
-| qwen3.8-flash-next-mtp | s1 | logic | 100.0 | - | 1 | 8 | 0 | 0 |
-| qwen3.8-flash-next-mtp | s1 | math | 100.0 | - | 1 | 12 | 0 | 0 |
-| qwen3.8-flash-next-mtp | s1 | writing | 96.9 | - | 1 | 8 | 0 | 0 |
-| qwen4-35b-a3b-mtp | h | code | 95.8 | 0.0 | 2 | 12 | 0 | 0 |
-| qwen4-35b-a3b-mtp | h | math | 95.5 | 9.1 | 2 | 22 | 0 | 0 |
-| qwen4-35b-a3b-mtp | h | writing | 100.0 | 0.0 | 2 | 10 | 0 | 0 |
-| qwen4-35b-a3b-mtp | s1 | code | 100.0 | - | 1 | 12 | 0 | 0 |
-| qwen4-35b-a3b-mtp | s1 | logic | 100.0 | - | 1 | 8 | 0 | 0 |
-| qwen4-35b-a3b-mtp | s1 | math | 100.0 | - | 1 | 12 | 0 | 0 |
-| qwen4-35b-a3b-mtp | s1 | writing | 90.6 | - | 1 | 8 | 0 | 0 |
+| model | set | category | mean % | spread pp | runs | n | cut-offs | errors | wall s median | wall s p90 | out tok median | out tok p90 | out tok max | out tok sum |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| bonsai-2.5-27b-mtp | h | code | 66.7 | 33.3 | 2 | 12 | 4 | 0 | 97.5 | 194.4 | 6558 | 16384 | 16384 | 101166 |
+| bonsai-2.5-27b-mtp | h | math | 90.9 | 18.2 | 2 | 22 | 1 | 0 | 22.8 | 167.2 | 2156 | 10031 | 16384 | 99737 |
+| bonsai-2.5-27b-mtp | h | writing | 86.7 | 13.3 | 2 | 10 | 1 | 0 | 20.1 | 110.6 | 1522 | 9914 | 16384 | 37589 |
+| bonsai-2.5-27b-mtp | s1 | code | 81.2 | - | 1 | 12 | 2 | 0 | 83.6 | 193.3 | 7192 | 16384 | 16384 | 91221 |
+| bonsai-2.5-27b-mtp | s1 | logic | 75.0 | - | 1 | 8 | 0 | 0 | 11.1 | 137.8 | 924 | 12397 | 12397 | 20113 |
+| bonsai-2.5-27b-mtp | s1 | math | 100.0 | - | 1 | 12 | 0 | 0 | 7.2 | 22.2 | 642 | 2074 | 2313 | 11146 |
+| bonsai-2.5-27b-mtp | s1 | writing | 81.2 | - | 1 | 8 | 0 | 0 | 18.6 | 125.6 | 1650 | 10287 | 10287 | 24972 |
+| nano | h | math | 100.0 | - | 1 | 5 | 0 | 0 | 53.0 | 109.5 | 1086 | 2401 | 2401 | 6051 |
+| nano | s1 | code | 100.0 | - | 1 | 12 | 0 | 0 | 53.8 | 173.8 | 1128 | 3322 | 4321 | 19564 |
+| nano | s1 | logic | 100.0 | - | 1 | 8 | 0 | 0 | 17.6 | 137.1 | 310 | 2378 | 2378 | 6983 |
+| nano | s1 | math | 100.0 | - | 1 | 12 | 0 | 0 | 28.0 | 64.7 | 444 | 1106 | 1531 | 7122 |
+| nano | s1 | writing | 100.0 | - | 1 | 8 | 0 | 0 | 18.9 | 52.5 | 382 | 1066 | 1066 | 3930 |
+| qwen3.8-flash-next-mtp | h | code | 95.8 | 8.3 | 2 | 12 | 0 | 0 | 144.1 | 204.9 | 5519 | 8336 | 9690 | 64718 |
+| qwen3.8-flash-next-mtp | h | math | 100.0 | 0.0 | 2 | 22 | 0 | 0 | 67.0 | 242.8 | 2094 | 5435 | 9658 | 61600 |
+| qwen3.8-flash-next-mtp | h | writing | 96.7 | 6.7 | 2 | 10 | 0 | 0 | 14.3 | 19.8 | 489 | 697 | 806 | 4962 |
+| qwen3.8-flash-next-mtp | s1 | code | 100.0 | - | 1 | 12 | 0 | 0 | 167.9 | 2032.5 | 3956 | 10091 | 12038 | 55304 |
+| qwen3.8-flash-next-mtp | s1 | logic | 100.0 | - | 1 | 8 | 0 | 0 | 11.1 | 101.2 | 378 | 3771 | 3771 | 8572 |
+| qwen3.8-flash-next-mtp | s1 | math | 100.0 | - | 1 | 12 | 0 | 0 | 21.6 | 345.7 | 453 | 1319 | 2012 | 8928 |
+| qwen3.8-flash-next-mtp | s1 | writing | 96.9 | - | 1 | 8 | 0 | 0 | 11.4 | 1023.2 | 272 | 4444 | 4444 | 7018 |
+| qwen4-35b-a3b-mtp | h | code | 95.8 | 0.0 | 2 | 12 | 0 | 0 | 17.1 | 39.4 | 1430 | 3147 | 3404 | 19577 |
+| qwen4-35b-a3b-mtp | h | math | 95.5 | 9.1 | 2 | 22 | 0 | 0 | 16.5 | 59.9 | 1448 | 5186 | 10313 | 51935 |
+| qwen4-35b-a3b-mtp | h | writing | 100.0 | 0.0 | 2 | 10 | 0 | 0 | 8.6 | 19.8 | 544 | 1135 | 1251 | 6114 |
+| qwen4-35b-a3b-mtp | s1 | code | 100.0 | - | 1 | 12 | 0 | 0 | 9.0 | 34.0 | 732 | 2866 | 3531 | 13563 |
+| qwen4-35b-a3b-mtp | s1 | logic | 100.0 | - | 1 | 8 | 0 | 0 | 5.8 | 35.8 | 462 | 3118 | 3118 | 6570 |
+| qwen4-35b-a3b-mtp | s1 | math | 100.0 | - | 1 | 12 | 0 | 0 | 8.2 | 239.8 | 696 | 1755 | 2611 | 11780 |
+| qwen4-35b-a3b-mtp | s1 | writing | 90.6 | - | 1 | 8 | 0 | 0 | 4.4 | 13.9 | 290 | 830 | 830 | 3141 |
 
 What it shows:
 
@@ -214,3 +266,13 @@ What it shows:
   `max_tokens`; 4 of them are `h` code tasks.
 - One run of 40 tasks moves a set mean by 2.5 points per task. Differences
   of a few points between the strong models are within that.
+- Qwen4 has the lowest median time per task of the router models (7.7 s
+  on `s1`, 15.2 s on `h`). Output per task is mixed: Qwen3.8 writes fewer
+  tokens on `s1` (median 456 against 605) and more on `h` (2192 against
+  1220).
+- Some task runs waited for the card. The rows' `timings` give the
+  server's own prompt and generate time; `wall s` minus that is the wait.
+  Ten task runs waited over 60 s, up to 2825 s (Qwen3.8 `c06`: 3182 s wall,
+  357 s on the server). A p90 can be such a wait: Qwen3.8 `s1` math has a
+  p90 of 346 s, and its `m01` waited 337 s. Such a p90 does not measure the
+  model.
