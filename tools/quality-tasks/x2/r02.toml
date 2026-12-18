@@ -17,7 +17,7 @@ Reply with the complete updated module in one Python code block. Keep all existi
 [scoring]
 method = "checks"
 setup = '''
-_USERS = [{}, {"first": "Ada", "last": "L", "email": " ADA@X.no ", "roles": ["b", "a"]},
+_USERS = [{}, {"first": "Ada", "last": "L", "email": " ADA@Example.ORG ", "roles": ["b", "a"]},
           {"first": "", "last": "", "disabled": True}, {"last": "Solo", "email": "", "roles": []},
           {"first": "Kari", "disabled": 1, "email": "k@y"}]
 '''
