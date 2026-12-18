@@ -232,6 +232,20 @@ class Draft(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("--spec-type draft-mtp --spec-draft-n-max 2", out)
 
+    def test_ngram_drafts_first_from_the_context_then_the_model_draft(self):
+        # ngram-mod drafts when the last 24 tokens repeat earlier context
+        # (an edit that copies code); else the model draft runs. Upstream's
+        # n-min 48 / n-max 64 drafted 57-64 tokens with ~5 right on Nano.
+        code, out, _ = launch("qwen-mtp.sh", DRAFT="none", NGRAM_N_MIN="4", NGRAM_N_MAX="16")
+        self.assertEqual(code, 0)
+        self.assertIn("--spec-type ngram-mod,draft-mtp --spec-draft-n-max 3"
+                      " --spec-ngram-mod-n-min 4 --spec-ngram-mod-n-max 16", out)
+
+    def test_without_ngram_n_max_there_is_no_ngram_draft(self):
+        code, out, _ = launch("qwen-mtp.sh", DRAFT="none")
+        self.assertEqual(code, 0)
+        self.assertNotIn("ngram", out)
+
     def test_every_backend_starts_without_the_fit_pass(self):
         # The scripts set the layers and the context. On 17 Dec the fit
         # pass changed nothing on any row and took 1.5-2.5 s of each swap.
