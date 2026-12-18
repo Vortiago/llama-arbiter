@@ -121,9 +121,27 @@ def score_review_line(sc, text):
     return 1.0 if any(_norm_code(w) == _norm_code(a) for w in sc["want"]) else 0.0
 
 
+def tagged(text, tags):
+    """The values of lines `TAG: value` for any of `tags`, in text order.
+    Case and leading markup do not count."""
+    alt = "|".join(re.escape(t) for t in tags)
+    out = []
+    for line in text.splitlines():
+        m = re.match(rf"^[*_`\-\s]*(?:{alt})\s*[:：]\s*(.+)$", line.strip(), re.I)
+        if m:
+            out.append(m.group(1).strip().strip("*`_ ."))
+    return out
+
+
+def score_choice(sc, text):
+    got = tagged(text, ["ANSWER", "SVAR"])
+    return 1.0 if got and got[-1].upper()[:1] == sc["want"].upper() else 0.0
+
+
 METHODS = {
     "answer": score_answer,
     "review_line": score_review_line,
+    "choice": score_choice,
 }
 
 

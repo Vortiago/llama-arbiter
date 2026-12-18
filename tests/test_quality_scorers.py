@@ -107,5 +107,22 @@ class ReviewLine(unittest.TestCase):
         self.assertEqual(Q.score(self.S, "ANSWER: `+    if  not timeout:`"), 1.0)
 
 
+class Choice(unittest.TestCase):
+    S = {"method": "choice", "want": "C"}
+
+    def test_oracle(self):
+        self.assertEqual(Q.score(self.S, "C wins by 25 000.\nANSWER: C"), 1.0)
+
+    def test_empty_and_wrong(self):
+        self.assertEqual(Q.score(self.S, ""), 0.0)
+        self.assertEqual(Q.score(self.S, "ANSWER: B"), 0.0)
+        self.assertEqual(Q.score(self.S, "I pick C."), 0.0)
+
+    def test_norwegian_tag_markup_and_the_last_line(self):
+        self.assertEqual(Q.score(self.S, "SVAR: c"), 1.0)
+        self.assertEqual(Q.score(self.S, "**Answer:** C (both)"), 1.0)
+        self.assertEqual(Q.score(self.S, "ANSWER: C\nANSWER: A"), 0.0)
+
+
 if __name__ == "__main__":
     unittest.main()
