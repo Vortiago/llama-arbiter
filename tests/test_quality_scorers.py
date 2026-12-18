@@ -124,5 +124,60 @@ class Choice(unittest.TestCase):
         self.assertEqual(Q.score(self.S, "ANSWER: C\nANSWER: A"), 0.0)
 
 
+CHUNKS = '''
+def chunks(seq, n):
+    """Consecutive lists of length n; the last may be shorter."""
+    out = []
+    for i in range(0, len(seq) - n + 1, n):
+        out.append(list(seq[i:i + n]))
+    return out
+'''
+CHUNKS_FIXED = '''
+def chunks(seq, n):
+    if n < 1:
+        raise ValueError("n must be >= 1")
+    return [list(seq[i:i + n]) for i in range(0, len(seq), n)]
+'''
+
+
+class Checks(unittest.TestCase):
+    S = {"method": "checks", "source": CHUNKS,
+         "checks": ["chunks([1, 2, 3, 4, 5], 2) == [[1, 2], [3, 4], [5]]",
+                    "chunks([], 3) == []",
+                    "_raises(lambda: chunks([1], -2), ValueError)",
+                    "_eq(tuple(map(len, chunks('abcd', 2))), [2, 2])"]}
+
+    def test_oracle(self):
+        self.assertEqual(Q.score(self.S, block(CHUNKS_FIXED)), 1.0)
+
+    def test_empty_and_no_code_block(self):
+        self.assertEqual(Q.score(self.S, ""), 0.0)
+        self.assertEqual(Q.score(self.S, CHUNKS_FIXED), 0.0)
+
+    def test_the_fraction_of_checks_passed(self):
+        self.assertEqual(Q.score(self.S, block(CHUNKS)), 0.5)
+
+    def test_code_that_crashes_or_hangs_scores_0(self):
+        self.assertEqual(Q.score(self.S, block("raise RuntimeError")), 0.0)
+        self.assertEqual(Q.score(dict(self.S, timeout=2), block("while True: pass")), 0.0)
+
+    def test_the_longest_block_is_the_reply(self):
+        reply = block("x = 1") + block(CHUNKS_FIXED)
+        self.assertEqual(Q.score(self.S, reply), 1.0)
+
+    def test_setup_runs_before_the_reply_and_the_original_is_orig(self):
+        sc = {"method": "checks", "source": "def f():\n    return 1\n", "setup": "K = 2",
+              "checks": ["f() == K", "_orig.f() == 1", "_same(f, lambda: 2, [()])"]}
+        self.assertEqual(Q.score(sc, block("def f():\n    return K")), 1.0)
+
+    def test_ast_helpers_read_the_reply_source(self):
+        sc = {"method": "checks",
+              "checks": ["_count_ifs(_SRC) == 1", "_calls(_SRC, 'f', 'g')", "_func_lines(_SRC, 'f') == 2",
+                         "_msg(lambda: g(-1)) == 'neg'"]}
+        reply = block("def g(x):\n    if x < 0:\n        raise ValueError('neg')\n    return x\n\n"
+                      "def f(x):\n    return g(x)")
+        self.assertEqual(Q.score(sc, reply), 1.0)
+
+
 if __name__ == "__main__":
     unittest.main()

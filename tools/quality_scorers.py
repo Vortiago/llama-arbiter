@@ -138,10 +138,94 @@ def score_choice(sc, text):
     return 1.0 if got and got[-1].upper()[:1] == sc["want"].upper() else 0.0
 
 
+def code_block(text):
+    """The longest fenced Python block of a reply, or None."""
+    blocks = re.findall(r"```(?:python|py)?[ \t]*\n(.*?)```", text, re.S)
+    return max(blocks, key=len) if blocks else None
+
+
+PRELUDE = r'''
+import ast, sys, types, json
+def _raises(f, exc=Exception):
+    try:
+        f()
+    except exc:
+        return True
+    except Exception:
+        return False
+    return False
+def _msg(f):
+    try:
+        f()
+    except Exception as e:
+        return str(e)
+    return None
+def _eq(got, want):
+    if isinstance(got, tuple):
+        got = list(got)
+    if isinstance(want, tuple):
+        want = list(want)
+    return got == want
+def _same(f, g, argsets):
+    for a in argsets:
+        try:
+            x = ("ok", f(*a))
+        except Exception as e:
+            x = ("err", type(e).__name__)
+        try:
+            y = ("ok", g(*a))
+        except Exception as e:
+            y = ("err", type(e).__name__)
+        if x != y:
+            return False
+    return True
+def _count_ifs(src):
+    return sum(isinstance(n, (ast.If, ast.IfExp)) for n in ast.walk(ast.parse(src)))
+def _func(src, name):
+    for n in ast.walk(ast.parse(src)):
+        if isinstance(n, ast.FunctionDef) and n.name == name:
+            return n
+def _calls(src, fname, callee):
+    f = _func(src, fname)
+    return f is not None and any(isinstance(n, ast.Call) and getattr(n.func, "id", None) == callee for n in ast.walk(f))
+def _func_lines(src, name):
+    f = _func(src, name)
+    return 999 if f is None else f.end_lineno - f.lineno + 1
+'''
+
+# argv: prelude, setup, reply, original source, checks (JSON)
+CHECK_RUNNER = r'''
+import sys, json
+exec(open(sys.argv[1]).read())
+exec(open(sys.argv[2]).read())
+_SRC = open(sys.argv[3]).read()
+_orig = types.ModuleType("_orig")
+exec(open(sys.argv[4]).read(), _orig.__dict__)
+exec(_SRC)
+res = []
+for chk in json.load(open(sys.argv[5])):
+    try:
+        res.append(bool(eval(chk)))
+    except Exception:
+        res.append(False)
+print(json.dumps(res))
+'''
+
+
+def score_checks(sc, text):
+    src = code_block(text)
+    if src is None:
+        return 0.0
+    res = run_sandboxed(CHECK_RUNNER, [PRELUDE, sc.get("setup", ""), src, sc.get("source", ""),
+                                       json.dumps(sc["checks"])], sc.get("timeout", 30))
+    return sum(res) / len(res) if res else 0.0
+
+
 METHODS = {
     "answer": score_answer,
     "review_line": score_review_line,
     "choice": score_choice,
+    "checks": score_checks,
 }
 
 
