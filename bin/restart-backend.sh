@@ -32,6 +32,17 @@ read -r _ port script rest <<<"$row"
 # shellcheck disable=SC2206  # rest is a list of VAR=value words, by design
 env=($rest "${sweep[@]}")
 
+# With CARD_TURNS=1 a row of another model is swapped out: started, it puts
+# two models on the card.
+if [[ ${CARD_TURNS:-0} == 1 ]]; then
+  loaded=$(card_model) || die "no card model, so $name is left alone"
+  # shellcheck disable=SC2086
+  if [[ $(row_model $rest) != "$loaded" ]]; then
+    echo "$name is not on the card ($loaded is). The next swap starts it from the table."
+    exit 0
+  fi
+fi
+
 echo "draining $name (this waits for work already running)..."
 # mktemp, not /tmp/drain.$$: curl -o follows a symlink planted at a guessable
 # name, and the reply then lands wherever that link points.
