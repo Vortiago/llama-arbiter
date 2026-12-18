@@ -366,5 +366,25 @@ class SpecIssues(unittest.TestCase):
         self.assertAlmostEqual(Q.score(self.S, "KONFLIKT: R3, R4\nKONFLIKT: R2\nMANGLER: R9"), 2 * 1 * 0.5 / 1.5)
 
 
+class Notes(unittest.TestCase):
+    S = {"method": "notes", "must": [["apple pay"], ["receipt"]], "must_not": ["refactor", "openssl"], "max_words": 20}
+
+    def test_oracle(self):
+        self.assertEqual(Q.score(self.S, "You can now pay with Apple Pay, and download each receipt as a PDF."), 1.0)
+
+    def test_empty_and_short_score_0(self):
+        self.assertEqual(Q.score(self.S, ""), 0.0)
+        self.assertEqual(Q.score(self.S, "Apple Pay and receipts."), 0.0)
+
+    def test_half_coverage_half_rules(self):
+        reply = "PAY-412: we refactored payments and you can now pay with Apple Pay at the checkout page."
+        self.assertAlmostEqual(Q.score(self.S, reply), 0.5 * 0.5 + 0.5 * 1 / 3)
+
+    def test_bokmal_rule(self):
+        sc = dict(self.S, must=[["apple pay"]], bokmal=True)
+        self.assertEqual(Q.score(sc, "Nå kan du betale med Apple Pay, og det er raskt for alle kunder."), 1.0)
+        self.assertAlmostEqual(Q.score(sc, "Now you can pay with Apple Pay and it is quick for all."), 0.5 + 0.5 * 3 / 4)
+
+
 if __name__ == "__main__":
     unittest.main()
