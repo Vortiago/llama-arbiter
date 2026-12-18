@@ -85,6 +85,12 @@ start_backend() { # start_backend <name> <port> <script> [VAR=value ...]
   row_wins "$name"
   (( ready )) || return 1
   echo "    took $((SECONDS - began))s"
+  # A backend that turns the prefill split on pays a one-time expert pin on
+  # its first split. Every start does it now, before the readers start and
+  # take the memory bus. Set WARM_MOE_SPLIT=0 to let the first prompt pay.
+  if [[ ${WARM_MOE_SPLIT:-1} == 1 && " $* " =~ \ LLAMA_MOE_SPLIT=[1-9] ]]; then
+    warm_moe_split "$port"
+  fi
 }
 
 # row_model <VAR=value ...>: the model a row serves, its ALIAS, or nothing for
@@ -110,12 +116,6 @@ start_backends() {
     # shellcheck disable=SC2086
     start_backend "$name" "$port" "$script" $rest || return 1
     started=1
-    # A backend that turns the prefill split on pays a one-time expert pin on
-    # its first split. Do it now, before the readers start and take the memory
-    # bus. Set WARM_MOE_SPLIT=0 to skip it and let the first prompt pay instead.
-    if [[ ${WARM_MOE_SPLIT:-1} == 1 && $rest =~ LLAMA_MOE_SPLIT=([1-9][0-9]*) ]]; then
-      warm_moe_split "$port"
-    fi
   done < <(backend_rows)
   [[ -z $want ]] || (( started )) || { echo "no row of the table launches model $want" >&2; return 1; }
 }
