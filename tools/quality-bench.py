@@ -2,9 +2,11 @@
 """Model quality bench: send fixed tasks to an OpenAI-compatible endpoint,
 score each reply by fixed rules, and write a scorecard.
 
+    quality-bench.py quant MODEL.gguf [--draft DRAFT.gguf] > quant.json
     quality-bench.py run --url URL --model NAME --out FILE.jsonl
-                         [--sets x2] [--runs 3] [--max-tokens 16384]
-                         [--sampling JSON] [--only ID,ID]
+                         [--sets x2] [--runs 3] [--max-tokens 32768]
+                         [--sampling JSON] [--effort JSON] [--quant quant.json]
+                         [--only ID,ID]
     quality-bench.py report FILE.jsonl ... [--by category|kind]
                          [--build TEXT] [--settings TEXT]
 
@@ -13,7 +15,9 @@ docs/QUALITY.md says what the tasks measure and how each is scored.
 import argparse
 import hashlib
 import json
+import re
 import statistics
+import struct
 import subprocess
 import sys
 import time
@@ -86,9 +90,9 @@ def render(task, repo=ROOT):
     return p
 
 
-def chat(url, model, prompt, sampling, max_tokens, timeout):
+def chat(url, model, prompt, sampling, max_tokens, timeout, effort=None):
     body = {"model": model, "messages": [{"role": "user", "content": prompt}],
-            "max_tokens": max_tokens, "stream": False, **sampling}
+            "max_tokens": max_tokens, "stream": False, **sampling, **(effort or {})}
     req = urllib.request.Request(url.rstrip("/") + "/v1/chat/completions", json.dumps(body).encode(),
                                  {"Content-Type": "application/json"})
     t = time.time()
@@ -115,9 +119,11 @@ def done_runs(out):
     return done
 
 
-def run(tasks, url, model, out, runs, max_tokens, sampling, timeout=7200):
+def run(tasks, url, model, out, runs, max_tokens, sampling, timeout=7200, effort=None, quant=None):
     """Each task `runs` times, run by run. A row goes to `out` as soon as
-    it is scored; task runs already there without an error are skipped."""
+    it is scored; task runs already there without an error are skipped.
+    `effort` (reasoning_effort, chat_template_kwargs, ...) goes into every
+    request as given. `quant` is only recorded."""
     if any(t["scoring"]["method"] in ("checks", "mutants") for t in tasks) and not Q.sandbox_works():
         raise SystemExit("the code sandbox does not work here (needs unshare with user namespaces)")
     done = done_runs(out)
@@ -129,17 +135,149 @@ def run(tasks, url, model, out, runs, max_tokens, sampling, timeout=7200):
             if t["id"] not in prompts:
                 prompts[t["id"]] = render(t)
             try:
-                r = chat(url, model, prompts[t["id"]], sampling, max_tokens, timeout)
+                r = chat(url, model, prompts[t["id"]], sampling, max_tokens, timeout, effort)
                 score = Q.score(t["scoring"], r["content"])
             except Exception as e:
                 r, score = {"content": "", "error": f"{type(e).__name__}: {e}"}, 0.0
             r.update({"id": t["id"], "set": t["set"], "category": t["category"], "kind": t["kind"],
                       "rep": rep, "model": model, "sampling": sampling, "max_tokens": max_tokens,
+                      "effort": effort or {}, "quant": quant,
                       "score": score, "t": time.strftime("%F %T")})
             with open(out, "a") as f:
                 f.write(json.dumps(r, ensure_ascii=False) + "\n")
             print(f"{t['id']} run {rep} score {score:.2f} {r.get('wall_s')}s finish={r.get('finish')} "
                   f"{r.get('error', '')}", flush=True)
+
+
+GGML_TYPES = {0: "F32", 1: "F16", 2: "Q4_0", 3: "Q4_1", 6: "Q5_0", 7: "Q5_1", 8: "Q8_0", 9: "Q8_1",
+              10: "Q2_K", 11: "Q3_K", 12: "Q4_K", 13: "Q5_K", 14: "Q6_K", 15: "Q8_K", 16: "IQ2_XXS",
+              17: "IQ2_XS", 18: "IQ3_XXS", 19: "IQ1_S", 20: "IQ4_NL", 21: "IQ3_S", 22: "IQ2_S", 23: "IQ4_XS",
+              24: "I8", 25: "I16", 26: "I32", 27: "I64", 28: "F64", 29: "IQ1_M", 30: "BF16", 34: "TQ1_0",
+              35: "TQ2_0", 39: "MXFP4", 40: "NVFP4", 41: "Q1_0", 42: "Q2_0", 43: "F8_E4M3", 143: "PTQ1_0"}
+_SCALAR = {0: "B", 1: "b", 2: "H", 3: "h", 4: "I", 5: "i", 6: "f", 7: "?", 10: "Q", 11: "q", 12: "d"}
+
+
+def gguf_header(path):
+    """(key-values, [(name, dims, type id)]) of one GGUF file. Reads only
+    the header; arrays other than short ones are skipped."""
+    with open(path, "rb") as f:
+        def take(fmt):
+            return struct.unpack("<" + fmt, f.read(struct.calcsize("<" + fmt)))
+
+        def string():
+            return f.read(take("Q")[0]).decode("utf-8", "replace")
+
+        def value(t):
+            if t == 8:
+                return string()
+            if t == 9:
+                et, n = take("IQ")
+                vals = [value(et) for _ in range(n)]
+                return vals if n <= 16 else None
+            return take(_SCALAR[t])[0]
+        if f.read(4) != b"GGUF":
+            raise SystemExit(f"{path}: not a GGUF file")
+        _, n_tensors, n_kv = take("IQQ")
+        kv = {}
+        for _ in range(n_kv):
+            k = string()
+            kv[k] = value(take("I")[0])
+        tensors = []
+        for _ in range(n_tensors):
+            name = string()
+            dims = take(f"{take('I')[0]}Q")
+            typ, _ = take("IQ")
+            tensors.append((name, dims, typ))
+    return kv, tensors
+
+
+def _group(name, block, first_mtp):
+    if block is not None and first_mtp is not None and block >= first_mtp or "nextn" in name:
+        return "mtp"
+    if "_exps" in name:
+        return "experts"
+    if "_shexp" in name:
+        return "shared_expert"
+    if re.search(r"\.(attn_|ssm_)", name):
+        return "attention"
+    if name.startswith("token_embd"):
+        return "embeddings"
+    if name.startswith("output."):
+        return "output"
+    return "other"
+
+
+def _share(counts):
+    """The types of a group by their share of its elements. A type under
+    0.5% is left out."""
+    total = sum(counts.values())
+    ranked = [(t, n) for t, n in sorted(counts.items(), key=lambda kv: -kv[1]) if n / total >= 0.005]
+    if len(ranked) == 1:
+        return ranked[0][0]
+    return ", ".join(f"{t} {round(100 * n / total)}%" for t, n in ranked)
+
+
+def gguf_quant(model, draft=None):
+    """File, size and quant type per tensor group of a GGUF model (all its
+    shards), from the header. A separate draft file is the mtp group.
+    1-D tensors (norms, biases) are left out."""
+    model = Path(model)
+    m = re.match(r"(.*)-\d{5}-of-(\d{5})\.gguf$", model.name)
+    shards = ([model.with_name(f"{m.group(1)}-{i:05d}-of-{m.group(2)}.gguf") for i in range(1, int(m.group(2)) + 1)]
+              if m else [model])
+    counts = {}
+    arch_kv = {}
+    files = [(p, False) for p in shards] + ([(Path(draft), True)] if draft else [])
+    for path, is_draft in files:
+        kv, tensors = gguf_header(path)
+        if not is_draft and not arch_kv:
+            arch_kv = kv
+        arch = arch_kv.get("general.architecture")
+        blocks = arch_kv.get(f"{arch}.block_count")
+        nextn = arch_kv.get(f"{arch}.nextn_predict_layers") or 0
+        first_mtp = blocks - nextn if blocks is not None and nextn else None
+        for name, dims, typ in tensors:
+            if len(dims) < 2:
+                continue
+            b = re.match(r"blk\.(\d+)\.", name)
+            g = "mtp" if is_draft else _group(name, int(b.group(1)) if b else None, first_mtp)
+            n = 1
+            for x in dims:
+                n *= x
+            t = GGML_TYPES.get(typ, f"type{typ}")
+            counts.setdefault(g, {}).setdefault(t, 0)
+            counts[g][t] += n
+    return {"file": model.name, "shards": len(shards), "draft": Path(draft).name if draft else None,
+            "size_gb": sum(p.stat().st_size for p, _ in files) / 1e9,
+            "groups": {g: _share(c) for g, c in counts.items()}}
+
+
+QUANT_GROUPS = ("experts", "attention", "shared_expert", "embeddings", "mtp")
+
+
+def model_settings(rows):
+    """Per model: max_tokens, sampling, effort and quant as the rows give
+    them; several values are joined by ' / ', none is '-'."""
+    by = {}
+    for r in rows:
+        by.setdefault(r["model"], []).append(r)
+    out = []
+    for model, rs in sorted(by.items()):
+        def values(key):
+            seen = []
+            for r in rs:
+                v = r.get(key)
+                if v is not None and v not in seen:
+                    seen.append(v)
+            return seen
+        line = {"model": model}
+        for key in ("max_tokens", "sampling", "effort"):
+            vs = values(key)
+            line[key] = " / ".join(v if isinstance(v, str) else json.dumps(v) for v in vs) if vs else "-"
+        qs = values("quant")
+        line["quant"] = qs[0] if len(qs) == 1 else ("-" if not qs else "mixed")
+        out.append(line)
+    return out
 
 
 def rescore(rows, tasks):
@@ -198,19 +336,29 @@ def summarize(rows, by="category"):
     return lines
 
 
-def table(lines, build=None, settings=None):
-    """The scorecard as Markdown."""
+def table(lines, build=None, settings=None, models=None):
+    """The scorecard as Markdown, with the settings of each model first."""
     out = []
     if build:
         out.append(f"Build: {build}")
     if settings:
         out.append(f"Settings: {settings}")
     by = lines[0]["by"] if lines else "category"
+    if models:
+        out += ["", "| model | max_tokens | sampling | effort | quant file | GB | " + " | ".join(QUANT_GROUPS) + " |",
+                "|---|---:|---|---|---|---:|" + "---|" * len(QUANT_GROUPS)]
+        for m in models:
+            q = m["quant"]
+            if isinstance(q, dict):
+                qcols = [q["file"], f"{q['size_gb']:.1f}"] + [q["groups"].get(g, "-") for g in QUANT_GROUPS]
+            else:
+                qcols = [q, "-"] + ["-"] * len(QUANT_GROUPS)
+            out.append("| " + " | ".join([m["model"], str(m["max_tokens"]), m["sampling"], m["effort"], *qcols]) + " |")
     out += ["", "wall s: seconds from request to the last token. It includes any wait for a swap or the "
             "queue: the router does not report that wait. out tok: completion tokens, thinking included.",
             "", f"| model | set | {by} | mean % | spread pp | runs | n | cut-offs | errors | wall s median | "
             "wall s p90 | out tok median | out tok p90 | out tok max | out tok sum |",
-            "|---|---|---|" + "---:|" * 13]
+            "|---|---|---|" + "---:|" * 12]
 
     def pct(x):
         return "-" if x is None else f"{100 * x:.1f}"
@@ -235,10 +383,16 @@ def main(argv=None):
     r.add_argument("--out", required=True)
     r.add_argument("--sets", default="x2", help="comma separated: s1, h, x2")
     r.add_argument("--runs", type=int, default=3)
-    r.add_argument("--max-tokens", type=int, default=16384)
+    r.add_argument("--max-tokens", type=int, default=32768)
     r.add_argument("--sampling", help='JSON, e.g. {"temperature": 0.6}; default: the model\'s production row')
+    r.add_argument("--effort", help='JSON added to every request as given, e.g. {"reasoning_effort": "high"} '
+                   'or {"chat_template_kwargs": {"enable_thinking": false}}')
+    r.add_argument("--quant", help="the JSON file `quant` wrote for the model, recorded in every row")
     r.add_argument("--only", help="comma separated task ids")
     r.add_argument("--timeout", type=float, default=7200, help="seconds per request")
+    qp = sub.add_parser("quant", help="file, size and quant type per tensor group, from the GGUF header")
+    qp.add_argument("model", help="the model GGUF (its first shard)")
+    qp.add_argument("--draft", help="a separate MTP draft GGUF")
     rp = sub.add_parser("report", help="the scorecard of result files, scored again by the current rules")
     rp.add_argument("files", nargs="+")
     rp.add_argument("--by", choices=["category", "kind"], default="category")
@@ -249,7 +403,11 @@ def main(argv=None):
         tasks = load_tasks(sets=set(a.sets.split(",")))
         if a.only:
             tasks = [t for t in tasks if t["id"] in set(a.only.split(","))]
-        run(tasks, a.url, a.model, a.out, a.runs, a.max_tokens, sampling_for(a.model, a.sampling), a.timeout)
+        quant = json.loads(Path(a.quant).read_text()) if a.quant else None
+        run(tasks, a.url, a.model, a.out, a.runs, a.max_tokens, sampling_for(a.model, a.sampling), a.timeout,
+            json.loads(a.effort) if a.effort else None, quant)
+    elif a.cmd == "quant":
+        print(json.dumps(gguf_quant(a.model, a.draft), indent=1))
     else:
         if not Q.sandbox_works():
             raise SystemExit("the code sandbox does not work here (needs unshare with user namespaces)")
@@ -258,7 +416,8 @@ def main(argv=None):
             with open(path) as f:
                 rows += [json.loads(line) for line in f]
         tasks = {t["id"]: t for t in load_tasks()}
-        print(table(summarize(rescore(rows, tasks), a.by), a.build, a.settings), end="")
+        scored = rescore(rows, tasks)
+        print(table(summarize(scored, a.by), a.build, a.settings, model_settings(scored)), end="")
 
 
 if __name__ == "__main__":

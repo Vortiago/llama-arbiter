@@ -8,6 +8,7 @@ import importlib.util
 import io
 import json
 import shutil
+import struct
 import subprocess
 import tempfile
 import threading
@@ -200,6 +201,17 @@ class Run(unittest.TestCase):
         self.assertEqual((b["model"], b["max_tokens"], b["temperature"], b["top_p"]), ("m", 99, 1.0, 0.9))
         self.assertEqual(b["messages"], [{"role": "user", "content": "What is 6 * 7?"}])
 
+    def test_effort_and_quant_go_into_request_and_row(self):
+        stub = Stub(good)
+        effort = {"reasoning_effort": "high", "chat_template_kwargs": {"enable_thinking": True}}
+        quant = {"file": "m.gguf", "size_gb": 1.0, "groups": {"experts": "Q8_0"}}
+        self.run_bench(stub, effort=effort, quant=quant)
+        stub.close()
+        b = stub.bodies[0]
+        self.assertEqual((b["reasoning_effort"], b["chat_template_kwargs"]), ("high", {"enable_thinking": True}))
+        r = rows(self.out)[0]
+        self.assertEqual((r["effort"], r["quant"], r["max_tokens"]), (effort, quant, 99))
+
     def test_resume_skips_finished_task_runs_and_retries_errors(self):
         calls = {"n": 0}
 
@@ -235,6 +247,60 @@ class Run(unittest.TestCase):
 def row(model, id_, rep, score, set_="x2", category="coding", **kw):
     return {"model": model, "id": id_, "rep": rep, "score": score, "set": set_, "category": category,
             "kind": "k", "finish": "stop", "content": "", **kw}
+
+
+def gguf_string(s):
+    b = s.encode()
+    return struct.pack("<Q", len(b)) + b
+
+
+def write_gguf(path, kv, tensors):
+    """A GGUF v3 header: kv of str/int values, tensors as (name, dims, type)."""
+    out = b"GGUF" + struct.pack("<IQQ", 3, len(tensors), len(kv) + 1)
+    for k, v in kv.items():
+        out += gguf_string(k)
+        out += struct.pack("<I", 8) + gguf_string(v) if isinstance(v, str) else struct.pack("<II", 4, v)
+    out += gguf_string("tokenizer.ggml.tokens") + struct.pack("<IIQ", 9, 8, 2) + gguf_string("a") + gguf_string("b")
+    for name, dims, typ in tensors:
+        out += gguf_string(name) + struct.pack("<I", len(dims)) + struct.pack(f"<{len(dims)}Q", *dims)
+        out += struct.pack("<IQ", typ, 0)
+    Path(path).write_bytes(out + b"\0" * 1000)
+
+
+class Quant(unittest.TestCase):
+    def test_types_per_tensor_group_from_gguf_metadata(self):
+        d = tmp()
+        kv = {"general.architecture": "qwen35moe", "qwen35moe.block_count": 3, "qwen35moe.nextn_predict_layers": 1}
+        write_gguf(d / "m-00001-of-00002.gguf", kv, [
+            ("token_embd.weight", [64, 100], 8),
+            ("blk.0.attn_q.weight", [64, 64], 8), ("blk.0.attn_norm.weight", [64], 0),
+            ("blk.0.ssm_out.weight", [64, 64], 8),
+            ("blk.0.ffn_up_exps.weight", [64, 32, 8], 12), ("blk.1.ffn_up_exps.weight", [64, 32, 8], 14),
+            ("blk.1.ffn_up_exps.weight2", [64, 32, 24], 12), ("blk.1.ffn_gate_inp_exps.weight", [2, 2], 0),
+            ("blk.0.ffn_up_shexp.weight", [64, 32], 8),
+        ])
+        write_gguf(d / "m-00002-of-00002.gguf", {}, [("blk.2.ffn_up_exps.weight", [64, 32, 8], 143),
+                                                    ("output.weight", [64, 100], 1)])
+        q = bench.gguf_quant(d / "m-00001-of-00002.gguf")
+        self.assertEqual(q["file"], "m-00001-of-00002.gguf")
+        self.assertEqual(q["shards"], 2)
+        self.assertAlmostEqual(q["size_gb"], sum(p.stat().st_size for p in d.iterdir()) / 1e9)
+        g = q["groups"]
+        self.assertEqual(g["embeddings"], "Q8_0")
+        self.assertEqual(g["attention"], "Q8_0")
+        self.assertEqual(g["experts"], "Q4_K 80%, Q6_K 20%")
+        self.assertEqual(g["shared_expert"], "Q8_0")
+        self.assertEqual(g["mtp"], "PTQ1_0")
+        self.assertEqual(g["output"], "F16")
+
+    def test_a_separate_draft_file_is_the_mtp_group(self):
+        d = tmp()
+        write_gguf(d / "m.gguf", {"general.architecture": "x", "x.block_count": 1},
+                   [("blk.0.ffn_up_exps.weight", [8, 8, 2], 8)])
+        write_gguf(d / "draft.gguf", {"general.architecture": "x", "x.block_count": 1},
+                   [("blk.0.ffn_up_exps.weight", [8, 8, 2], 30)])
+        q = bench.gguf_quant(d / "m.gguf", d / "draft.gguf")
+        self.assertEqual((q["groups"]["experts"], q["groups"]["mtp"], q["draft"]), ("Q8_0", "BF16", "draft.gguf"))
 
 
 class Report(unittest.TestCase):
@@ -281,6 +347,19 @@ class Report(unittest.TestCase):
         text = bench.table([line])
         self.assertIn("| 5.5 | 9.0 | 550 | 900 | 1000 | 5500 |", text)
         self.assertIn("includes", text)
+
+    def test_a_table_of_model_settings(self):
+        q = {"file": "m.gguf", "size_gb": 36.9, "groups": {"experts": "Q8_0", "attention": "Q8_0",
+                                                           "shared_expert": "Q8_0", "embeddings": "Q8_0", "mtp": "BF16"}}
+        rs = [row("m", "a", 0, 1.0, max_tokens=32768, sampling={"temperature": 1.0},
+                  effort={"reasoning_effort": "high"}, quant=q)]
+        text = bench.table(bench.summarize(rs, by="category"), models=bench.model_settings(rs))
+        self.assertIn('| m | 32768 | {"temperature": 1.0} | {"reasoning_effort": "high"} | m.gguf | 36.9 | '
+                      'Q8_0 | Q8_0 | Q8_0 | Q8_0 | BF16 |', text)
+
+    def test_old_rows_without_settings_show_a_dash(self):
+        self.assertEqual(bench.model_settings([row("m", "a", 0, 1.0)]),
+                         [{"model": "m", "max_tokens": "-", "sampling": "-", "effort": "-", "quant": "-"}])
 
     def test_tokens_come_from_the_row_or_its_usage(self):
         self.assertEqual(bench.output_tokens({"completion_tokens": 7, "usage": {"completion_tokens": 9}}), 7)
