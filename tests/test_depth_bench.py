@@ -80,5 +80,28 @@ class SlotDir(unittest.TestCase):
         self.assertEqual(depth_bench.slot_name("b", 32768), "depth-bench-b-32768.bin")
 
 
+class Sampling(unittest.TestCase):
+    def test_a_rep_sends_the_sampling_it_is_given(self):
+        sent = []
+
+        def fake(url, path, body, timeout=900):
+            sent.append((path, body))
+            return {"timings": {}} if path == "/completion" else {"n_restored": 1}
+
+        real = depth_bench.post, depth_bench.gen_bench.post
+        depth_bench.post = depth_bench.gen_bench.post = fake
+        try:
+            depth_bench.run_rep("", 0, "pre", "q", 1, "s.bin",
+                                depth_bench.gen_bench.sampling(1.0, {"top_p": 1.0, "top_k": 0}), 1, 8)
+        finally:
+            depth_bench.post, depth_bench.gen_bench.post = real
+        body = dict(sent)["/completion"]
+        self.assertEqual((body["top_p"], body["top_k"], body["temperature"]), (1.0, 0, 1.0))
+
+    def test_the_tool_takes_the_sampling_args(self):
+        a = depth_bench.parser().parse_args(["u", "--slot-dir", "d", "--top-p", "1.0", "--min-p", "0.005"])
+        self.assertEqual(depth_bench.gen_bench.sampling_overrides(a), {"top_p": 1.0, "min_p": 0.005})
+
+
 if __name__ == "__main__":
     unittest.main()
