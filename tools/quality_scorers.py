@@ -86,3 +86,33 @@ def sandbox_works():
     """Whether run_sandboxed can run code here. A bench run checks this
     first: a broken sandbox would score every code task 0."""
     return run_sandboxed("import json\nprint(json.dumps('ok'))", []) == "ok"
+
+
+def answer_line(text):
+    """The text after the last `ANSWER:`, or None."""
+    m = re.findall(r"ANSWER:\s*(.+)", text)
+    return m[-1].strip() if m else None
+
+
+def _norm_answer(s):
+    s = s.strip().strip("`*. ").lower().replace(" ", "").replace(",", "")
+    if s[:1].isdigit():
+        s = re.sub(r"(seconds|second|s)$", "", s)
+    return s.rstrip("()")
+
+
+def score_answer(sc, text):
+    a = answer_line(text)
+    if a is None:
+        return 0.0
+    return 1.0 if _norm_answer(a) in {_norm_answer(w) for w in sc["want"]} else 0.0
+
+
+METHODS = {
+    "answer": score_answer,
+}
+
+
+def score(scoring, text):
+    """The score of reply `text` under a task's scoring table."""
+    return float(METHODS[scoring["method"]](scoring, text or ""))

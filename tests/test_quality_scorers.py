@@ -66,5 +66,31 @@ class Sandbox(unittest.TestCase):
         self.assertTrue(Q.sandbox_works())
 
 
+class Answer(unittest.TestCase):
+    S = {"method": "answer", "want": ["400"]}
+
+    def test_oracle(self):
+        self.assertEqual(Q.score(self.S, "Work...\nANSWER: 400"), 1.0)
+
+    def test_empty_and_wrong(self):
+        self.assertEqual(Q.score(self.S, ""), 0.0)
+        self.assertEqual(Q.score(self.S, "ANSWER: 401"), 0.0)
+        self.assertEqual(Q.score(self.S, "The answer is 400."), 0.0)
+
+    def test_the_last_answer_line_counts(self):
+        self.assertEqual(Q.score(self.S, "ANSWER: 400\nno wait\nANSWER: 399"), 0.0)
+        self.assertEqual(Q.score(self.S, "ANSWER: 399\nno wait\nANSWER: 400"), 1.0)
+
+    def test_markup_case_spaces_and_commas_do_not_count(self):
+        self.assertEqual(Q.score({"method": "answer", "want": ["133496"]}, "ANSWER: **133,496**."), 1.0)
+        self.assertEqual(Q.score({"method": "answer", "want": ["Tuesday"]}, "ANSWER: `TUESDAY`"), 1.0)
+        self.assertEqual(Q.score({"method": "answer", "want": ["Nils, Ola, Per"]}, "ANSWER: nils,ola,per"), 1.0)
+
+    def test_a_number_may_carry_seconds_and_a_name_may_carry_a_call(self):
+        self.assertEqual(Q.score({"method": "answer", "want": ["15"]}, "ANSWER: 15 seconds"), 1.0)
+        self.assertEqual(Q.score({"method": "answer", "want": ["release"]}, "ANSWER: release()"), 1.0)
+        self.assertEqual(Q.score({"method": "answer", "want": ["s"]}, "ANSWER: s"), 1.0)
+
+
 if __name__ == "__main__":
     unittest.main()
