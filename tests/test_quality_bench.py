@@ -70,7 +70,7 @@ class Stub:
     """An OpenAI-compatible chat endpoint. reply(body) gives (content,
     finish_reason), or raises to answer HTTP 500."""
 
-    def __init__(self, reply):
+    def __init__(self, reply, headers=None, timings=None):
         self.bodies = []
         stub = self
 
@@ -91,8 +91,10 @@ class Stub:
                                                "finish_reason": finish}],
                                   "usage": {"completion_tokens": 7, "prompt_tokens": 3,
                                             "completion_tokens_details": {"reasoning_tokens": 2}},
-                                  "timings": {"predicted_per_second": 20.0}}).encode()
+                                  "timings": timings or {"predicted_per_second": 20.0}}).encode()
                 self.send_response(200)
+                for k, v in (headers or {}).items():
+                    self.send_header(k, v)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(out)))
                 self.end_headers()
@@ -192,6 +194,25 @@ class Run(unittest.TestCase):
             self.assertIn("wall_s", r)
             self.assertEqual(r["timings"], {"predicted_per_second": 20.0})
             self.assertEqual((r["completion_tokens"], r["prompt_tokens"], r["reasoning_tokens"]), (7, 3, 2))
+
+    def test_the_routers_wait_and_the_servers_timings_go_into_the_row(self):
+        stub = Stub(good, headers={"X-Router-Queue-Ms": "1500", "X-Router-Swap-Ms": "40000",
+                                   "X-Router-Wait-Ms": "41500"},
+                    timings={"prompt_ms": 250.5, "predicted_ms": 9000.0})
+        self.run_bench(stub)
+        stub.close()
+        r = rows(self.out)[0]
+        self.assertEqual((r["queue_ms"], r["swap_ms"], r["wait_ms"]), (1500, 40000, 41500))
+        self.assertEqual((r["prompt_ms"], r["predicted_ms"]), (250.5, 9000.0))
+        self.assertAlmostEqual(r["model_s"], r["wall_s"] - 41.5, delta=0.11)
+
+    def test_without_the_routers_headers_there_is_no_model_time(self):
+        stub = Stub(good)
+        self.run_bench(stub)
+        stub.close()
+        r = rows(self.out)[0]
+        self.assertEqual((r["queue_ms"], r["swap_ms"], r["wait_ms"], r["model_s"]), (None,) * 4)
+        self.assertEqual((r["prompt_ms"], r["predicted_ms"]), (None, None))
 
     def test_the_request_carries_model_sampling_and_max_tokens(self):
         stub = Stub(good)

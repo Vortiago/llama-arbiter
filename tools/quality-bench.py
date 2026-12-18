@@ -98,13 +98,28 @@ def chat(url, model, prompt, sampling, max_tokens, timeout, effort=None):
     t = time.time()
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         r = json.load(resp)
+        waits = router_wait(resp.headers)
+    wall = time.time() - t
     msg = r["choices"][0]["message"]
     usage = r.get("usage") or {}
+    timings = r.get("timings") or {}
     return {"content": msg.get("content") or "", "reasoning_len": len(msg.get("reasoning_content") or ""),
-            "finish": r["choices"][0].get("finish_reason"), "wall_s": round(time.time() - t, 1),
+            "finish": r["choices"][0].get("finish_reason"), "wall_s": round(wall, 1),
+            **waits,
+            "model_s": None if waits["wait_ms"] is None else round(wall - waits["wait_ms"] / 1000, 1),
+            "prompt_ms": timings.get("prompt_ms"), "predicted_ms": timings.get("predicted_ms"),
             "prompt_tokens": usage.get("prompt_tokens"), "completion_tokens": usage.get("completion_tokens"),
             "reasoning_tokens": (usage.get("completion_tokens_details") or {}).get("reasoning_tokens"),
             "usage": usage, "timings": r.get("timings")}
+
+
+def router_wait(headers):
+    """queue_ms, swap_ms and wait_ms from the router's X-Router-*-Ms
+    headers; None where a header is missing (no router in front)."""
+    def ms(name):
+        v = headers.get(f"X-Router-{name}-Ms")
+        return int(v) if v is not None else None
+    return {"queue_ms": ms("Queue"), "swap_ms": ms("Swap"), "wait_ms": ms("Wait")}
 
 
 def done_runs(out):
