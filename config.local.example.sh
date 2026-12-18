@@ -292,6 +292,13 @@
 # gathers, and permute+Hadamard. Two runs in reverse order: 25.45 -> 25.2
 # ms/step, gen-bench 81.4/86.5 -> 82.1/87.1, depth 4k/32k 85.6/71.1 ->
 # 86.5/71.8 tok/s, same temp-0 replies (run/exp/bonsai-opt/e2e/batch7-r*).
+# Since 18 Dec 2026 05:09 gpu_bonsai's SERVER_MTP is the one build,
+# llama.cpp-rel10-one (e14727229 + core + I1 P1 Q1, tree 3f1fcc5a), with no
+# LD_LIBRARY_PATH: the binary's RUNPATH finds its own libs, and a path in
+# the row leaks into every test server started from that env. Two runs in
+# reverse order against batch7: same temp-0 replies, 25.23 -> 25.35
+# ms/step (+0.5%), gen-bench 81.8/86.9 -> 81.3/86.5, prefill equal, 194
+# MiB less VRAM at start (run/exp/rel10-gate/e2e/bonsai-one).
 #
 # koishi sets CARD_TURN=900 (the default): one user switches models by the
 # kind of work, and a swap takes up to 100 s, so long turns beat short waits.
