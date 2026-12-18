@@ -8,7 +8,7 @@ score each reply by fixed rules, and write a scorecard.
                          [--sampling JSON] [--effort JSON] [--quant quant.json]
                          [--only ID,ID]
     quality-bench.py report FILE.jsonl ... [--by category|kind]
-                         [--build TEXT] [--settings TEXT]
+                         [--build TEXT] [--settings TEXT] [--judge judge.json]
     quality-bench.py judge-pack FILE.jsonl ... --out DIR [--set x2] [--seed N]
                          [--kinds KIND,KIND]
     quality-bench.py judge-score PACKET_DIR VERDICT_DIR [--out judge.json]
@@ -360,8 +360,9 @@ def summarize(rows, by="category"):
     return lines
 
 
-def table(lines, build=None, settings=None, models=None):
-    """The scorecard as Markdown, with the settings of each model first."""
+def table(lines, build=None, settings=None, models=None, judge=None):
+    """The scorecard as Markdown, with the settings of each model first.
+    `judge` (judge-score's output) adds a judge win % column."""
     out = []
     if build:
         out.append(f"Build: {build}")
@@ -381,9 +382,10 @@ def table(lines, build=None, settings=None, models=None):
     out += ["", "time s: seconds from request to the last token, less the router's wait for the queue and "
             "for swaps (X-Router-Wait-Ms). * marks a group where some rows have no wait: their time is "
             "wall time, which includes any wait. out tok: completion tokens, thinking included.",
-            "", f"| model | set | {by} | mean % | spread pp | runs | n | cut-offs | errors | time s median | "
+            *(["", "judge %: the blind pairwise judge's win % (judge-score), runs pooled."] if judge else []),
+            "", f"| model | set | {by} | mean % | {'judge % | ' if judge else ''}spread pp | runs | n | cut-offs | errors | time s median | "
             "time s p90 | out tok median | out tok p90 | out tok max | out tok sum |",
-            "|---|---|---|" + "---:|" * 12]
+            "|---|---|---|" + "---:|" * (13 if judge else 12)]
 
     def pct(x):
         return "-" if x is None else f"{100 * x:.1f}"
@@ -395,7 +397,8 @@ def table(lines, build=None, settings=None, models=None):
         mark = "*" if x.get("time_from_wall") and x.get(key) is not None else ""
         return num(x.get(key), ".1f") + mark
     for x in lines:
-        out.append(f"| {x['model']} | {x['set']} | {x['group']} | {pct(x['mean'])} | {pct(x['spread'])} | "
+        jcol = f"{J.report_cell(judge, x)} | " if judge else ""
+        out.append(f"| {x['model']} | {x['set']} | {x['group']} | {pct(x['mean'])} | {jcol}{pct(x['spread'])} | "
                    f"{x['runs']} | {x['n']} | {x['cutoffs']} | {x['errors']} | "
                    f"{secs(x, 'time_median')} | {secs(x, 'time_p90')} | "
                    f"{num(x.get('out_median'), '.0f')} | {num(x.get('out_p90'), '.0f')} | "
@@ -435,6 +438,7 @@ def main(argv=None):
     rp.add_argument("--by", choices=["category", "kind"], default="category")
     rp.add_argument("--build", help="the llama.cpp build the runs used")
     rp.add_argument("--settings", help="the settings the runs used")
+    rp.add_argument("--judge", help="the JSON file of judge-score: adds a judge % column")
     js = sub.add_parser("judge-score", help="scores from the judges' verdicts, unblinded by the key")
     js.add_argument("packet_dir", help="the --out dir of judge-pack (holds key.json)")
     js.add_argument("verdict_dir", help="holds <task id>.jsonl per packet")
@@ -470,7 +474,8 @@ def main(argv=None):
         rows = read_rows(a.files)
         tasks = {t["id"]: t for t in load_tasks()}
         scored = rescore(rows, tasks)
-        print(table(summarize(scored, a.by), a.build, a.settings, model_settings(scored)), end="")
+        judge = json.loads(Path(a.judge).read_text()) if a.judge else None
+        print(table(summarize(scored, a.by), a.build, a.settings, model_settings(scored), judge), end="")
 
 
 if __name__ == "__main__":

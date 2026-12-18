@@ -346,3 +346,11 @@ def table(result):
             out.append(f"| {b['set']} | {b['group']} | {b['n']} | {sp} |")
     return "\n".join(out) + "\n"
 
+
+def report_cell(judge, line):
+    """The judge's win % for one scorecard line: its model, set and group.
+    Several efforts are joined by ' / '; none is '-'."""
+    rates = [r["win_rate"] for r in judge["rows"]
+             if r["level"] == "model" and r["by"] == line["by"] and r["set"] == line["set"]
+             and r["group"] == line["group"] and r["model"] == line["model"]]
+    return " / ".join(f"{100 * x:.1f}" for x in rates) if rates else "-"

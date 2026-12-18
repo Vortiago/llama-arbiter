@@ -314,6 +314,20 @@ class Score(unittest.TestCase):
         self.assertIn("| m | {} | x2 | pm | 100.0 |", buf.getvalue())
 
 
+class Report(unittest.TestCase):
+    def test_the_report_gets_a_judge_column_per_category(self):
+        judge = {"rows": [{"level": "model", "by": "category", "set": "x2", "group": "pm", "model": "m",
+                           "effort": {}, "rep": None, "win_rate": 0.625, "bt": 1.2, "comparisons": 8}]}
+        rows = [{"model": "m", "id": "s01", "rep": 0, "score": 1.0, "set": "x2", "category": "pm", "kind": "stories"},
+                {"model": "m", "id": "f01", "rep": 0, "score": 0.5, "set": "x2", "category": "coding",
+                 "kind": "feature"}]
+        text = bench.table(bench.summarize(rows), judge=judge)
+        self.assertIn("| mean % | judge % |", text)
+        self.assertIn("| m | x2 | pm | 100.0 | 62.5 |", text)
+        self.assertIn("| m | x2 | coding | 50.0 | - |", text)
+        self.assertNotIn("judge %", bench.table(bench.summarize(rows)))
+
+
 class BradleyTerry(unittest.TestCase):
     def test_strengths_of_a_known_case(self):
         games = ([("x", "y", "x")] + [("x", "y", "y")] * 2 + [("x", "z", "x")] + [("x", "z", "z")] * 4
