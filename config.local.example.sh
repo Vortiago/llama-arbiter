@@ -285,6 +285,13 @@
 # Two rounds: gen-bench +2..+11% in 9 of 10 cells, depth step 38.8 -> 35.3
 # ms at 4k and 41.3 -> 37.6 at 32k, same temp-0 replies
 # (run/exp/qwen-opt/e2e/q4-d2t-r1).
+# Since 18 Dec 2026 06:16 gpu_q4's SERVER_MTP is the one build,
+# llama.cpp-rel10-one (core/0052 carries the d2t port), same shard. Two runs
+# in reverse order against exp-qwen-opt1: gen-bench 36.1/35.8 -> 36.1/35.9
+# ms/step, depth within the 5% A-A spread, prefill +0.6%, 338 MiB less VRAM
+# (run/exp/rel10-gate/e2e/q4). Temp-0 replies differ: KLD against rel9.2
+# at ubatch 4 is 0.0212, the same as rel9.2 ubatch 4 against its own
+# ubatch 512 (0.0210); PPL ratio 0.9998 (run/exp/rel10-gate/kld/q4).
 # Since 17 Dec 2026 gpu_bonsai's SERVER_MTP is exp-bonsai-batch7/bin-c3b
 # with LD_LIBRARY_PATH set to the same dir. That is the snapshot measured,
 # byte for byte. batch7 = batch6 + four fusions: grouped PTQ1_0 mat-vecs
