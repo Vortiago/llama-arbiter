@@ -95,9 +95,12 @@ def chat(url, model, prompt, sampling, max_tokens, timeout):
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         r = json.load(resp)
     msg = r["choices"][0]["message"]
+    usage = r.get("usage") or {}
     return {"content": msg.get("content") or "", "reasoning_len": len(msg.get("reasoning_content") or ""),
-            "finish": r["choices"][0].get("finish_reason"), "usage": r.get("usage"),
-            "timings": r.get("timings"), "wall_s": round(time.time() - t, 1)}
+            "finish": r["choices"][0].get("finish_reason"), "wall_s": round(time.time() - t, 1),
+            "prompt_tokens": usage.get("prompt_tokens"), "completion_tokens": usage.get("completion_tokens"),
+            "reasoning_tokens": (usage.get("completion_tokens_details") or {}).get("reasoning_tokens"),
+            "usage": usage, "timings": r.get("timings")}
 
 
 def done_runs(out):
@@ -153,6 +156,19 @@ def rescore(rows, tasks):
     return out
 
 
+def output_tokens(r):
+    """Completion tokens, thinking included, of a row."""
+    if r.get("completion_tokens") is not None:
+        return r["completion_tokens"]
+    return (r.get("usage") or {}).get("completion_tokens")
+
+
+def p90(values):
+    """Nearest rank."""
+    v = sorted(values)
+    return v[-(-9 * len(v) // 10) - 1]
+
+
 def summarize(rows, by="category"):
     """One line per model, set and category (or kind). The last row of a
     task run counts. Rows with an error are counted, not scored. spread is
@@ -168,12 +184,17 @@ def summarize(rows, by="category"):
         ok = [r for r in rs if not r.get("error")]
         reps = sorted({r["rep"] for r in ok})
         per_run = [statistics.mean(r["score"] for r in ok if r["rep"] == k) for k in reps]
+        wall = [r["wall_s"] for r in ok if r.get("wall_s") is not None]
+        out = [x for x in map(output_tokens, ok) if x is not None]
         lines.append({"model": model, "set": set_, "group": group, "by": by,
                       "mean": statistics.mean(r["score"] for r in ok) if ok else None,
                       "spread": max(per_run) - min(per_run) if len(per_run) > 1 else None,
                       "runs": len(reps), "n": len(ok),
                       "cutoffs": sum(1 for r in ok if r.get("finish") == "length"),
-                      "errors": len(rs) - len(ok)})
+                      "errors": len(rs) - len(ok),
+                      "wall_median": statistics.median(wall) if wall else None, "wall_p90": p90(wall) if wall else None,
+                      "out_median": statistics.median(out) if out else None, "out_p90": p90(out) if out else None,
+                      "out_max": max(out) if out else None, "out_sum": sum(out) if out else None})
     return lines
 
 
@@ -185,14 +206,23 @@ def table(lines, build=None, settings=None):
     if settings:
         out.append(f"Settings: {settings}")
     by = lines[0]["by"] if lines else "category"
-    out += ["", f"| model | set | {by} | mean % | spread pp | runs | n | cut-offs | errors |",
-            "|---|---|---|---:|---:|---:|---:|---:|---:|"]
+    out += ["", "wall s: seconds from request to the last token. It includes any wait for a swap or the "
+            "queue: the router does not report that wait. out tok: completion tokens, thinking included.",
+            "", f"| model | set | {by} | mean % | spread pp | runs | n | cut-offs | errors | wall s median | "
+            "wall s p90 | out tok median | out tok p90 | out tok max | out tok sum |",
+            "|---|---|---|" + "---:|" * 13]
 
     def pct(x):
         return "-" if x is None else f"{100 * x:.1f}"
+
+    def num(x, fmt):
+        return "-" if x is None else format(x, fmt)
     for x in lines:
         out.append(f"| {x['model']} | {x['set']} | {x['group']} | {pct(x['mean'])} | {pct(x['spread'])} | "
-                   f"{x['runs']} | {x['n']} | {x['cutoffs']} | {x['errors']} |")
+                   f"{x['runs']} | {x['n']} | {x['cutoffs']} | {x['errors']} | "
+                   f"{num(x.get('wall_median'), '.1f')} | {num(x.get('wall_p90'), '.1f')} | "
+                   f"{num(x.get('out_median'), '.0f')} | {num(x.get('out_p90'), '.0f')} | "
+                   f"{num(x.get('out_max'), '.0f')} | {num(x.get('out_sum'), '.0f')} |")
     return "\n".join(out).lstrip("\n") + "\n"
 
 

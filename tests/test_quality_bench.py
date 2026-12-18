@@ -88,7 +88,8 @@ class Stub:
                     return
                 out = json.dumps({"choices": [{"message": {"content": content, "reasoning_content": "hm"},
                                                "finish_reason": finish}],
-                                  "usage": {"completion_tokens": 7},
+                                  "usage": {"completion_tokens": 7, "prompt_tokens": 3,
+                                            "completion_tokens_details": {"reasoning_tokens": 2}},
                                   "timings": {"predicted_per_second": 20.0}}).encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
@@ -189,6 +190,7 @@ class Run(unittest.TestCase):
             self.assertEqual((r["set"], r["model"]), ("t", "m"))
             self.assertIn("wall_s", r)
             self.assertEqual(r["timings"], {"predicted_per_second": 20.0})
+            self.assertEqual((r["completion_tokens"], r["prompt_tokens"], r["reasoning_tokens"]), (7, 3, 2))
 
     def test_the_request_carries_model_sampling_and_max_tokens(self):
         stub = Stub(good)
@@ -262,11 +264,28 @@ class Report(unittest.TestCase):
         text = bench.table(bench.summarize(rs, by="category"), build="rel10-one", settings="max_tokens 16384")
         self.assertIn("rel10-one", text)
         self.assertIn("max_tokens 16384", text)
-        self.assertIn("| m | x2 | coding | 75.0 | 50.0 | 2 | 2 | 0 | 0 |", text)
+        self.assertIn("| m | x2 | coding | 75.0 | 50.0 | 2 | 2 | 0 | 0 | - | - | - | - | - | - |", text)
 
     def test_one_run_has_no_spread(self):
         text = bench.table(bench.summarize([row("m", "a", 0, 1.0)], by="category"))
-        self.assertIn("| m | x2 | coding | 100.0 | - | 1 | 1 | 0 | 0 |", text)
+        self.assertIn("| m | x2 | coding | 100.0 | - | 1 | 1 | 0 | 0 | - | - | - | - | - | - |", text)
+
+    def test_time_and_output_per_task(self):
+        rs = [row("m", str(i), 0, 1.0, wall_s=float(i), usage={"completion_tokens": 100 * i, "prompt_tokens": 5})
+              for i in range(1, 11)]
+        rs.append(row("m", "e", 0, 0.0, error="boom", wall_s=999.0))
+        [line] = bench.summarize(rs, by="category")
+        self.assertEqual((line["wall_median"], line["wall_p90"]), (5.5, 9.0))
+        self.assertEqual((line["out_median"], line["out_p90"], line["out_max"], line["out_sum"]),
+                         (550, 900, 1000, 5500))
+        text = bench.table([line])
+        self.assertIn("| 5.5 | 9.0 | 550 | 900 | 1000 | 5500 |", text)
+        self.assertIn("includes", text)
+
+    def test_tokens_come_from_the_row_or_its_usage(self):
+        self.assertEqual(bench.output_tokens({"completion_tokens": 7, "usage": {"completion_tokens": 9}}), 7)
+        self.assertEqual(bench.output_tokens({"usage": {"completion_tokens": 9}}), 9)
+        self.assertIsNone(bench.output_tokens({}))
 
     def test_rescore_uses_the_current_rules(self):
         tasks = {t["id"]: t for t in bench.load_tasks(task_dir(ANSWER_TASK))}
