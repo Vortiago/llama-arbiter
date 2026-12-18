@@ -425,6 +425,24 @@ class Lifecycle(unittest.TestCase):
         self.assertTrue(alive(self.pid("a0")))
         self.assertTrue(self.ram.exists())
 
+    def warmups(self):
+        log = self.root / "curl.log"
+        return [line for line in log.read_text().splitlines()
+                if line.endswith("/completion")] if log.exists() else []
+
+    def test_a_restart_warms_the_expert_split(self):
+        """Unwarmed, the first real prefill paid the expert pin (about a
+        minute). The router marked the backend down: 503s (18 Dec 2026)."""
+        done = self.lib("restart_backend a0 1 lives.sh LLAMA_MOE_SPLIT=4096")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(self.warmups(), ["http://127.0.0.1:1/completion"])
+
+    def test_a_swap_warms_each_backend_once(self):
+        done = self.lib('backend_rows() { echo "a0 1 lives.sh ALIAS=alpha LLAMA_MOE_SPLIT=4096"; }; '
+                        "start_backends alpha")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(self.warmups(), ["http://127.0.0.1:1/completion"])
+
     def test_a_backend_that_dies_at_load_fails_its_restart(self):
         done = self.lib("restart_backend a0 1 dies.sh", HEALTH="7")
         self.assertNotEqual(done.returncode, 0)
