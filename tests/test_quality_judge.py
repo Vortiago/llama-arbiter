@@ -201,6 +201,138 @@ class Pack(unittest.TestCase):
         self.assertIn("head of finance", (d / "j" / "packets" / "s01.md").read_text())
 
 
+def keyed(labels, kind="stories", category="pm", lengths=None):
+    """A packet key: labels maps a label to a model name, 'reference' or 'weak'."""
+    who = {k: ({"calibration": v} if v in ("reference", "weak") else {"model": v, "effort": {}, "rep": 0})
+           for k, v in labels.items()}
+    names = sorted(labels)
+    return {"set": "x2", "category": category, "kind": kind, "labels": who,
+            "lengths": lengths or {k: 10 for k in names},
+            "pairs": [f"{a}-{b}" for a in names for b in names if a != b]}
+
+
+def verdicts(packet, prefer):
+    """Verdicts where the earlier label in `prefer` wins every pair."""
+    out = []
+    for pair in packet["pairs"]:
+        a, b = pair.split("-")
+        out.append({"pair": pair, "winner": a if prefer.index(a) < prefer.index(b) else b, "reason": "r"})
+    return out
+
+
+def write(d, verdict_map):
+    for pid, vs in verdict_map.items():
+        (d / f"{pid}.jsonl").write_text("".join(json.dumps(v) + "\n" for v in vs))
+
+
+class Agreement(unittest.TestCase):
+    def test_a_win_needs_both_orders_to_agree(self):
+        vs = [{"pair": "A-B", "winner": "A"}, {"pair": "B-A", "winner": "A"},
+              {"pair": "A-C", "winner": "A"}, {"pair": "C-A", "winner": "C"},
+              {"pair": "B-C", "winner": "tie"}, {"pair": "C-B", "winner": "B"}]
+        self.assertEqual(J.outcomes(vs), {("A", "B"): "A", ("A", "C"): None, ("B", "C"): None})
+
+    def test_verdicts_must_match_the_packet(self):
+        p = keyed({"A": "m", "B": "n"})
+        good = [{"pair": "A-B", "winner": "A"}, {"pair": "B-A", "winner": "tie"}]
+        self.assertIsNone(J.check(p, good))
+        self.assertIn("missing", J.check(p, good[:1]))
+        self.assertIn("twice", J.check(p, good + good[:1]))
+        self.assertIn("winner", J.check(p, [good[0], {"pair": "B-A", "winner": "C"}]))
+        self.assertIn("pair", J.check(p, good + [{"pair": "A-C", "winner": "A"}]))
+
+
+class Score(unittest.TestCase):
+    def setUp(self):
+        self.key = {"packets": {"s01": keyed({"A": "m", "B": "n", "C": "reference", "D": "weak"}),
+                                "s02": keyed({"A": "n", "B": "m", "C": "reference", "D": "weak"})}}
+
+    def score(self, verdict_map):
+        d = tmp()
+        write(d, verdict_map)
+        return J.score(self.key, d)
+
+    def rows(self, result, level="model", by="category"):
+        return {r["model"]: r for r in result["rows"] if r["level"] == level and r["by"] == by}
+
+    def test_unblinded_win_rates_per_model_and_category(self):
+        p1, p2 = self.key["packets"]["s01"], self.key["packets"]["s02"]
+        result = self.score({"s01": verdicts(p1, "CABD"), "s02": verdicts(p2, "CBAD")})
+        rows = self.rows(result)
+        self.assertEqual((rows["m"]["wins"], rows["m"]["comparisons"], rows["m"]["win_rate"]), (2, 2, 1.0))
+        self.assertEqual((rows["n"]["win_rate"], rows["n"]["group"]), (0.0, "pm"))
+        self.assertEqual(set(rows), {"m", "n"})
+        self.assertEqual((result["judged"], result["dropped"]), (2, []))
+
+    def test_a_tie_counts_half(self):
+        p1 = self.key["packets"]["s01"]
+        vs = [dict(v, winner="tie") if set(v["pair"].split("-")) == {"A", "B"} else v for v in verdicts(p1, "CABD")]
+        rows = self.rows(self.score({"s01": vs}))
+        self.assertEqual((rows["m"]["ties"], rows["m"]["win_rate"]), (1, 0.5))
+
+    def test_a_packet_that_ranks_the_weak_answer_above_the_reference_is_dropped(self):
+        p1, p2 = self.key["packets"]["s01"], self.key["packets"]["s02"]
+        result = self.score({"s01": verdicts(p1, "DABC"), "s02": verdicts(p2, "CBAD")})
+        self.assertEqual((result["judged"], result["dropped"]), (1, ["s01"]))
+        self.assertEqual(self.rows(result)["m"]["comparisons"], 1)
+
+    def test_invalid_and_missing_verdicts_are_reported_not_scored(self):
+        p1 = self.key["packets"]["s01"]
+        result = self.score({"s01": verdicts(p1, "CABD")[1:]})
+        self.assertEqual(result["missing"], ["s02"])
+        self.assertIn("s01", result["invalid"])
+        self.assertEqual(result["judged"], 0)
+
+    def test_rows_per_run_and_per_kind(self):
+        p1 = self.key["packets"]["s01"]
+        result = self.score({"s01": verdicts(p1, "CABD")})
+        self.assertEqual(self.rows(result, level="run")["m"]["rep"], 0)
+        self.assertEqual(self.rows(result, by="kind")["m"]["group"], "stories")
+
+    def test_length_bias_is_the_rank_correlation_of_win_rate_and_length(self):
+        names = {k: f"m{k}" for k in "ABCDE"}
+        p = keyed({**names, "F": "reference", "G": "weak"},
+                  lengths={"A": 50, "B": 40, "C": 30, "D": 20, "E": 10, "F": 1, "G": 1000})
+        self.key = {"packets": {"s01": p}}
+        result = self.score({"s01": verdicts(p, "FABCDEG")})
+        [bias] = [b for b in result["length_bias"] if b["group"] == "pm"]
+        self.assertAlmostEqual(bias["spearman"], 1.0)
+        self.assertEqual(bias["n"], 5)
+
+    def test_the_command_writes_the_scores_and_a_table(self):
+        d = tmp()
+        (d / "key.json").write_text(json.dumps(self.key))
+        (d / "v").mkdir()
+        p1, p2 = self.key["packets"]["s01"], self.key["packets"]["s02"]
+        write(d / "v", {"s01": verdicts(p1, "DABC"), "s02": verdicts(p2, "CBAD")})
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            bench.main(["judge-score", str(d), str(d / "v"), "--out", str(d / "judge.json")])
+        result = json.loads((d / "judge.json").read_text())
+        self.assertEqual(result["dropped"], ["s01"])
+        self.assertIn("1 of 2 packets dropped by calibration", buf.getvalue())
+        self.assertIn("| m | {} | x2 | pm | 100.0 |", buf.getvalue())
+
+
+class BradleyTerry(unittest.TestCase):
+    def test_strengths_of_a_known_case(self):
+        games = ([("x", "y", "x")] + [("x", "y", "y")] * 2 + [("x", "z", "x")] + [("x", "z", "z")] * 4
+                 + [("y", "z", "y")] + [("y", "z", "z")] * 2)
+        s = J.bradley_terry(games)
+        self.assertAlmostEqual(s["y"] / s["x"], 2.0, places=6)
+        self.assertAlmostEqual(s["z"] / s["x"], 4.0, places=6)
+        self.assertAlmostEqual(sum(s.values()) / 3, 1.0)
+
+    def test_a_tie_is_half_a_win_each(self):
+        s = J.bradley_terry([("x", "y", None), ("x", "y", None)])
+        self.assertAlmostEqual(s["x"], s["y"])
+
+    def test_spearman(self):
+        self.assertAlmostEqual(J.spearman([1, 2, 3, 4], [10, 20, 30, 40]), 1.0)
+        self.assertAlmostEqual(J.spearman([1, 2, 3, 4], [4, 3, 2, 1]), -1.0)
+        self.assertIsNone(J.spearman([1, 1, 1], [1, 2, 3]))
+
+
 class Weak(unittest.TestCase):
     def test_a_code_task_with_a_source_gets_the_source_unchanged(self):
         t = task("f01", kind="feature", reference="```python\ndef f(): return 2\n```", source="\ndef f(): return 1\n")

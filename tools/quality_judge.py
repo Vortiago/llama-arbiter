@@ -154,3 +154,195 @@ def pack(tasks, rows, out, seed=None, kinds=None, render=None):
                                    "lengths": {n: len(text) for n, text in texts.items()}, "pairs": pairs}
     (out / "key.json").write_text(json.dumps(key, indent=1, ensure_ascii=False) + "\n")
     return key
+
+
+def check(packet, verdicts):
+    """None if the verdicts judge every pair of the packet once, each with
+    a winner from its pair or 'tie'; else what is wrong."""
+    want = set(packet["pairs"])
+    seen = set()
+    for v in verdicts:
+        pair = v.get("pair")
+        if pair not in want:
+            return f"pair {pair!r} is not in the packet"
+        if pair in seen:
+            return f"pair {pair} is judged twice"
+        seen.add(pair)
+        if v.get("winner") not in (*pair.split("-"), "tie"):
+            return f"pair {pair}: winner {v.get('winner')!r} is not in the pair or 'tie'"
+    if want - seen:
+        return f"{len(want - seen)} pairs missing, e.g. {sorted(want - seen)[0]}"
+    return None
+
+
+def outcomes(verdicts):
+    """{(X, Y) with X < Y: winner label, or None for a tie}. A label wins
+    only if both orders say so."""
+    said = {tuple(v["pair"].split("-")): v["winner"] for v in verdicts}
+    out = {}
+    for (a, b), w in said.items():
+        if a < b:
+            back = said.get((b, a))
+            out[(a, b)] = w if w == back and w != "tie" else None
+    return out
+
+
+def bradley_terry(games, iterations=10000):
+    """Strengths, mean 1, from [(a, b, winner or None)]. A tie is half a
+    win for each. Hunter's MM steps."""
+    wins, n = {}, {}
+    for a, b, w in games:
+        for x in (a, b):
+            wins.setdefault(x, 0.0)
+        if w is None:
+            wins[a] += 0.5
+            wins[b] += 0.5
+        else:
+            wins[w] += 1
+        n[(a, b)] = n.get((a, b), 0) + 1
+        n[(b, a)] = n.get((b, a), 0) + 1
+    p = {x: 1.0 for x in wins}
+    for _ in range(iterations):
+        new = {}
+        for x in p:
+            d = sum(c / (p[x] + p[y]) for (a, y), c in n.items() if a == x and p[x] + p[y] > 0)
+            new[x] = wins[x] / d if d else 0.0
+        mean = sum(new.values()) / len(new)
+        new = {x: v / mean for x, v in new.items()}
+        done = max(abs(new[x] - p[x]) for x in p) < 1e-12
+        p = new
+        if done:
+            break
+    return p
+
+
+def _ranks(xs):
+    order = sorted(range(len(xs)), key=lambda i: xs[i])
+    r = [0.0] * len(xs)
+    i = 0
+    while i < len(order):
+        j = i
+        while j + 1 < len(order) and xs[order[j + 1]] == xs[order[i]]:
+            j += 1
+        for k in range(i, j + 1):
+            r[order[k]] = (i + j) / 2
+        i = j + 1
+    return r
+
+
+def spearman(xs, ys):
+    """Rank correlation with average ranks for ties; None if it is not defined."""
+    if len(xs) < 3:
+        return None
+    rx, ry = _ranks(xs), _ranks(ys)
+    mx, my = sum(rx) / len(rx), sum(ry) / len(ry)
+    sxy = sum((a - mx) * (b - my) for a, b in zip(rx, ry))
+    sxx = sum((a - mx) ** 2 for a in rx)
+    syy = sum((b - my) ** 2 for b in ry)
+    return sxy / (sxx * syy) ** 0.5 if sxx and syy else None
+
+
+def _read_verdicts(path):
+    out = []
+    for line in path.read_text().splitlines():
+        if line.strip():
+            out.append(json.loads(line))
+    return out
+
+
+def score(key, verdict_dir):
+    """Scores from the verdicts in verdict_dir/<id>.jsonl, unblinded by the
+    key. See docs/QUALITY.md for the rules."""
+    verdict_dir = Path(verdict_dir)
+    missing, invalid, dropped = [], {}, []
+    games = []
+    answer_rates = []
+    for pid, packet in sorted(key["packets"].items()):
+        path = verdict_dir / f"{pid}.jsonl"
+        if not path.exists():
+            missing.append(pid)
+            continue
+        try:
+            vs = _read_verdicts(path)
+        except (json.JSONDecodeError, AttributeError) as e:
+            invalid[pid] = f"not JSON lines: {e}"
+            continue
+        if not all(isinstance(v, dict) for v in vs):
+            invalid[pid] = "a line is not a JSON object"
+            continue
+        wrong = check(packet, vs)
+        if wrong:
+            invalid[pid] = wrong
+            continue
+        res = outcomes(vs)
+        who = packet["labels"]
+        cal = {who[k].get("calibration"): k for k in who if "calibration" in who[k]}
+        if res.get(tuple(sorted((cal["reference"], cal["weak"])))) == cal["weak"]:
+            dropped.append(pid)
+            continue
+        points = {k: [0.0, 0] for k in who if "model" in who[k]}
+        for (a, b), w in res.items():
+            if a in points and b in points:
+                games.append((packet, who[a], who[b], who[w] if w else None))
+                for x in (a, b):
+                    points[x][0] += 1.0 if w == x else 0.5 if w is None else 0.0
+                    points[x][1] += 1
+        for k, (pts, n) in points.items():
+            if n:
+                answer_rates.append((packet, pts / n, packet["lengths"][k]))
+    rows = []
+    for level in ("model", "run"):
+        def ident(c):
+            e = json.dumps(c["effort"], sort_keys=True)
+            return (c["model"], e) if level == "model" else (c["model"], e, c["rep"])
+        for by in ("category", "kind"):
+            groups = {}
+            for packet, a, b, w in games:
+                groups.setdefault((packet["set"], packet[by]), []).append((ident(a), ident(b), ident(w) if w else None))
+            for (set_, group), gs in sorted(groups.items()):
+                strength = bradley_terry(gs)
+                for who_ in sorted(strength):
+                    mine = [g for g in gs if who_ in g[:2]]
+                    wins = sum(1 for g in mine if g[2] == who_)
+                    ties = sum(1 for g in mine if g[2] is None)
+                    rows.append({"level": level, "by": by, "set": set_, "group": group, "model": who_[0],
+                                 "effort": json.loads(who_[1]), "rep": who_[2] if level == "run" else None,
+                                 "comparisons": len(mine), "wins": wins, "ties": ties,
+                                 "win_rate": (wins + 0.5 * ties) / len(mine), "bt": strength[who_]})
+    bias = []
+    for by in ("category", "kind"):
+        groups = {}
+        for packet, rate, length in answer_rates:
+            groups.setdefault((packet["set"], packet[by]), []).append((rate, length))
+        for (set_, group), xs in sorted(groups.items()):
+            bias.append({"by": by, "set": set_, "group": group, "n": len(xs),
+                         "spearman": spearman([x[0] for x in xs], [x[1] for x in xs])})
+    return {"packets": len(key["packets"]), "judged": len(key["packets"]) - len(missing) - len(invalid) - len(dropped),
+            "missing": missing, "invalid": invalid, "dropped": dropped, "rows": rows, "length_bias": bias}
+
+
+def table(result):
+    """The judge's scores as Markdown: per model and effort (runs pooled)
+    and category, then the length bias."""
+    out = [f"{result['judged']} of {result['packets']} packets judged. "
+           f"{len(result['dropped'])} of {result['packets']} packets dropped by calibration"
+           + (f" ({', '.join(result['dropped'])})" if result["dropped"] else "") + ".",
+           f"Missing verdicts: {', '.join(result['missing']) or 'none'}."]
+    for pid, why in sorted(result["invalid"].items()):
+        out.append(f"Invalid verdicts for {pid}: {why}.")
+    out += ["", "win %: (wins + half the ties) / comparisons with other answers, calibration answers left out. "
+            "BT: Bradley-Terry strength, mean 1 within the group.", "",
+            "| model | effort | set | category | win % | wins | ties | comparisons | BT |",
+            "|---|---|---|---|---:|---:|---:|---:|---:|"]
+    for r in result["rows"]:
+        if r["level"] == "model" and r["by"] == "category":
+            out.append(f"| {r['model']} | {json.dumps(r['effort'])} | {r['set']} | {r['group']} | "
+                       f"{100 * r['win_rate']:.1f} | {r['wins']} | {r['ties']} | {r['comparisons']} | {r['bt']:.2f} |")
+    out += ["", "Length bias: Spearman correlation of an answer's win % in its packet and its length.", "",
+            "| set | category | answers | spearman |", "|---|---|---:|---:|"]
+    for b in result["length_bias"]:
+        if b["by"] == "category":
+            sp = "-" if b["spearman"] is None else f"{b['spearman']:+.2f}"
+            out.append(f"| {b['set']} | {b['group']} | {b['n']} | {sp} |")
+    return "\n".join(out) + "\n"
+

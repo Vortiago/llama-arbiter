@@ -11,6 +11,7 @@ score each reply by fixed rules, and write a scorecard.
                          [--build TEXT] [--settings TEXT]
     quality-bench.py judge-pack FILE.jsonl ... --out DIR [--set x2] [--seed N]
                          [--kinds KIND,KIND]
+    quality-bench.py judge-score PACKET_DIR VERDICT_DIR [--out judge.json]
 
 docs/QUALITY.md says what the tasks measure and how each is scored.
 """
@@ -434,6 +435,10 @@ def main(argv=None):
     rp.add_argument("--by", choices=["category", "kind"], default="category")
     rp.add_argument("--build", help="the llama.cpp build the runs used")
     rp.add_argument("--settings", help="the settings the runs used")
+    js = sub.add_parser("judge-score", help="scores from the judges' verdicts, unblinded by the key")
+    js.add_argument("packet_dir", help="the --out dir of judge-pack (holds key.json)")
+    js.add_argument("verdict_dir", help="holds <task id>.jsonl per packet")
+    js.add_argument("--out", help="the JSON scores; default PACKET_DIR/judge.json")
     jp = sub.add_parser("judge-pack", help="blind packets of answers for pairwise judges, and their key")
     jp.add_argument("files", nargs="+")
     jp.add_argument("--out", required=True, help="the dir for packets/ and key.json")
@@ -453,6 +458,10 @@ def main(argv=None):
                      a.kinds.split(",") if a.kinds else None, render)
         print(f"{len(key['packets'])} packets in {Path(a.out) / 'packets'}, key in {Path(a.out) / 'key.json'}, "
               f"seed {key['seed']}")
+    elif a.cmd == "judge-score":
+        result = J.score(json.loads((Path(a.packet_dir) / "key.json").read_text()), a.verdict_dir)
+        Path(a.out or Path(a.packet_dir) / "judge.json").write_text(json.dumps(result, indent=1) + "\n")
+        print(J.table(result), end="")
     elif a.cmd == "quant":
         print(json.dumps(gguf_quant(a.model, a.draft), indent=1))
     else:
