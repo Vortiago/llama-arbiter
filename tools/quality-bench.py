@@ -9,6 +9,8 @@ score each reply by fixed rules, and write a scorecard.
                          [--only ID,ID]
     quality-bench.py report FILE.jsonl ... [--by category|kind]
                          [--build TEXT] [--settings TEXT]
+    quality-bench.py judge-pack FILE.jsonl ... --out DIR [--set x2] [--seed N]
+                         [--kinds KIND,KIND]
 
 docs/QUALITY.md says what the tasks measure and how each is scored.
 """
@@ -25,6 +27,7 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import quality_judge as J  # noqa: E402
 import quality_scorers as Q  # noqa: E402
 
 TASK_DIR = Path(__file__).resolve().parent / "quality-tasks"
@@ -399,6 +402,14 @@ def table(lines, build=None, settings=None, models=None):
     return "\n".join(out).lstrip("\n") + "\n"
 
 
+def read_rows(paths):
+    rows = []
+    for path in paths:
+        with open(path) as f:
+            rows += [json.loads(line) for line in f if line.strip()]
+    return rows
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -423,6 +434,12 @@ def main(argv=None):
     rp.add_argument("--by", choices=["category", "kind"], default="category")
     rp.add_argument("--build", help="the llama.cpp build the runs used")
     rp.add_argument("--settings", help="the settings the runs used")
+    jp = sub.add_parser("judge-pack", help="blind packets of answers for pairwise judges, and their key")
+    jp.add_argument("files", nargs="+")
+    jp.add_argument("--out", required=True, help="the dir for packets/ and key.json")
+    jp.add_argument("--set", default="x2")
+    jp.add_argument("--seed", type=int, help="for labels and pair order; default random, kept in the key")
+    jp.add_argument("--kinds", help="comma separated; default: " + ",".join(J.DEFAULT_KINDS))
     a = ap.parse_args(argv)
     if a.cmd == "run":
         tasks = load_tasks(sets=set(a.sets.split(",")))
@@ -431,15 +448,17 @@ def main(argv=None):
         quant = json.loads(Path(a.quant).read_text()) if a.quant else None
         run(tasks, a.url, a.model, a.out, a.runs, a.max_tokens, sampling_for(a.model, a.sampling), a.timeout,
             json.loads(a.effort) if a.effort else None, quant)
+    elif a.cmd == "judge-pack":
+        key = J.pack(load_tasks(sets={a.set}), read_rows(a.files), a.out, a.seed,
+                     a.kinds.split(",") if a.kinds else None, render)
+        print(f"{len(key['packets'])} packets in {Path(a.out) / 'packets'}, key in {Path(a.out) / 'key.json'}, "
+              f"seed {key['seed']}")
     elif a.cmd == "quant":
         print(json.dumps(gguf_quant(a.model, a.draft), indent=1))
     else:
         if not Q.sandbox_works():
             raise SystemExit("the code sandbox does not work here (needs unshare with user namespaces)")
-        rows = []
-        for path in a.files:
-            with open(path) as f:
-                rows += [json.loads(line) for line in f]
+        rows = read_rows(a.files)
         tasks = {t["id"]: t for t in load_tasks()}
         scored = rescore(rows, tasks)
         print(table(summarize(scored, a.by), a.build, a.settings, model_settings(scored)), end="")
