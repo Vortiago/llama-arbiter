@@ -299,6 +299,13 @@
 # gathers, and permute+Hadamard. Two runs in reverse order: 25.45 -> 25.2
 # ms/step, gen-bench 81.4/86.5 -> 82.1/87.1, depth 4k/32k 85.6/71.1 ->
 # 86.5/71.8 tok/s, same temp-0 replies (run/exp/bonsai-opt/e2e/batch7-r*).
+# Since 18 Dec 2026 08:11 gpu_q38's row sets SERVER_MTP to the one build,
+# llama.cpp-rel10-one, itself (before, it came from config.local.sh). Two
+# runs in reverse order against rel9.2: gen-bench 69.2-69.5/69.6 -> 68.2/68.6
+# ms/step, depth and prefill equal or better, 102 MiB less VRAM
+# (run/exp/rel10-gate/e2e/q38). Temp-0 replies differ: KLD against rel9.2
+# at ubatch 4 is 0.0185, under rel9.2's own ubatch 4 vs 512 floor of 0.0215
+# (run/exp/rel10-gate/kld/q38).
 # Since 18 Dec 2026 05:09 gpu_bonsai's SERVER_MTP is the one build,
 # llama.cpp-rel10-one (e14727229 + core + I1 P1 Q1, tree 3f1fcc5a), with no
 # LD_LIBRARY_PATH: the binary's RUNPATH finds its own libs, and a path in
