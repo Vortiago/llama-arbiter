@@ -268,6 +268,10 @@ class Run(unittest.TestCase):
         with self.assertRaises(SystemExit):
             bench.sampling_for("other", None)
 
+    def test_the_router_name_of_nano_has_its_card_sampling(self):
+        self.assertEqual(bench.sampling_for("mistral5-nano-mtp", None),
+                         {"temperature": 1.0, "top_p": 1.0, "top_k": 0, "min_p": 0.005})
+
 
 def row(model, id_, rep, score, set_="x2", category="coding", **kw):
     return {"model": model, "id": id_, "rep": rep, "score": score, "set": set_, "category": category,
