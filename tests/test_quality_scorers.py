@@ -1,0 +1,70 @@
+"""The scoring rules of tools/quality-bench.py.
+
+No server. Each method gets an oracle reply that must score 1.0, an empty or
+wrong reply that must score 0, and its edge cases. Code runs in the sandbox,
+so these tests also check the sandbox.
+"""
+import os
+import socket
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+import quality_scorers as Q  # noqa: E402
+
+
+def block(code):
+    return "Here it is:\n\n```python\n" + code.strip() + "\n```\n"
+
+
+class Sandbox(unittest.TestCase):
+    def test_runs_python_and_returns_the_last_json_line(self):
+        self.assertEqual(Q.run_sandboxed("import json\nprint('x')\nprint(json.dumps([1, 2]))", []), [1, 2])
+
+    def test_files_are_arguments(self):
+        runner = "import sys, json\nprint(json.dumps(open(sys.argv[1]).read()))"
+        self.assertEqual(Q.run_sandboxed(runner, ["hello"]), "hello")
+
+    def test_a_crash_is_none(self):
+        self.assertIsNone(Q.run_sandboxed("raise SystemExit(3)", []))
+
+    def test_a_hang_is_cut_at_the_timeout(self):
+        t = time.monotonic()
+        self.assertIsNone(Q.run_sandboxed("while True: pass", [], timeout=2))
+        self.assertLess(time.monotonic() - t, 10)
+
+    def test_a_child_left_running_is_killed(self):
+        runner = ("import subprocess, sys, json\n"
+                  "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'], start_new_session=True)\n"
+                  "while True: pass")
+        t = time.monotonic()
+        self.assertIsNone(Q.run_sandboxed(runner, [], timeout=2))
+        self.assertLess(time.monotonic() - t, 10)
+
+    def test_no_network_even_to_localhost(self):
+        with socket.socket() as srv:
+            srv.bind(("127.0.0.1", 0))
+            srv.listen(1)
+            port = srv.getsockname()[1]
+            runner = ("import socket, json\ns = socket.socket()\ns.settimeout(2)\n"
+                      f"print(json.dumps(s.connect_ex(('127.0.0.1', {port}))))")
+            self.assertNotEqual(Q.run_sandboxed(runner, []), 0)
+
+    def test_writes_only_in_its_own_directory(self):
+        with tempfile.TemporaryDirectory() as outside:
+            target = os.path.join(outside, "x")
+            runner = ("import json\nopen('here', 'w').write('1')\n"
+                      f"try:\n    open({target!r}, 'w').write('1')\n    print(json.dumps('wrote'))\n"
+                      "except OSError:\n    print(json.dumps('blocked'))")
+            self.assertEqual(Q.run_sandboxed(runner, []), "blocked")
+            self.assertFalse(os.path.exists(target))
+
+    def test_probe(self):
+        self.assertTrue(Q.sandbox_works())
+
+
+if __name__ == "__main__":
+    unittest.main()
