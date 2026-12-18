@@ -487,6 +487,31 @@ class Prime(unittest.TestCase):
             self.assertIn(f"--cpunodebind=0 --membind=0 -- {place} 0 {tmp}/models/Q8_0/m-00001-of-00002.gguf "
                           f"{tmp}/models/Q8_0/m-00002-of-00002.gguf", log)
 
+    def test_the_shards_a_row_appends_are_read_too(self):
+        # Nano loads as `-m mtp-noheads.gguf --shard main1,main2`: the 58 GB
+        # of weights are in the shards, not in MODEL's own file set.
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            (tmp / "nano").mkdir()
+            head = tmp / "nano" / "mtp-noheads.gguf"
+            main = [tmp / "nano" / f"main-0000{n}-of-00002.gguf" for n in (1, 2)]
+            for path in (head, *main):
+                path.write_text("w")
+            stubs = tmp / "stubs"
+            stubs.mkdir()
+            numactl = stubs / "numactl"
+            numactl.write_text('#!/bin/sh\necho "$@" >> "%s/numactl.log"\n'
+                               'while [ "$1" != "--" ]; do shift; done; shift; exec "$@"\n' % tmp)
+            numactl.chmod(0o755)
+            code, _, err = launch(
+                "qwen-mtp.sh", shell={"PATH": f"{stubs}:{os.environ['PATH']}"},
+                PRIME="1", MODEL=str(head), DRAFT_TYPE="mtp", DRAFT="none",
+                LLAMA_ARG_SHARD=f"{main[0]},{main[1]}",
+                NODE="0,1", NUMA_MODE="distribute")
+            self.assertEqual(code, 0, err)
+            log = (tmp / "numactl.log").read_text()
+            self.assertIn(f"place-pages.py 0 {head} {main[0]} {main[1]}\n", log)
+
 
 class PlacePages(unittest.TestCase):
     """bin/place-pages.py puts a file's pages on one node: it reads what is
