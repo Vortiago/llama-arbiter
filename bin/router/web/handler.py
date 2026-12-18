@@ -58,6 +58,12 @@ MODEL_LISTS = frozenset({"/models", "/v1/models"})
 ERROR_TYPES = {529: "overloaded_error"}
 
 
+# What a request waited for before a backend took it, on every reply to a
+# request that reached _route and whose status line went out after the wait.
+WAIT_HEADERS = {"queue_ms": "X-Router-Queue-Ms", "swap_ms": "X-Router-Swap-Ms",
+                "wait_ms": "X-Router-Wait-Ms"}
+
+
 DROP_HEADERS = {"connection", "keep-alive", "proxy-authenticate", "te", "trailers",
                 "transfer-encoding", "upgrade", "content-length", "host"}
 
@@ -254,8 +260,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(payload)))
+        self._wait_headers()
         self.end_headers()
         self.wfile.write(payload)
+
+    def _wait_headers(self):
+        if self.wait is not None:
+            for field, ms in self.wait.fields().items():
+                self.send_header(WAIT_HEADERS[field], str(ms))
 
     def _error(self, code, message, say=None):
         """Answer with an error, and log it."""
@@ -655,6 +667,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if k.lower() not in DROP_HEADERS:
                     self.send_header(k, v)
             self.send_header("Content-Length", str(len(body)))
+            self._wait_headers()
             self.end_headers()
             try:
                 self.wfile.write(body)
@@ -738,6 +751,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     self.send_header("Content-Length", length)
                 else:
                     self.send_header("Transfer-Encoding", "chunked")
+                self._wait_headers()
                 self.end_headers()
 
             # read1 returns what arrived. read waits for a full buffer.

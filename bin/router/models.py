@@ -108,25 +108,27 @@ class Models:
         said = asked_model(ask.body, ask.plan)
         want = said if said in self.pools else None
         began, swapped = time.monotonic(), self.card.swap_seconds()
-        model = self.card.enter(want, wait=False)
-        if model is None:
-            # The wait can be a whole turn and a swap, and a client drops a
-            # quiet stream. turn.run's own open is then a no-op.
-            if wants_stream(ask.body):
-                client.open(opening_event(ask.path, ask.body))
-            try:
-                model = self.card.enter(want, alive=client.alive,
-                                        key=name_conversation(ask)[0])
-            except ClientGone:
-                client.settle()
-                return client.fail(503, "the client left while waiting for its model's turn")
-            except BaseException:
-                client.settle()
-                raise
         try:
+            model = self.card.enter(want, wait=False)
+            if model is None:
+                # The wait can be a whole turn and a swap, and a client drops a
+                # quiet stream. turn.run's own open is then a no-op.
+                if wants_stream(ask.body):
+                    client.open(opening_event(ask.path, ask.body))
+                try:
+                    model = self.card.enter(want, alive=client.alive,
+                                            key=name_conversation(ask)[0])
+                except ClientGone:
+                    client.settle()
+                    return client.fail(503, "the client left while waiting for its model's turn")
+                except BaseException:
+                    client.settle()
+                    raise
+        finally:
             waited = time.monotonic() - began
             swap = min(waited, self.card.swap_seconds() - swapped)
             client.wait.add(waited - swap, swap)
+        try:
             return self.pools[model].turn(ask, client)
         finally:
             self.card.leave()

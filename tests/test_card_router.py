@@ -114,6 +114,42 @@ class CardInFrontOfTwoModels(TwoModels):
         self.assertLess(row["queue_ms"], 300)
         self.assertEqual(row["wait_ms"], row["queue_ms"] + row["swap_ms"])
 
+    def headers(self, path, body):
+        """The router's wait headers on the reply to one POST, as ints."""
+        request = urllib.request.Request(
+            self.url + path, data=json.dumps(body).encode(),
+            headers={"Content-Type": "application/json"}, method="POST")
+        try:
+            with urllib.request.urlopen(request, timeout=30) as reply:
+                reply.read()
+                said = reply.headers
+        except urllib.error.HTTPError as err:
+            said = err.headers
+        return {name: int(said[f"X-Router-{name}-Ms"]) if said[f"X-Router-{name}-Ms"]
+                else None for name in ("Queue", "Swap", "Wait")}
+
+    def test_the_reply_headers_carry_the_swap_it_waited_for(self):
+        self.swap_takes = 0.3
+        chat = {"model": "beta", "max_tokens": 2,
+                "messages": [{"role": "user", "content": "hello"}]}
+        got = self.headers("/v1/chat/completions", chat)
+        self.assertGreaterEqual(got["Swap"], 300)
+        self.assertEqual(got["Wait"], got["Queue"] + got["Swap"])
+
+    def test_every_reply_carries_the_wait_headers(self):
+        chat = {"model": "alpha", "max_tokens": 2,
+                "messages": [{"role": "user", "content": "hello"}]}
+        for path in ("/v1/chat/completions", "/v1/messages", "/apply-template"):
+            got = self.headers(path, chat)
+            self.assertEqual(got["Swap"], 0, path)
+            self.assertEqual(got["Wait"], got["Queue"], path)
+
+    def test_a_failed_swap_says_how_long_it_waited(self):
+        self.failing = "beta"
+        self.swap_takes = 0.2
+        got = self.headers("/v1/chat/completions", {"model": "beta", "messages": []})
+        self.assertGreaterEqual(got["Swap"], 400)  # the swap, and the swap back
+
     def test_a_request_for_the_loaded_model_waits_for_no_swap(self):
         self.assertEqual(self.ask("alpha"), 200)
         self.assertTrue(wait_for(self.requests))
@@ -162,6 +198,8 @@ class CardInFrontOfTwoModels(TwoModels):
         self.models.card.enter = enter
 
         class Client:
+            wait = router.Wait()
+
             def alive(self):
                 return False
 
@@ -194,6 +232,8 @@ class CardInFrontOfTwoModels(TwoModels):
         self.models.card.enter = enter
 
         class Client:
+            wait = router.Wait()
+
             def alive(self):
                 return False
 
