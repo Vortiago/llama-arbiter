@@ -1,7 +1,7 @@
 """One turn: the steps from a prompt to the reply, and the seam back to
 whoever asked.
 
-A Turn talks to its client through six operations and four values. The
+A Turn talks to its client through six operations and five values. The
 handler is the only real client; a test writes its own, which is what lets a
 whole turn run with no socket.
 
@@ -11,6 +11,8 @@ whole turn run with no socket.
     reply_facts            what the reply did, once relayed: its tool calls
                            and why it stopped, or None
     went                   why the client stopped waiting, once alive() is False
+    wait                   a Wait: what the request waited for before a
+                           backend took it. The card and the turn add to it
     alive()                False once the client has gone
     open(opening)          start the stream, with its protocol's opening event
     settle()               stop the keep-alive. Twice is safe
@@ -138,6 +140,24 @@ def name_conversation(ask):
     return named, ("hash" if named else "none")
 
 
+class Wait:
+    """What one request waited for before a backend took it: its place in
+    a queue, and model swaps. Seconds."""
+
+    def __init__(self):
+        self.queue = 0.0
+        self.swap = 0.0
+
+    def add(self, queue, swap=0.0):
+        self.queue += queue
+        self.swap += swap
+
+    def fields(self):
+        """Milliseconds, as the request event and the reply headers give them."""
+        queue, swap = round(1000 * self.queue), round(1000 * self.swap)
+        return {"queue_ms": queue, "swap_ms": swap, "wait_ms": queue + swap}
+
+
 @dataclass(frozen=True)
 class Ask:
     """What one client sent for one turn, as the router reads it.
@@ -259,6 +279,7 @@ class Turn:
             # dropped.
             waited_on = pool.end_wait(ticket)
         waited = time.time() - start
+        client.wait.add(waited)
         if not got:
             # Only if this turn held it: Flow is keyed by conversation,
             # so otherwise this deletes the running turn's row.
@@ -413,6 +434,7 @@ class Turn:
                               backend=be["name"], started=started,
                               took=round(took, 3), waited=round(waited, 3),
                               left=left or None, **read, **record,
+                              **client.wait.fields(),
                               tool_errors=errors, **client.facts,
                               **(client.reply_facts or {}))
             # Only POST reaches a turn: the handler refuses every other method

@@ -6,7 +6,7 @@ from pathlib import Path
 from ..identity import client_facts, client_kind, session_key, short_key
 from ..card import SwapFailed
 from ..models import Models
-from ..pool.turn import Ask
+from ..pool.turn import Ask, Wait
 from ..protocol.body import request_shape
 from ..protocol.splice import (AnthropicSplice, OaiUsageSplice, read_oai,
                                reply_facts, take_timings, wants_usage,
@@ -432,6 +432,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.went = "closed its end"
         self.kind = client_kind(self.headers)
         self.facts = client_facts(self.headers)
+        self.wait = Wait()
 
         if self.command == "GET" and path in ("/props", "/slots"):
             return self._pool_props(path)
@@ -516,6 +517,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     kind = None                                # which client program asked
     facts = {}                                 # what it says about itself
     went = "closed its end"                    # why the client stopped waiting
+    wait = None                                # what it waited for, a Wait
 
     def alive(self):
         """False once the client has closed its end. The body is already read,
