@@ -144,5 +144,38 @@ class HeadTokens(unittest.TestCase):
         self.assertEqual(gen_bench.head_tokens("", text, 4096), text)
 
 
+class Sampling(unittest.TestCase):
+    def test_greedy_ignores_the_overrides(self):
+        self.assertEqual(gen_bench.sampling(0.0, {"top_p": 1.0, "temperature": 0.7}), {"temperature": 0.0})
+
+    def test_temp_1_without_overrides_is_the_backends_defaults(self):
+        self.assertEqual(gen_bench.sampling(1.0, {}),
+                         {"temperature": 1.0, "top_p": 0.95, "top_k": 20, "min_p": 0.0})
+
+    def test_overrides_replace_the_temp_1_defaults(self):
+        self.assertEqual(gen_bench.sampling(1.0, {"top_p": 1.0, "top_k": 0, "min_p": 0.005}),
+                         {"temperature": 1.0, "top_p": 1.0, "top_k": 0, "min_p": 0.005})
+
+    def test_the_args_give_only_the_overrides_set(self):
+        import argparse
+        ap = argparse.ArgumentParser()
+        gen_bench.add_sampling_args(ap)
+        self.assertEqual(gen_bench.sampling_overrides(ap.parse_args([])), {})
+        a = ap.parse_args(["--temperature", "0.8", "--top-p", "1.0", "--top-k", "0", "--min-p", "0.005"])
+        self.assertEqual(gen_bench.sampling_overrides(a),
+                         {"temperature": 0.8, "top_p": 1.0, "top_k": 0, "min_p": 0.005})
+
+    def test_a_request_sends_the_sampling_it_is_given(self):
+        sent = []
+        real = gen_bench.post
+        gen_bench.post = lambda url, path, body, timeout=900: sent.append(body) or {"timings": {}}
+        try:
+            gen_bench.run_one("", "p", gen_bench.sampling(1.0, {"min_p": 0.005}), 1, 8)
+        finally:
+            gen_bench.post = real
+        self.assertEqual(sent[0]["min_p"], 0.005)
+        self.assertEqual(sent[0]["top_p"], 0.95)
+
+
 if __name__ == "__main__":
     unittest.main()

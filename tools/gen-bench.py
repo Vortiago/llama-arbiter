@@ -6,6 +6,10 @@ cache_prompt false and n_predict 256, at temperature 0 and at the backends'
 sampling defaults (temp 1.0, top-p 0.95, top-k 20, min-p 0). Writes one JSON
 line per request as it goes, then prints a summary.
 
+--temperature, --top-p, --top-k and --min-p replace those defaults for the
+temp 1 requests (for a model with other sampling, e.g. top-p 1.0, top-k 0,
+min-p 0.005). Temp 0 stays greedy. Each row records the sampling it sent.
+
     python3 tools/gen-bench.py URL --out run/exp/gen.jsonl
     python3 tools/gen-bench.py --a URL --b URL --reps 3 --out run/exp/gen-ab.jsonl
     python3 tools/gen-bench.py --summarize run/exp/gen.jsonl
@@ -32,6 +36,31 @@ SAMPLING = {
     0.0: {"temperature": 0.0},
     1.0: {"temperature": 1.0, "top_p": 0.95, "top_k": 20, "min_p": 0.0},
 }
+
+SAMPLING_ARGS = (("--temperature", float), ("--top-p", float), ("--top-k", int), ("--min-p", float))
+
+
+def add_sampling_args(ap):
+    for flag, kind in SAMPLING_ARGS:
+        ap.add_argument(flag, type=kind, help=f"{flag[2:]} of the temp 1 requests (default: the backends' defaults)")
+
+
+def sampling_overrides(a):
+    """The sampling args that were given, as request fields."""
+    out = {}
+    for flag, _ in SAMPLING_ARGS:
+        key = flag[2:].replace("-", "_")
+        if getattr(a, key) is not None:
+            out[key] = getattr(a, key)
+    return out
+
+
+def sampling(temp, overrides):
+    """The request's sampling fields: greedy at temp 0, else the temp 1
+    defaults with the overrides on top."""
+    if temp == 0.0:
+        return dict(SAMPLING[0.0])
+    return {**SAMPLING[temp], **overrides}
 
 
 # ---------------------------------------------------------------- summary math
@@ -192,9 +221,9 @@ def build_prompts(url, long_file, long_tokens, edit_file):
     return prompts
 
 
-def run_one(url, prompt, temp, seed, n_predict):
+def run_one(url, prompt, samp, seed, n_predict):
     return run_one_body(url, {"prompt": prompt, "n_predict": n_predict, "cache_prompt": False,
-                              "seed": seed, "stream": False, **SAMPLING[temp]})
+                              "seed": seed, "stream": False, **samp})
 
 
 def run_one_body(url, body):
@@ -232,6 +261,7 @@ def main():
     ap.add_argument("--long-file", default=str(ROOT / "bin/router/pool/pool.py"))
     ap.add_argument("--long-tokens", type=int, default=8000)
     ap.add_argument("--edit-file", default=str(ROOT / "tools/perf-ab.py"))
+    add_sampling_args(ap)
     ap.add_argument("--out", help="JSONL to append rows to (default: run/exp/gen-bench-<time>.jsonl)")
     ap.add_argument("--summarize", metavar="JSONL", help="print the summary of a written file and exit")
     a = ap.parse_args()
@@ -255,6 +285,7 @@ def main():
     for t in temps:
         if t not in SAMPLING:
             ap.error(f"temp {t}: only 0 and 1 are defined")
+    overrides = sampling_overrides(a)
     pids = a.prompts.split(",")
     out = pathlib.Path(a.out or ROOT / "run/exp" / time.strftime("gen-bench-%Y%m%d-%H%M%S.jsonl"))
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -274,8 +305,9 @@ def main():
                 for pid in pids:
                     for label in ab_order(list(urls), rep):
                         r = {"label": label, "url": urls[label], "prompt": pid, "temp": temp,
-                             "rep": rep, "seed": a.seed, "time": time.time()}
-                        r.update(run_one(urls[label], prompts[pid], temp, a.seed, a.n_predict))
+                             "rep": rep, "seed": a.seed, "time": time.time(),
+                             "sampling": sampling(temp, overrides)}
+                        r.update(run_one(urls[label], prompts[pid], r["sampling"], a.seed, a.n_predict))
                         rows.append(r)
                         fh.write(json.dumps(r) + "\n")
                         fh.flush()
