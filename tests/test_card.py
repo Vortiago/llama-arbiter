@@ -136,6 +136,29 @@ class Scheduler(unittest.TestCase):
                          ("alpha", "beta", True, 1))
         self.assertGreaterEqual(swap["seconds"], 0.05)
 
+    def test_the_swap_clock_counts_seconds_spent_swapping(self):
+        """A request's swap wait is the clock's growth while it waited."""
+        self.assertEqual(self.card.swap_seconds(), 0.0)
+        began = threading.Event()
+        go = threading.Event()
+
+        def swap(old, new):
+            began.set()
+            go.wait(5)
+            time.sleep(0.05)
+
+        self.card.swap = swap
+        t, _ = self.work("beta")
+        self.assertTrue(began.wait(5))
+        time.sleep(0.05)
+        self.assertGreaterEqual(self.card.swap_seconds(), 0.05)
+        go.set()
+        t.join(5)
+        spent = self.card.swap_seconds()
+        self.assertGreaterEqual(spent, 0.1)
+        time.sleep(0.05)
+        self.assertEqual(self.card.swap_seconds(), spent, "no swap runs now")
+
     def test_a_failed_swap_answers_its_waiters_and_brings_the_old_model_back(self):
         calls = []
 
