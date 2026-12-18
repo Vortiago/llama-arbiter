@@ -132,6 +132,11 @@ The scorecard:
   rank.
 - `out tok median`, `p90`, `max` and `sum`: completion tokens per task run,
   thinking included. `sum` is the total for the set.
+- `gen tok/s`: the server's generated tokens over its generation time
+  (`timings.predicted_n` / `predicted_ms`), pooled over the group's rows.
+  Prompt reading is left out. `-` where no row has the server's timings.
+- `draft acc %`: accepted over drafted tokens (`timings.draft_n_accepted` /
+  `draft_n`), pooled the same way.
 - When a task run has more than one row, the last one counts.
 
 Time per task depends on more than the model: the build, the knobs (draft
