@@ -362,12 +362,26 @@ class Report(unittest.TestCase):
               for i in range(1, 11)]
         rs.append(row("m", "e", 0, 0.0, error="boom", wall_s=999.0))
         [line] = bench.summarize(rs, by="category")
-        self.assertEqual((line["wall_median"], line["wall_p90"]), (5.5, 9.0))
+        self.assertEqual((line["time_median"], line["time_p90"], line["time_from_wall"]), (5.5, 9.0, 10))
         self.assertEqual((line["out_median"], line["out_p90"], line["out_max"], line["out_sum"]),
                          (550, 900, 1000, 5500))
         text = bench.table([line])
-        self.assertIn("| 5.5 | 9.0 | 550 | 900 | 1000 | 5500 |", text)
-        self.assertIn("includes", text)
+        self.assertIn("| 5.5* | 9.0* | 550 | 900 | 1000 | 5500 |", text)
+
+    def test_time_is_model_time_less_the_routers_wait(self):
+        rs = [row("m", str(i), 0, 1.0, wall_s=100.0 + i, wait_ms=100000, model_s=float(i))
+              for i in range(1, 11)]
+        [line] = bench.summarize(rs, by="category")
+        self.assertEqual((line["time_median"], line["time_p90"], line["time_from_wall"]), (5.5, 9.0, 0))
+        text = bench.table([line])
+        self.assertIn("| 5.5 | 9.0 |", text)
+        self.assertIn("less the router's wait", text)
+
+    def test_one_row_without_the_wait_marks_its_group(self):
+        rs = [row("m", "a", 0, 1.0, wall_s=50.0, model_s=2.0), row("m", "b", 0, 1.0, wall_s=4.0)]
+        [line] = bench.summarize(rs, by="category")
+        self.assertEqual((line["time_median"], line["time_from_wall"]), (3.0, 1))
+        self.assertIn("| 3.0* |", bench.table([line]))
 
     def test_a_table_of_model_settings(self):
         q = {"file": "m.gguf", "size_gb": 36.9, "groups": {"experts": "Q8_0", "attention": "Q8_0",

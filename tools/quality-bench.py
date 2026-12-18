@@ -316,6 +316,16 @@ def output_tokens(r):
     return (r.get("usage") or {}).get("completion_tokens")
 
 
+def task_seconds(r):
+    """(seconds, from wall time) of a row: model_s when the router reported
+    its wait, else wall_s, which includes any wait. None without either."""
+    if r.get("model_s") is not None:
+        return r["model_s"], False
+    if r.get("wall_s") is not None:
+        return r["wall_s"], True
+    return None
+
+
 def p90(values):
     """Nearest rank."""
     v = sorted(values)
@@ -337,7 +347,8 @@ def summarize(rows, by="category"):
         ok = [r for r in rs if not r.get("error")]
         reps = sorted({r["rep"] for r in ok})
         per_run = [statistics.mean(r["score"] for r in ok if r["rep"] == k) for k in reps]
-        wall = [r["wall_s"] for r in ok if r.get("wall_s") is not None]
+        times = [x for x in map(task_seconds, ok) if x is not None]
+        secs = [x[0] for x in times]
         out = [x for x in map(output_tokens, ok) if x is not None]
         lines.append({"model": model, "set": set_, "group": group, "by": by,
                       "mean": statistics.mean(r["score"] for r in ok) if ok else None,
@@ -345,7 +356,9 @@ def summarize(rows, by="category"):
                       "runs": len(reps), "n": len(ok),
                       "cutoffs": sum(1 for r in ok if r.get("finish") == "length"),
                       "errors": len(rs) - len(ok),
-                      "wall_median": statistics.median(wall) if wall else None, "wall_p90": p90(wall) if wall else None,
+                      "time_median": statistics.median(secs) if secs else None,
+                      "time_p90": p90(secs) if secs else None,
+                      "time_from_wall": sum(1 for x in times if x[1]),
                       "out_median": statistics.median(out) if out else None, "out_p90": p90(out) if out else None,
                       "out_max": max(out) if out else None, "out_sum": sum(out) if out else None})
     return lines
@@ -369,10 +382,11 @@ def table(lines, build=None, settings=None, models=None):
             else:
                 qcols = [q, "-"] + ["-"] * len(QUANT_GROUPS)
             out.append("| " + " | ".join([m["model"], str(m["max_tokens"]), m["sampling"], m["effort"], *qcols]) + " |")
-    out += ["", "wall s: seconds from request to the last token. It includes any wait for a swap or the "
-            "queue: the router does not report that wait. out tok: completion tokens, thinking included.",
-            "", f"| model | set | {by} | mean % | spread pp | runs | n | cut-offs | errors | wall s median | "
-            "wall s p90 | out tok median | out tok p90 | out tok max | out tok sum |",
+    out += ["", "time s: seconds from request to the last token, less the router's wait for the queue and "
+            "for swaps (X-Router-Wait-Ms). * marks a group where some rows have no wait: their time is "
+            "wall time, which includes any wait. out tok: completion tokens, thinking included.",
+            "", f"| model | set | {by} | mean % | spread pp | runs | n | cut-offs | errors | time s median | "
+            "time s p90 | out tok median | out tok p90 | out tok max | out tok sum |",
             "|---|---|---|" + "---:|" * 12]
 
     def pct(x):
@@ -380,10 +394,14 @@ def table(lines, build=None, settings=None, models=None):
 
     def num(x, fmt):
         return "-" if x is None else format(x, fmt)
+
+    def secs(x, key):
+        mark = "*" if x.get("time_from_wall") and x.get(key) is not None else ""
+        return num(x.get(key), ".1f") + mark
     for x in lines:
         out.append(f"| {x['model']} | {x['set']} | {x['group']} | {pct(x['mean'])} | {pct(x['spread'])} | "
                    f"{x['runs']} | {x['n']} | {x['cutoffs']} | {x['errors']} | "
-                   f"{num(x.get('wall_median'), '.1f')} | {num(x.get('wall_p90'), '.1f')} | "
+                   f"{secs(x, 'time_median')} | {secs(x, 'time_p90')} | "
                    f"{num(x.get('out_median'), '.0f')} | {num(x.get('out_p90'), '.0f')} | "
                    f"{num(x.get('out_max'), '.0f')} | {num(x.get('out_sum'), '.0f')} |")
     return "\n".join(out).lstrip("\n") + "\n"
