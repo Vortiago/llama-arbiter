@@ -299,6 +299,12 @@
 # gathers, and permute+Hadamard. Two runs in reverse order: 25.45 -> 25.2
 # ms/step, gen-bench 81.4/86.5 -> 82.1/87.1, depth 4k/32k 85.6/71.1 ->
 # 86.5/71.8 tok/s, same temp-0 replies (run/exp/bonsai-opt/e2e/batch7-r*).
+# Since 18 Dec 2026 09:49 gpu_q4 runs CTX=344064 (was 307200) and
+# gpu_bonsai CTX=133120 (was 129024): the one build frees 338 and 194 MiB.
+# Each is the largest multiple of 1024 that keeps 1024 MiB free at full
+# fill, one step under a start that came up 10 MiB short (q4 345088, Bonsai
+# 134144). Trained context: q4 1048576, Bonsai 262144. gpu_q38 stays at
+# its trained 262144 with about 2 GiB free (run/exp/rel10-gate/vram).
 # Since 18 Dec 2026 08:11 gpu_q38's row sets SERVER_MTP to the one build,
 # llama.cpp-rel10-one, itself (before, it came from config.local.sh). Two
 # runs in reverse order against rel9.2: gen-bench 69.2-69.5/69.6 -> 68.2/68.6
