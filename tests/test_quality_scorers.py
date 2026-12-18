@@ -295,5 +295,34 @@ class Constraints(unittest.TestCase):
         self.assertAlmostEqual(Q.score(sc, "- Moves to 29 March, INV-204\n- the API is done now"), 0.4)
 
 
+def story(title, extra=""):
+    return (f"Story: {title}\nAs a customer, I want {title}, so that I save time.\n"
+            f"Given I am signed in\nWhen I ask for {title}\nThen I get it{extra}\n\n")
+
+
+class Stories(unittest.TestCase):
+    S = {"method": "stories", "reqs": [["pdf"], ["resend", "send again"], ["audit"]], "banned": ["dark mode"]}
+
+    def test_oracle(self):
+        reply = story("a PDF download") + story("to resend an invoice") + story("an audit log")
+        self.assertEqual(Q.score(self.S, reply), 1.0)
+
+    def test_empty_and_short_score_0(self):
+        self.assertEqual(Q.score(self.S, ""), 0.0)
+        self.assertEqual(Q.score(self.S, "Story: PDF. As a user I want a PDF."), 0.0)
+
+    def test_format_coverage_and_scope_weigh_20_60_20(self):
+        two = story("a PDF download") + story("to resend an invoice")
+        self.assertAlmostEqual(Q.score(self.S, two), 0.2 * 0 + 0.6 * 2 / 3 + 0.2 * 1)
+        banned = two + story("an audit log", " in dark mode")
+        self.assertAlmostEqual(Q.score(self.S, banned), 0.2 + 0.6)
+
+    def test_norwegian_blocks(self):
+        sc = {"method": "stories", "reqs": [["avlys"]], "banned": ["outlook"]}
+        nb = "".join(f"Brukerhistorie: rom {i}\nSom ansatt vil jeg avlyse et rom slik at det blir ledig.\n"
+                     "Gitt at jeg har booket\nNår jeg avlyser\nSå blir rommet ledig\n\n" for i in range(3))
+        self.assertEqual(Q.score(sc, nb), 1.0)
+
+
 if __name__ == "__main__":
     unittest.main()
