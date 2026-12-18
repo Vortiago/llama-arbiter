@@ -39,5 +39,42 @@ class Rubrics(unittest.TestCase):
             J.rubric("math")
 
 
+class Blind(unittest.TestCase):
+    def test_thinking_is_dropped(self):
+        self.assertEqual(J.blind("<think>I am Qwen, hmm</think>\nThe answer."), "The answer.")
+        self.assertEqual(J.blind("plan first\n</think>\n\nThe answer."), "The answer.")
+
+    def test_model_and_vendor_names_are_replaced(self):
+        text = J.blind("Qwen thinks so. Alibaba Cloud, Mistral AI, NVIDIA Nano, Bonsai and ChatGPT agree.")
+        for name in ("Qwen", "Alibaba", "Mistral", "NVIDIA", "Nano", "Bonsai", "ChatGPT"):
+            self.assertNotIn(name.lower(), text.lower())
+        self.assertIn("[model] thinks so.", text)
+
+    def test_words_that_only_contain_a_name_stay(self):
+        self.assertEqual(J.blind("It takes 5 nanoseconds."), "It takes 5 nanoseconds.")
+
+    def test_self_reference_lines_are_dropped(self):
+        text = J.blind("As an AI language model, I cannot be sure.\nI am Qwen, made by Alibaba.\nThe answer is 4.")
+        self.assertEqual(text, "The answer is 4.")
+
+    def test_names_listed_with_the_rule(self):
+        for name in ("Qwen", "Alibaba", "Mistral", "Nano", "Bonsai"):
+            self.assertIn(name, J.NAMES)
+
+    def test_formatting_is_normalised_outside_code(self):
+        text = J.blind("## Plan\r\n\r\n**Step one**: do __this__.  \n* item\n+ other\n\n\n\n---\nEnd")
+        self.assertEqual(text, "Plan\n\nStep one: do this.\n- item\n- other\n\nEnd")
+
+    def test_code_blocks_keep_their_formatting(self):
+        code = "```python\n# comment\ndef __init__(self, **kw):\n    return 2 ** 3  \n```"
+        self.assertEqual(J.blind("## Code\n" + code), "Code\n" + code)
+
+    def test_inline_code_keeps_its_formatting(self):
+        self.assertEqual(J.blind("Call `__init__` with `**kw`."), "Call `__init__` with `**kw`.")
+
+    def test_a_name_in_code_is_replaced_too(self):
+        self.assertNotIn("Qwen", J.blind("```python\n# written by Qwen\nx = 1\n```"))
+
+
 if __name__ == "__main__":
     unittest.main()
