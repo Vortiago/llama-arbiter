@@ -109,7 +109,7 @@ class Pack(unittest.TestCase):
         text = (out / "packets" / "s01.md").read_text()
         self.assertIn("Prompt of s01.", text)
         self.assertIn(J.rubric("stories"), text)
-        self.assertIn('"winner"', text)
+        self.assertIn('"winner": "<X, Y or tie>"', text)
         labels = key["packets"]["s01"]["labels"]
         self.assertEqual(len(labels), 5)
         for label in labels:

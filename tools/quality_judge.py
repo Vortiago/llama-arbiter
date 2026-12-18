@@ -102,19 +102,18 @@ def answers(rows):
     return out
 
 
-VERDICT = ('{"pair": "%s", "winner": "%s", "reason": "<one sentence>"}')
+VERDICT = '{"pair": "<X-Y>", "winner": "<X, Y or tie>", "reason": "<one sentence>"}'
 
 
 def packet_text(task, prompt, texts, pairs):
-    first, second = pairs[0].split("-")
     out = [f"# Judge packet {task['id']}", "",
            "You judge answers to one task. The answers are anonymous. Read the task, the rubric and the "
            "answers. Then judge every pair in the list at the end, by the rubric.", "",
            "- A pair `X-Y` shows answer X first and answer Y second. The order means nothing: judge on quality only.",
            "- Judge each pair on its own.",
            "- Write one JSON line per pair, in the order of the list, and nothing else:", "",
-           "      " + VERDICT % (pairs[0], first), "",
-           f"  `winner` is one of the two labels of the pair, or `tie`. Here: `{first}`, `{second}` or `tie`.",
+           "      " + VERDICT, "",
+           "  `winner` is one of the two labels of the pair, or `tie`.",
            f"- Write the lines to a file named `{task['id']}.jsonl`.", "",
            "## The task", "", "=== Task ===", prompt.strip(), "=== End of task ===", "",
            "## The rubric", "", rubric(task["kind"]).strip(), "", "## The answers", ""]
