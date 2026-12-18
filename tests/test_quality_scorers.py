@@ -92,5 +92,20 @@ class Answer(unittest.TestCase):
         self.assertEqual(Q.score({"method": "answer", "want": ["s"]}, "ANSWER: s"), 1.0)
 
 
+class ReviewLine(unittest.TestCase):
+    S = {"method": "review_line", "want": ["if not timeout:"]}
+
+    def test_oracle(self):
+        self.assertEqual(Q.score(self.S, "The zero case is lost.\nANSWER: if not timeout:"), 1.0)
+
+    def test_empty_and_wrong(self):
+        self.assertEqual(Q.score(self.S, ""), 0.0)
+        self.assertEqual(Q.score(self.S, "ANSWER: deadline = None"), 0.0)
+        self.assertEqual(Q.score(self.S, "if not timeout:"), 0.0)
+
+    def test_plus_sign_backticks_and_spacing_do_not_count(self):
+        self.assertEqual(Q.score(self.S, "ANSWER: `+    if  not timeout:`"), 1.0)
+
+
 if __name__ == "__main__":
     unittest.main()

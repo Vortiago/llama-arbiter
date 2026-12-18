@@ -108,8 +108,22 @@ def score_answer(sc, text):
     return 1.0 if _norm_answer(a) in {_norm_answer(w) for w in sc["want"]} else 0.0
 
 
+def _norm_code(s):
+    s = s.strip().strip("`").strip()
+    s = re.sub(r"^[+\-]\s*", "", s)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def score_review_line(sc, text):
+    a = answer_line(text)
+    if a is None:
+        return 0.0
+    return 1.0 if any(_norm_code(w) == _norm_code(a) for w in sc["want"]) else 0.0
+
+
 METHODS = {
     "answer": score_answer,
+    "review_line": score_review_line,
 }
 
 
