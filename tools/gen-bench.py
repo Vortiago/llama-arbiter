@@ -159,26 +159,9 @@ def n_tokens(url, text):
 
 
 def head_tokens(url, text, target):
-    """The longest run of whole lines from the start of text with at most
-    target tokens, found by scaling the char count by the token ratio."""
-    lines = text.splitlines(keepends=True)
-    chars = target * 4
-    best = ""
-    for _ in range(6):
-        cut, size = [], 0
-        for line in lines:
-            if size + len(line) > chars:
-                break
-            cut.append(line)
-            size += len(line)
-        piece = "".join(cut)
-        n = n_tokens(url, piece)
-        if n <= target:
-            best = max(best, piece, key=len)
-        if n == 0 or abs(n - target) < target * 0.02 or size == len(text):
-            break
-        chars = int(size * target / n)
-    return best
+    """The start of text, cut to its first target tokens."""
+    toks = post(url, "/tokenize", {"content": text})["tokens"]
+    return post(url, "/detokenize", {"tokens": toks[:target]})["content"]
 
 
 def build_prompts(url, long_file, long_tokens, edit_file):
