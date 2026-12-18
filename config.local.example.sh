@@ -349,6 +349,10 @@
 # models' files must leave the cache; a later swap reads them from disk
 # again. Loaded Qwen4 (+60.0 GB in /dev/shm) leaves 58 GB free, Nano
 # (+49.1 GB of repacked experts) 69 GB, Bonsai 118 GB.
+# Node 0 is the tighter limit. Each row's prime puts its first copy on node
+# 0 (201 GB): 263.5 GB with Nano, 203.6 GB without it (full already). So a
+# swap re-reads up to about 60 GB of evicted first copies from the NVMe,
+# about 40 s at the 1.6 GB/s of a prime (docs/LAYOUT.md: 125 GiB in 85 s).
 #
 # koishi sets CARD_TURN=900 (the default): one user switches models by the
 # kind of work, and a swap takes up to 100 s, so long turns beat short waits.
