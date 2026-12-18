@@ -170,6 +170,111 @@ as `_orig` and the reply's text as `_SRC`. Helpers: `_raises(f, exc)`,
 The rules and the answers are fixed before a run. A change to a rule goes in
 its own commit, and the report then scores all rows by it.
 
+## The blind judge
+
+The script score checks what a rule can check: a test passes, a line is
+named, an item is picked. It cannot rate how good the answer is to read
+and use. The judge is a second score for that. It never replaces the
+script score: `report` shows it as its own column.
+
+What the judge rates, by the rubric of the task's kind
+(`tools/quality-tasks/rubrics/<kind>.md`, fixed before any judging):
+
+- PO/PM kinds (`stories`, `backlog`, `spec`, `notes`, `tradeoff`):
+  correct facts, scope discipline (no invented scope), clarity, testable
+  acceptance criteria, use to a dev team.
+- Code kinds (`feature`, `bugfix`, `refactor`, `tests`, `review`,
+  `longctx`): correctness of the reasoning, edge cases, fit to the spec,
+  design, readability.
+- Every rubric says: "Do not reward length; a shorter answer that covers
+  the same is better."
+
+By default the judge sees only the kinds with text to rate: `feature`,
+`bugfix`, `refactor`, `tests`, `stories`, `backlog`, `spec`, `notes`,
+`tradeoff`. `review` and `longctx` have one exact answer, which the
+script already scores; `--kinds` adds them.
+
+### Packets
+
+    python3 tools/quality-bench.py judge-pack q4-x2.jsonl q38-x2.jsonl \
+        --set x2 --out judge-x2 --seed 1
+
+- A contestant is one model, effort and run. A row with an error is left
+  out. The last row of a task run counts.
+- Blinding: the thinking is dropped. A line where the answer names itself
+  as a model ("As an AI language model", "I am Qwen") is dropped. Model
+  and vendor names (`quality_judge.NAMES`: Qwen, Alibaba, Mistral, Nano,
+  Bonsai, NVIDIA and others) become `[model]`. Prose formatting is made
+  plain: no heading markers, bold or rules, one bullet sign, no runs of
+  blank lines. Code keeps its formatting.
+- Each answer gets a random label: A, B, C and on.
+- Calibration: each packet also holds two answers that the key marks.
+  - The reference: the task's `reference`, a reply that scores 1.0 by
+    its rule (a test checks this). A task without one is refused.
+  - A planted weak answer, made from the reference by a fixed rule. A
+    task with a `source` gets the source unchanged (the task not done).
+    `stories` lose every Given/When/Then/And line. Any other kind keeps
+    the first half of the reference's lines (of its sentences if it has
+    one line); a code block cut open is closed.
+- The pairs: every two labels, in both orders (A-B and B-A), shuffled.
+  With n answers that is n(n-1) verdicts: 3 runs of 4 models and the 2
+  calibration answers give 182.
+- `judge-x2/packets/<id>.md`: one packet per task. It holds the task
+  prompt, the rubric, the labelled answers, the pairs and the verdict
+  format. `judge-x2/key.json`: the label of each contestant, the answer
+  lengths, the pairs and the seed. Never give the key to a judge.
+
+### Running the judges
+
+- One fresh subagent per packet, with no other context: not this
+  repository, not the scorecard, not other packets.
+- Give it only the packet file and this instruction: "Judge the packet in
+  FILE. Follow its instructions. Write the verdicts as JSON lines to
+  VERDICTS/<id>.jsonl and nothing else."
+- One verdict line per pair:
+  `{"pair": "A-B", "winner": "A", "reason": "<one sentence>"}`. `winner`
+  is a label of the pair or `tie`.
+
+### Scores
+
+    python3 tools/quality-bench.py judge-score judge-x2 judge-x2/verdicts
+
+- Each verdict file must judge every pair of its packet once, with a
+  winner from the pair or `tie`. A file that does not is reported and not
+  scored. A packet without a file is reported as missing.
+- Both orders: a pair is a win only when its two orders name the same
+  winner. Else it is a tie. This cancels a judge's preference for the
+  first or the second answer.
+- Calibration: a packet whose verdicts make the weak answer win against
+  the reference is dropped. The output says how many were dropped.
+- The key then names the contestants. The calibration answers are left
+  out of the scores.
+- Per model, effort and run, and per model and effort with runs pooled,
+  by category and by kind:
+  - win %: (wins + half the ties) / comparisons with other contestants;
+  - BT: a Bradley-Terry strength, mean 1 within the group.
+- Length bias: the Spearman correlation of each answer's win % in its
+  packet with its length, per category. Near 0 is good. A clear positive
+  value says the judge rewards length.
+- The JSON goes to `judge-x2/judge.json` (or `--out`). Then:
+
+      python3 tools/quality-bench.py report q4-x2.jsonl q38-x2.jsonl --judge judge-x2/judge.json
+
+  adds a `judge %` column (runs pooled) next to `mean %`.
+
+Known biases:
+
+- Length: judges tend to prefer longer answers. The rubric says not to,
+  and the length check measures what is left.
+- Family style: a judge can prefer the style of its own model family.
+  Blinding removes names and plain formatting, not style. Judge with a
+  model that is not one of the contestants, and read a judge % gap
+  between families with that in mind.
+- Position: removed by the both-orders rule.
+- The references are short and terse (they were written to score 1.0,
+  not to read well). They anchor the calibration only. They are not in
+  the scores.
+
 ## Code from a reply
 
 Code from a reply runs only in `quality_scorers.run_sandboxed`:
