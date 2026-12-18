@@ -101,5 +101,48 @@ class ABOrder(unittest.TestCase):
         self.assertEqual(gen_bench.ab_order(["a"], 1), ["a"])
 
 
+def fake_post(url, path, body, timeout=900):
+    """A server whose tokenizer makes one token of each 4 characters of a
+    line and one of its newline."""
+    if path == "/tokenize":
+        toks = []
+        for line in body["content"].splitlines(keepends=True):
+            text = line.rstrip("\n")
+            toks += [text[i:i + 4] for i in range(0, len(text), 4)]
+            toks += ["\n"] * (len(line) - len(text))
+        return {"tokens": toks}
+    if path == "/detokenize":
+        return {"content": "".join(body["tokens"])}
+    raise AssertionError(path)
+
+
+class HeadTokens(unittest.TestCase):
+    def setUp(self):
+        self.real_post = gen_bench.post
+        gen_bench.post = fake_post
+
+    def tearDown(self):
+        gen_bench.post = self.real_post
+
+    def assert_reaches(self, text, target):
+        head = gen_bench.head_tokens("", text, target)
+        self.assertTrue(text.startswith(head))
+        n = gen_bench.n_tokens("", head)
+        self.assertLessEqual(n, target)
+        self.assertGreaterEqual(n, target - 2)
+
+    def test_a_long_early_line_does_not_end_the_cut(self):
+        self.assert_reaches("short\n" + "x" * 40000 + "\n" + "y = 1\n" * 1000, 4096)
+
+    def test_a_first_cut_a_little_over_the_target_is_not_empty(self):
+        # 51 tokens a 200-character line: the first cut of 4 characters a
+        # token is under 1% over 4096 tokens.
+        self.assert_reaches(("z" * 199 + "\n") * 500, 4096)
+
+    def test_a_short_text_is_taken_whole(self):
+        text = "a = 1\n" * 10
+        self.assertEqual(gen_bench.head_tokens("", text, 4096), text)
+
+
 if __name__ == "__main__":
     unittest.main()
