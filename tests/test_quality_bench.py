@@ -230,5 +230,50 @@ class Run(unittest.TestCase):
             bench.sampling_for("other", None)
 
 
+def row(model, id_, rep, score, set_="x2", category="coding", **kw):
+    return {"model": model, "id": id_, "rep": rep, "score": score, "set": set_, "category": category,
+            "kind": "k", "finish": "stop", "content": "", **kw}
+
+
+class Report(unittest.TestCase):
+    def test_mean_spread_runs_cut_offs_and_errors(self):
+        rs = [row("m", "a", 0, 1.0), row("m", "b", 0, 0.0, finish="length"),
+              row("m", "a", 1, 1.0), row("m", "b", 1, 1.0),
+              row("m", "c", 0, 0.0, error="boom")]
+        [line] = bench.summarize(rs, by="category")
+        self.assertEqual(line["model"], "m")
+        self.assertEqual((line["set"], line["group"]), ("x2", "coding"))
+        self.assertAlmostEqual(line["mean"], 0.75)
+        self.assertAlmostEqual(line["spread"], 0.5)
+        self.assertEqual((line["runs"], line["n"], line["cutoffs"], line["errors"]), (2, 4, 1, 1))
+
+    def test_the_last_row_of_a_task_run_counts(self):
+        rs = [row("m", "a", 0, 0.0, error="boom"), row("m", "a", 0, 1.0)]
+        [line] = bench.summarize(rs, by="category")
+        self.assertEqual((line["mean"], line["n"], line["errors"]), (1.0, 1, 0))
+
+    def test_groups_per_model_set_and_category(self):
+        rs = [row("m", "a", 0, 1.0), row("m", "p", 0, 0.5, category="pm"), row("n", "a", 0, 0.0)]
+        lines = bench.summarize(rs, by="category")
+        self.assertEqual([(x["model"], x["group"]) for x in lines], [("m", "coding"), ("m", "pm"), ("n", "coding")])
+
+    def test_the_table_names_build_and_settings(self):
+        rs = [row("m", "a", 0, 1.0), row("m", "a", 1, 0.5)]
+        text = bench.table(bench.summarize(rs, by="category"), build="rel10-one", settings="max_tokens 16384")
+        self.assertIn("rel10-one", text)
+        self.assertIn("max_tokens 16384", text)
+        self.assertIn("| m | x2 | coding | 75.0 | 50.0 | 2 | 2 | 0 | 0 |", text)
+
+    def test_one_run_has_no_spread(self):
+        text = bench.table(bench.summarize([row("m", "a", 0, 1.0)], by="category"))
+        self.assertIn("| m | x2 | coding | 100.0 | - | 1 | 1 | 0 | 0 |", text)
+
+    def test_rescore_uses_the_current_rules(self):
+        tasks = {t["id"]: t for t in bench.load_tasks(task_dir(ANSWER_TASK))}
+        old = {"model": "m", "id": "a1", "rep": 0, "score": 0.0, "content": "ANSWER: 42", "finish": "stop"}
+        [r] = bench.rescore([old], tasks)
+        self.assertEqual((r["score"], r["set"], r["category"]), (1.0, "t", "math"))
+
+
 if __name__ == "__main__":
     unittest.main()

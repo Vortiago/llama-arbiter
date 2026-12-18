@@ -139,6 +139,63 @@ def run(tasks, url, model, out, runs, max_tokens, sampling, timeout=7200):
                   f"{r.get('error', '')}", flush=True)
 
 
+def rescore(rows, tasks):
+    """Rows scored again by the current rules, with set, category and kind
+    from the task files. Rows of tasks that no longer exist are dropped."""
+    out = []
+    for r in rows:
+        t = tasks.get(r["id"])
+        if t is None:
+            print(f"no task {r['id']}: row dropped", file=sys.stderr)
+            continue
+        score = r["score"] if r.get("error") else Q.score(t["scoring"], r.get("content") or "")
+        out.append(dict(r, score=score, set=t["set"], category=t["category"], kind=t["kind"]))
+    return out
+
+
+def summarize(rows, by="category"):
+    """One line per model, set and category (or kind). The last row of a
+    task run counts. Rows with an error are counted, not scored. spread is
+    the range of the per-run means, None with one run."""
+    last = {}
+    for r in rows:
+        last[(r["model"], r["id"], r["rep"])] = r
+    groups = {}
+    for r in last.values():
+        groups.setdefault((r["model"], r["set"], r[by]), []).append(r)
+    lines = []
+    for (model, set_, group), rs in sorted(groups.items()):
+        ok = [r for r in rs if not r.get("error")]
+        reps = sorted({r["rep"] for r in ok})
+        per_run = [statistics.mean(r["score"] for r in ok if r["rep"] == k) for k in reps]
+        lines.append({"model": model, "set": set_, "group": group, "by": by,
+                      "mean": statistics.mean(r["score"] for r in ok) if ok else None,
+                      "spread": max(per_run) - min(per_run) if len(per_run) > 1 else None,
+                      "runs": len(reps), "n": len(ok),
+                      "cutoffs": sum(1 for r in ok if r.get("finish") == "length"),
+                      "errors": len(rs) - len(ok)})
+    return lines
+
+
+def table(lines, build=None, settings=None):
+    """The scorecard as Markdown."""
+    out = []
+    if build:
+        out.append(f"Build: {build}")
+    if settings:
+        out.append(f"Settings: {settings}")
+    by = lines[0]["by"] if lines else "category"
+    out += ["", f"| model | set | {by} | mean % | spread pp | runs | n | cut-offs | errors |",
+            "|---|---|---|---:|---:|---:|---:|---:|---:|"]
+
+    def pct(x):
+        return "-" if x is None else f"{100 * x:.1f}"
+    for x in lines:
+        out.append(f"| {x['model']} | {x['set']} | {x['group']} | {pct(x['mean'])} | {pct(x['spread'])} | "
+                   f"{x['runs']} | {x['n']} | {x['cutoffs']} | {x['errors']} |")
+    return "\n".join(out).lstrip("\n") + "\n"
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -152,12 +209,26 @@ def main(argv=None):
     r.add_argument("--sampling", help='JSON, e.g. {"temperature": 0.6}; default: the model\'s production row')
     r.add_argument("--only", help="comma separated task ids")
     r.add_argument("--timeout", type=float, default=7200, help="seconds per request")
+    rp = sub.add_parser("report", help="the scorecard of result files, scored again by the current rules")
+    rp.add_argument("files", nargs="+")
+    rp.add_argument("--by", choices=["category", "kind"], default="category")
+    rp.add_argument("--build", help="the llama.cpp build the runs used")
+    rp.add_argument("--settings", help="the settings the runs used")
     a = ap.parse_args(argv)
     if a.cmd == "run":
         tasks = load_tasks(sets=set(a.sets.split(",")))
         if a.only:
             tasks = [t for t in tasks if t["id"] in set(a.only.split(","))]
         run(tasks, a.url, a.model, a.out, a.runs, a.max_tokens, sampling_for(a.model, a.sampling), a.timeout)
+    else:
+        if not Q.sandbox_works():
+            raise SystemExit("the code sandbox does not work here (needs unshare with user namespaces)")
+        rows = []
+        for path in a.files:
+            with open(path) as f:
+                rows += [json.loads(line) for line in f]
+        tasks = {t["id"]: t for t in load_tasks()}
+        print(table(summarize(rescore(rows, tasks), a.by), a.build, a.settings), end="")
 
 
 if __name__ == "__main__":
