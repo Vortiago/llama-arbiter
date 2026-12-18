@@ -10,6 +10,19 @@ Lag brukerhistorier av denne forespørselen fra kontorsjefen:
 
 Skriv hver brukerhistorie som en blokk som begynner med linjen `Brukerhistorie: <tittel>`, så `Som ... vil jeg ... slik at ...`, så akseptansekriterier som linjer som begynner med Gitt / Når / Så (Og er lov). Dekk alle kravene i forespørselen, ikke legg til noe den ikke ber om, og utelat det den utelukker.'''
 
+reference = '''
+Brukerhistorie: Booke rom
+Som ansatt vil jeg booke et møterom slik at jeg har et sted å møtes.
+Gitt at et rom er ledig Når jeg booker et tidsrom Så er rommet mitt
+Og et rom som allerede er booket kan ikke dobbeltbookes
+Brukerhistorie: Avlyse
+Som ansatt vil jeg avlyse slik at andre kan bruke rommet.
+Gitt en booking Når jeg avlyser Så blir rommet ledig med en gang
+Gitt en booking Når ingen har tatt rommet i bruk innen 15 minutter Så frigis rommet
+Brukerhistorie: Oversikt
+Som resepsjon vil jeg se dagens bookinger slik at jeg kan hjelpe gjester.
+Gitt dagens bookinger Når jeg åpner oversikten Så ser jeg alle'''
+
 [scoring]
 method = "stories"
 reqs = [

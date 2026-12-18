@@ -19,6 +19,9 @@ Sprint planning. Capacity is 13 story points. Pick the set of backlog items with
 
 End with one line `SELECTED: <item letters, comma separated>`.'''
 
+reference = '''
+SELECTED: A, D, E, G'''
+
 [scoring]
 method = "selected"
 want = ["A", "D", "E", "G"]

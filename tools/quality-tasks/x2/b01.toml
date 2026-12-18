@@ -24,6 +24,15 @@ Fix the module so it does what its docstrings say, in every case, not only the f
 
 Reply with the complete updated module in one Python code block. Keep all existing names and behaviour unless the task says otherwise.'''
 
+reference = '''
+```python
+
+def split_cost(total_cents, n):
+    if n < 1: raise ValueError("n")
+    q, r = divmod(total_cents, n)
+    return [q + 1] * r + [q] * (n - r)
+```'''
+
 [scoring]
 method = "checks"
 source = '''

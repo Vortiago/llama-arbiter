@@ -18,6 +18,9 @@ Endringslogg:
 
 Svar bare med utgivelsesnotatene.'''
 
+reference = '''
+Nytt: Du kan nå betale med Apple Pay, og du kan laste ned kvittering som PDF fra ordrehistorikken. Rettet: ordre vises ikke lenger på feil dag i andre tidssoner, og søk virker nå med æ, ø og å.'''
+
 [scoring]
 method = "notes"
 must = [["apple pay"], ["kvittering"], ["tidssone", "feil dag", "dato"], ["søk"]]

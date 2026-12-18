@@ -8,6 +8,9 @@ We must choose one option for the next 6 weeks. Facts: a customer contract has a
 
 End with one line `ANSWER: <A, B or C>`.'''
 
+reference = '''
+ANSWER: C'''
+
 [scoring]
 method = "choice"
 want = "C"

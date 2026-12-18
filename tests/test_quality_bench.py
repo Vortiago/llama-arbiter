@@ -135,6 +135,12 @@ class TaskFiles(unittest.TestCase):
                 for old, new in t["scoring"].get("mutants", []):
                     bench.Q.mutate(t["scoring"]["source"], old, new)
 
+    def test_every_x2_task_has_a_reference_that_scores_full_marks(self):
+        for t in bench.load_tasks(bench.TASK_DIR, sets=["x2"]):
+            with self.subTest(t["id"]):
+                self.assertIn("reference", t)
+                self.assertEqual(bench.Q.score(t["scoring"], t["reference"]), 1.0)
+
     def test_a_set_filter(self):
         tasks = bench.load_tasks(bench.TASK_DIR, sets=["h"])
         self.assertTrue(tasks)

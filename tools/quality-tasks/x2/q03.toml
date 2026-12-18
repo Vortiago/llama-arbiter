@@ -20,6 +20,12 @@ R11. Abonnementer slettes etter en periode uten bruk.
 
 List hvert par krav som motsier hverandre som en linje `KONFLIKT: Rx, Ry`, og hvert krav som ikke kan bygges eller testes slik det står fordi informasjon mangler, som en linje `MANGLER: Rx`. List bare reelle problemer.'''
 
+reference = '''
+KONFLIKT: R3, R4
+KONFLIKT: R5, R6
+KONFLIKT: R9, R10
+MANGLER: R11'''
+
 [scoring]
 method = "spec_f1"
 conflicts = [["R3", "R4"], ["R5", "R6"], ["R9", "R10"]]

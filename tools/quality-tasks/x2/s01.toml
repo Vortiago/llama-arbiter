@@ -10,6 +10,20 @@ Turn this request from our head of finance into user stories:
 
 Write each story as a block that starts with a line `Story: <title>`, then `As a ..., I want ..., so that ...`, then acceptance criteria as lines starting with Given / When / Then (And is allowed). Cover every requirement in the request, add nothing the request does not ask for, and leave out what it rules out.'''
 
+reference = '''
+Story: PDF download
+As a customer, I want to download any invoice as a PDF so that I stop phoning.
+Given an invoice with 500 lines When I download it Then I get a PDF with all lines
+And amounts use the decimal comma number format for Danish and Norwegian customers
+Story: Date filter
+As a customer, I want to filter invoices by date range so that I find them.
+Given many invoices When I set a from date and to date Then only invoices in the date range show
+Story: Email and resend
+As an admin, I want invoices emailed to the billing contact and to resend them, so that they arrive.
+Given a new invoice When it is created Then it is emailed to the billing contact
+Given a customer did not get it When an admin clicks resend Then it is sent again
+And an audit entry records who downloaded or resent which invoice and when'''
+
 [scoring]
 method = "stories"
 reqs = [

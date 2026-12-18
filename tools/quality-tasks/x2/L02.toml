@@ -12,6 +12,9 @@ Question: With the Card defaults, a request waiting for another model's turn los
 
 End with one line `ANSWER: <answer>`.'''
 
+reference = '''
+ANSWER: 900'''
+
 [corpus]
 file = "x2/corpus/router-cd765cce.txt"
 sha256 = "f0a70906f4f85aafce9d49bd68db4ee09e21cb72f6339fdaa0b93f47692d704a"

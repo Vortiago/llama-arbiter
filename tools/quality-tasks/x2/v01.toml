@@ -26,6 +26,9 @@ Review this diff. Exactly one changed line introduces a real bug (wrong behaviou
 
 End with one line `ANSWER: <that line, copied exactly as it appears after the + sign>`.'''
 
+reference = '''
+ANSWER: (user_id, per_page, page * per_page))'''
+
 [scoring]
 method = "review_line"
 want = ["(user_id, per_page, page * per_page))"]

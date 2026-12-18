@@ -18,6 +18,9 @@ Sprintplanlegging. Teamet har 20 poeng kapasitet. Velg de backlog-elementene som
 
 Avslutt med én linje `VALGT: <elementer, kommaseparert>`.'''
 
+reference = '''
+VALGT: P3, P4, P6'''
+
 [scoring]
 method = "selected"
 want = ["P3", "P4", "P6"]

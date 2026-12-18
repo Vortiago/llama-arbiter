@@ -8,6 +8,9 @@ Vi må velge hva vi lanserer først. Fakta: Funksjon X tar 4 uker og gir 300 nye
 
 Avslutt med én linje `SVAR: <A, B eller C>`.'''
 
+reference = '''
+SVAR: A'''
+
 [scoring]
 method = "choice"
 want = "A"

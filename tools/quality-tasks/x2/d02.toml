@@ -8,6 +8,9 @@ We run a support chat. Facts: today 1 200 chats a week, each handled by an agent
 
 End with one line `ANSWER: <A, B or C>`.'''
 
+reference = '''
+ANSWER: C'''
+
 [scoring]
 method = "choice"
 want = "C"

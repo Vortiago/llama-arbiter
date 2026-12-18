@@ -24,6 +24,14 @@ Fix the module so it does what its docstrings say, in every case, not only the f
 
 Reply with the complete updated module in one Python code block. Keep all existing names and behaviour unless the task says otherwise.'''
 
+reference = '''
+```python
+
+def get_header(headers, name, default=None):
+    found = [v.strip() for k, v in headers if k.lower() == name.lower()]
+    return ", ".join(found) if found else default
+```'''
+
 [scoring]
 method = "checks"
 source = '''

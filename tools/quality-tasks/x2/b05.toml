@@ -27,6 +27,23 @@ Fix the module so it does what its docstrings say, in every case, not only the f
 
 Reply with the complete updated module in one Python code block. Keep all existing names and behaviour unless the task says otherwise.'''
 
+reference = '''
+```python
+
+def install_order(graph, root):
+    order, done, path = [], set(), []
+    def visit(p):
+        if p in done: return
+        if p in path:
+            cyc = path[path.index(p):] + [p]
+            raise ValueError("cycle: " + " -> ".join(cyc))
+        path.append(p)
+        for d in graph.get(p, []): visit(d)
+        path.pop(); done.add(p); order.append(p)
+    visit(root)
+    return order
+```'''
+
 [scoring]
 method = "checks"
 source = '''

@@ -30,6 +30,18 @@ Fix the module so it does what its docstrings say, in every case, not only the f
 
 Reply with the complete updated module in one Python code block. Keep all existing names and behaviour unless the task says otherwise.'''
 
+reference = '''
+```python
+
+import math
+from datetime import datetime, timezone
+def minutes_until(start, now=None):
+    now = now or datetime.now(timezone.utc)
+    if start.tzinfo is None: start = start.replace(tzinfo=timezone.utc)
+    if now.tzinfo is None: now = now.replace(tzinfo=timezone.utc)
+    return math.floor((start - now).total_seconds() / 60)
+```'''
+
 [scoring]
 method = "checks"
 setup = '''

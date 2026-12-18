@@ -21,6 +21,11 @@ R12. Some codes only apply to selected product categories.
 
 List every pair of requirements that contradict each other as a line `CONFLICT: Rx, Ry`, and every requirement that cannot be built or tested as written because information is missing as a line `MISSING: Rx`. List only real problems. After the lines you may add one short sentence per line explaining it.'''
 
+reference = '''
+CONFLICT: R2, R4
+CONFLICT: R10, R11
+MISSING: R12'''
+
 [scoring]
 method = "spec_f1"
 conflicts = [["R2", "R4"], ["R10", "R11"]]

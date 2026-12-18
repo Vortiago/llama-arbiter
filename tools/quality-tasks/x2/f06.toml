@@ -14,6 +14,30 @@ Task: Add a time-to-live to `Cache`: `__init__(self, capacity, clock=time.monoto
 
 Reply with the complete updated module in one Python code block. Keep all existing names and behaviour unless the task says otherwise.'''
 
+reference = '''
+```python
+
+import time
+from collections import OrderedDict
+class Cache:
+    def __init__(self, capacity, clock=time.monotonic):
+        self.capacity = capacity; self.clock = clock; self.data = OrderedDict()
+    def _alive(self, k):
+        v, exp = self.data[k]
+        return exp is None or self.clock() < exp
+    def get(self, key, default=None):
+        if key not in self.data: return default
+        if not self._alive(key): del self.data[key]; return default
+        self.data.move_to_end(key); return self.data[key][0]
+    def put(self, key, value, ttl=None):
+        self.data[key] = (value, None if ttl is None else self.clock() + ttl); self.data.move_to_end(key)
+        if len(self.data) > self.capacity:
+            for k in [k for k in self.data if not self._alive(k)]: del self.data[k]
+        while len(self.data) > self.capacity: self.data.popitem(last=False)
+    def __len__(self):
+        return sum(1 for k in self.data if self._alive(k))
+```'''
+
 [scoring]
 method = "checks"
 source = '''

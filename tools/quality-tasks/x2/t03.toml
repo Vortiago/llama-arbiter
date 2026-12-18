@@ -12,6 +12,22 @@ Write unit tests for `backoff_delays` below. Use plain `assert` statements insid
 
 Reply with one Python code block holding only the test functions (and any imports they need); do not repeat the function under test.'''
 
+reference = '''
+```python
+
+def test_all():
+    assert backoff_delays(0) == []
+    assert backoff_delays(4) == [1.0, 2.0, 4.0, 8.0]
+    assert backoff_delays(3, base=10, factor=2, cap=25) == [10, 20, 25]
+    assert backoff_delays(2, factor=1) == [1.0, 1.0]
+    assert backoff_delays(2, base=3, cap=3) == [3, 3]
+    for kw in ({"attempts": -1}, {"attempts": 1, "base": 0}, {"attempts": 1, "factor": 0.5}, {"attempts": 1, "base": 5, "cap": 4}):
+        try:
+            backoff_delays(**kw); assert False
+        except ValueError:
+            pass
+```'''
+
 [scoring]
 method = "mutants"
 source = '''

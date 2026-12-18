@@ -18,6 +18,9 @@ Changelog:
 
 Reply with the release notes only.'''
 
+reference = '''
+New: pay with Apple Pay at checkout, and download receipts as PDF from your order history. Fixed: orders no longer show on the wrong day for other time zones, and search now works with æ, ø and å.'''
+
 [scoring]
 method = "notes"
 must = [["apple pay"], ["receipt"], ["time zone", "wrong day", "dates", "date"], ["search"]]

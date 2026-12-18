@@ -14,6 +14,21 @@ Task: Refactor this module to remove the global mutable state: put the state in 
 
 Reply with the complete updated module in one Python code block. Keep all existing names and behaviour unless the task says otherwise.'''
 
+reference = '''
+```python
+
+class IdGenerator:
+    def __init__(self): self.counter = 0; self.prefix = "id"
+    def set_prefix(self, p): self.prefix = p
+    def next_id(self):
+        self.counter += 1; return f"{self.prefix}-{self.counter:04d}"
+    def reset(self): self.counter = 0
+_default = IdGenerator()
+def set_prefix(p): _default.set_prefix(p)
+def next_id(): return _default.next_id()
+def reset(): _default.reset()
+```'''
+
 [scoring]
 method = "checks"
 source = '''

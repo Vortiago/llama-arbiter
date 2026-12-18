@@ -12,6 +12,9 @@ Question: When a hold is never released by its benchmark, which method of the Ca
 
 End with one line `ANSWER: <answer>`.'''
 
+reference = '''
+ANSWER: release'''
+
 [corpus]
 file = "x2/corpus/router-cd765cce.txt"
 sha256 = "f0a70906f4f85aafce9d49bd68db4ee09e21cb72f6339fdaa0b93f47692d704a"

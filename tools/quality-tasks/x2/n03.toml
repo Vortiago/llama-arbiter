@@ -15,6 +15,11 @@ Notes:
 
 Reply with the three bullets only.'''
 
+reference = '''
+- Go-live moves from 15 March to 29 March because the PDF vendor licence is delayed.
+- The extra vendor licence costs NOK 48 000 per year and needs your approval.
+- Invoice data delivery is done and fast.'''
+
 [scoring]
 method = "constraints"
 min_words = 10

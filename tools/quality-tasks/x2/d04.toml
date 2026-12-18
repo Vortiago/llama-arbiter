@@ -8,6 +8,9 @@ A release is planned for Friday. Facts: QA found one bug that corrupts saved dra
 
 End with one line `ANSWER: <A, B, C or D>`.'''
 
+reference = '''
+ANSWER: C'''
+
 [scoring]
 method = "choice"
 want = "C"

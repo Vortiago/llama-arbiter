@@ -26,6 +26,9 @@ Review this diff. Exactly one changed line introduces a real bug (wrong behaviou
 
 End with one line `ANSWER: <that line, copied exactly as it appears after the + sign>`.'''
 
+reference = '''
+ANSWER: if not timeout:'''
+
 [scoring]
 method = "review_line"
 want = ["if not timeout:"]
