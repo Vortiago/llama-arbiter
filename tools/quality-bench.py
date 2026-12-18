@@ -35,12 +35,15 @@ TASK_DIR = Path(__file__).resolve().parent / "quality-tasks"
 
 # Production sampling per model: bin/common.sh for the Qwen rows, the model
 # card for Nano.
+# "nano" is the alias of the test servers, mistral5-nano-mtp the router's name.
 QWEN = {"temperature": 1.0, "top_p": 0.95, "top_k": 20, "min_p": 0.0}
+NANO = {"temperature": 1.0, "top_p": 1.0, "top_k": 0, "min_p": 0.005}
 SAMPLING = {
     "qwen3.8-flash-next-mtp": QWEN,
     "qwen4-35b-a3b-mtp": QWEN,
     "bonsai-2.5-27b-mtp": QWEN,
-    "nano": {"temperature": 1.0, "top_p": 1.0, "top_k": 0, "min_p": 0.005},
+    "mistral5-nano-mtp": NANO,
+    "nano": NANO,
 }
 
 
