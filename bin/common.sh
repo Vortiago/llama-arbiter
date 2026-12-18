@@ -174,10 +174,19 @@ SAMPLING=(--temp "${TEMP:-1.0}" --top-p "${TOP_P:-0.95}" --top-k "${TOP_K:-20}"
 # such as Bonsai's, sets 2. DRAFT=none: no draft file. The MTP draft then uses the head
 # inside the model, if the model holds one (Qwen4 does). A separate file put
 # the same tensors on the card again.
+#
+# NGRAM_N_MAX > 0 drafts from the context first (ngram-mod: the last 24
+# tokens seen before), between NGRAM_N_MIN and NGRAM_N_MAX tokens; else the
+# model draft runs. Upstream's 48 to 64 drafted far more than was accepted.
 draft_args() {
   [[ $DRAFT_TYPE == none ]] && return 0
   [[ $1 == none ]] || printf '%s\n' --model-draft "$1"
-  printf '%s\n' --spec-type "draft-$DRAFT_TYPE" --spec-draft-n-max "${DRAFT_N_MAX:-3}"
+  local spec=draft-$DRAFT_TYPE
+  (( ${NGRAM_N_MAX:-0} > 0 )) && spec=ngram-mod,$spec
+  printf '%s\n' --spec-type "$spec" --spec-draft-n-max "${DRAFT_N_MAX:-3}"
+  (( ${NGRAM_N_MAX:-0} > 0 )) && printf '%s\n' --spec-ngram-mod-n-min "${NGRAM_N_MIN:-4}" \
+    --spec-ngram-mod-n-max "$NGRAM_N_MAX"
+  return 0
 }
 mapfile -t MTP_ARGS < <(draft_args "$DRAFT")
 
