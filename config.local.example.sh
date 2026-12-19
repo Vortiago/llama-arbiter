@@ -339,7 +339,7 @@
 #     LLAMA_ARG_SHARD=<main 00001-of-00002>,<main 00002-of-00002>
 #     DRAFT_TYPE=mtp DRAFT=none DRAFT_N_MAX=2 CTX=262144 N_CPU_MOE=40
 #     BATCH=512 UBATCH=512 NODE=0,1 NUMA_MODE=distribute GOMP_SPINCOUNT=30000
-#     LLAMA_NUMA_MIRROR=1:/mnt/nvme/nano/=/dev/shm/numa-mirror/nano/
+#     LLAMA_ARG_LOAD_MODE=none LLAMA_ARG_NO_HOST=1
 #     LLAMA_MOE_SPLIT=32 GGML_CUDA_REGISTER_HOST=1 CPU_MOE_DRAFT=0
 #     TEMP=1.0 TOP_P=1.0 TOP_K=0 MIN_P=0.005 VISION=0
 #     NGRAM_N_MIN=4 NGRAM_N_MAX=16
@@ -355,6 +355,12 @@
 # task equal or higher; gen 20 -> 31 tok/s (run/exp/nano/x2/nano-rsr-check*).
 # Greedy replies differ between the builds, but each differs from a greedy
 # run without drafting about as early: verify batches round differently.
+# Since 19 Dec 08:40 the experts are repacked at load and split per node
+# (halves patch: --load-mode none --no-host) in place of the mapped file
+# and its mirror. Hold h6, same row otherwise: c01/r01/q01 29.4/30.2/31.2
+# -> 36.0/33.7/34.3 tok/s, step 73 -> 63 ms, prefill +8%; a load takes
+# 65 s against 20 s. Generation speed wins over swap time (user, 19 Dec).
+# The repack kernel sums in another order, so replies differ.
 # Its template knows low, high (default) and max, and raises on any other
 # level, so its table entry maps the rest:
 #   "mistral5-nano-mtp": {"effort_map": "medium=high,xhigh=max,max=max"}
