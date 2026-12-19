@@ -328,21 +328,33 @@
 # MiB less VRAM at start (run/exp/rel10-gate/e2e/bonsai-one).
 # koishi's fourth model (18 Dec 2026): Mistral 5 Nano (NemoChonk Nano
 # 95B-A7B, arch nemochonk), as mistral5-nano-mtp on gpu_nano :8083.
-# BF16 trunk on the card, MXFP4 experts on the CPU, repacked at load into
-# 45.7 GiB of RAM that the halves patch splits by node. Its MTP head loads
-# from the draft file without its two duplicate heads, with the main
-# weights appended as shards, and no --model-draft:
-#   gpu_nano 8083 qwen-mtp.sh SERVER_MTP=.../exp-nano-one/build/bin/llama-server
+# BF16 trunk on the card, MXFP4 experts on the CPU, read from the mapped
+# files like the Qwen rows (no repack), with the same NUMA mirror. Its MTP
+# head loads from the draft file without its two duplicate heads, with the
+# main weights appended as shards, and no --model-draft. Since 19 Dec 2026
+# the row is Qwen4's knobs plus the build exp-nano-rsr (nano-one plus RS
+# rollback for nemochonk and a CPU sampling fill without -inf logits):
+#   gpu_nano 8083 qwen-mtp.sh SERVER_MTP=.../exp-nano-rsr/build/bin/llama-server
 #     MODEL=/mnt/nvme/nano/mtp-noheads-NemoChonk-Nano-95B-A7B-Preview-BF16.gguf
 #     LLAMA_ARG_SHARD=<main 00001-of-00002>,<main 00002-of-00002>
-#     LLAMA_ARG_LOAD_MODE=auto DRAFT_TYPE=mtp DRAFT=none DRAFT_N_MAX=1
-#     CPU_MOE_DRAFT=0 N_CPU_MOE=40 NGL=99 CTX=262144 BATCH=2048 UBATCH=512
-#     NODE=0,1 NUMA_MODE=distribute THREADS=36 ... TEMP=1.0 TOP_P=1.0
-#     TOP_K=0 MIN_P=0.005 VISION=0
+#     DRAFT_TYPE=mtp DRAFT=none DRAFT_N_MAX=2 CTX=262144 N_CPU_MOE=40
+#     BATCH=512 UBATCH=512 NODE=0,1 NUMA_MODE=distribute GOMP_SPINCOUNT=30000
+#     LLAMA_NUMA_MIRROR=1:/mnt/nvme/nano/=/dev/shm/numa-mirror/nano/
+#     LLAMA_MOE_SPLIT=32 GGML_CUDA_REGISTER_HOST=1 CPU_MOE_DRAFT=0
+#     TEMP=1.0 TOP_P=1.0 TOP_K=0 MIN_P=0.005 VISION=0
+#     NGRAM_N_MIN=4 NGRAM_N_MAX=16
 # N_CPU_MOE=40 of 41 layers: the MTP layer's experts sit on the card.
-# Card test at CTX 262144 and these knobs: 13867 MiB VRAM, up in 6 s with
-# the files cached, 19.4 tok/s on a refactor and 17.2 on chat, draft
-# acceptance 0.73/0.52 (run/exp/nano-speed/card, combined-mtpexp-card).
+# Through the router, real tasks c01/r01/q01, seed 4242, effort high:
+#   nano-one, DRAFT_N_MAX=1, no mirror     19.3 / 18.7 / 18.6 tok/s
+#   nano-one, Qwen4 knobs, DRAFT_N_MAX=3   17.3 / 18.0 / 18.4
+#   nano-one, DRAFT_N_MAX=2, NGRAM         19.7 / 19.6 / 19.6
+#   exp-nano-rsr, same row                 29.6 / 31.5 / 33.3
+# The rsr build drops the per-step state checkpoint (~14 ms) and the
+# 262144-entry CPU sampling fill (~13 ms) from a ~95 ms step. Quality, 8
+# hard x2 tasks x 3 runs: mean 0.865 (nano-one) -> 0.934 (rsr), every
+# task equal or higher; gen 20 -> 31 tok/s (run/exp/nano/x2/nano-rsr-check*).
+# Greedy replies differ between the builds, but each differs from a greedy
+# run without drafting about as early: verify batches round differently.
 # Its template knows low, high (default) and max, and raises on any other
 # level, so its table entry maps the rest:
 #   "mistral5-nano-mtp": {"effort_map": "medium=high,xhigh=max,max=max"}
