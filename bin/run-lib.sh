@@ -35,13 +35,14 @@ pid_on_port() {
 }
 
 wait_for() { # wait_for <port> <name> <seconds> [path]
-  local port=$1 name=$2 limit=$3 path=${4:-/health} waited=0
-  while (( waited < limit )); do
+  local port=$1 name=$2 limit=$3 path=${4:-/health} end=$((SECONDS + $3))
+  # A swap waits here: check 4 times a second, not every 3 s.
+  while (( SECONDS < end )); do
     alive "$name" || { echo "$name stopped. See $RUN/$name.log" >&2; return 1; }
     # -m: a server that takes the connection and never answers must not hang
     # the wait.
     curl -sf -m 3 "http://127.0.0.1:$port$path" >/dev/null 2>&1 && { echo "  $name ready on :$port"; return 0; }
-    sleep 3; waited=$((waited + 3))
+    sleep 0.25
   done
   echo "$name did not start within ${limit}s" >&2; return 1
 }
@@ -84,6 +85,12 @@ start_backend() { # start_backend <name> <port> <script> [VAR=value ...]
   row_wins "$name"
   (( ready )) || return 1
   echo "    took $((SECONDS - began))s"
+  # A backend that turns the prefill split on pays a one-time expert pin on
+  # its first split. Every start does it now, before the readers start and
+  # take the memory bus. Set WARM_MOE_SPLIT=0 to let the first prompt pay.
+  if [[ ${WARM_MOE_SPLIT:-1} == 1 && " $* " =~ \ LLAMA_MOE_SPLIT=[1-9] ]]; then
+    warm_moe_split "$port"
+  fi
 }
 
 # row_model <VAR=value ...>: the model a row serves, its ALIAS, or nothing for
@@ -109,12 +116,6 @@ start_backends() {
     # shellcheck disable=SC2086
     start_backend "$name" "$port" "$script" $rest || return 1
     started=1
-    # A backend that turns the prefill split on pays a one-time expert pin on
-    # its first split. Do it now, before the readers start and take the memory
-    # bus. Set WARM_MOE_SPLIT=0 to skip it and let the first prompt pay instead.
-    if [[ ${WARM_MOE_SPLIT:-1} == 1 && $rest =~ LLAMA_MOE_SPLIT=([1-9][0-9]*) ]]; then
-      warm_moe_split "$port"
-    fi
   done < <(backend_rows)
   [[ -z $want ]] || (( started )) || { echo "no row of the table launches model $want" >&2; return 1; }
 }
@@ -166,12 +167,12 @@ stop_server() {
     if kill -0 "$pid" 2>/dev/null && ours "$pid"; then
       echo "stopping $name ($pid)"
       kill "$pid" 2>/dev/null
-      for _ in $(seq "$patience"); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
+      for _ in $(seq $((patience * 5))); do kill -0 "$pid" 2>/dev/null || break; sleep 0.2; done
       if kill -0 "$pid" 2>/dev/null && ours "$pid"; then
         kill -9 "$pid" 2>/dev/null
         # The socket closes after the memory is released: a start now
         # finds the port still held.
-        for _ in $(seq 30); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
+        for _ in $(seq 150); do kill -0 "$pid" 2>/dev/null || break; sleep 0.2; done
       fi
     elif kill -0 "$pid" 2>/dev/null; then
       echo "$name: pid $pid is something else now, leaving it alone" >&2

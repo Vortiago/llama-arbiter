@@ -1,0 +1,29 @@
+id = "n02"
+set = "x2"
+category = "pm"
+kind = "notes"
+language = "nb"
+prompt = '''
+Skriv utgivelsesnotater på norsk bokmål for kundene våre ut fra denne endringsloggen. Regler: høyst 80 ord; ingen saksnumre; ta med alle endringer en kunde merker, og ingenting som bare er internt (refaktorering, avhengigheter, tester, databaseopprydding); ingen teknisk sjargong som refaktorering, pipeline, OpenSSL, kolonne, image eller debian. Skriv på bokmål, ikke engelsk.
+
+Endringslogg:
+- PAY-412 Add Apple Pay at checkout
+- PAY-415 Refactor payment adapter into strategy classes
+- WEB-88 Fix: order history page showed orders from other time zones on the wrong day
+- OPS-19 Bump base image to debian 13, upgrade OpenSSL
+- WEB-90 Customers can now download receipts as PDF from order history
+- CI-7 Parallelise integration tests in the pipeline
+- WEB-93 Fix: search returned nothing for queries with Norwegian letters (æ, ø, å)
+- DATA-3 Drop unused column legacy_flags from orders table
+
+Svar bare med utgivelsesnotatene.'''
+
+reference = '''
+Nytt: Du kan nå betale med Apple Pay, og du kan laste ned kvittering som PDF fra ordrehistorikken. Rettet: ordre vises ikke lenger på feil dag i andre tidssoner, og søk virker nå med æ, ø og å.'''
+
+[scoring]
+method = "notes"
+must = [["apple pay"], ["kvittering"], ["tidssone", "feil dag", "dato"], ["søk"]]
+must_not = ["refaktor", "pipeline", "openssl", "kolonne", "debian", "image", "strategy", "legacy"]
+max_words = 80
+bokmal = true

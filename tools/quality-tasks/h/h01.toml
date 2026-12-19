@@ -1,0 +1,13 @@
+id = "h01"
+set = "h"
+category = "math"
+kind = "math"
+language = "en"
+prompt = '''
+In base 12, how many trailing zeros does 2026! have?
+
+End your reply with one line of the form `ANSWER: <answer>`, and nothing after it.'''
+
+[scoring]
+method = "answer"
+want = ["1009"]

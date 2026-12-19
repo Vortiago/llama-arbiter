@@ -1,0 +1,76 @@
+id = "f04"
+set = "x2"
+category = "coding"
+kind = "feature"
+language = "en"
+prompt = '''
+Here is a module:
+
+```python
+{source}
+```
+
+Task: Add `compare(a, b) -> int` (-1, 0 or 1) implementing Semantic Versioning 2.0.0 precedence: compare major, minor, patch numerically; a version with a pre-release is lower than the same version without; pre-release identifiers compare left to right, numeric ones numerically, alphanumeric ones in ASCII order, numeric lower than alphanumeric, and a shorter list is lower if all earlier ones are equal; build metadata is ignored. Also add `max_version(versions)` returning the highest string (the first one given if several are equal) and raising ValueError on an empty list.
+
+Reply with the complete updated module in one Python code block. Keep all existing names and behaviour unless the task says otherwise.'''
+
+reference = '''
+```python
+
+import re
+_RE = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$")
+def parse(v):
+    m = _RE.match(v)
+    if not m: raise ValueError(v)
+    a, b, c, pre, build = m.groups()
+    return (int(a), int(b), int(c), pre.split(".") if pre else [], build)
+def _key(i):
+    return (0, int(i), "") if i.isdigit() else (1, 0, i)
+def compare(a, b):
+    x, y = parse(a), parse(b)
+    if x[:3] != y[:3]: return -1 if x[:3] < y[:3] else 1
+    p, q = x[3], y[3]
+    if p == q: return 0
+    if not p: return 1
+    if not q: return -1
+    for s, t in zip(p, q):
+        if _key(s) != _key(t): return -1 if _key(s) < _key(t) else 1
+    return (len(p) > len(q)) - (len(p) < len(q))
+def max_version(vs):
+    if not vs: raise ValueError("empty")
+    best = vs[0]
+    for v in vs[1:]:
+        if compare(v, best) > 0: best = v
+    return best
+```'''
+
+[scoring]
+method = "checks"
+source = '''
+
+"""Semantic version helpers."""
+import re
+
+_RE = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)"
+                 r"(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?"
+                 r"(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$")
+
+
+def parse(v):
+    m = _RE.match(v)
+    if not m:
+        raise ValueError(f"not a semantic version: {v!r}")
+    major, minor, patch, pre, build = m.groups()
+    return (int(major), int(minor), int(patch), pre.split(".") if pre else [], build)
+'''
+checks = [
+  "[compare(a, b) for a, b in zip(['1.0.0-alpha','1.0.0-alpha.1','1.0.0-alpha.beta','1.0.0-beta','1.0.0-beta.2','1.0.0-beta.11','1.0.0-rc.1'], ['1.0.0-alpha.1','1.0.0-alpha.beta','1.0.0-beta','1.0.0-beta.2','1.0.0-beta.11','1.0.0-rc.1','1.0.0'])] == [-1]*7",
+  "compare('1.0.0', '1.0.0+build.5') == 0",
+  "compare('2.0.0', '10.0.0') == -1 and compare('1.10.0', '1.9.9') == 1",
+  "compare('1.0.0-2', '1.0.0-10') == -1",
+  "compare('1.0.0-a10', '1.0.0-a9') == -1",
+  "max_version(['1.0.0', '1.0.0-rc.1', '0.9.9']) == '1.0.0'",
+  "max_version(['1.0.0+a', '1.0.0+b']) == '1.0.0+a'",
+  "_raises(lambda: max_version([]))",
+  "_raises(lambda: compare('1.0', '1.0.0'))",
+]

@@ -1,0 +1,13 @@
+id = "m10"
+set = "s1"
+category = "math"
+kind = "math"
+language = "en"
+prompt = '''
+How many subsets of {1, 2, ..., 15} (including the empty set) have a sum divisible by 5?
+
+End your reply with one line of the form `ANSWER: <answer>`, and nothing after it.'''
+
+[scoring]
+method = "answer"
+want = ["6560"]

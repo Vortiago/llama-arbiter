@@ -258,8 +258,20 @@ on, not from rel8; `docs/GPU-FOLLOWUPS.md` has rel8's own A/B.
   80.4/84.3 and 79.9/66.2. These figures are from `94c8dd337`, where the
   set had two more patches (upstream #34348 and #34046, both in the pin
   now) and 0006-0019 were 0007 and 0009-0021; `config.local.example.sh`
-  uses those numbers. koishi builds P1 as `CPU_OPTIONAL="I1 P1 Q1"` for
-  Bonsai alone.
+  uses those numbers.
+  0020-0024 (batch7) fuse more of the verify step. 0020 holds their
+  test-backend-ops cases. 0021 runs a group of PTQ1_0 mat-vecs on one
+  activation as one launch, also across a reshape. 0022 runs RMS_NORM, MUL
+  and the signed Hadamard transform as one launch. 0023 runs the GET_ROWS
+  of one index vector (the GDN replay gathers) as one launch. 0024 runs
+  the grouped-head permute CONT and the signed Hadamard transform as one
+  launch. All keep the sum order. Measured on `94c8dd337` in two runs in
+  reverse order: 25.45 to 25.2 ms a step at draft count 2, gen-bench
+  81.4/86.5 to 82.1/87.1, depth 4k/32k 85.6/71.1 to 86.5/71.8 tok/s, the
+  same temp-0 replies (run/exp/bonsai-opt/e2e/batch7-r*). 0023 and the
+  grouping rule of 0021 also run for Q8_0 models.
+  Since 17 Dec 2026 koishi builds one tree, `CPU_OPTIONAL="I1 P1 Q1"`, for
+  every model.
 
 To build with both optional sets, run:
 
@@ -267,8 +279,10 @@ To build with both optional sets, run:
 
 On `e14727229` the server patches and core give tree
 `a3d2c8b01814e0d9d12f68740ca9b045bd3ec2e2`; with I1 and Q1,
-`dd03742ba596b59b1fce8cb832cc552737cfecca`; with I1, P1 and Q1,
-`5f68f9cbd2751451b51ebc027d60567dfad4854d`. To get the branch back for
+`dd03742ba596b59b1fce8cb832cc552737cfecca` (both before `core/0052`).
+koishi's one build, core with `core/0052` and I1, P1 0001-0024 and Q1,
+gives `3f1fcc5abeea6bd3abcf6c9c90522b0a06d846ea` (without `core/0052`
+`be180989`; with P1 0001-0019 it was `5f68f9cb`). To get the branch back for
 `tools/export-cpu-patches.sh`, check out `e14727229`, `git apply` the server
 patches and commit them as one base commit (`export-cpu-patches.sh` takes
 that commit as its base; the server patches are plain diffs, so `git am`
@@ -568,6 +582,7 @@ and 12.2% on tg128, so a smaller single-run change is not a result.
 | `core/0049` | | DFlash fills its draft cache up to the target's position with zero features. An M-RoPE image moves the target's position on by its span, and #28587 skips the image in the draft, so the next batch failed with `failed to process speculative batch` (upstream issue #27408; PR #30220 closed unreviewed). A draft state restored behind the target left the same hole, and every later turn of that conversation failed. | koishi: an image request on a CPU test server with DFlash2: HTTP 500 before, 200 after, with drafts accepted on both turns (35/79, 43/57). No change on text: the fill runs only when there is a hole. |
 | `core/0050` | | `test-cpu-moe-ffn` checks the fused CPU MoE FFN (core/0029, 0030) against the same ops one by one. It runs the expert shapes of Qwen4-35B-A3B and Qwen3.8-Flash-Next at Q8_0, every token count below 64 routed rows, on 1, 4 and 13 threads. | | tests only |
 | `core/0051` | | Each thread of the fused MoE op quantizes all of the op's input into its own copy. Before, the threads split the quantization and then every thread read all of it, so threads on both sockets wrote each cache line. | from the commit message, not measured here: koishi, 4-token verify step, gpu backend layout, Qwen4-35B-A3B 37.69 / 37.45 to 30.03 / 30.07 ms (-20%), Qwen3.8-Flash-Next 68.01 / 67.65 to 62.23 / 62.21 ms (-8%); CPU only on one node, no change | bit-exact: Q8_0 quantizes each block on its own (`test-cpu-moe-ffn`) |
+| `core/0052` | | qwen4exp: when the model has a `d2t` map, the MTP draft reads a head of only the mapped tokens and scatters its logits back to the full vocabulary, as upstream #29143 does for qwen35/qwen35moe. The map comes in a separate shard (`--shard`, `LLAMA_ARG_SHARD`), so the model file stays as downloaded. A model without `d2t` reads `output.weight` as before. | koishi gpu_q4, Qwen4-35B-A3B Q8_0, CTX 307200, 32768-token map, ABBA against rel9.2: gen-bench +5.8% / +5.4% (temp 0/1), depth 4k/32k +8.7% / +6.6%, draft 6.5 to 3.2 ms a step, acceptance 0.57 to 0.53-0.54, prefill within the spread, about +60 MB of VRAM (run/exp/qwen-opt/e2e/q4-d2t-r1) | same temp-0 replies |
 | `optional/I1/0001, 0002` | I1 | A SIMD sigmoid, which the gated `dsv4_hc_pre` now uses row by row. | *paired* on stack2: pp512 +2.4%, 8k prefill +1.7% | at most 1.2e-7 per op. KLD 0.020, same top token 96.0%, PPL ratio 0.9972 ± 0.0037 at 512 |
 | `optional/Q1/0001, 0002` | Q1 | `ggml_argsort_top_k` passes k as a hint, and the CPU kernel sorts only the top k of a row. The MoE router sorted 512 ids to read 10. | *paired* on stack2: generate +0.9 to +3.2%, tg128 +1.3% | bit-exact (1047 cases). KLD 0.002, same top token 99.5%, PPL ratio 0.9984 ± 0.0015 at 512 |
 

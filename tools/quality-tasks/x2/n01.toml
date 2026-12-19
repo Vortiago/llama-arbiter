@@ -1,0 +1,38 @@
+id = "n01"
+set = "x2"
+category = "pm"
+kind = "notes"
+language = "en"
+prompt = '''
+Write customer-facing release notes from this changelog. Audience: our shop's customers, not engineers. Rules: at most 80 words; no ticket IDs; mention every change a customer would notice and nothing purely internal (refactoring, dependencies, tests, database cleanup); no technical jargon such as refactor, pipeline, OpenSSL, column, image or debian.
+
+Changelog:
+- PAY-412 Add Apple Pay at checkout
+- PAY-415 Refactor payment adapter into strategy classes
+- WEB-88 Fix: order history page showed orders from other time zones on the wrong day
+- OPS-19 Bump base image to debian 13, upgrade OpenSSL
+- WEB-90 Customers can now download receipts as PDF from order history
+- CI-7 Parallelise integration tests in the pipeline
+- WEB-93 Fix: search returned nothing for queries with Norwegian letters (æ, ø, å)
+- DATA-3 Drop unused column legacy_flags from orders table
+
+Reply with the release notes only.'''
+
+reference = '''
+New: pay with Apple Pay at checkout, and download receipts as PDF from your order history. Fixed: orders no longer show on the wrong day for other time zones, and search now works with æ, ø and å.'''
+
+[scoring]
+method = "notes"
+must = [["apple pay"], ["receipt"], ["time zone", "wrong day", "dates", "date"], ["search"]]
+must_not = [
+  "refactor",
+  "pipeline",
+  "openssl",
+  "column",
+  "debian",
+  "image",
+  "strategy",
+  "integration test",
+  "legacy",
+]
+max_words = 80

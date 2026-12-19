@@ -1,0 +1,25 @@
+id = "w01"
+set = "s1"
+category = "writing"
+kind = "writing"
+language = "nb"
+prompt = "Skriv et avsnitt på norsk bokmål om høsten i Bergen. Avsnittet skal ha nøyaktig fire setninger og inneholde ordene «regn» og «fjellet». Svar bare med avsnittet."
+
+[scoring]
+method = "constraints"
+min_words = 3
+
+[[scoring.constraints]]
+check = "sentences"
+n = 4
+
+[[scoring.constraints]]
+check = "contains"
+text = "regn"
+
+[[scoring.constraints]]
+check = "contains"
+text = "fjellet"
+
+[[scoring.constraints]]
+check = "norwegian"

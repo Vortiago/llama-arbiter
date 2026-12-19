@@ -1,0 +1,13 @@
+id = "m09"
+set = "s1"
+category = "math"
+kind = "math"
+language = "en"
+prompt = '''
+What is the smallest positive integer n such that n! ends in at least 250 zeros?
+
+End your reply with one line of the form `ANSWER: <answer>`, and nothing after it.'''
+
+[scoring]
+method = "answer"
+want = ["1005"]

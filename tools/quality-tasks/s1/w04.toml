@@ -1,0 +1,27 @@
+id = "w04"
+set = "s1"
+category = "writing"
+kind = "writing"
+language = "nb"
+prompt = "Skriv en formell e-post på norsk bokmål til en utleier om en lekkasje på badet. Den skal begynne med «Hei», ha nøyaktig tre avsnitt med innhold, og slutte med «Vennlig hilsen» etterfulgt av navnet Kari. Svar bare med e-posten."
+
+[scoring]
+method = "constraints"
+min_words = 3
+
+[[scoring.constraints]]
+check = "starts_with"
+text = "Hei"
+
+[[scoring.constraints]]
+check = "contains"
+text = "Vennlig hilsen"
+case = true
+
+[[scoring.constraints]]
+check = "norwegian"
+
+[[scoring.constraints]]
+check = "paragraphs"
+n = 3
+ignore = ["Hei", "Vennlig hilsen"]

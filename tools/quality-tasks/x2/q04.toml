@@ -1,0 +1,43 @@
+id = "q04"
+set = "x2"
+category = "pm"
+kind = "spec"
+language = "en"
+prompt = '''
+Review this spec for subscription billing.
+
+R1. Customers are billed monthly on the day of the month they signed up.
+R2. If that day does not exist in a month, billing happens on the last day of that month.
+R3. A failed payment is retried 3 times, 2 days apart, and the account stays fully active until the last retry has failed.
+R4. An account that has not paid is suspended 5 days after the first failed payment.
+R5. Prices on the website are shown including VAT.
+R6. Invoices show the price excluding VAT and the VAT amount on separate lines.
+R7. Customers can upgrade at any time; an upgrade takes effect immediately and the difference is charged pro rata.
+R8. Every plan change takes effect at the start of the next billing period.
+R9. Downgrades take effect at the start of the next billing period.
+R10. Customers on the annual plan get 2 months free.
+R11. The annual plan costs 10 times the monthly price.
+R12. When a customer cancels, access ends at once and the unused days are refunded.
+R13. A cancellation takes effect at the end of the current billing period, and the customer keeps access until then.
+R14. Customers in the EU can pay by SEPA direct debit.
+R15. Customers get a reminder some time before their saved card expires.
+R16. Trial accounts convert to paid automatically at the end of the trial.
+R17. Usage above the plan's quota is billed at the overage rate.
+R18. All amounts are rounded to whole cents.
+
+List every pair of requirements that contradict each other as a line `CONFLICT: Rx, Ry`, and every requirement that cannot be built or tested as written because information is missing as a line `MISSING: Rx`. List only real problems. After the lines you may add one short sentence per line explaining it.'''
+
+reference = '''
+CONFLICT: R3, R4
+CONFLICT: R7, R8
+CONFLICT: R12, R13
+MISSING: R15
+MISSING: R16
+MISSING: R17
+
+R3's last retry is on day 6, after R4's suspension on day 5. R8 delays upgrades that R7 makes immediate. R12 ends access at once; R13 keeps it to period end. R15 gives no lead time, R16 no trial length, R17 no overage rate.'''
+
+[scoring]
+method = "spec_f1"
+conflicts = [["R3", "R4"], ["R7", "R8"], ["R12", "R13"]]
+missing = ["R15", "R16", "R17"]

@@ -1,0 +1,13 @@
+id = "m04"
+set = "s1"
+category = "math"
+kind = "math"
+language = "en"
+prompt = '''
+How many triples of integers (x, y, z) with 0 <= x, y, z <= 8 satisfy x + y + z = 20?
+
+End your reply with one line of the form `ANSWER: <answer>`, and nothing after it.'''
+
+[scoring]
+method = "answer"
+want = ["15"]

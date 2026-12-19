@@ -1155,6 +1155,22 @@ class ANonTypedTurnNeverGeneratesOnACpu(EndToEnd):
 
 
 
+class ASwapWaitsForTheNewBackend(EndToEnd):
+    """bin/swap-model.sh returns once the new backend answers. The router's
+    own poll ran every 2 s, so the swap waited up to 2 s more for it
+    (17 Dec 2026)."""
+
+    def test_wait_up_sees_a_backend_that_answers_now(self):
+        pool = self.pool([self.stub("gpu", 0)], watch=False)
+        be = self.backend(pool, "gpu")
+        self.gpu.down = True
+        pool._poll(be)
+        pool._poll(be)                    # two misses before down
+        self.assertFalse(be["up"])
+        self.gpu.down = False
+        self.assertTrue(pool.wait_up(0.5), "it waited for a poll that never came")
+
+
 class TheFirstPoll(EndToEnd):
     """The router answers no turn before its first poll of every backend.
     A turn 3 s after a start got 503 "no backend is up yet" with the

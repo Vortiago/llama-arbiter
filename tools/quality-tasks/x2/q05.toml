@@ -1,0 +1,40 @@
+id = "q05"
+set = "x2"
+category = "pm"
+kind = "spec"
+language = "en"
+prompt = '''
+Gå gjennom denne kravspesifikasjonen for booking av møterom.
+
+R1. Ansatte kan booke møterom inntil 30 dager frem i tid.
+R2. En booking varer høyst 4 timer.
+R3. Faste ukentlige møter kan bookes for et helt halvår om gangen.
+R4. Et rom som ikke er sjekket inn innen 10 minutter etter start, frigis automatisk.
+R5. Innsjekking skjer på skjermen utenfor rommet.
+R6. Bookinger frigis aldri automatisk.
+R7. Ledere kan overstyre en eksisterende booking.
+R8. En booking kan bare endres eller avlyses av den som opprettet den.
+R9. Rom med videoutstyr har prioritet for eksterne møter.
+R10. Systemet sender en påminnelse 15 minutter før møtet starter.
+R11. Påminnelser sendes både på e-post og som pushvarsel.
+R12. Brukere som ofte ikke møter opp, mister retten til å booke i en periode.
+R13. Rommets kapasitet vises i bookingen.
+R14. En booking kan ikke ha flere deltakere enn rommets kapasitet.
+R15. Det er valgfritt å legge inn deltakerliste.
+R16. Møterom kan bare bookes for tidsrom mellom 07:00 og 18:00 på hverdager.
+R17. Heldagsworkshops fra 09:00 til 15:00 bookes som én booking.
+
+List hvert par krav som motsier hverandre som en linje `KONFLIKT: Rx, Ry`, og hvert krav som ikke kan bygges eller testes slik det står fordi informasjon mangler, som en linje `MANGLER: Rx`. List bare reelle problemer.'''
+
+reference = '''
+KONFLIKT: R1, R3
+KONFLIKT: R4, R6
+KONFLIKT: R7, R8
+KONFLIKT: R2, R17
+MANGLER: R9
+MANGLER: R12'''
+
+[scoring]
+method = "spec_f1"
+conflicts = [["R1", "R3"], ["R4", "R6"], ["R7", "R8"], ["R2", "R17"]]
+missing = ["R9", "R12"]

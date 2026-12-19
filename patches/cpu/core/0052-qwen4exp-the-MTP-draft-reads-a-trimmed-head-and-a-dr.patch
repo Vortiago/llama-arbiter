@@ -1,0 +1,80 @@
+From 40a5439ec633c0fc4249b69b29b197b31c3b00d7 Mon Sep 17 00:00:00 2001
+From: Vortiago <atle@havso.net>
+Date: Thu, 17 Dec 2026 14:52:35 +0100
+Subject: [PATCH] qwen4exp: the MTP draft reads a trimmed head and a
+ draft-vocab map, as qwen35moe does (#29143)
+
+When the model carries a d2t map and blk.<mtp>.nextn.shared_head_head
+(rows of output.weight for the d2t ids), the MTP draft multiplies by
+this small head and scatters the logits to the full vocab with
+fill(-inf) + set_rows. Without d2t the draft reads output.weight as before.
+
+The target verify is unchanged, so greedy replies stay exact.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01NqzAHJXsGE4PcbK3NPrPXL
+---
+ src/models/qwen4exp.cpp | 32 +++++++++++++++++++++++++++++++-
+ 1 file changed, 31 insertions(+), 1 deletion(-)
+
+diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
+index f817c0dc7..c35481474 100644
+--- a/src/models/qwen4exp.cpp
++++ b/src/models/qwen4exp.cpp
+@@ -193,6 +193,17 @@ void llama_model_qwen4exp::load_arch_tensors(llama_model_loader & ml) {
+     hc_head_down = create_tensor(tn(LLM_TENSOR_HC_HEAD_DOWN, "weight"), { hc_dim, hc_lr }, trunk_flags);
+     hc_head_up   = create_tensor(tn(LLM_TENSOR_HC_HEAD_UP,   "weight"), { hc_lr, hc_dim }, trunk_flags);
+ 
++    // d2t: the MTP draft reads a head of the d2t rows only (nextn.shared_head_head), as qwen35moe does
++    int64_t n_vocab_draft = n_vocab;
++    if (const ggml_tensor * d2t_meta = ml.get_tensor_meta("d2t")) {
++        n_vocab_draft = d2t_meta->ne[0];
++        d2t = create_tensor(tn(LLM_TENSOR_D2T), { n_vocab_draft }, mtp_flags);
++        if (d2t) {
++            LLAMA_LOG_INFO("%s: QWEN MTP using d2t draft-vocab trim (draft_vocab_size = %lld)\n",
++                    __func__, (long long) n_vocab_draft);
++        }
++    }
++
+     if (has_lm_head()) {
+         output = create_tensor(tn(LLM_TENSOR_OUTPUT, "weight"), { n_embd, n_vocab }, TENSOR_NOT_REQUIRED);
+         if (output == NULL) {
+@@ -335,6 +346,8 @@ void llama_model_qwen4exp::load_arch_tensors(llama_model_loader & ml) {
+         nextn.hc_head_norm = create_tensor(tn(LLM_TENSOR_NEXTN_HC_HEAD_NORM, "weight", il), { n_embd, hc }, mtp_flags | TENSOR_ALLOW_RESHAPE);
+         nextn.hc_head_down = create_tensor(tn(LLM_TENSOR_NEXTN_HC_HEAD_DOWN, "weight", il), { hc_dim, hc_lr }, mtp_flags);
+         nextn.hc_head_up   = create_tensor(tn(LLM_TENSOR_NEXTN_HC_HEAD_UP,   "weight", il), { hc_lr, hc_dim }, mtp_flags);
++        nextn.shared_head_head = create_tensor(tn(LLM_TENSOR_NEXTN_SHARED_HEAD_HEAD, "weight", il), { n_embd, n_vocab_draft },
++                mtp_flags | (d2t ? 0 : TENSOR_NOT_REQUIRED));
+     }
+ }
+ 
+@@ -694,8 +707,25 @@ llama_model_qwen4exp::graph_mtp::graph_mtp(const llm_graph_params & params) :
+     cb(cur, "result_norm", -1);
+     res->t_embd = cur;
+ 
+-    cur = build_lora_mm(model.output, cur);
++    ggml_tensor * head_w = layer.nextn.shared_head_head ? layer.nextn.shared_head_head : model.output;
++    cur = build_lora_mm(head_w, cur);
+     cb(cur, "result_output", -1);
++
++    if (model.d2t) {
++        // scatter the draft-vocabulary logits into a full-vocabulary row of -inf
++        GGML_ASSERT(head_w->ne[1] == model.d2t->ne[0] && "qwen4exp MTP: the draft head must have a row per d2t entry");
++        const int64_t n_draft_vocab = cur->ne[0];
++        const int64_t n_outputs     = cur->ne[1];
++        const int64_t n_vocab_full  = (int64_t) model.vocab.n_tokens();
++
++        ggml_tensor * logits = ggml_fill(ctx0,
++                ggml_new_tensor_3d(ctx0, GGML_TYPE_F32, 1, n_vocab_full, n_outputs), -INFINITY);
++        cur = ggml_set_rows(ctx0, logits,
++                ggml_reshape_3d(ctx0, cur,       1,             n_draft_vocab, n_outputs),
++                ggml_reshape_3d(ctx0, model.d2t, n_draft_vocab, 1,             1));
++        cur = ggml_reshape_2d(ctx0, cur, n_vocab_full, n_outputs);
++        cb(cur, "result_output_d2t", -1);
++    }
+     res->t_logits = cur;
+ }
+ 
+-- 
+2.47.3
+

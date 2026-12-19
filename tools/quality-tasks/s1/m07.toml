@@ -1,0 +1,13 @@
+id = "m07"
+set = "s1"
+category = "math"
+kind = "math"
+language = "en"
+prompt = '''
+A fair six-sided die is rolled until every face has appeared at least once. What is the expected number of rolls? Give an exact fraction in lowest terms.
+
+End your reply with one line of the form `ANSWER: <answer>`, and nothing after it.'''
+
+[scoring]
+method = "answer"
+want = ["147/10", "14.7"]

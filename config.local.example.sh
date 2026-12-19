@@ -227,7 +227,9 @@
 # export SWAP_CMD=$ROOT/bin/swap-model.sh   # run as SWAP_CMD OLD NEW
 # export CARD_TURN=900         # s each model keeps the card while others wait
 # export CARD_IDLE=60          # s idle before a model hands the card over early
-# export SWAP_UP_TIMEOUT=600   # s a swap waits for the new model's backends
+# export SWAP_UP_TIMEOUT=600   # s a swap waits, after SWAP_CMD, for the router
+#                              # to see the new backends up. SWAP_CMD itself
+#                              # waits up to 2400 s for each backend's start.
 #
 # Each model's template knows its own effort levels, and refuses the others.
 # Qwen4's knows xhigh, high (its default), low and off; without a map the
@@ -272,10 +274,108 @@
 # not move it: gpu_bonsai 2 (its 3-token verify step is cheap: gen-bench
 # 79.5/84.5 against 77.7/81.5 tok/s at 3, depth 4k/32k 84.3/67.6 against
 # 77.0/64.1), gpu_q38 and gpu_q4 3 (not tested at 2 yet).
+# Since 19 Dec 2026 every row also sets NGRAM_N_MIN=4 NGRAM_N_MAX=16: it
+# drafts from the context first (ngram-mod, a 24-token match), the model
+# draft otherwise. The user wants it in normal use on every model. Upstream's
+# n-min 48 / n-max 64 drafted 57-64 tokens with about 5 accepted on Nano
+# (run/exp/nano-speed/card, 18 Dec).
 # Since 17 Dec 2026 gpu_bonsai's SERVER_MTP is exp-bonsai-batch6
 # (P1 0001-0021 in the old numbers, now 0001-0019):
 # at draft count 3, gen-bench 77.9/81.8 -> 80.4/84.3, depth 77.2/64.3 ->
 # 79.9/66.2 tok/s against batch3q, same temp-0 replies (e2e/batch6).
+# Since 17 Dec 2026 gpu_q4 also cuts its MTP draft head to the 32768 most
+# used tokens. The cut is a separate 71 MB shard, so the Qwen4 GGUF stays
+# as downloaded:
+#   gpu_q4 ... SERVER_MTP=.../exp-qwen-opt1/build/bin/llama-server
+#     LLAMA_ARG_SHARD=/mnt/nvme/qwen-opt/qwen4-d2t32k.gguf ...
+# The build is rel9.2 + the qwen4exp d2t port (as qwen35moe does, #29143).
+# Two rounds: gen-bench +2..+11% in 9 of 10 cells, depth step 38.8 -> 35.3
+# ms at 4k and 41.3 -> 37.6 at 32k, same temp-0 replies
+# (run/exp/qwen-opt/e2e/q4-d2t-r1).
+# Since 18 Dec 2026 06:16 gpu_q4's SERVER_MTP is the one build,
+# llama.cpp-rel10-one (core/0052 carries the d2t port), same shard. Two runs
+# in reverse order against exp-qwen-opt1: gen-bench 36.1/35.8 -> 36.1/35.9
+# ms/step, depth within the 5% A-A spread, prefill +0.6%, 338 MiB less VRAM
+# (run/exp/rel10-gate/e2e/q4). Temp-0 replies differ: KLD against rel9.2
+# at ubatch 4 is 0.0212, the same as rel9.2 ubatch 4 against its own
+# ubatch 512 (0.0210); PPL ratio 0.9998 (run/exp/rel10-gate/kld/q4).
+# Since 17 Dec 2026 gpu_bonsai's SERVER_MTP is exp-bonsai-batch7/bin-c3b
+# with LD_LIBRARY_PATH set to the same dir. That is the snapshot measured,
+# byte for byte. batch7 = batch6 + four fusions: grouped PTQ1_0 mat-vecs
+# across a reshape, RMS_NORM+MUL+Hadamard, one GET_ROWS for the GDN replay
+# gathers, and permute+Hadamard. Two runs in reverse order: 25.45 -> 25.2
+# ms/step, gen-bench 81.4/86.5 -> 82.1/87.1, depth 4k/32k 85.6/71.1 ->
+# 86.5/71.8 tok/s, same temp-0 replies (run/exp/bonsai-opt/e2e/batch7-r*).
+# Since 18 Dec 2026 09:49 gpu_q4 runs CTX=344064 (was 307200) and
+# gpu_bonsai CTX=133120 (was 129024): the one build frees 338 and 194 MiB.
+# Each is the largest multiple of 1024 that keeps 1024 MiB free at full
+# fill, one step under a start that came up 10 MiB short (q4 345088, Bonsai
+# 134144). Trained context: q4 1048576, Bonsai 262144. gpu_q38 stays at
+# its trained 262144 with about 2 GiB free (run/exp/rel10-gate/vram).
+# Since 18 Dec 2026 08:11 gpu_q38's row sets SERVER_MTP to the one build,
+# llama.cpp-rel10-one, itself (before, it came from config.local.sh). Two
+# runs in reverse order against rel9.2: gen-bench 69.2-69.5/69.6 -> 68.2/68.6
+# ms/step, depth and prefill equal or better, 102 MiB less VRAM
+# (run/exp/rel10-gate/e2e/q38). Temp-0 replies differ: KLD against rel9.2
+# at ubatch 4 is 0.0185, under rel9.2's own ubatch 4 vs 512 floor of 0.0215
+# (run/exp/rel10-gate/kld/q38).
+# Since 18 Dec 2026 05:09 gpu_bonsai's SERVER_MTP is the one build,
+# llama.cpp-rel10-one (e14727229 + core + I1 P1 Q1, tree 3f1fcc5a), with no
+# LD_LIBRARY_PATH: the binary's RUNPATH finds its own libs, and a path in
+# the row leaks into every test server started from that env. Two runs in
+# reverse order against batch7: same temp-0 replies, 25.23 -> 25.35
+# ms/step (+0.5%), gen-bench 81.8/86.9 -> 81.3/86.5, prefill equal, 194
+# MiB less VRAM at start (run/exp/rel10-gate/e2e/bonsai-one).
+# koishi's fourth model (18 Dec 2026): Mistral 5 Nano (NemoChonk Nano
+# 95B-A7B, arch nemochonk), as mistral5-nano-mtp on gpu_nano :8083.
+# BF16 trunk on the card, MXFP4 experts on the CPU, read from the mapped
+# files like the Qwen rows (no repack), with the same NUMA mirror. Its MTP
+# head loads from the draft file without its two duplicate heads, with the
+# main weights appended as shards, and no --model-draft. Since 19 Dec 2026
+# the row is Qwen4's knobs plus the build exp-nano-rsr (nano-one plus RS
+# rollback for nemochonk and a CPU sampling fill without -inf logits):
+#   gpu_nano 8083 qwen-mtp.sh SERVER_MTP=.../exp-nano-rsr/build/bin/llama-server
+#     MODEL=/mnt/nvme/nano/mtp-noheads-NemoChonk-Nano-95B-A7B-Preview-BF16.gguf
+#     LLAMA_ARG_SHARD=<main 00001-of-00002>,<main 00002-of-00002>
+#     DRAFT_TYPE=mtp DRAFT=none DRAFT_N_MAX=2 CTX=262144 N_CPU_MOE=40
+#     BATCH=512 UBATCH=512 NODE=0,1 NUMA_MODE=distribute GOMP_SPINCOUNT=30000
+#     LLAMA_ARG_LOAD_MODE=none LLAMA_ARG_NO_HOST=1
+#     LLAMA_MOE_SPLIT=32 GGML_CUDA_REGISTER_HOST=1 CPU_MOE_DRAFT=0
+#     TEMP=1.0 TOP_P=1.0 TOP_K=0 MIN_P=0.005 VISION=0
+#     NGRAM_N_MIN=4 NGRAM_N_MAX=16
+# N_CPU_MOE=40 of 41 layers: the MTP layer's experts sit on the card.
+# Through the router, real tasks c01/r01/q01, seed 4242, effort high:
+#   nano-one, DRAFT_N_MAX=1, no mirror     19.3 / 18.7 / 18.6 tok/s
+#   nano-one, Qwen4 knobs, DRAFT_N_MAX=3   17.3 / 18.0 / 18.4
+#   nano-one, DRAFT_N_MAX=2, NGRAM         19.7 / 19.6 / 19.6
+#   exp-nano-rsr, same row                 29.6 / 31.5 / 33.3
+# The rsr build drops the per-step state checkpoint (~14 ms) and the
+# 262144-entry CPU sampling fill (~13 ms) from a ~95 ms step. Quality, 8
+# hard x2 tasks x 3 runs: mean 0.865 (nano-one) -> 0.934 (rsr), every
+# task equal or higher; gen 20 -> 31 tok/s (run/exp/nano/x2/nano-rsr-check*).
+# Greedy replies differ between the builds, but each differs from a greedy
+# run without drafting about as early: verify batches round differently.
+# Since 19 Dec 08:40 the experts are repacked at load and split per node
+# (halves patch: --load-mode none --no-host) in place of the mapped file
+# and its mirror. Hold h6, same row otherwise: c01/r01/q01 29.4/30.2/31.2
+# -> 36.0/33.7/34.3 tok/s, step 73 -> 63 ms, prefill +8%; a load takes
+# 65 s against 20 s. Generation speed wins over swap time (user, 19 Dec).
+# The repack kernel sums in another order, so replies differ.
+# Its template knows low, high (default) and max, and raises on any other
+# level, so its table entry maps the rest:
+#   "mistral5-nano-mtp": {"effort_map": "medium=high,xhigh=max,max=max"}
+# prime reads the LLAMA_ARG_SHARD files too, so a swap reads all 59.9 GB.
+# Page cache, all four models' files: Qwen3.8 135.4 GB (shard 3 is read
+# lazily and not counted), Qwen4 61.0, Nano 59.9, Bonsai 7.2: 263.5 GB of
+# 404 GB, beside about 22.5 GB of other use. With Qwen3.8 loaded its
+# node-1 copy in /dev/shm adds 134.5 GB, and about 16 GB of the other
+# models' files must leave the cache; a later swap reads them from disk
+# again. Loaded Qwen4 (+60.0 GB in /dev/shm) leaves 58 GB free, Nano
+# (+49.1 GB of repacked experts) 69 GB, Bonsai 118 GB.
+# Node 0 is the tighter limit. Each row's prime puts its first copy on node
+# 0 (201 GB): 263.5 GB with Nano, 203.6 GB without it (full already). So a
+# swap re-reads up to about 60 GB of evicted first copies from the NVMe,
+# about 40 s at the 1.6 GB/s of a prime (docs/LAYOUT.md: 125 GiB in 85 s).
 #
 # koishi sets CARD_TURN=900 (the default): one user switches models by the
 # kind of work, and a swap takes up to 100 s, so long turns beat short waits.

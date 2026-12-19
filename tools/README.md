@@ -12,6 +12,7 @@ server the rest of this repository is a router for.
 | `replay-bench.py` | Replay a recorded agent conversation against one server, turn by turn, from the files the router's `CAPTURE` writes. One row a turn: read and generate rates, draft tokens and accepted tokens a step, thinking tokens, tool calls, context depth and memory. `summary` pairs two settings on the same turns. |
 | `gencap.py` | The `gencap` and `gencap-list` tests of `perf-ab.py`: K backends with S slots restore a depth state, C streams generate at once, and readers read beside them. `gencap` measures one cell. `gencap-list` measures a list of cells, round 1 of every cell before round 2. `gencap_cell.py`, `gencap_readers.py`, `gencap_pinning.py` and `gencap_memory.py` hold its parts. |
 | `gencap-example.cells` | An example cell list for `gencap-list`, with a comment on its syntax. |
+| `quality-bench.py` | Model quality: send the fixed tasks in `quality-tasks/` to an OpenAI-compatible endpoint, score each reply, and write a scorecard (`report`). `quality_scorers.py` holds the scoring rules and the sandbox that runs code from replies. See docs/QUALITY.md. |
 | `slot-token-counts.py` | Count the tokens in saved slot files, most frequent first: the input of `gguf-add-d2t.py`. |
 | `gguf-add-d2t.py` | Copy a qwen35 MTP GGUF and add a draft head cut to the most used tokens (`d2t`), so each MTP draft step reads a smaller output head. Needs P1 0003 to load. |
 | `setup-nvme.sh` | Partition and format the NVMe disk. Run once, as root. Erases the disk. |

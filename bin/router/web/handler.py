@@ -6,12 +6,13 @@ from pathlib import Path
 from ..identity import client_facts, client_kind, session_key, short_key
 from ..card import SwapFailed
 from ..models import Models
-from ..pool.turn import Ask
+from ..pool.turn import Ask, Wait
 from ..protocol.body import request_shape
 from ..protocol.splice import (AnthropicSplice, OaiUsageSplice, read_oai,
                                reply_facts, take_timings, wants_usage,
                                with_cache_write, with_usage)
-from ..protocol.sse import _say, anthropic, ping_for, sse_event, wants_ping
+from ..protocol.sse import (_say, anthropic, ping_for, sse_event, wait_comment,
+                             wants_ping)
 from ..protocol.systemone import SYSTEMONE, Refused, systemone_body, systemone_plan
 from ..transport import said_in
 from .config import CONFIG_FILES, client_config, host_only
@@ -58,6 +59,12 @@ MODEL_LISTS = frozenset({"/models", "/v1/models"})
 ERROR_TYPES = {529: "overloaded_error"}
 
 
+# What a request waited for before a backend took it, on every reply to a
+# request that reached _route and whose status line went out after the wait.
+WAIT_HEADERS = {"queue_ms": "X-Router-Queue-Ms", "swap_ms": "X-Router-Swap-Ms",
+                "wait_ms": "X-Router-Wait-Ms"}
+
+
 DROP_HEADERS = {"connection", "keep-alive", "proxy-authenticate", "te", "trailers",
                 "transfer-encoding", "upgrade", "content-length", "host"}
 
@@ -101,6 +108,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         pass                                   # the router prints its own line
 
     def do_GET(self):
+        self.wait = None                       # one handler serves a keep-alive connection
         if self.path.rstrip("/") == "/router/json":
             return self._send(200, json.dumps(self._models().status(), indent=2).encode())
         if self.command == "GET" and self.path.split("?")[0] in ("", "/", "/router"):
@@ -254,8 +262,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(payload)))
+        self._wait_headers()
         self.end_headers()
         self.wfile.write(payload)
+
+    def _wait_headers(self):
+        if self.wait is not None:
+            for field, ms in self.wait.fields().items():
+                self.send_header(WAIT_HEADERS[field], str(ms))
 
     def _error(self, code, message, say=None):
         """Answer with an error, and log it."""
@@ -432,6 +446,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.went = "closed its end"
         self.kind = client_kind(self.headers)
         self.facts = client_facts(self.headers)
+        self.wait = Wait()
 
         if self.command == "GET" and path in ("/props", "/slots"):
             return self._pool_props(path)
@@ -516,6 +531,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     kind = None                                # which client program asked
     facts = {}                                 # what it says about itself
     went = "closed its end"                    # why the client stopped waiting
+    wait = None                                # what it waited for, a Wait
 
     def alive(self):
         """False once the client has closed its end. The body is already read,
@@ -552,6 +568,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.stop_ping = None
 
     def relay(self, be, body, conv, prefilled=None):
+        if self.streaming:
+            # The headers went out before the wait ended.
+            try:
+                with self.sending:
+                    self._chunk(wait_comment(self.wait.fields()))
+            except OSError:
+                pass                           # the client left
         self._forward(be, body, conv, opened=self.streaming,
                       prefilled=prefilled)
 
@@ -653,6 +676,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if k.lower() not in DROP_HEADERS:
                     self.send_header(k, v)
             self.send_header("Content-Length", str(len(body)))
+            self._wait_headers()
             self.end_headers()
             try:
                 self.wfile.write(body)
@@ -736,6 +760,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     self.send_header("Content-Length", length)
                 else:
                     self.send_header("Transfer-Encoding", "chunked")
+                self._wait_headers()
                 self.end_headers()
 
             # read1 returns what arrived. read waits for a full buffer.

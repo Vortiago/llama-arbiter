@@ -1,0 +1,32 @@
+id = "q03"
+set = "x2"
+category = "pm"
+kind = "spec"
+language = "nb"
+prompt = '''
+Gå gjennom denne kravspesifikasjonen for varsling i en app for kollektivtrafikk.
+
+R1. Brukeren kan abonnere på forsinkelser for sine faste avganger.
+R2. Et varsel sendes når en avgang er forsinket mer enn 5 minutter.
+R3. Varsler sendes bare mellom 06:00 og 23:00.
+R4. Varsler om innstilte avganger sendes straks, hele døgnet.
+R5. Brukeren får høyst ett varsel per avgang.
+R6. Når forsinkelsen øker med mer enn 10 minutter, sendes et nytt varsel for samme avgang.
+R7. Varselet viser ny forventet avgangstid.
+R8. Brukeren kan skru av varsler for perioder, for eksempel ferier.
+R9. Varsler sendes som push-varsel og e-post.
+R10. Appen skal ikke lagre e-postadressen til brukeren.
+R11. Abonnementer slettes etter en periode uten bruk.
+
+List hvert par krav som motsier hverandre som en linje `KONFLIKT: Rx, Ry`, og hvert krav som ikke kan bygges eller testes slik det står fordi informasjon mangler, som en linje `MANGLER: Rx`. List bare reelle problemer.'''
+
+reference = '''
+KONFLIKT: R3, R4
+KONFLIKT: R5, R6
+KONFLIKT: R9, R10
+MANGLER: R11'''
+
+[scoring]
+method = "spec_f1"
+conflicts = [["R3", "R4"], ["R5", "R6"], ["R9", "R10"]]
+missing = ["R11"]

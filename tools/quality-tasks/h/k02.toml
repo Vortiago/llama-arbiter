@@ -1,0 +1,25 @@
+id = "k02"
+set = "h"
+category = "code"
+kind = "code"
+language = "en"
+prompt = '''
+Write a Python function `easter(year: int) -> tuple[int, int]` returning (month, day) of Western (Gregorian) Easter Sunday for any year 1583 to 4099.
+
+Reply with one Python code block holding the complete solution (imports included). Do not include tests or example usage.'''
+
+[scoring]
+method = "checks"
+setup = '''
+import sys
+sys.setrecursionlimit(1500)
+from fractions import Fraction
+'''
+checks = [
+  "_eq(easter(2024), (3, 31))",
+  "_eq(easter(2025), (4, 20))",
+  "_eq(easter(2026), (4, 5))",
+  "_eq(easter(2038), (4, 25))",
+  "_eq(easter(1818), (3, 22))",
+  "_eq(easter(2285), (3, 22))",
+]

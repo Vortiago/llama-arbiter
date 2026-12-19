@@ -174,10 +174,19 @@ SAMPLING=(--temp "${TEMP:-1.0}" --top-p "${TOP_P:-0.95}" --top-k "${TOP_K:-20}"
 # such as Bonsai's, sets 2. DRAFT=none: no draft file. The MTP draft then uses the head
 # inside the model, if the model holds one (Qwen4 does). A separate file put
 # the same tensors on the card again.
+#
+# NGRAM_N_MAX > 0 drafts from the context first (ngram-mod: the last 24
+# tokens seen before), between NGRAM_N_MIN and NGRAM_N_MAX tokens; else the
+# model draft runs. Upstream's 48 to 64 drafted far more than was accepted.
 draft_args() {
   [[ $DRAFT_TYPE == none ]] && return 0
   [[ $1 == none ]] || printf '%s\n' --model-draft "$1"
-  printf '%s\n' --spec-type "draft-$DRAFT_TYPE" --spec-draft-n-max "${DRAFT_N_MAX:-3}"
+  local spec=draft-$DRAFT_TYPE
+  (( ${NGRAM_N_MAX:-0} > 0 )) && spec=ngram-mod,$spec
+  printf '%s\n' --spec-type "$spec" --spec-draft-n-max "${DRAFT_N_MAX:-3}"
+  (( ${NGRAM_N_MAX:-0} > 0 )) && printf '%s\n' --spec-ngram-mod-n-min "${NGRAM_N_MIN:-4}" \
+    --spec-ngram-mod-n-max "$NGRAM_N_MAX"
+  return 0
 }
 mapfile -t MTP_ARGS < <(draft_args "$DRAFT")
 
@@ -235,6 +244,9 @@ COMMON=(
   --jinja
   --agent
   --metrics            # the router reads these for its dashboard
+  --fit off            # the rows set the layers and the context. The fit pass
+                       # changed nothing on any row (17 Dec) and took 1.5-2.5 s
+                       # of every start.
   --cache-ram "${CACHE_RAM:-0}"
                        # llama.cpp's own RAM copy of idle conversations. Off:
                        # the router parks every slot to disk instead. Two days
@@ -279,7 +291,9 @@ fi
 die() { echo "${0##*/}: $*" >&2; exit 1; }
 
 # Read the weights once, so the server maps pages already in memory: under
-# --numa it never does this itself (see NUMA_MODE above). PRIME_SKIP names
+# --numa it never does this itself (see NUMA_MODE above). The files are the
+# model's shards, its draft, and each file LLAMA_ARG_SHARD appends (--shard,
+# comma separated): Nano's weights are all in such files. PRIME_SKIP names
 # shards not worth reading. The default is the shard with the 50 GiB
 # per_layer_token_embd tensor of the model under MODELS, which --lazy-mode
 # leaves on disk. A row that sets MODEL skips nothing unless it says so. Best
@@ -287,10 +301,11 @@ die() { echo "${0##*/}: $*" >&2; exit 1; }
 # starting.
 if [[ -z ${MODEL:-} ]]; then PRIME_SKIP=${PRIME_SKIP:-'*00003-of-00006.gguf'}; fi
 prime() {
-  local shard keep=() head=${MODEL%%-[0-9][0-9][0-9][0-9][0-9]-of-[0-9][0-9][0-9][0-9][0-9].gguf}
+  local shard keep=() head=${MODEL%%-[0-9][0-9][0-9][0-9][0-9]-of-[0-9][0-9][0-9][0-9][0-9].gguf} appended=()
   local -A seen=()
+  IFS=, read -ra appended <<< "${LLAMA_ARG_SHARD:-}"
   shopt -s nullglob
-  for shard in "$head"*.gguf "$MODEL" "$DRAFT"; do
+  for shard in "$head"*.gguf "$MODEL" "$DRAFT" "${appended[@]}"; do
     [[ -f $shard && -z ${seen[$shard]:-} ]] || continue
     seen[$shard]=1
     # shellcheck disable=SC2053  # PRIME_SKIP is a pattern, by design

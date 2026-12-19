@@ -1,0 +1,34 @@
+id = "v03"
+set = "x2"
+category = "coding"
+kind = "review"
+language = "en"
+prompt = '''
+Review this diff. Exactly one changed line introduces a real bug (wrong behaviour, not style). Find it.
+
+```diff
+--- a/net/client.py
++++ b/net/client.py
+@@ -51,10 +51,12 @@ def fetch(url, timeout=None, retries=3):
+-    """timeout=None waits forever; timeout=0 means do not wait at all."""
+-    deadline = None if timeout is None else time.monotonic() + timeout
++    """timeout=None waits forever; timeout=0 means do not wait at all."""
++    if not timeout:
++        deadline = None
++    else:
++        deadline = time.monotonic() + timeout
+     for attempt in range(retries):
+-        resp = _send(url, deadline)
++        resp = _send(url, deadline, attempt=attempt)
+         if resp.ok:
+             return resp
+```
+
+End with one line `ANSWER: <that line, copied exactly as it appears after the + sign>`.'''
+
+reference = '''
+ANSWER: if not timeout:'''
+
+[scoring]
+method = "review_line"
+want = ["if not timeout:"]

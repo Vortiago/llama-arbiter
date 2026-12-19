@@ -1,0 +1,15 @@
+id = "tl04"
+set = "top"
+category = "coding"
+kind = "longctx"
+language = "en"
+prompt = "Below is source code from an HTTP router for local LLM backends. Answer the question at the end from the code.\n\n{corpus}\n\nQuestion: A model's entry in the backend table sets `park_floor_mib` to 96, and nothing else. What is the smallest state file size, in bytes, that a park save for that model keeps instead of treating the slot as gone? Give a number.\n\nEnd with one line `ANSWER: <answer>`."
+reference = "x\nANSWER: 100663296"
+
+[corpus]
+file = "top/corpus/router-532a3c8e.txt"
+sha256 = "e54f36223101e3b68f4b89fb475f67e1820a50bebf2c4583a4801fe293cfaa02"
+
+[scoring]
+method = "answer"
+want = ["100663296"]

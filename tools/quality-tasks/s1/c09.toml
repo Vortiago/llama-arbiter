@@ -1,0 +1,25 @@
+id = "c09"
+set = "s1"
+category = "code"
+kind = "code"
+language = "en"
+prompt = '''
+Write a Python function `regex_match(s: str, p: str) -> bool` for full-string matching where p has letters, '.' (any one char) and '*' (zero or more of the preceding element). Do not use the re module.
+
+Reply with one Python code block holding the complete solution (imports included). Do not include tests or example usage.'''
+
+[scoring]
+method = "checks"
+setup = '''
+import sys
+sys.setrecursionlimit(1500)
+from fractions import Fraction
+'''
+checks = [
+  "_eq(regex_match('aa','a'), False)",
+  "_eq(regex_match('aa','a*'), True)",
+  "_eq(regex_match('ab','.*'), True)",
+  "_eq(regex_match('aab','c*a*b'), True)",
+  "_eq(regex_match('mississippi','mis*is*p*.'), False)",
+  "_eq(regex_match('','a*b*'), True)",
+]

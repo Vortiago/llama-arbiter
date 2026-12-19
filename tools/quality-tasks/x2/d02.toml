@@ -1,0 +1,16 @@
+id = "d02"
+set = "x2"
+category = "pm"
+kind = "tradeoff"
+language = "en"
+prompt = '''
+We run a support chat. Facts: today 1 200 chats a week, each handled by an agent in 6 minutes on average; agent time costs NOK 600 per hour. Option A: a FAQ bot, NOK 15 000 per month, that removes 30% of the chats. Option B: a new agent tool, NOK 8 000 per month, that cuts the average handling time of every chat to 5 minutes. Option C: both. Use 4.33 weeks per month. Which option gives the lowest total monthly cost (tools plus agent time)?
+
+End with one line `ANSWER: <A, B or C>`.'''
+
+reference = '''
+ANSWER: C'''
+
+[scoring]
+method = "choice"
+want = "C"

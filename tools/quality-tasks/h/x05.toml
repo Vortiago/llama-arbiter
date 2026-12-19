@@ -1,0 +1,34 @@
+id = "x05"
+set = "h"
+category = "writing"
+kind = "writing"
+language = "nb"
+prompt = "Skriv en tekst på norsk bokmål på 40 til 60 ord om en båttur. Ordet «fjord» (eller en form av det) skal brukes minst to ganger, du får ikke bruke ordet «kanskje», og teksten skal slutte med et spørsmål. Svar bare med teksten."
+
+[scoring]
+method = "constraints"
+min_words = 3
+
+[[scoring.constraints]]
+check = "min_words"
+n = 40
+
+[[scoring.constraints]]
+check = "max_words"
+n = 60
+
+[[scoring.constraints]]
+check = "absent"
+text = "kanskje"
+
+[[scoring.constraints]]
+check = "count_min"
+text = "fjord"
+n = 2
+
+[[scoring.constraints]]
+check = "norwegian"
+
+[[scoring.constraints]]
+check = "ends_with"
+text = "?"

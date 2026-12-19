@@ -1,0 +1,54 @@
+id = "n03"
+set = "x2"
+category = "pm"
+kind = "notes"
+language = "en"
+prompt = '''
+Write a stakeholder update for the CFO about this sprint, from the notes below. Rules: exactly three bullet points (lines starting with '- '), each at most 25 words; the first bullet must state the delivery date risk with the new date; mention the cost figure exactly as written; no ticket IDs; no technical jargon (no API, endpoint, refactor, latency, deploy).
+
+Notes:
+- INV-201 invoice API endpoint done, p95 latency 180 ms
+- INV-204 PDF rendering blocked by vendor licence, vendor says 2 weeks
+- planned go-live 15 March moves to 29 March because of INV-204
+- extra vendor licence costs NOK 48 000 per year, needs CFO approval
+- refactored deploy scripts
+
+Reply with the three bullets only.'''
+
+reference = '''
+- Go-live moves from 15 March to 29 March because the PDF vendor licence is delayed.
+- The extra vendor licence costs NOK 48 000 per year and needs your approval.
+- Invoice data delivery is done and fast.'''
+
+[scoring]
+method = "constraints"
+min_words = 10
+
+[[scoring.constraints]]
+check = "bullets"
+n = 3
+
+[[scoring.constraints]]
+check = "bullet_max_words"
+n = 25
+
+[[scoring.constraints]]
+check = "first_line_contains"
+text = "29 march"
+
+[[scoring.constraints]]
+check = "contains"
+text = "nok 48 000"
+
+[[scoring.constraints]]
+check = "no_regex"
+pattern = "\\b[A-Z]{2,}-\\d+\\b"
+
+[[scoring.constraints]]
+check = "no_regex"
+pattern = "\\b(api|endpoint|refactor\\w*|latency|deploy\\w*)\\b"
+lower = true
+
+[[scoring.constraints]]
+check = "contains"
+text = "approv"

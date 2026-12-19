@@ -1,0 +1,55 @@
+id = "b03"
+set = "x2"
+category = "coding"
+kind = "bugfix"
+language = "en"
+prompt = '''
+This module has a bug. A test fails:
+
+```
+def test_chunks():
+    assert chunks([1, 2, 3, 4, 5], 2) == [[1, 2], [3, 4], [5]]
+
+    assert chunks([1, 2, 3, 4, 5], 2) == [[1, 2], [3, 4], [5]]
+AssertionError: assert [[1, 2], [3, 4]] == [[1, 2], [3, 4], [5]]
+```
+
+The module:
+
+```python
+{source}
+```
+
+Fix the module so it does what its docstrings say, in every case, not only the failing test.
+
+Reply with the complete updated module in one Python code block. Keep all existing names and behaviour unless the task says otherwise.'''
+
+reference = '''
+```python
+
+def chunks(seq, n):
+    if n < 1: raise ValueError("n")
+    return [list(seq[i:i + n]) for i in range(0, len(seq), n)]
+```'''
+
+[scoring]
+method = "checks"
+source = '''
+
+def chunks(seq, n):
+    """Split seq into consecutive lists of length n; the last may be shorter.
+    n < 1 raises ValueError. An empty seq gives []."""
+    out = []
+    for i in range(0, len(seq) - n + 1, n):
+        out.append(list(seq[i:i + n]))
+    return out
+'''
+checks = [
+  "chunks([1, 2, 3, 4, 5], 2) == [[1, 2], [3, 4], [5]]",
+  "chunks([], 3) == []",
+  "chunks([1, 2], 5) == [[1, 2]]",
+  "chunks('abcd', 2) == [['a', 'b'], ['c', 'd']]",
+  "_raises(lambda: chunks([1], 0))",
+  "_raises(lambda: chunks([1], -2))",
+  "chunks(range(7), 3) == [[0, 1, 2], [3, 4, 5], [6]]",
+]

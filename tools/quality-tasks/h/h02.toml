@@ -1,0 +1,13 @@
+id = "h02"
+set = "h"
+category = "math"
+kind = "math"
+language = "en"
+prompt = '''
+What is (1^1 + 2^2 + 3^3 + ... + 50^50) mod 11?
+
+End your reply with one line of the form `ANSWER: <answer>`, and nothing after it.'''
+
+[scoring]
+method = "answer"
+want = ["4"]

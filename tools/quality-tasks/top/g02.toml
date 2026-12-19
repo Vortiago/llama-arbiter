@@ -1,0 +1,80 @@
+id = "g02"
+set = "top"
+category = "coding"
+kind = "feature"
+language = "en"
+prompt = "Here is a module:\n\n```python\n{source}\n```\n\nTask: Implement `glob_match(pattern, path)`. It returns True when the whole `path` matches `pattern`. Paths and patterns are \"/\"-separated and matching is case-sensitive. Rules:\n- `?` matches one character other than \"/\". `*` matches any run of characters (also empty) other than \"/\". Two or more stars inside a segment act like one `*`.\n- A segment that is exactly `**` matches zero or more whole segments, so `a/**/b` matches `a/b` and `a/x/y/b`, and `a/**` matches `a`.\n- `[...]` matches one character (never \"/\") from a set: single characters and ranges `a-z`. `[!...]` or `[^...]` negates. A `]` right after the opening `[` (or after `[!`/`[^`) is a literal `]`, and a `-` first or last in the set is a literal `-`. A `[` with no closing `]` in the same segment is a literal `[`.\n- A backslash makes the next character literal.\n- `{x,y,...}` holds alternatives (one level, no nesting): the pattern matches if any of its expansions matches. Alternatives may be empty. Braces with no comma, or with no closing `}`, are literal text. A brace preceded by a backslash is literal.\n- Hidden names: a path segment that starts with \".\" is only matched by a pattern segment that starts with a literal \".\" (written `.` or `\\.`). So `*`, `?` and `[...]` never match a leading \".\", and `**` never matches a segment that starts with \".\".\n\nReply with the complete updated module in one Python code block. Keep all existing names and behaviour unless the task says otherwise."
+reference = "```python\nimport re\n\n\ndef _braces(p):\n    i = 0\n    while i < len(p):\n        if p[i] == \"\\\\\":\n            i += 2\n            continue\n        if p[i] == \"{\":\n            j = i + 1; parts = []; start = j\n            while j < len(p) and p[j] != \"}\":\n                if p[j] == \"\\\\\":\n                    j += 2\n                    continue\n                if p[j] == \",\":\n                    parts.append(p[start:j]); start = j + 1\n                j += 1\n            if j >= len(p):\n                return [p]            # unclosed: literal\n            parts.append(p[start:j])\n            if len(parts) < 2:\n                i += 1\n                continue\n            out = []\n            for alt in parts:\n                out += _braces(p[:i] + alt + p[j + 1:])\n            return out\n        i += 1\n    return [p]\n\n\ndef _seg_regex(seg):\n    out = []; i = 0\n    while i < len(seg):\n        c = seg[i]\n        if c == \"\\\\\" and i + 1 < len(seg):\n            out.append(re.escape(seg[i + 1])); i += 2\n        elif c == \"*\":\n            out.append(\"[^/]*\"); i += 1\n            while i < len(seg) and seg[i] == \"*\":\n                i += 1\n        elif c == \"?\":\n            out.append(\"[^/]\"); i += 1\n        elif c == \"[\":\n            j = i + 1\n            neg = j < len(seg) and seg[j] in \"!^\"\n            if neg:\n                j += 1\n            k = j\n            if k < len(seg) and seg[k] == \"]\":\n                k += 1\n            while k < len(seg) and seg[k] != \"]\":\n                k += 1\n            if k >= len(seg):\n                out.append(re.escape(\"[\")); i += 1\n                continue\n            body = seg[j:k]\n            items = []; m = 0\n            while m < len(body):\n                if m + 2 < len(body) and body[m + 1] == \"-\":\n                    items.append(re.escape(body[m]) + \"-\" + re.escape(body[m + 2])); m += 3\n                else:\n                    items.append(re.escape(body[m])); m += 1\n            out.append(\"(?!/)[\" + (\"^\" if neg else \"\") + \"\".join(items) + \"]\")\n            i = k + 1\n        else:\n            out.append(re.escape(c)); i += 1\n    return \"\".join(out)\n\n\ndef _seg_match(pseg, s):\n    if s.startswith(\".\") and not (pseg.startswith(\".\") or pseg.startswith(\"\\\\.\")):\n        return False\n    return re.fullmatch(_seg_regex(pseg), s, re.S) is not None\n\n\ndef _match(ps, ss):\n    if not ps:\n        return not ss\n    if ps[0] == \"**\":\n        if _match(ps[1:], ss):\n            return True\n        return bool(ss) and not ss[0].startswith(\".\") and _match(ps, ss[1:])\n    return bool(ss) and _seg_match(ps[0], ss[0]) and _match(ps[1:], ss[1:])\n\n\ndef glob_match(pattern, path):\n    return any(_match(p.split(\"/\"), path.split(\"/\")) for p in _braces(pattern))\n```"
+
+[scoring]
+method = "checks"
+source = '''
+"""Glob matching for "/"-separated paths."""
+
+
+def glob_match(pattern, path):
+    """True when the whole `path` matches `pattern`. See the task for the rules."""
+    raise NotImplementedError
+'''
+timeout = 60
+checks = [
+  "glob_match('a.txt', 'a.txt') is True",
+  "glob_match('a.txt', 'b.txt') is False",
+  "glob_match('*.txt', 'notes.txt') is True",
+  "glob_match('*.txt', 'dir/notes.txt') is False",
+  "glob_match('*', '') is True",
+  "glob_match('a*', 'a') is True",
+  "glob_match('?.py', 'x.py') is True",
+  "glob_match('?.py', 'xy.py') is False",
+  "glob_match('?', '/') is False",
+  "glob_match('a?b', 'a/b') is False",
+  "glob_match('*/*.py', 'src/m.py') is True",
+  "glob_match('*/*.py', 'src/sub/m.py') is False",
+  "glob_match('**/*.py', 'm.py') is True",
+  "glob_match('**/*.py', 'a/b/c/m.py') is True",
+  "glob_match('a/**/b', 'a/b') is True",
+  "glob_match('a/**/b', 'a/x/y/b') is True",
+  "glob_match('a/**/b', 'a/x/y/c') is False",
+  "glob_match('a/**', 'a/x/y') is True",
+  "glob_match('a/**', 'a') is True",
+  "glob_match('x**y', 'xaby') is True",
+  "glob_match('x**y', 'xa/by') is False",
+  "glob_match('[abc].txt', 'b.txt') is True",
+  "glob_match('[abc].txt', 'd.txt') is False",
+  "glob_match('[a-c]x', 'bx') is True",
+  "glob_match('[a-c]x', '-x') is False",
+  "glob_match('[!a-c]x', 'dx') is True",
+  "glob_match('[!a-c]x', 'ax') is False",
+  "glob_match('[^0-9]', 'a') is True",
+  "glob_match('[]]', ']') is True",
+  "glob_match('[!]]', ']') is False",
+  "glob_match('[a-]', '-') is True",
+  "glob_match('[-a]', '-') is True",
+  "glob_match('[!a]', '/') is False",
+  "glob_match('[ab', '[ab') is True",
+  "glob_match('[ab', 'a') is False",
+  "glob_match('\\\\*', '*') is True",
+  "glob_match('\\\\*', 'a') is False",
+  "glob_match('a\\\\?', 'a?') is True",
+  "glob_match('\\\\[a]', '[a]') is True",
+  "glob_match('*', '.hidden') is False",
+  "glob_match('?hidden', '.hidden') is False",
+  "glob_match('[.]x', '.x') is False",
+  "glob_match('.*', '.hidden') is True",
+  "glob_match('**/*', 'a/.git/x') is False",
+  "glob_match('**/.git/*', 'a/.git/x') is True",
+  "glob_match('a/*/c', 'a/.b/c') is False",
+  "glob_match('a/.*/c', 'a/.b/c') is True",
+  "glob_match('*.*', 'file.tar.gz') is True",
+  "glob_match('{a,b}.txt', 'b.txt') is True",
+  "glob_match('{a,b}.txt', 'c.txt') is False",
+  "glob_match('x{,y}z', 'xz') is True",
+  "glob_match('{src,lib}/**/*.{js,ts}', 'lib/a/b.ts') is True",
+  "glob_match('{src,lib}/**/*.{js,ts}', 'test/a.js') is False",
+  "glob_match('{a}', '{a}') is True",
+  "glob_match('\\\\{a,b}', '{a,b}') is True",
+  "glob_match('{a,b', '{a,b') is True",
+  "glob_match('A.TXT', 'a.txt') is False",
+  "glob_match('a/b', 'a/b/') is False",
+  "glob_match('**', 'a/b/c') is True",
+]
