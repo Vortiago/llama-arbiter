@@ -12,7 +12,8 @@ The tasks are in `tools/quality-tasks/<set>/<id>.toml`, one file per task.
 |---|---:|---|---|
 | `s1` | 40 | math (12), logic (8), Python functions (12), writing in English, Bokmål and Nynorsk (8) | ceiling: the strong models score 98 to 100% |
 | `h` | 22 | harder math (11), Python functions (6), writing (5) | ceiling: 96 to 98% |
-| `x2` | 41 | coding (25) and PO/PM work (16), in English and Bokmål | the main set; results pending |
+| `x2` | 51 | coding (31) and PO/PM work (20), in English and Bokmål | the main set |
+| `top` | 13 | harder coding (12, 8 of them long-context on a second router corpus) and one spec, in English | for the strongest models |
 
 Set `x2`, coding:
 
@@ -303,6 +304,7 @@ The `longctx` prompts hold five files of `bin/router/` at commit
 `tools/quality-tasks/x2/corpus/router-cd765cce.txt`, so a plain checkout
 runs these tasks without git. The bench checks the file's SHA-256 against
 the task file. Never change the file: a new corpus is a new file.
+Set `top` reads a newer corpus, `tools/quality-tasks/top/corpus/router-532a3c8e.txt`.
 
 ## Changing the tasks
 

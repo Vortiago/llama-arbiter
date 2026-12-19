@@ -126,7 +126,7 @@ class TaskFiles(unittest.TestCase):
         tasks = bench.load_tasks(bench.TASK_DIR)
         ids = [t["id"] for t in tasks]
         self.assertEqual(len(ids), len(set(ids)))
-        self.assertEqual({t["set"] for t in tasks}, {"s1", "h", "x2"})
+        self.assertEqual({t["set"] for t in tasks}, {"s1", "h", "x2", "top"})
         for t in tasks:
             with self.subTest(t["id"]):
                 for key in ("category", "kind", "language", "prompt", "scoring"):
@@ -135,8 +135,8 @@ class TaskFiles(unittest.TestCase):
                 for old, new in t["scoring"].get("mutants", []):
                     bench.Q.mutate(t["scoring"]["source"], old, new)
 
-    def test_every_x2_task_has_a_reference_that_scores_full_marks(self):
-        for t in bench.load_tasks(bench.TASK_DIR, sets=["x2"]):
+    def test_every_x2_and_top_task_has_a_reference_that_scores_full_marks(self):
+        for t in bench.load_tasks(bench.TASK_DIR, sets=["x2", "top"]):
             with self.subTest(t["id"]):
                 self.assertIn("reference", t)
                 self.assertEqual(bench.Q.score(t["scoring"], t["reference"]), 1.0)
@@ -164,7 +164,7 @@ class TaskFiles(unittest.TestCase):
 
     def test_the_router_corpus_renders_from_a_plain_checkout_without_git(self):
         long = [t for t in bench.load_tasks(bench.TASK_DIR, sets=["x2"]) if "corpus" in t]
-        self.assertEqual(len(long), 4)
+        self.assertEqual(len(long), 8)
 
         def no_git(*a, **k):
             raise AssertionError("the corpus must not call git")

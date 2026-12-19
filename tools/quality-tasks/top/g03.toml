@@ -1,0 +1,72 @@
+id = "g03"
+set = "top"
+category = "coding"
+kind = "feature"
+language = "en"
+prompt = "Here is a module:\n\n```python\n{source}\n```\n\nTask: Implement `parse_csv` with these rules:\n- Records end at \"\\n\", \"\\r\\n\" or a lone \"\\r\". A line ending after the last record is optional.\n- Fields are separated by `delimiter`. The delimiter and the quote must each be one character, must differ, and must not be \"\\r\" or \"\\n\"; otherwise raise CSVError.\n- A field is quoted when its first character is `quote` (with strip=True: its first character after leading spaces and tabs). Inside a quoted field a doubled quote stands for one quote, and delimiters and line endings are plain text. After the closing quote only the delimiter or the end of the record may follow (with strip=True, spaces and tabs may come first). A quote anywhere in an unquoted field is an error, and so is a quoted field that is never closed.\n- strip=True removes spaces and tabs around unquoted values. Quoted values are kept exactly as written.\n- A blank line (nothing between two line endings) is skipped. With skip_blank=False each blank line gives the record [\"\"]. A line that holds only a delimiter is not blank. Empty text gives [].\n- header=True: the first record names the fields, and the result is a list of dicts, one per later record. Duplicate names are an error, and so is a record with a different number of fields than the header. With no records after the header, or no records at all, the result is [].\n- Every error raises CSVError. The message of a syntax error holds the 1-based line number where the problem is found. The message of a field-count error holds the record number, counting the header as record 1 and not counting blank lines.\n\nReply with the complete updated module in one Python code block. Keep all existing names and behaviour unless the task says otherwise."
+reference = "```python\nclass CSVError(ValueError):\n    pass\n\n\ndef parse_csv(text, delimiter=\",\", quote='\"', header=False, strip=False, skip_blank=True):\n    if len(delimiter) != 1 or len(quote) != 1 or delimiter == quote or delimiter in \"\\r\\n\" or quote in \"\\r\\n\":\n        raise CSVError(\"bad dialect\")\n    rows, row, field = [], [], []\n    i, n = 0, len(text)\n    quoted = False      # current field was quoted\n    started = False     # anything seen on this row\n    line = 1\n    def end_field():\n        nonlocal field, quoted\n        v = \"\".join(field)\n        if strip and not quoted:\n            v = v.strip(\" \\t\")\n        row.append(v)\n        field = []; quoted = False\n    def end_row():\n        nonlocal row, started\n        if started:\n            rows.append(row)\n        elif not skip_blank:\n            rows.append([\"\"])\n        row = []; started = False\n    while i < n:\n        c = text[i]\n        if c == quote and not \"\".join(field).strip(\" \\t\") and not quoted:\n            if field and not strip:\n                raise CSVError(f\"line {line}: quote inside unquoted field\")\n            field = []; quoted = True; started = True; i += 1\n            while True:\n                if i >= n:\n                    raise CSVError(f\"line {line}: unclosed quote\")\n                c = text[i]\n                if c == quote:\n                    if i + 1 < n and text[i + 1] == quote:\n                        field.append(quote); i += 2\n                        continue\n                    i += 1\n                    break\n                if c == \"\\n\":\n                    line += 1\n                field.append(c); i += 1\n            while i < n and text[i] in \" \\t\" and strip:\n                i += 1\n            if i < n and text[i] not in (delimiter, \"\\r\", \"\\n\"):\n                raise CSVError(f\"line {line}: text after closing quote\")\n            continue\n        if c == quote:\n            raise CSVError(f\"line {line}: quote inside unquoted field\")\n        if c == delimiter:\n            started = True; end_field(); i += 1\n            continue\n        if c in \"\\r\\n\":\n            if started or field:\n                started = True; end_field()\n            end_row()\n            i += 2 if c == \"\\r\" and i + 1 < n and text[i + 1] == \"\\n\" else 1\n            line += 1\n            continue\n        field.append(c); started = True; i += 1\n    if started or field:\n        started = True; end_field(); end_row()\n    if not header:\n        return rows\n    if not rows:\n        return []\n    head, body = rows[0], rows[1:]\n    if len(set(head)) != len(head):\n        raise CSVError(\"duplicate header\")\n    out = []\n    for k, r in enumerate(body, 2):\n        if len(r) != len(head):\n            raise CSVError(f\"row {k}: {len(r)} fields, header has {len(head)}\")\n        out.append(dict(zip(head, r)))\n    return out\n```"
+
+[scoring]
+method = "checks"
+source = '''
+"""A small CSV reader."""
+
+
+class CSVError(ValueError):
+    """Raised for every malformed input or bad argument."""
+
+
+def parse_csv(text, delimiter=",", quote='"', header=False, strip=False, skip_blank=True):
+    """Parse `text` into a list of records, each a list of strings,
+    or with header=True a list of dicts. See the task for the rules."""
+    raise NotImplementedError
+'''
+timeout = 60
+checks = [
+  "parse_csv('a,b\\nc,d') == [['a', 'b'], ['c', 'd']]",
+  "parse_csv('a,b\\r\\nc,d\\r\\n') == [['a', 'b'], ['c', 'd']]",
+  "parse_csv('a,b\\rc,d') == [['a', 'b'], ['c', 'd']]",
+  "parse_csv('') == []",
+  "parse_csv('a,,c') == [['a', '', 'c']]",
+  "parse_csv(',') == [['', '']]",
+  "parse_csv('a,b,') == [['a', 'b', '']]",
+  "parse_csv('\"a,b\",c') == [['a,b', 'c']]",
+  "parse_csv('\"he said \"\"hi\"\"\"') == [['he said \"hi\"']]",
+  "parse_csv('\"line1\\nline2\",x') == [['line1\\nline2', 'x']]",
+  "parse_csv('\"\"') == [['']]",
+  "parse_csv('\"\",\"\"') == [['', '']]",
+  "parse_csv('a\\n\\nb') == [['a'], ['b']]",
+  "parse_csv('a\\n\\nb', skip_blank=False) == [['a'], [''], ['b']]",
+  "parse_csv('a\\n') == [['a']]",
+  "parse_csv('a\\n\\n') == [['a']]",
+  "parse_csv(' a , b ') == [[' a ', ' b ']]",
+  "parse_csv(' a , b ', strip=True) == [['a', 'b']]",
+  "parse_csv(' \" a \" ,b', strip=True) == [[' a ', 'b']]",
+  "parse_csv('a;b', delimiter=';') == [['a', 'b']]",
+  "parse_csv(\"'a;b';c\", delimiter=';', quote=\"'\") == [['a;b', 'c']]",
+  "parse_csv('a\\tb\\n1\\t2', delimiter='\\t') == [['a', 'b'], ['1', '2']]",
+  "parse_csv('x,y\\n1,2\\n3,4', header=True) == [{'x': '1', 'y': '2'}, {'x': '3', 'y': '4'}]",
+  "parse_csv('x,y', header=True) == []",
+  "parse_csv('', header=True) == []",
+  "parse_csv('x,y\\n\\n1,2\\n', header=True) == [{'x': '1', 'y': '2'}]",
+  "parse_csv('\"a\\r\\nb\"') == [['a\\r\\nb']]",
+  "parse_csv('a,\"b\"\\n') == [['a', 'b']]",
+  "parse_csv('\u00f8,\u00e6\\n\u00e5,\"\u00d8\"') == [['\u00f8', '\u00e6'], ['\u00e5', '\u00d8']]",
+  "issubclass(CSVError, ValueError)",
+  "_raises(lambda: parse_csv('\"abc'), CSVError)",
+  "_raises(lambda: parse_csv('a,\"b'), CSVError)",
+  "_raises(lambda: parse_csv('\"a\"b,c'), CSVError)",
+  "_raises(lambda: parse_csv('ab\"c'), CSVError)",
+  "_raises(lambda: parse_csv('a,b', delimiter=',,'), CSVError)",
+  "_raises(lambda: parse_csv('a,b', delimiter='\"'), CSVError)",
+  "_raises(lambda: parse_csv('a,b', delimiter='\\n'), CSVError)",
+  "_raises(lambda: parse_csv('x,y\\n1', header=True), CSVError)",
+  "_raises(lambda: parse_csv('x,y\\n1,2,3', header=True), CSVError)",
+  "_raises(lambda: parse_csv('x,x\\n1,2', header=True), CSVError)",
+  "'3' in _msg(lambda: parse_csv('a\\nb\\n\"c'))",
+  "'2' in _msg(lambda: parse_csv('a,b\\nc\"d'))",
+  "'3' in _msg(lambda: parse_csv('x,y\\n1,2\\n3', header=True))",
+  "parse_csv('a,b\\nc') == [['a', 'b'], ['c']]",
+  "parse_csv('\"a\"\"\"') == [['a\"']]",
+  "parse_csv('\"\"\"\"') == [['\"']]",
+]

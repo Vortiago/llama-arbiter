@@ -1,0 +1,15 @@
+id = "tl03"
+set = "top"
+category = "coding"
+kind = "longctx"
+language = "en"
+prompt = "Below is source code from an HTTP router for local LLM backends. Answer the question at the end from the code.\n\n{corpus}\n\nQuestion: Which methods in bin/router/pool/pool.py call `worth_keeping`? Answer with the method names in alphabetical order, comma separated.\n\nEnd with one line `ANSWER: <answer>`."
+reference = "x\nANSWER: _generator_rank, drain, ensure_parked, park_all, park_later"
+
+[corpus]
+file = "top/corpus/router-532a3c8e.txt"
+sha256 = "e54f36223101e3b68f4b89fb475f67e1820a50bebf2c4583a4801fe293cfaa02"
+
+[scoring]
+method = "answer"
+want = ["_generator_rank, drain, ensure_parked, park_all, park_later", "drain, ensure_parked, _generator_rank, park_all, park_later"]

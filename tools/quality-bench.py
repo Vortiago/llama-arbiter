@@ -440,7 +440,7 @@ def main(argv=None):
     r.add_argument("--url", required=True, help="the router (http://127.0.0.1:8090) or a test port")
     r.add_argument("--model", required=True)
     r.add_argument("--out", required=True)
-    r.add_argument("--sets", default="x2", help="comma separated: s1, h, x2")
+    r.add_argument("--sets", default="x2", help="comma separated: s1, h, x2, top")
     r.add_argument("--runs", type=int, default=3)
     r.add_argument("--max-tokens", type=int, default=32768)
     r.add_argument("--sampling", help='JSON, e.g. {"temperature": 0.6}; default: the model\'s production row')
