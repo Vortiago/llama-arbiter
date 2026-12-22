@@ -1,6 +1,7 @@
 """Everything one run keeps on disk."""
 
-import json, os, queue, shutil, threading
+import json, os, queue, shutil, threading, time
+from contextlib import contextmanager
 from pathlib import Path
 from collections import OrderedDict
 from ..identity import SHELF_MARKS
@@ -11,6 +12,11 @@ DEFAULT_MARK = "default-model"
 # Settling a slot file takes both calls. macOS has neither: it cannot be told
 # to drop a file's pages.
 CAN_DROP_PAGES = hasattr(os, "fdatasync") and hasattr(os, "posix_fadvise")
+
+# Seconds from a settle to its write down. The load of the next conversation
+# starts within a second of the save before it, and a write down that has begun
+# cannot be stopped.
+SETTLE_AFTER = 1.0
 
 # The endings of the files a store keeps: copies and openings, the pin and
 # opening maps, and a map while it is written.
@@ -46,6 +52,8 @@ class Store:
         self._settles = queue.SimpleQueue()
         self._settler = None
         self._settler_lock = threading.Lock()
+        self.loads = 0                # the restores running now
+        self._loads_changed = threading.Condition()
 
     def __repr__(self):
         return f"Store({str(self.run)!r}, {str(self.blocks)!r})"
@@ -114,6 +122,7 @@ class Store:
         """Drop a slot file's pages from the page cache, on a worker. The
         backend holds the cache in its own memory, and these pages push the
         model's out. Returns at once: forcing a gigabyte down takes seconds.
+        It starts after SETTLE_AFTER, once no load is running.
         Where the OS cannot drop pages (CAN_DROP_PAGES), it does nothing."""
         if not CAN_DROP_PAGES:
             return
@@ -122,11 +131,27 @@ class Store:
                 self._settler = threading.Thread(target=self._run_settles,
                                                  name="settle", daemon=True)
                 self._settler.start()
-        self._settles.put(name)
+        self._settles.put((time.monotonic() + SETTLE_AFTER, name))
+
+    @contextmanager
+    def loading(self):
+        """A backend reads a slot file inside this. No write down starts
+        until it ends: the two share a disk, and a turn waits for the load."""
+        with self._loads_changed:
+            self.loads += 1
+        try:
+            yield
+        finally:
+            with self._loads_changed:
+                self.loads -= 1
+                self._loads_changed.notify_all()
 
     def _run_settles(self):
         while True:
-            name = self._settles.get()
+            due, name = self._settles.get()
+            time.sleep(max(0.0, due - time.monotonic()))
+            with self._loads_changed:
+                self._loads_changed.wait_for(lambda: not self.loads)
             try:
                 fd = os.open(self.slots / name, os.O_RDONLY)
             except OSError:

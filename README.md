@@ -501,6 +501,8 @@ lists what those tests found.
   time, and the next turn waits, because two turns move the same three things.
 - A save goes to a new file. The last copy is deleted after the save succeeds.
   A save that fails leaves the last copy as it was.
+- The write of a saved copy to the disk waits until no copy is being loaded.
+  The two use one disk, and a turn waits for the load.
 - A prompt under `PARK_MIN_TOKENS` is read again rather than copied. A copy
   costs about the same however little it holds, so a short one buys seconds
   and spends hundreds of megabytes. A copy still carries a turn to the

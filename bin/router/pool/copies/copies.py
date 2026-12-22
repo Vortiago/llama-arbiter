@@ -223,7 +223,8 @@ class Copies:
 
         began = time.time()
         try:
-            pool.link.restore(be, target_slot, name)
+            with pool.store.loading():
+                pool.link.restore(be, target_slot, name)
         except Exception as err:
             print(f"[router] {short_key(conv)} recall failed on {be['name']}: {err}",
                   flush=True)
