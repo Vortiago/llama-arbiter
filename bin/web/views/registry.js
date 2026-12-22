@@ -4,6 +4,7 @@
 /** @type {{ id: string, title: string, load: () => Promise<any> }[]} */
 export const views = [
   { id: "now", title: "Now", load: () => import("./now/index.js") },
+  { id: "flow", title: "Flow", load: () => import("./flow/index.js") },
   { id: "statistics", title: "Stats", load: () => import("./statistics/index.js") },
   { id: "caches", title: "Caches", load: () => import("./caches/index.js") },
   { id: "settings", title: "Settings", load: () => import("./settings/index.js") },

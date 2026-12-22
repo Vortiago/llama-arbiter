@@ -1,0 +1,53 @@
+<template id="tpl-flow">
+<div class="flow page">
+  <div class="page" data-slot="stages"></div>
+  <section class="cut stack">
+    <div class="runsHead"><h2>Turns</h2><output class="dim picked" data-slot="picked"></output><div class="keys small dim"><span class="wait">Wait</span><span class="read">Read</span><span class="write">Write</span></div></div>
+    <p class="dim" data-slot="noRuns">None</p>
+    <div class="stack" data-slot="lanes"></div>
+    <div class="lane"><span></span><div class="ends dim axis" data-slot="axis"></div></div>
+  </section>
+</div>
+</template>
+
+<template id="tpl-flow-stage">
+<section class="cut stage" data-mode="idle">
+  <div class="head"><h1 data-slot="word"></h1><ol class="steps" data-slot="steps"></ol></div>
+  <div class="field" data-slot="field">
+    <canvas data-slot="back" aria-hidden="true"></canvas>
+    <div class="wait" data-slot="wait"></div>
+    <div class="prompt"><div class="ends dim small"><span>Prompt</span><span data-slot="scale"></span></div><div class="marks" data-slot="prompt"></div></div>
+    <div class="portal">
+      <div class="gateHost" data-slot="gate"></div>
+      <div class="on"><span class="num wrap" data-slot="model"></span><span class="mono dim" data-slot="conv"></span></div>
+    </div>
+    <div class="reply"><div class="ends dim small"><span>Reply</span><span>1 mark = 1 token</span></div><div class="marks" data-slot="reply"></div></div>
+    <div class="shelf" data-slot="shelf">
+      <div><div class="files copies" role="img" data-slot="copies"></div><div class="ends small"><span>Copies</span><span class="dim" data-slot="copiesSay"></span></div></div>
+      <div><div class="files openings" role="img" data-slot="openings"></div><div class="ends small"><span>Openings</span><span class="dim" data-slot="openingsSay"></span></div></div>
+    </div>
+    <canvas data-slot="front" aria-hidden="true"></canvas>
+  </div>
+</section>
+</template>
+
+<template id="tpl-flow-step">
+<li data-state="next">
+  <div class="track"><i></i></div>
+  <div class="title"><svg viewBox="0 0 34 30" aria-hidden="true"><path d="M1 1H33L28 10L17 29L6 10Z"/></svg><span class="name" data-slot="name"></span></div>
+  <span class="num" data-slot="value"></span>
+  <span class="note dim" data-slot="note"></span>
+</li>
+</template>
+
+<template id="tpl-flow-file"><i></i></template>
+
+<template id="tpl-flow-lane">
+<div class="lane"><span class="mono" data-slot="conv"></span><div class="runs" role="group" data-slot="runs"></div></div>
+</template>
+
+<template id="tpl-flow-run"><button type="button"></button></template>
+
+<template id="tpl-flow-part"><i></i></template>
+
+<template id="tpl-flow-label"><span></span></template>

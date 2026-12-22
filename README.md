@@ -26,6 +26,13 @@ The dashboard's **Now** view. The gate is the graphics card: one model can be on
 it at a time. Its chevrons lock one by one while a swap runs, and each falling
 mark is one token written.
 
+The **Flow** view shows one turn at a time on its way through the gate: its
+cache loads from the disk, the new part of the prompt is read, the reply is
+written, and the conversation is saved. Below it, a time axis shows what each of
+the last turns waited, read and wrote.
+
+![The dashboard's Flow view: marks rise from a conversation's file into the prompt on the left, a gate stands in the middle, and the reply has its place on the right. The time axis is below.](docs/flow.png)
+
     ./start-all.sh      start the backends and the router
     ./stop-all.sh       stop them
 
