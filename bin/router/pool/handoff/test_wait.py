@@ -101,7 +101,7 @@ class AReaderThatMayNotGenerateIsFreedForTheWait(unittest.TestCase):
         self.wait_for_the_line()
         self.pool.tuning = replace(self.pool.tuning, park_budget=1)
         self.pool.pins["b"] = pin("cpu", slot=0)
-        self.pool.copies.park_partial("b", self.cpu, 0, remove=self.removed.append)
+        self.pool.copies.parks.park_partial("b", self.cpu, 0, remove=self.removed.append)
         self.assertNotIn("a.park", self.removed)
         self.assertEqual(self.pool.pins["a"]["parked"], "a.park")
 

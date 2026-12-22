@@ -680,7 +680,7 @@ class ACacheIsWrittenToDiskOnce(unittest.TestCase):
         pool.pins["c1"]["parked_turn"] = 0     # the copy is of an older turn
         pool.pins["c1"]["parking"] = True      # a copy is running on it now
 
-        self.assertFalse(pool.copies.park_partial("c1", pool.backends[0], 0))
+        self.assertFalse(pool.copies.parks.park_partial("c1", pool.backends[0], 0))
         self.assertEqual(pool.link.ops(), [])
 
     def test_a_copy_on_the_worker_is_not_queued_over_a_running_save(self):
@@ -693,9 +693,9 @@ class ACacheIsWrittenToDiskOnce(unittest.TestCase):
         pool.pins["c1"]["slot"] = 0
         pool.pins["c1"]["parking"] = True      # a copy is running on it now
 
-        self.assertFalse(pool.copies.park_later(pool.backends[0], "c1", "t1"))
-        self.assertTrue(pool.copies.park_jobs.empty())
-        self.assertIsNone(pool.copies.parker)         # no worker was even started
+        self.assertFalse(pool.copies.worker.park_later(pool.backends[0], "c1", "t1"))
+        self.assertTrue(pool.copies.worker.jobs.empty())
+        self.assertIsNone(pool.copies.worker.thread)         # no worker was even started
 
 
 class ASlotHoldsOneConversation(unittest.TestCase):

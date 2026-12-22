@@ -127,14 +127,14 @@ class Pool:
         if names is None:
             names = self.store.parked_names()
         starts = self.openings.read_last_run(names)
-        by_file = self.copies.read_last_run()
+        by_file = self.copies.kept.read_last_run()
         openings, sizes, parked, spent = adopt_files(names, set(by_file),
                                                     store=self.store,
                                                     tuning=self.tuning,
                                                     deep=set(starts))
         with self.cv:
             self.openings.adopt(openings, sizes, starts)
-            spent += self.copies.adopt({name: by_file[name] for name in parked})
+            spent += self.copies.kept.adopt({name: by_file[name] for name in parked})
             # After the trim, not `parked`, which counts what the last run
             # left rather than what this one is keeping: the line read
             # "131 conversation(s)" on a start that kept 19.
@@ -145,7 +145,7 @@ class Pool:
         if spent:
             # Or the map still vouches for files this start has deleted,
             # until whenever the next turn happens to park.
-            self.copies.save_pins()
+            self.copies.kept.save_pins()
         if openings or keeping or spent:
             kinds = [shelf_of(name) for name in openings.values()]
             print(f"[router] kept {kinds.count('base')} system prompt(s), "
@@ -403,12 +403,12 @@ class Pool:
                     break
                 self.cv.wait(0.2)
 
-        parked = self.copies.park_all(only=name) if quiet else 0
+        parked = self.copies.parks.park_all(only=name) if quiet else 0
         # A save that timed out or was refused leaves a cache only in a slot.
         # The caller must know, or restart-backend.sh kills it anyway. One
         # park_all skips as not worth a copy is not left: nobody kept it.
         with self.cv:
-            left = len(self.copies.unparked(be))
+            left = len(self.copies.parks.unparked(be))
         print(f"[router] {name} is drained: "
               f"{'quiet' if quiet else 'still busy'}, {parked} cache(s) parked"
               + (f", {left} still only in a slot" if left else ""), flush=True)
@@ -541,7 +541,7 @@ class Pool:
             record = self.pins.pop(conv, None)
         if record and record.get("parked"):
             self.store.drop(record["parked"])
-            self.copies.save_pins()
+            self.copies.kept.save_pins()
 
     def _owed(self, be, conv, tokens, path=None):
         """True when reading this turn here would keep another turn from
@@ -917,7 +917,7 @@ class Pool:
             disk = disk_summary(self.pins, self.openings.files,
                                 self.openings.sizes, self.tuning)
             disk["files"] = (openings["bases"] + openings["deeps"]
-                             + self.copies.report())
+                             + self.copies.kept.report())
             disk["mounts"] = mounts
             machine = self.watch.machine.report(self.backends)
             held = [{"backend": name, "slot": slot, "cuts": len(keys),

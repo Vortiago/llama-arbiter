@@ -255,7 +255,7 @@ class GenerateQueue:
         throws is a refusal too: the slot and the busy count the carry took
         must still go back, or the generator keeps a slot no turn holds."""
         try:
-            self.pool.copies.ensure_parked(target, conv, remove)
+            self.pool.copies.parks.ensure_parked(target, conv, remove)
             self.pool.link.restore(target, slot, name)
         except Exception as err:
             print(f"[router] {short_key(conv)} could not be carried to "
@@ -279,7 +279,7 @@ class GenerateQueue:
             return False
         # Settled: the wait to generate can run to generate_patience, so the
         # copy has to outlive the pages the read left behind.
-        pool.copies.park_partial(conv, source, slot, remove)
+        pool.copies.parks.park_partial(conv, source, slot, remove)
         with pool.cv:
             record = pool.pins.get(conv)
             if not record or not copy_is_current(record):
@@ -549,7 +549,7 @@ class GenerateQueue:
         Held under the lock."""
         pool = self.pool
         needs_save = any(p["slot"] == slot
-                         for _, p in pool.copies.unparked(be))
+                         for _, p in pool.copies.parks.unparked(be))
         order = next(i for i, other in enumerate(pool.backends)
                      if other is be)
         return self._refused_lately(be), needs_save, order

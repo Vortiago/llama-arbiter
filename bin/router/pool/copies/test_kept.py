@@ -58,14 +58,14 @@ class TheStripShowsTheRoutersSweep(unittest.TestCase):
                          "the copy a save is reading was marked to go")
 
     def test_a_copy_being_written_is_not_swept(self):
-        """The mark is a promise about the sweep. `_trim_copies` exempted only
+        """The mark is a promise about the sweep. `trim` exempted only
         `keep`, so a concurrent park swept a `parking` record the dashboard had
         painted safe and dropped its file mid-write."""
         budget = SANDBOX.tuning.park_budget
         self.pool.pins["writing"] = pin("cpu", slot=0, parked="writing.park",
                                         last=1.0, parking=True)
         self.pool.pins["writing"]["bytes"] = budget * 2
-        self.assertEqual(self.pool.copies._trim_copies(), [],
+        self.assertEqual(self.pool.copies.kept.trim(), [],
                          "a copy being written was swept")
         self.assertEqual(self.pool.pins["writing"]["parked"], "writing.park")
 
@@ -82,7 +82,7 @@ class TheStripShowsTheRoutersSweep(unittest.TestCase):
             self.pool.pins[conv]["bytes"] = size
         marked = {conv for conv, doomed in self.marks().items() if doomed}
         by_file = {p["parked"]: conv for conv, p in self.pool.pins.items()}
-        dropped = {by_file[name] for name in self.pool.copies._trim_copies()}
+        dropped = {by_file[name] for name in self.pool.copies.kept.trim()}
         self.assertEqual(marked, dropped)
         self.assertNotIn("c", marked, "a copy being written was marked to go")
 

@@ -230,7 +230,7 @@ class HandOff(unittest.TestCase):
         def explode(*args, **kwargs):
             raise RuntimeError("the disk is gone")
 
-        self.pool.copies.ensure_parked = explode
+        self.pool.copies.parks.ensure_parked = explode
         self.assertIs(self.go(self.mover()), self.cpu)
         self.assertEqual(self.gpu["busy"], 0)
         self.assertEqual(self.gpu["handed"], set())

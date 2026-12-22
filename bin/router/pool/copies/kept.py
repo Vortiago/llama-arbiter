@@ -1,0 +1,141 @@
+"""Which copies are kept: what park_budget has room for, and the list the next
+run reads."""
+
+from ...identity import last_used, short_key
+
+
+class Kept:
+    """The copies on disk, against park_budget.
+
+    A save asks for trim and save_pins. At startup Pool.adopt calls
+    read_last_run and adopt. The dashboard reads report.
+
+    There is no lock here: see Pool."""
+
+    def __init__(self, pool):
+        self.pool = pool
+
+    def _sweep_order(self, keep=None):
+        """The pinned copies in the order park_budget spends them: used most
+        recently first, with `keep` (the copy just written) moved to the
+        front, where the drop loop exempts it. Held under the lock."""
+        held = sorted((c for c, p in self.pool.pins.items() if p.get("parked")),
+                      key=lambda c: last_used(self.pool.pins[c]))
+        held.reverse()                     # used most recently first
+        if keep in held:
+            held.remove(keep)
+            held.insert(0, keep)
+        return held
+
+    def _doomed(self, held, keep=None):
+        """Which of `held` a park_budget sweep drops, in _sweep_order order.
+        The rule both halves of the sweep read: a copy past the budget goes,
+        except `keep` (the copy just written, which _sweep_order front-loads),
+        any record with `parking` set, which is the copy being written now
+        and must not have its file pulled out from under it, and the copy of
+        a conversation whose turn is open: a turn waiting for a generator is
+        only in its copy. Held under the lock."""
+        pool = self.pool
+        doomed, total = set(), 0
+        for name in held:
+            record = pool.pins[name]
+            total += record.get("bytes") or 0
+            if (total > pool.tuning.park_budget and name != keep
+                    and not record.get("parking") and name not in pool.turns):
+                doomed.add(name)
+        return doomed
+
+    def trim(self, keep=None):
+        """Drop copies until they fit park_budget, least recently used first.
+        Returns the file names to delete. Held under the lock.
+
+        `keep` names one copy that stays whatever its age: the one just
+        written. Dropping that only has it written again, which is how cpu1_0
+        wrote the same 9.45 GiB copy 1,456 times in four and a half hours.
+
+        Ordered by write time instead, a copy the migration had just
+        rewritten looked fresh though nobody had asked for it, and a
+        conversation somebody was working in was dropped for a question
+        answered days ago.
+
+        `parking` is the other exemption: that record is the copy currently
+        being written, and a concurrent park sweeping it removed the file the
+        writer was filling. `_doomed` holds the rule for both this and the
+        dashboard's mark."""
+        held = self._sweep_order(keep)
+        doomed = self._doomed(held, keep)
+        spent = []
+        for name in held:
+            if name in doomed:
+                record = self.pool.pins[name]
+                spent.append(record["parked"])
+                record["parked"] = None
+        return spent
+
+    def report(self):
+        """A row for each copy, for the dashboard. Held under the lock."""
+        # `slot` is set only while the slot still holds the cache, or
+        # three copies naming one single-slot backend look like three
+        # caches in one slot. `parked_at` is the park_budget sweep order.
+        # `doomed` is the router's own mark for the next sweep. It reads
+        # the same rule trim applies, through `_doomed`: the copies
+        # past park_budget in _sweep_order, minus one being written now
+        # (`parking`) and minus `keep` when a sweep is in flight.
+        doomed = self._doomed(self._sweep_order())
+        return [{"name": p["parked"], "kind": "copy", "conv": short_key(conv),
+                 "bytes": p.get("bytes") or 0, "backend": p["backend"],
+                 "slot": p.get("slot"), "parked_at": p.get("parked_at"),
+                 "used": last_used(p), "doomed": conv in doomed}
+                for conv, p in self.pool.pins.items() if p.get("parked")]
+
+    def read_last_run(self):
+        """The copies the last run vouched for: each file, and its row in
+        the pin map that run wrote."""
+        kept = self.pool.store.read_pins()
+        # Both fields: a row without a conv raised KeyError at startup.
+        return {row["file"]: row for row in kept
+                if isinstance(row, dict) and row.get("file") and row.get("conv")}
+
+    def adopt(self, rows):
+        """Pin the copies the last run left, then drop what park_budget has
+        no room for. `rows` is each file and its row from read_last_run.
+        Returns the file names to delete. Held under the lock."""
+        pool = self.pool
+        for name, row in rows.items():
+            pool.pins[row["conv"]] = {
+                # Not a live name, so recall restores the copy first.
+                "backend": "(before the restart)",
+                "slot": None, "tokens": row.get("tokens", 0),
+                # When it last ran, not now: the sweep drops what has
+                # gone longest without a turn, and `now` for every copy
+                # hides exactly that.
+                "last": row.get("last") or pool.store.mtime(name),
+                "inflight": False, "parking": False,
+                "turns": row.get("turns", 1), "parked": name,
+                "bytes": row.get("bytes", 0),
+                # Without it every copy reads as age zero.
+                "parked_at": row.get("parked_at") or pool.store.mtime(name)}
+        # The budget is spent here too, not only where a copy is written.
+        # Lowering it otherwise did nothing until the next turn parked,
+        # and on a quiet router that is never: 251 GiB of copies sat
+        # under a 64 GiB budget with one conversation in a slot.
+        return self.trim()
+
+    def save_pins(self):
+        """Write down whose cache each copy holds, for the next run."""
+        pool = self.pool
+        with pool.cv:
+            kept = [{"conv": conv, "file": record["parked"],
+                     "tokens": record.get("tokens", 0),
+                     "bytes": record.get("bytes", 0),
+                     "turns": record.get("turns", 1),
+                     # What the budget sweep orders by, so it has to outlive
+                     # the process: restored as `now`, every copy reads as
+                     # freshly used and the first sweep after a restart has
+                     # nothing to tell them apart by.
+                     "last": record.get("last"),
+                     # For adopt, which dates a file the last run vouched for.
+                     "parked_at": record.get("parked_at")}
+                    for conv, record in pool.pins.items() if record.get("parked")]
+        pool.store.write_pins(kept)
+        return len(kept)

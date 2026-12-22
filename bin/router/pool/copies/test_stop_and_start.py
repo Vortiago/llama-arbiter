@@ -41,28 +41,28 @@ class ShutDownCleanly(unittest.TestCase):
         self.pool.pins["a"] = pin("gpu", slot=0)
         self.pool.pins["b"] = pin("cpu", slot=2)
         post = linked(self.pool, self.saver())
-        self.assertEqual(self.pool.copies.park_all(), 2)
+        self.assertEqual(self.pool.copies.parks.park_all(), 2)
         self.assertEqual(self.pool.pins["a"]["parked"], "a.park")
         self.assertEqual(self.pool.pins["b"]["parked"], "b.park")
 
     def test_leaves_a_conversation_whose_slot_is_unknown(self):
         self.pool.pins["a"] = pin("gpu", slot=None)
         post = linked(self.pool, self.saver())
-        self.assertEqual(self.pool.copies.park_all(), 0)
+        self.assertEqual(self.pool.copies.parks.park_all(), 0)
         self.assertEqual(post.calls, [])
 
     def test_leaves_a_conversation_that_is_still_working(self):
         """Its slot is busy, so the save would wait for a turn we are ending."""
         self.pool.pins["a"] = pin("gpu", slot=0, inflight=True)
         post = linked(self.pool, self.saver())
-        self.assertEqual(self.pool.copies.park_all(), 0)
+        self.assertEqual(self.pool.copies.parks.park_all(), 0)
         self.assertEqual(post.calls, [])
 
     def test_writes_the_pins_beside_the_copies(self):
         self.pool.pins["a"] = pin("cpu", slot=1, tokens=4321)
         self.pool.holds[("cpu", 1)] = {"k1"}
-        with_link(self.pool, self.saver()).copies.park_all()
-        self.pool.copies.save_pins()
+        with_link(self.pool, self.saver()).copies.parks.park_all()
+        self.pool.copies.kept.save_pins()
         kept = SANDBOX.store.read_pins()
         self.assertEqual(len(kept), 1)
         self.assertEqual(kept[0]["conv"], "a")
@@ -123,8 +123,8 @@ class ShutDownCleanly(unittest.TestCase):
         then = time.time() - 5 * 86400
         self.pool.pins["a"] = pin("cpu", slot=1, tokens=4321, last=then)
         linked(self.pool, self.saver())
-        self.pool.copies.park_all()
-        self.pool.copies.save_pins()
+        self.pool.copies.parks.park_all()
+        self.pool.copies.kept.save_pins()
         self.assertAlmostEqual(SANDBOX.store.read_pins()[0]["last"], then,
                                places=3)
 
@@ -135,7 +135,7 @@ class ShutDownCleanly(unittest.TestCase):
 
     def test_writes_nothing_for_a_conversation_with_no_copy(self):
         self.pool.pins["a"] = pin("cpu", slot=1, parked=None)
-        self.pool.copies.save_pins()
+        self.pool.copies.kept.save_pins()
         self.assertEqual(SANDBOX.store.read_pins(), [])
 
     def test_reads_nothing_when_there_is_no_pin_file(self):

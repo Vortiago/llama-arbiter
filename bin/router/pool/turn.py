@@ -315,7 +315,7 @@ class Turn:
             # move it, so nothing waits for a generator on its behalf.
             pool.note_stage(conv, "prefill", be["name"], slot, work,
                             stays=bool(ask.plan) or one_call)
-            pool.copies.ensure_parked(be, conv)
+            pool.copies.parks.ensure_parked(be, conv)
             pool.take_slot(be, slot, conv)
             if pool.copies.forget_stale_park(conv, cuts):
                 pool.events.write("start_over", conv=short, reason="stale_copy",
@@ -386,9 +386,9 @@ class Turn:
                 # what is in it now may be another turn's. A read that ended
                 # is whole in its slot.
                 if left and not answered and serving is not None:
-                    pool.copies.park_partial(conv, be, slot)
+                    pool.copies.parks.park_partial(conv, be, slot)
                 if serving is not None:
-                    parking = pool.copies.park_later(serving, conv, ticket,
+                    parking = pool.copies.worker.park_later(serving, conv, ticket,
                                                      path=ask.path)
             except Exception as err:
                 # claim_turn has no deadline, so the lines below must run.

@@ -25,8 +25,8 @@ class ParkAfterGenerating(unittest.TestCase):
     def park(self, be, conv, link, ticket="t"):
         """Queue the copy and wait for the worker, as one call."""
         self.pool.link = link
-        took = self.pool.copies.park_later(be, conv, ticket)
-        self.assertTrue(self.pool.copies.drain_parks(10.0), "the copy never landed")
+        took = self.pool.copies.worker.park_later(be, conv, ticket)
+        self.assertTrue(self.pool.copies.worker.drain(10.0), "the copy never landed")
         return took
 
     def test_parks_a_turn_that_generated_where_nothing_reads(self):
@@ -69,14 +69,14 @@ class ParkAfterGenerating(unittest.TestCase):
         self.pool.pins["a"] = pin("gpu", slot=0)
         slow = FakeLink(written=200_000_000, block=True)
         self.assertTrue(
-            with_link(self.pool, slow).copies.park_later(self.gpu, "a", "t"))
+            with_link(self.pool, slow).copies.worker.park_later(self.gpu, "a", "t"))
         self.assertTrue(self.pool.pins["a"]["parking"],
                         "nothing says the worker has this record")
         self.assertEqual(
-            with_link(self.pool, self.saver()).copies.park_all(only="gpu"), 0,
+            with_link(self.pool, self.saver()).copies.parks.park_all(only="gpu"), 0,
                          "a copy already being written was started again")
         slow.release()
-        self.assertTrue(self.pool.copies.drain_parks(10.0))
+        self.assertTrue(self.pool.copies.worker.drain(10.0))
         self.assertEqual(self.pool.pins["a"]["parked"], "a.park")
 
     def test_the_turn_is_not_over_until_the_copy_has_landed(self):
@@ -88,10 +88,10 @@ class ParkAfterGenerating(unittest.TestCase):
         self.pool.claim_turn("a", "t")
         slow = FakeLink(written=200_000_000, block=True)
         self.assertTrue(
-            with_link(self.pool, slow).copies.park_later(self.gpu, "a", "t"))
+            with_link(self.pool, slow).copies.worker.park_later(self.gpu, "a", "t"))
         self.assertEqual(self.pool.turns.get("a"), "t")   # still held
         slow.release()
-        self.assertTrue(self.pool.copies.drain_parks(10.0))
+        self.assertTrue(self.pool.copies.worker.drain(10.0))
         self.assertNotIn("a", self.pool.turns)            # and now given back
 
     def test_a_copy_that_throws_still_gives_the_turn_back(self):
@@ -107,8 +107,8 @@ class ParkAfterGenerating(unittest.TestCase):
 
         self.pool.copies.save_park = explode      # past its own error handling
         self.assertTrue(
-            with_link(self.pool, self.saver()).copies.park_later(self.gpu, "a", "t"))
-        self.assertTrue(self.pool.copies.drain_parks(10.0))
+            with_link(self.pool, self.saver()).copies.worker.park_later(self.gpu, "a", "t"))
+        self.assertTrue(self.pool.copies.worker.drain(10.0))
         self.assertNotIn("a", self.pool.turns)
 
     def test_one_copy_at_a_time(self):
@@ -117,12 +117,12 @@ class ParkAfterGenerating(unittest.TestCase):
         self.pool.pins["b"] = pin("gpu", slot=0)
         slow = FakeLink(written=200_000_000, block=True)
         self.pool.link = slow
-        self.pool.copies.park_later(self.gpu, "a", "ta")
-        self.pool.copies.park_later(self.gpu, "b", "tb")
+        self.pool.copies.worker.park_later(self.gpu, "a", "ta")
+        self.pool.copies.worker.park_later(self.gpu, "b", "tb")
         slow.started.wait(5.0)
         self.assertEqual(len(slow.calls), 1, "both copies ran at once")
         slow.release()
-        self.assertTrue(self.pool.copies.drain_parks(10.0))
+        self.assertTrue(self.pool.copies.worker.drain(10.0))
         self.assertEqual(len(slow.calls), 2)
 
     def test_a_slot_that_changed_hands_while_the_job_waited_is_not_saved(self):
@@ -136,8 +136,8 @@ class ParkAfterGenerating(unittest.TestCase):
         self.pool.pins["a"] = pin("gpu", slot=1)
         slow = FakeLink(written=200_000_000, block=True)
         self.pool.link = slow
-        self.assertTrue(self.pool.copies.park_later(self.gpu, "other", "to"))
-        self.assertTrue(self.pool.copies.park_later(self.gpu, "a", "ta"))
+        self.assertTrue(self.pool.copies.worker.park_later(self.gpu, "other", "to"))
+        self.assertTrue(self.pool.copies.worker.park_later(self.gpu, "a", "ta"))
         self.assertTrue(slow.started.wait(5.0), "the earlier copy never began")
 
         # B takes A's slot while A's job waits behind the earlier save.
@@ -146,7 +146,7 @@ class ParkAfterGenerating(unittest.TestCase):
         self.assertIsNone(self.pool.pins["a"]["slot"])
 
         slow.release()
-        self.assertTrue(self.pool.copies.drain_parks(10.0))
+        self.assertTrue(self.pool.copies.worker.drain(10.0))
         self.assertNotIn("a.park", slow.files("save"))
         self.assertIsNone(self.pool.pins["a"]["parked"],
                           "a cache that changed hands was written under A's name")
@@ -164,8 +164,8 @@ class ParkAfterGenerating(unittest.TestCase):
         self.pool.pins["a"] = pin("gpu", slot=1)
         slow = FakeLink(written=200_000_000, block=True)
         self.pool.link = slow
-        self.assertTrue(self.pool.copies.park_later(self.gpu, "other", "to"))
-        self.assertTrue(self.pool.copies.park_later(self.gpu, "a", "ta"))
+        self.assertTrue(self.pool.copies.worker.park_later(self.gpu, "other", "to"))
+        self.assertTrue(self.pool.copies.worker.park_later(self.gpu, "a", "ta"))
         self.assertTrue(slow.started.wait(5.0), "the earlier copy never began")
 
         # B restarts while A's job waits behind the earlier save. Its
@@ -173,7 +173,7 @@ class ParkAfterGenerating(unittest.TestCase):
         with self.pool.cv:
             self.pool.forget_slots("gpu")
         slow.release()
-        self.assertTrue(self.pool.copies.drain_parks(10.0))
+        self.assertTrue(self.pool.copies.worker.drain(10.0))
 
         self.assertNotIn("a.park", slow.files("save"))
         self.assertIsNone(self.pool.pins["a"]["parked"],
@@ -193,15 +193,15 @@ class ParkAfterGenerating(unittest.TestCase):
         self.pool.claim_turn("a", "ta")
         slow = FakeLink(written=200_000_000, block=True)
         self.pool.link = slow
-        self.assertTrue(self.pool.copies.park_later(self.gpu, "other", "to"))
-        self.assertTrue(self.pool.copies.park_later(self.gpu, "a", "ta"))
+        self.assertTrue(self.pool.copies.worker.park_later(self.gpu, "other", "to"))
+        self.assertTrue(self.pool.copies.worker.park_later(self.gpu, "a", "ta"))
         self.assertTrue(slow.started.wait(5.0), "the earlier copy never began")
 
         self.pool._take(self.gpu, "b", tokens=10)
         self.pool.take_slot(self.gpu, 1, "b")
 
         slow.release()
-        self.assertTrue(self.pool.copies.drain_parks(10.0))
+        self.assertTrue(self.pool.copies.worker.drain(10.0))
         self.assertFalse(self.pool.pins["a"]["parking"],
                          "a refused job left the record reserved")
         self.assertNotIn("a", self.pool.turns,

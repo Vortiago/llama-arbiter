@@ -27,7 +27,7 @@ class MidCopy:
         self.pool._take(self.be, conv, tokens=10)
         self.pool.pick_slot(self.be, conv)
         self.pool.release(self.be, conv)       # the client has its reply
-        self.saver = threading.Thread(target=self.pool.copies.park_partial,
+        self.saver = threading.Thread(target=self.pool.copies.parks.park_partial,
                                       args=(conv, self.be, 0), daemon=True)
         self.saver.start()
         self.addCleanup(self.saver.join, 10)

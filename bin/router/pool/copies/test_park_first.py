@@ -82,20 +82,20 @@ class ParkBeforeAdmitting(SlotDirCase):
     def test_copies_the_resident_before_letting_a_newcomer_in(self):
         self.pool.pins["old"] = pin("cpu", slot=0, last=1.0)
         post = linked(self.pool, self.saver())
-        self.pool.copies.ensure_parked(self.cpu, "new")
+        self.pool.copies.parks.ensure_parked(self.cpu, "new")
         self.assertEqual(self.pool.pins["old"]["parked"], "old.park")
         self.assertEqual(post.ops()[0], "save")
 
     def test_does_not_copy_the_conversation_being_admitted(self):
         self.pool.pins["new"] = pin("cpu", slot=0, last=1.0)
         post = linked(self.pool, self.saver())
-        self.pool.copies.ensure_parked(self.cpu, "new")
+        self.pool.copies.parks.ensure_parked(self.cpu, "new")
         self.assertEqual(post.calls, [])
 
     def test_does_not_copy_again_what_is_already_on_disk(self):
         self.pool.pins["old"] = pin("cpu", slot=0, last=1.0, parked="old.park")
         post = linked(self.pool, self.saver())
-        self.pool.copies.ensure_parked(self.cpu, "new")
+        self.pool.copies.parks.ensure_parked(self.cpu, "new")
         self.assertEqual(post.calls, [])
 
     def test_copies_again_a_slot_that_has_run_past_its_copy(self):
@@ -108,21 +108,21 @@ class ParkBeforeAdmitting(SlotDirCase):
         self.pool.pins["old"] = pin("cpu", slot=0, last=1.0, turns=4,
                                     parked="old.park", parked_turn=1)
         post = linked(self.pool, self.saver())
-        self.pool.copies.ensure_parked(self.cpu, "new")
+        self.pool.copies.parks.ensure_parked(self.cpu, "new")
         self.assertEqual(post.ops()[0], "save")
         self.assertEqual(self.pool.pins["old"]["parked_turn"], 4)
 
     def test_skips_a_conversation_that_is_working(self):
         self.pool.pins["busy"] = pin("cpu", slot=0, last=1.0, inflight=True)
         post = linked(self.pool, self.saver())
-        self.pool.copies.ensure_parked(self.cpu, "new")
+        self.pool.copies.parks.ensure_parked(self.cpu, "new")
         self.assertEqual(post.calls, [])
 
     def test_stops_asking_when_the_cache_is_gone(self):
         """A slot that changed hands has nothing to give. Do not ask twice."""
         self.pool.pins["old"] = pin("cpu", slot=0, last=1.0)
         post = linked(self.pool, self.saver(written=900))
-        self.pool.copies.ensure_parked(self.cpu, "new")
+        self.pool.copies.parks.ensure_parked(self.cpu, "new")
         self.assertEqual(len(post.calls), 1)
         self.assertIsNone(self.pool.pins["old"]["slot"])
 
@@ -166,7 +166,7 @@ class ParkBeforeAdmitting(SlotDirCase):
     def test_records_how_much_disk_a_copy_uses(self):
         self.pool.pins["old"] = pin("cpu", slot=0, last=1.0)
         with_link(self.pool,
-                  self.saver(written=200_000_000)).copies.ensure_parked(self.cpu, "new")
+                  self.saver(written=200_000_000)).copies.parks.ensure_parked(self.cpu, "new")
         self.assertEqual(self.pool.pins["old"]["bytes"], 200_000_000)
 
     def test_the_copy_just_written_is_the_one_that_stays(self):
@@ -192,7 +192,7 @@ class ParkBeforeAdmitting(SlotDirCase):
         self.pool.pins["stuck"] = pin("cpu", slot=0, last=1.0)
         self.hold("big", SANDBOX.tuning.park_budget, last=2.0)
         post = linked(self.pool, self.saver(written=200_000_000))
-        self.pool.copies.ensure_parked(self.cpu, "new")
+        self.pool.copies.parks.ensure_parked(self.cpu, "new")
         written = post.files("save")
         self.assertEqual(len(written), len(set(written)))
         self.assertEqual(written.count("stuck.park"), 1)
@@ -262,7 +262,7 @@ class ParkBeforeAdmitting(SlotDirCase):
                     + SANDBOX.tuning.reply_tokens)
         self.pool.pins["short"] = short
         post = linked(self.pool, self.saver())
-        self.pool.copies.ensure_parked(self.cpu, "new")
+        self.pool.copies.parks.ensure_parked(self.cpu, "new")
         self.assertEqual(post.calls, [], "a short prompt was copied to disk")
         self.assertFalse(short["inflight"], "the turn was left reserved")
 
@@ -272,7 +272,7 @@ class ParkBeforeAdmitting(SlotDirCase):
             tokens=SANDBOX.tuning.park_min_tokens
             + SANDBOX.tuning.reply_tokens)
         post = linked(self.pool, self.saver())
-        self.pool.copies.ensure_parked(self.cpu, "new")
+        self.pool.copies.parks.ensure_parked(self.cpu, "new")
         self.assertEqual(post.ops()[0], "save")
 
     def test_the_floor_is_read_in_prompt_tokens_not_the_estimate(self):

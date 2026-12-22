@@ -78,7 +78,7 @@ READ_MS = 150
 # The daemon loops a Pool starts, by the name each thread carries. `_builder`
 # was here until the opening builder went, and matched nothing after that.
 # The park worker is not in this list: it is stopped outright below, by
-# stop_parks, rather than left to a bomb it cannot meet.
+# worker.stop, rather than left to a bomb it cannot meet.
 POOL_LOOPS = ("_watch",)
 
 
@@ -299,7 +299,7 @@ class EndToEnd(unittest.TestCase):
             # so the bomb below never reaches it. Ended here, past the turns
             # that could start it again and past the backends it would write
             # to, so what is left on its queue is dropped rather than saved.
-            pool.copies.stop_parks()
+            pool.copies.worker.stop()
             # The pool took its tuning when it was built, so shortening the
             # sandbox's reaches no running loop. Shorten each pool's own, and
             # do it before the bombs go in.
@@ -577,8 +577,8 @@ class ShutdownRoundTrip(EndToEnd):
         # A file the pin map does not vouch for. Nothing knows whose cache it
         # is, so the next run must throw it away.
         (SANDBOX.store.slots / "orphan.park").write_bytes(b"nobody claims this")
-        self.parked = self.first.copies.park_all()
-        self.kept_pins = self.first.copies.save_pins()
+        self.parked = self.first.copies.parks.park_all()
+        self.kept_pins = self.first.copies.kept.save_pins()
 
     def second_pool(self):
         """A fresh Pool over the same stubs, as a restart would build.
