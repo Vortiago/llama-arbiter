@@ -18,6 +18,7 @@ docs/QUALITY.md says what the tasks measure and how each is scored.
 import argparse
 import hashlib
 import json
+import math
 import re
 import statistics
 import struct
@@ -25,6 +26,7 @@ import sys
 import time
 import tomllib
 import urllib.request
+from collections import Counter, defaultdict
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -219,28 +221,21 @@ def gguf_quant(model, draft=None):
     m = re.match(r"(.*)-\d{5}-of-(\d{5})\.gguf$", model.name)
     shards = ([model.with_name(f"{m.group(1)}-{i:05d}-of-{m.group(2)}.gguf") for i in range(1, int(m.group(2)) + 1)]
               if m else [model])
-    counts = {}
-    arch_kv = {}
     files = [(p, False) for p in shards] + ([(Path(draft), True)] if draft else [])
-    for path, is_draft in files:
-        kv, tensors = gguf_header(path)
-        if not is_draft and not arch_kv:
-            arch_kv = kv
-        arch = arch_kv.get("general.architecture")
-        blocks = arch_kv.get(f"{arch}.block_count")
-        nextn = arch_kv.get(f"{arch}.nextn_predict_layers") or 0
-        first_mtp = blocks - nextn if blocks is not None and nextn else None
+    headers = [(gguf_header(p), is_draft) for p, is_draft in files]
+    kv = headers[0][0][0]
+    arch = kv.get("general.architecture")
+    blocks = kv.get(f"{arch}.block_count")
+    nextn = kv.get(f"{arch}.nextn_predict_layers") or 0
+    first_mtp = blocks - nextn if blocks is not None and nextn else None
+    counts = defaultdict(Counter)
+    for (_, tensors), is_draft in headers:
         for name, dims, typ in tensors:
             if len(dims) < 2:
                 continue
             b = re.match(r"blk\.(\d+)\.", name)
             g = "mtp" if is_draft else _group(name, int(b.group(1)) if b else None, first_mtp)
-            n = 1
-            for x in dims:
-                n *= x
-            t = GGML_TYPES.get(typ, f"type{typ}")
-            counts.setdefault(g, {}).setdefault(t, 0)
-            counts[g][t] += n
+            counts[g][GGML_TYPES.get(typ, f"type{typ}")] += math.prod(dims)
     return {"file": model.name, "shards": len(shards), "draft": Path(draft).name if draft else None,
             "size_gb": sum(p.stat().st_size for p, _ in files) / 1e9,
             "groups": {g: _share(c) for g, c in counts.items()}}
