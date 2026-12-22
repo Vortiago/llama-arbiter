@@ -46,10 +46,16 @@ class DiskSpeed(unittest.TestCase):
         disks.sample(0.0)
         self.assertEqual(len(disks.report()), 1)
 
+    def test_a_folder_that_is_made_later_is_on_the_disk_already(self):
+        self.count(0, 0)
+        disks = Disks([self.folder / "blocks" / "model"], self.stats)
+        disks.sample(0.0)
+        self.assertEqual([row["path"] for row in disks.report()], [self.mount])
+
     def test_a_folder_the_kernel_does_not_count_has_no_speed(self):
         """A tmpfs is on no disk, and a mac has no /proc."""
         self.stats.write_text("1 1 other 0 0 0 0 0 0 0 0\n")
-        disks = Disks([self.folder, self.folder / "missing"], self.stats)
+        disks = Disks([self.folder], self.stats)
         disks.sample(0.0)
         self.assertEqual((disks.report(), disks.gauges()), ([], {}))
         absent = Disks([self.folder], self.folder / "nothing")

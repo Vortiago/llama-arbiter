@@ -40,7 +40,7 @@ class Watch:
                                pool.tuning.stall_rate)
         self.machine = Machine(
             gpu_poll=pool.tuning.gpu_poll,
-            disks=Disks(row["path"] for row in pool.store.disks()))
+            disks=Disks((pool.store.slots, pool.store.blocks)))
         self.rates = Rates(pool)
         self.samples = Samples(pool, self.machine)
         self.mounts = []          # disk usage, refreshed every mount_poll

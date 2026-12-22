@@ -29,8 +29,8 @@
 /** @typedef {{ done: (number | null)[], cur: number | null }} Series */
 /** @typedef {{ load?: Record<string, Series> }} History */
 /** @typedef {{ path: string, total: number, free: number }} Mount */
-/** @typedef {{ id: number, cpu: number | null, total?: number | null, free?: number | null, cache?: number | null,
- *              resident_bytes: number }} Node */
+/** @typedef {{ id: number, cpu: number | null, total?: number | null, free?: number | null,
+ *              cache?: number | null }} Node */
 /** Bytes a second. @typedef {{ path: string, read: number | null, write: number | null }} Disk */
 /** @typedef {{ nodes?: Node[], disks?: Disk[], gpu?: { util: number, vram_used: number, vram_total: number } | null,
  *              mounts: Record<string, Mount[]> }} Machine */

@@ -8,8 +8,9 @@ import { gib, speed } from "../../lib/units.js";
 
 /** @typedef {import("../../lib/status.js").Machine} Machine */
 /** @typedef {import("../../lib/status.js").History} History */
-/** @typedef {{ name: string, now: string, note: string, bad?: boolean, line: string,
- *              read?: string, write?: string, second?: string }} Gauge */
+/** `ways` is a disk's: what it reads and writes, and a second line for the writes.
+ * @typedef {{ name: string, now: string, note: string, bad?: boolean, line: string,
+ *             ways?: { read: string, write: string, line: string } }} Gauge */
 
 const WIDTH = 240, FLOOR = 43, HEIGHT = 41;
 // A disk that hardly works draws a low line, not a full one.
@@ -31,29 +32,28 @@ export function spark(values, full) {
 export function gaugesOf({ gpu, nodes = [], disks = [] }, { load = {} }) {
   /** @param {string} key */
   const values = (key) => [...(load[key]?.done ?? []), load[key]?.cur ?? null];
-  /** @param {string} key @param {number} full */
-  const line = (key, full) => spark(values(key), full);
   const percent = (/** @type {number | null} */ v) => (v == null ? "–" : `${num(Math.round(v))}%`);
-  /** @type {Gauge[]} */ const card = gpu ? [
-    { name: "GPU", now: percent(gpu.util), note: "", line: line("gpu.util", 100) },
-    { name: "VRAM", now: gib(gpu.vram_used), note: `of ${gib(gpu.vram_total)}`, line: line("gpu.vram", gpu.vram_total) },
+  const card = gpu ? [
+    { name: "GPU", now: percent(gpu.util), note: "", line: spark(values("gpu.util"), 100) },
+    { name: "VRAM", now: gib(gpu.vram_used), note: `of ${gib(gpu.vram_total)}`, line: spark(values("gpu.vram"), gpu.vram_total) },
   ] : [];
-  const drives = disks.map(({ path, read, write }) => {
-    const moved = [values(`disk.${path}.read`), values(`disk.${path}.write`)];
-    const full = Math.max(BUSY, ...moved.flat().map((v) => v ?? 0));
-    return { name: `Disk ${path.split("/").pop() || path}`, note: "",
-      now: speed(read == null || write == null ? null : read + write),
-      read: speed(read), write: speed(write), line: spark(moved[0], full), second: spark(moved[1], full) };
-  });
-  return [...card, ...nodes.flatMap(({ id, cpu, total, free, cache, resident_bytes }) => {
-    const work = { name: `CPU ${id}`, now: percent(cpu), note: "", line: line(`node${id}.cpu`, 100) };
+  const processors = nodes.flatMap(({ id, cpu, total, free, cache }) => {
+    const work = { name: `CPU ${id}`, now: percent(cpu), note: "", line: spark(values(`node${id}.cpu`), 100) };
     if (total == null || free == null) return [work];
     return [work, { name: `Memory ${id}`, now: gib(total - free),
       note: `of ${gib(total)}${cache == null ? "" : `, ${gib(cache).replace(" GiB", "")} cache`}`,
       // The weights are read through the page cache: what does not fit comes from disk.
-      bad: cache != null && resident_bytes > 0 && cache < resident_bytes,
+      bad: (load[`node${id}.short`]?.cur ?? 0) > 0,
       line: spark(values(`node${id}.free`).map((v) => (v == null ? null : total - v)), total) }];
-  }), ...drives];
+  });
+  const drives = disks.map(({ path, read, write }) => {
+    const reads = values(`disk.${path}.read`), writes = values(`disk.${path}.write`);
+    const full = Math.max(BUSY, ...[...reads, ...writes].map((v) => v ?? 0));
+    return { name: `Disk ${path.split("/").pop() || path}`, note: "",
+      now: speed(read == null || write == null ? null : read + write), line: spark(reads, full),
+      ways: { read: speed(read), write: speed(write), line: spark(writes, full) } };
+  });
+  return [...card, ...processors, ...drives];
 }
 
 /** @param {Element} row @param {Gauge} gauge */
@@ -62,11 +62,13 @@ function fillGauge(row, gauge) {
   pick(row, "value").textContent = gauge.now;
   pick(row, "note").textContent = gauge.note;
   pick(row, "note").classList.toggle("bad", Boolean(gauge.bad));
-  pick(row, "ways").hidden = gauge.read == null;
-  pick(row, "read").textContent = gauge.read ?? "";
-  pick(row, "write").textContent = gauge.write ?? "";
   pick(row, "line").setAttribute("d", gauge.line);
-  pick(row, "second").setAttribute("d", gauge.second ?? "");
+  pick(row, "ways").hidden = !gauge.ways;
+  if (gauge.ways) {
+    pick(row, "read").textContent = gauge.ways.read;
+    pick(row, "write").textContent = gauge.ways.write;
+    pick(row, "second").setAttribute("d", gauge.ways.line);
+  }
   pick(row, "chart").setAttribute("aria-label", `${gauge.name}, 10 min`);
 }
 

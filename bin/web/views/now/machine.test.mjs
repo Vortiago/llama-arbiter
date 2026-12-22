@@ -7,7 +7,7 @@ import { gaugesOf, spark } from "./machine.js";
 setLocale("en");
 const GIB = 2 ** 30;
 const series = (/** @type {(number | null)[]} */ done, /** @type {number | null} */ cur) => ({ done, cur });
-const node = (over = {}) => ({ id: 0, cpu: 45.9, total: 188 * GIB, free: 4 * GIB, cache: 179.4 * GIB, resident_bytes: 120 * GIB, ...over });
+const node = (over = {}) => ({ id: 0, cpu: 45.9, total: 188 * GIB, free: 4 * GIB, cache: 179.4 * GIB, ...over });
 const machine = (over = {}) => ({ gpu: { util: 35, vram_used: 14 * GIB, vram_total: 16 * GIB }, nodes: [node()], mounts: {}, ...over });
 const history = { load: { "gpu.util": series([10, 20], 35), "gpu.vram": series([14 * GIB], 14 * GIB), "node0.cpu": series([40], 45.9), "node0.free": series([94 * GIB, null], 0) } };
 
@@ -27,8 +27,8 @@ test("a node that does not say its memory has only its work", () => {
 });
 
 test("a node whose cache is smaller than its models' weights is a fault", () => {
-  const short = machine({ nodes: [node({ cache: 90 * GIB })] });
-  assert.deepEqual(gaugesOf(short, history).map((g) => Boolean(g.bad)), [false, false, false, true]);
+  const short = { load: { ...history.load, "node0.short": series([], 30 * GIB) } };
+  assert.deepEqual(gaugesOf(machine(), short).map((g) => Boolean(g.bad)), [false, false, false, true]);
 });
 
 test("a machine with no gpu has no gpu gauges", () => {
@@ -45,9 +45,9 @@ test("each disk has a gauge, with a line for what is read and one for what is wr
   const disks = [{ path: "/mnt/fast", read: 1.5 * GIB, write: 0 }, { path: "/", read: null, write: null }];
   const moved = { load: { "disk./mnt/fast.read": series([0], 1.5 * GIB), "disk./mnt/fast.write": series([0.75 * GIB], 0) } };
   const [fast, root] = gaugesOf(machine({ gpu: null, nodes: [], disks }), moved);
-  assert.deepEqual([fast.name, fast.now, fast.read, fast.write], ["Disk fast", "1.50 GiB/s", "1.50 GiB/s", "0 MiB/s"]);
-  assert.deepEqual([fast.line, fast.second], ["M0.0 43.0L240.0 2.0", "M0.0 22.5L240.0 43.0"]);
-  assert.deepEqual([root.name, root.now, root.read], ["Disk /", "–", "–"]);
+  assert.deepEqual([fast.name, fast.now, fast.ways?.read, fast.ways?.write], ["Disk fast", "1.50 GiB/s", "1.50 GiB/s", "0 MiB/s"]);
+  assert.deepEqual([fast.line, fast.ways?.line], ["M0.0 43.0L240.0 2.0", "M0.0 22.5L240.0 43.0"]);
+  assert.deepEqual([root.name, root.now, root.ways?.read], ["Disk /", "–", "–"]);
 });
 
 test("a slow trickle does not fill a disk's gauge", () => {

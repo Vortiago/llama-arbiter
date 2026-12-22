@@ -17,8 +17,16 @@ def disk_bytes(text):
     return out
 
 
+def speeds(before, after, seconds):
+    """(read, write) in bytes a second between two counts, or None for each."""
+    if before is None or seconds <= 0:
+        return None, None
+    return tuple(max(0, round((new - old) / seconds))
+                 for old, new in zip(before, after))
+
+
 def mount_of(folder):
-    """The top folder of the disk that holds this one."""
+    """The top folder of the disk that holds this one, made or not."""
     folder = Path(folder).resolve()
     while not os.path.ismount(folder):
         folder = folder.parent
@@ -32,14 +40,10 @@ class Disks:
     def __init__(self, folders=(), stats=Path("/proc/diskstats")):
         self.stats = stats
         self.mounts = {}          # (major, minor) -> the disk's top folder
-        for folder in folders:
-            try:
-                device = os.stat(folder).st_dev
-                self.mounts.setdefault((os.major(device), os.minor(device)),
-                                       str(mount_of(folder)))
-            except OSError:
-                continue
-        self.at, self.moved = None, {}
+        for mount in map(mount_of, folders):
+            device = os.stat(mount).st_dev
+            self.mounts[os.major(device), os.minor(device)] = str(mount)
+        self.at, self.moved = 0.0, {}
         self.speed = {}           # a disk's top folder -> (read, write)
 
     def sample(self, now):
@@ -47,11 +51,8 @@ class Disks:
             moved = disk_bytes(self.stats.read_text())
         except (OSError, ValueError):
             moved = {}
-        past = now - self.at if self.at is not None else 0
         self.speed = {
-            mount: tuple(max(0, round((new - old) / past)) for new, old in
-                         zip(moved[device], self.moved[device]))
-            if past > 0 and device in self.moved else (None, None)
+            mount: speeds(self.moved.get(device), moved[device], now - self.at)
             for device, mount in self.mounts.items() if device in moved}
         self.at, self.moved = now, moved
 
