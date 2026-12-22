@@ -128,6 +128,16 @@ class Scheduler(unittest.TestCase):
         self.assertLessEqual(s["closes_in"], self.turn)
         hold.set()
 
+    def test_status_says_when_a_swap_began(self):
+        """The dashboard shows a swap's progress against the usual time."""
+        self.assertIsNone(self.card.status()["swap_since"])
+        seen = []
+        self.card.swap = lambda old, new: seen.append(self.card.status()["swap_since"])
+        t, _ = self.work("beta")
+        t.join(5)
+        self.assertAlmostEqual(seen[0], time.time(), delta=5)
+        self.assertIsNone(self.card.status()["swap_since"])
+
     def test_a_swap_is_an_event_with_its_waiters(self):
         t, _ = self.work("beta")
         t.join(5)
@@ -325,6 +335,15 @@ class Hold(Scheduler):
         self.assertTrue(wait_for(lambda: self.card.status()["held"] is None))
         self.assertEqual(self.card.running, 0)
         self.assertFalse(self.card.release())
+
+    def test_status_says_when_a_hold_ends(self):
+        self.assertIsNone(self.card.status()["hold_until"])
+        self.card.hold("beta", seconds=30)
+        first = self.card.status()["hold_until"]
+        self.assertAlmostEqual(first, time.time() + 30, delta=5)
+        self.assertEqual(self.card.status()["hold_until"], first)
+        self.card.release()
+        self.assertIsNone(self.card.status()["hold_until"])
 
     def test_an_old_timer_does_not_end_a_newer_hold(self):
         self.card.hold("beta", seconds=0.3)

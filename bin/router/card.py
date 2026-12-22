@@ -61,10 +61,12 @@ class Card:
         self.running = 0
         self.waiting = {m: [] for m in self.models}   # arrival times, oldest first
         self.swap_to = None                           # the model a swap is loading
+        self.swap_since = None                        # when that swap began, unix time
         self.failed = {}                              # model -> (when, message)
         self.held = None                              # the model a hold keeps
         self.hold_count = 0                           # holds so far, to time each out
         self.hold_entered = 0                         # the hold number that is in
+        self.hold_until = None                        # when that hold ends by itself
 
     def _deadline(self):
         """When the loaded model closes: at the end of its turn, or at once
@@ -165,6 +167,7 @@ class Card:
             withdrawn = self.held != model or self.hold_count != mine
             if not withdrawn:
                 self.hold_entered = mine
+                self.hold_until = time.time() + seconds
         if withdrawn:
             self.leave()
             raise ValueError(f"the hold for {model} was released before it took the card")
@@ -179,7 +182,7 @@ class Card:
         with self.cv:
             if self.held is None or which not in (None, self.hold_count):
                 return False
-            self.held = None
+            self.held = self.hold_until = None
             entered = self.hold_entered == self.hold_count
             self.cv.notify_all()
         if entered:
@@ -191,7 +194,7 @@ class Card:
         old, started = self.loaded, time.monotonic()
         waiters = len(self.waiting[new])
         oldest = round(started - self.waiting[new][0], 1)
-        self.swap_to = new
+        self.swap_to, self.swap_since = new, time.time()
         self.cv.release()
         error = None
         try:
@@ -204,7 +207,7 @@ class Card:
                 error += f"; loading {old} again failed too: {e2}"
         finally:
             self.cv.acquire()
-        self.swap_to = None
+        self.swap_to = self.swap_since = None
         self.turn_started = self.idle_since = time.monotonic()
         if error is None:
             self.loaded = new
@@ -225,6 +228,9 @@ class Card:
             deadline = self._deadline()
             return {"models": list(self.models), "loaded": self.loaded,
                     "swap_to": self.swap_to, "held": self.held,
+                    # Times, not counts of seconds: a count changes on every
+                    # read, and the streams send what changed.
+                    "swap_since": self.swap_since, "hold_until": self.hold_until,
                     "running": self.running, "turn": self.turn, "idle": self.idle,
                     "next": self._next(),
                     "closes_in": (None if self.held == self.loaded or deadline is None
