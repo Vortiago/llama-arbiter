@@ -265,6 +265,11 @@ class FakeBackend:
         # A backend can turn a generate call down. Set by a test that wants
         # the path where the refusal lands in a stream already under way.
         self.refuse = False
+        # What a streamed openai reply sends, as a function that yields the
+        # events. Set by a test that wants a long reply, or one that stops.
+        self.says = None
+        # What a whole anthropic reply says.
+        self.text = "ok"
         # A backend that restarts: every request gets 503, as llama-server
         # answers while it loads. Set by a test.
         self.down = False
@@ -283,6 +288,7 @@ class FakeBackend:
         self.erases = []
         self.templates = 0
         self.cancelled = 0                # turns whose client left
+        self.hung_up = 0                  # replies the router stopped reading
         self.counters = {"prompt_tokens_total": 0.0,
                          "prompt_tokens_cached_total": 0.0,
                          "prompt_seconds_total": 0.0,
@@ -720,7 +726,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             return 503, json.dumps({"error": {"message": "no slot"}}).encode(), JSON
         cached, read = self._turn(be, slot, body)
         reply = {"id": f"msg_{slot.task}", "type": "message", "role": "assistant",
-                 "model": be.model, "content": [{"type": "text", "text": "ok"}],
+                 "model": be.model, "content": [{"type": "text", "text": be.text}],
                  "stop_reason": "end_turn", "stop_sequence": None,
                  "usage": {"cache_read_input_tokens": cached,
                            "input_tokens": read, "output_tokens": 1}}
@@ -797,9 +803,11 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-cache")
         self.send_header("Transfer-Encoding", "chunked")
         self.end_headers()
+        frames = (be.says() if be.says else
+                  (b"data: " + json.dumps(chunk).encode() + b"\n\n"
+                   for chunk in oai_stream(be.model, cached, read, include)))
         try:
-            for chunk in oai_stream(be.model, cached, read, include):
-                frame = b"data: " + json.dumps(chunk).encode() + b"\n\n"
+            for frame in frames:
                 self.wfile.write(b"%x\r\n%s\r\n" % (len(frame), frame))
                 self.wfile.flush()
             done = b"data: [DONE]\n\n"
@@ -807,6 +815,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             self.wfile.write(b"0\r\n\r\n")
             self.wfile.flush()
         except (BrokenPipeError, ConnectionResetError):
+            with be.lock:
+                be.hung_up += 1
             self.close_connection = True   # the router hung up, as it does when
                                            # its own client did
 

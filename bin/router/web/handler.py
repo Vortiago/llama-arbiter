@@ -1,6 +1,6 @@
 """The public port: what it serves and what it refuses."""
 
-import hmac, http.client, http.server, json, os, select, socket, threading, time
+import hmac, http.client, http.server, io, json, os, select, socket, threading, time
 import urllib.parse
 from pathlib import Path
 from ..identity import client_facts, client_kind, session_key, short_key
@@ -13,7 +13,7 @@ from ..protocol.splice import (AnthropicSplice, OaiUsageSplice, read_oai,
                                with_cache_write, with_usage)
 from ..protocol.sse import _say, anthropic, ping_for, sse_event, wants_ping
 from ..protocol.systemone import SYSTEMONE, Refused, systemone_body, systemone_plan
-from ..transport import said_in
+from ..transport import Gone, said_in
 from .config import CONFIG_FILES, client_config, host_only
 
 def passed_paths(env=None):
@@ -88,14 +88,49 @@ def on_the_page(rel):
     return head in ON_THE_PAGE or rel in PAGE_FILES
 
 
+class ClientLeft(Gone, BrokenPipeError):
+    """A write to the client failed. Only ClientWriter raises it, so it is
+    never the backend's fault. A broken pipe too, which is what the server
+    already takes for a client that hung up."""
+
+    def __init__(self):
+        super().__init__("while its reply was being sent")
+
+
+class ClientWriter(io.BufferedIOBase):
+    """The one way out to a client, whichever thread writes. The first write
+    that fails is the last: it may have sent half a frame, so nothing after
+    it can be read."""
+
+    def __init__(self, handler):
+        self.handler = handler
+
+    def writable(self):
+        return True
+
+    def write(self, data):
+        if not self.handler.gone:
+            try:
+                self.handler.connection.sendall(data)
+                return len(data)
+            except OSError as err:
+                self.handler.lost(err)
+        raise ClientLeft()
+
+
 class Handler(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     server_version = "qwen-router"
     # StreamRequestHandler.setup applies this to the connection, so it bounds
     # the request line and a read that arrives nothing. Without it a client
     # that connects and says nothing holds a thread for the life of the
-    # process.
+    # process. It bounds each write too: a client that stops reading holds
+    # the slot its turn runs in.
     timeout = 60
+
+    def setup(self):
+        super().setup()
+        self.wfile = ClientWriter(self)
 
     def log_message(self, fmt, *args):
         pass                                   # the router prints its own line
@@ -516,12 +551,25 @@ class Handler(http.server.BaseHTTPRequestHandler):
     kind = None                                # which client program asked
     facts = {}                                 # what it says about itself
     went = "closed its end"                    # why the client stopped waiting
+    gone = False                               # a write to it has failed
+
+    def lost(self, err):
+        """A write to the client failed, so it is gone and so is its
+        connection."""
+        self.went = (f"stopped reading for {self.timeout:g}s"
+                     if isinstance(err, TimeoutError)
+                     else f"closed its end: {err}")
+        self.gone = True
+        self.close_connection = True
 
     def alive(self):
-        """False once the client has closed its end. The body is already read,
-        so readable with nothing on it means gone. `self.went` records which
-        case. poll, not select: select refuses a descriptor at or above
-        FD_SETSIZE (1024) and raises ValueError for a live client."""
+        """False once the client has closed its end, or a write to it has
+        failed. The body is already read, so readable with nothing on it means
+        gone. `self.went` records which case. poll, not select: select refuses
+        a descriptor at or above FD_SETSIZE (1024) and raises ValueError for a
+        live client."""
+        if self.gone:
+            return False
         try:
             watch = select.poll()
             watch.register(self.connection, select.POLLIN)
@@ -552,8 +600,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.stop_ping = None
 
     def relay(self, be, body, conv, prefilled=None):
-        self._forward(be, body, conv, opened=self.streaming,
-                      prefilled=prefilled)
+        try:
+            self._forward(be, body, conv, opened=self.streaming,
+                          prefilled=prefilled)
+        except ClientLeft as gone:
+            print(f"[router] {short_key(conv) if conv else 'a client'} left "
+                  f"{gone} ({self.went})", flush=True)
 
     def fail(self, code, message):
         """Say the turn cannot be served. Once a stream has begun there is no
@@ -602,10 +654,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         return
                     try:
                         self._chunk(beat)
-                    except Exception as err:
+                    except ClientLeft:
                         # Without this the keep-alive stops silently.
                         print(f"[router] keep-alive stopped after "
-                              f"{time.time() - began:.0f}s: {err}", flush=True)
+                              f"{time.time() - began:.0f}s: the client "
+                              f"{self.went}", flush=True)
                         return
 
         thread = threading.Thread(target=run, daemon=True)
@@ -654,11 +707,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     self.send_header(k, v)
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
-            try:
-                self.wfile.write(body)
-                self.wfile.flush()
-            except (BrokenPipeError, ConnectionResetError):
-                return                         # the client left
+            self.wfile.write(body)
         try:
             usage = json.loads(body).get("usage")
         except (ValueError, AttributeError):
@@ -764,12 +813,20 @@ class Handler(http.server.BaseHTTPRequestHandler):
                             return
                         try:
                             put(ping_for(self.path.split("?")[0]))
-                        except Exception:
-                            return             # client left
+                        except ClientLeft:
+                            # The turn is waiting for the backend. End that.
+                            try:
+                                line.shutdown(socket.SHUT_RDWR)
+                            except OSError:
+                                pass           # the reply is over
+                            return
 
             pinger = None
             streamed = wants_ping(upstream.headers.get("Content-Type"), length)
             if streamed:
+                # A descriptor of its own. The reply's own is closed when the
+                # reply ends, and its number may then be another connection's.
+                line = socket.socket(fileno=os.dup(upstream.fileno()))
                 pinger = threading.Thread(target=keep_alive, daemon=True)
                 pinger.start()
 
@@ -787,14 +844,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
             try:
                 while True:
-                    try:
-                        chunk = read(8192)
-                    except (BrokenPipeError, ConnectionResetError) as err:
-                        # This side is the backend. The clause below that
-                        # means the client left ends the stream without its
-                        # terminator, which this must not reach.
-                        raise http.client.HTTPException(
-                            f"reset mid-reply: {err}") from err
+                    chunk = read(8192)
                     if not chunk:
                         break
                     if splice:
@@ -842,9 +892,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     if not length:
                         self.wfile.write(b"0\r\n\r\n")
                         self.wfile.flush()
-            except (BrokenPipeError, ConnectionResetError):
-                pass                           # client left
             except (OSError, http.client.HTTPException) as err:
+                if self.gone:
+                    raise ClientLeft() from err
                 # The backend went away mid-reply. The status line is on the
                 # wire, so there is no second reply: reaching _route's handler
                 # wrote a whole HTTP response inside the one in flight.
@@ -858,3 +908,5 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     self.close_connection = True   # body short of its count
             finally:
                 done.set()
+                if pinger:
+                    line.close()

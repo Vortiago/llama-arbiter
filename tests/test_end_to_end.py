@@ -8,7 +8,10 @@ Offline and deterministic: every slow step in the stub is measured in
 milliseconds, so the file runs in a few seconds.
 """
 import atexit
+import contextlib
 import http.client
+import io
+import itertools
 import json
 import shutil
 import socket
@@ -1920,6 +1923,208 @@ class ABodyIsBoundedInTimeAndInTotal(EndToEnd):
         # Say nothing at all: without the timeout a thread waited for a
         # request line that would never come.
         self.assertEqual(sock.recv(1), b"")
+
+
+class AClientThatStopsReadingIsGone(EndToEnd):
+    """A client can stop reading its reply and keep the connection open.
+
+    Only a write that finds no room says so. Each one waits out
+    Handler.timeout, and the turn holds its slot meanwhile, so the first one
+    has to be the last."""
+
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(setattr, router.Handler, "timeout",
+                        router.Handler.timeout)
+        router.Handler.timeout = 0.5
+        SANDBOX.tuning = replace(SANDBOX.tuning, ping_every=0.05)
+        self.only = self.pool([self.stub("gpu", 0)])
+        self.url = self.serve(self.only)
+        # Accepted connections inherit it. A client that does not read fills
+        # a small buffer at once.
+        self.servers[-1][0].socket.setsockopt(
+            socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
+        log = contextlib.redirect_stdout(io.StringIO())
+        self.log = log.__enter__()
+        self.addCleanup(log.__exit__, None, None, None)
+
+    def ask(self, path="/v1/chat/completions", **fields):
+        """Send a turn, and leave the reply unread."""
+        sock = socket.socket()
+        self.addCleanup(sock.close)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+        sock.settimeout(PATIENCE)
+        parts = urllib.parse.urlsplit(self.url)
+        sock.connect((parts.hostname, parts.port))
+        body = json.dumps({"model": "q", "stream": True, "max_tokens": 16,
+                           "messages": [{"role": "user", "content": "hi"}],
+                           **fields}).encode()
+        sock.sendall(b"POST %s HTTP/1.1\r\nHost: router\r\n"
+                     b"Content-Type: application/json\r\n"
+                     b"x-claude-code-session-id: stalled\r\n"
+                     b"Content-Length: %d\r\n\r\n%s"
+                     % (path.encode(), len(body), body))
+        return sock
+
+    @staticmethod
+    def endless():
+        """A reply that ends only when the router hangs up."""
+        return itertools.repeat(b"data: " + json.dumps(
+            {"choices": [{"index": 0, "delta": {"content": "x" * 8000}}]}
+            ).encode() + b"\n\n")
+
+    def busy(self):
+        return self.backend(self.only, "gpu")["busy"]
+
+    def time_to_free(self):
+        """Seconds until the slot is free again."""
+        began = time.monotonic()
+        self.assertTrue(wait_for(lambda: self.busy() == 0),
+                        f"the slot was never freed: {self.log.getvalue()}")
+        return time.monotonic() - began
+
+    def test_the_slot_is_free_after_one_limit(self):
+        # Over the one second a relay's keep-alive sleeps: its thread is
+        # waiting to write when the limit passes, as it is in production.
+        router.Handler.timeout = 1.5
+        self.gpu.says = self.endless
+        self.ask()
+        self.assertTrue(wait_for(lambda: self.gpu.answers),
+                        "the reply never started")
+        self.assertLess(self.time_to_free(), 2.5,
+                        self.log.getvalue())
+        self.assertTrue(wait_for(lambda: self.gpu.hung_up == 1),
+                        "the backend went on generating")
+        said = self.log.getvalue()
+        self.assertNotIn("gpu stopped", said)
+        self.assertNotIn("gpu: ", said)
+        self.assertIn("stopped reading", said)
+
+    def test_a_client_that_reads_again_finds_the_stream_closed(self):
+        """The write that timed out sent part of a frame. A client that wakes
+        up must not find an error event in the middle of it."""
+        self.gpu.says = self.endless
+        sock = self.ask()
+        self.assertTrue(wait_for(lambda: self.gpu.answers),
+                        "the reply never started")
+        time.sleep(router.Handler.timeout + 0.2)
+        reply = b"".join(iter(lambda: sock.recv(1 << 16), b""))
+        self.assertIn(b"xxxx", reply)
+        self.assertNotIn(b"error", reply)
+        self.assertFalse(reply.endswith(b"0\r\n\r\n"), "it ended as if whole")
+
+    def test_a_keep_alive_nobody_reads_ends_the_read(self):
+        """The backend is still reading the prompt, so the keep-alive is the
+        only writer. The anthropic ping is the longer one."""
+        self.only.tuning = replace(self.only.tuning, ping_every=0.001)
+        self.gpu.hold()
+        self.ask("/v1/messages")
+        self.assertTrue(wait_for(lambda: self.busy() == 1),
+                        "the read never started")
+        self.time_to_free()
+        self.assertTrue(wait_for(lambda: self.gpu.cancelled == 1),
+                        "the backend read on")
+        said = self.log.getvalue()
+        self.assertIn(": the client stopped reading", said)
+        self.assertIn("(stopped reading", said)
+
+    def test_a_keep_alive_that_fails_mid_reply_ends_the_turn(self):
+        """The backend has gone quiet, so the turn is waiting for it and
+        writes nothing itself. The client hangs up here: it says the same
+        thing sooner."""
+        quiet = threading.Event()
+        self.addCleanup(quiet.set)
+
+        def says():
+            yield b": the last words for a while\n\n"
+            quiet.wait(PATIENCE * 2)
+
+        self.gpu.says = says
+        sock = self.ask()
+        self.assertTrue(wait_for(lambda: self.gpu.answers),
+                        "the reply never started")
+        sock.close()
+        self.time_to_free()
+        said = self.log.getvalue()
+        self.assertNotIn("gpu stopped", said)
+        self.assertNotIn("gpu: ", said)
+        self.assertIn("(closed its end", said)
+
+    def test_a_whole_reply_nobody_reads_is_not_the_backends_fault(self):
+        self.gpu.text = "x" * 1_000_000
+        self.ask("/v1/messages", stream=False)
+        self.assertTrue(wait_for(lambda: self.gpu.answers),
+                        "the reply never started")
+        self.time_to_free()
+        said = self.log.getvalue()
+        self.assertNotIn("gpu: ", said)
+        self.assertIn("(stopped reading", said)
+
+    def test_typed_answers_nobody_reads_are_not_the_backends_fault(self):
+        """The router composes this reply. It names the model the client
+        asked for, which is what makes it long here."""
+        self.ask(router.SYSTEMONE, stream=False, model="m" * 100_000,
+                 state="the light is green", questions={"go": {}})
+        self.assertTrue(wait_for(lambda: self.busy() == 1),
+                        "the turn never started")
+        self.time_to_free()
+        said = self.log.getvalue()
+        self.assertNotIn("gpu: ", said)
+        self.assertIn("(stopped reading", said)
+
+
+class ABackendThatFailsMidReplyIsNamed(EndToEnd):
+    """The client reads on, so what failed is the backend. It raises what a
+    failed write to a client raises, and must not be taken for one."""
+
+    def setUp(self):
+        super().setUp()
+        self.only = self.pool([self.stub("gpu", 0)])
+        self.url = self.serve(self.only)
+        log = contextlib.redirect_stdout(io.StringIO())
+        self.log = log.__enter__()
+        self.addCleanup(log.__exit__, None, None, None)
+
+    def check(self, why):
+        request = urllib.request.Request(
+            self.url + "/v1/chat/completions", method="POST",
+            data=json.dumps({"model": "q", "stream": True,
+                             "messages": [{"role": "user", "content": "hi"}]}
+                            ).encode(),
+            headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(request, timeout=PATIENCE) as reply:
+            events = [data for _, data in sse_events(reply)]
+        self.assertEqual(events[-1], {"error": {"message": f"gpu: {why}"}})
+        said = self.log.getvalue()
+        self.assertIn(f"gpu stopped mid-reply: {why}", said)
+        self.assertNotIn(" left ", said)
+
+    def test_one_that_goes_quiet(self):
+        quiet = threading.Event()
+        self.addCleanup(quiet.set)
+
+        def says():
+            yield b'data: {"choices": []}\n\n'
+            quiet.wait(PATIENCE * 2)
+
+        self.gpu.says = says
+        self.only.tuning = replace(self.only.tuning, forward_timeout=0.5)
+        self.check("timed out")
+
+    def test_one_that_resets_the_connection(self):
+        forward = self.only.link.open
+
+        def reset(*args):
+            raise ConnectionResetError(104, "Connection reset by peer")
+
+        def open_then_reset(*args):
+            upstream = forward(*args)
+            upstream.read1 = reset
+            return upstream
+
+        self.only.link.open = open_then_reset
+        self.check("[Errno 104] Connection reset by peer")
+
 
 if __name__ == "__main__":
     unittest.main()

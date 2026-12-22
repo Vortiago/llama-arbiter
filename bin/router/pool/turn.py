@@ -17,7 +17,8 @@ whole turn run with no socket.
     relay(be, body, conv, prefilled)
                            send this backend's reply to the client, with what
                            the read pass prefilled reported as a cache write
-    answer(payload)        send one whole reply the router composed
+    answer(payload)        send one whole reply the router composed. Raises
+                           Gone when the client has left
     fail(code, message)    say the turn cannot be served. Once a stream has
                            begun there is no status line left, so a client
                            that opened one may only be able to send `message`
