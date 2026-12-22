@@ -1,4 +1,4 @@
-From 358efb4c1c0248fcdc5525da791b19bc25a22fbf Mon Sep 17 00:00:00 2001
+From 2b8feccb90c4725807f4d05fe79f233424dc8dbb Mon Sep 17 00:00:00 2001
 From: bri-prism <288398250+bri-prism@users.noreply.github.com>
 Date: Mon, 14 Dec 2026 14:54:12 -0800
 Subject: [PATCH] ggml-cuda: add PTQ1_0 (upstream PR #29676)
@@ -1565,10 +1565,10 @@ index ea594861c..fa40bd886 100644
      const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
  
 diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
-index 0d4c70aa3..9438760cb 100644
+index 5e45a725e..fa4be167b 100644
 --- a/tests/CMakeLists.txt
 +++ b/tests/CMakeLists.txt
-@@ -407,6 +407,7 @@ if (NOT GGML_BACKEND_DL AND GGML_CPU)
+@@ -408,6 +408,7 @@ if (NOT GGML_BACKEND_DL AND GGML_CPU)
      # these tests use the backends directly and cannot be built with dynamic loading
      llama_build_and_test(test-barrier.cpp  LABEL "main behavior"  LINK ggml)
      llama_build_and_test(test-quantize-fns.cpp  LABEL "main behavior"  LINK ggml)

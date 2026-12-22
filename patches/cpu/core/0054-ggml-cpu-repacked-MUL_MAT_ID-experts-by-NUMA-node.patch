@@ -1,0 +1,177 @@
+From de0214d2c4ca872f0f4ea3014b0ad45f938d1c30 Mon Sep 17 00:00:00 2001
+From: Vortiago <atle@havso.net>
+Date: Fri, 18 Dec 2026 21:39:22 +0100
+Subject: [PATCH] ggml-cpu: repacked MUL_MAT_ID experts by NUMA node
+
+With --numa distribute, the threads of node k compute share k of each expert's rows,
+and init_tensor binds those pages to node k before the first touch. One copy of the
+weights; no thread reads experts across nodes. One node or no --numa: unchanged.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01NqzAHJXsGE4PcbK3NPrPXL
+---
+ ggml/src/ggml-cpu/ggml-cpu-impl.h |  4 ++
+ ggml/src/ggml-cpu/ggml-cpu.c      |  2 +-
+ ggml/src/ggml-cpu/repack.cpp      | 76 +++++++++++++++++++++++++++++--
+ 3 files changed, 78 insertions(+), 4 deletions(-)
+
+diff --git a/ggml/src/ggml-cpu/ggml-cpu-impl.h b/ggml/src/ggml-cpu/ggml-cpu-impl.h
+index dfcc2e886..81d7172ca 100644
+--- a/ggml/src/ggml-cpu/ggml-cpu-impl.h
++++ b/ggml/src/ggml-cpu/ggml-cpu-impl.h
+@@ -547,6 +547,10 @@ bool ggml_cpu_internal_op_supported(const char * id);
+ // use: true only when they are on more than one node.
+ bool ggml_numa_spans_nodes(void);
+ 
++// The threads as groups, one per node: with --numa distribute on several nodes, thread ith is on
++// node ith % n where n = ggml_numa_n_groups(nth), and group k is the threads on node k. 1 otherwise.
++int ggml_numa_n_groups(int nth);
++
+ #ifdef __cplusplus
+ }
+ #endif
+diff --git a/ggml/src/ggml-cpu/ggml-cpu.c b/ggml/src/ggml-cpu/ggml-cpu.c
+index 481956c42..9c99cfe64 100644
+--- a/ggml/src/ggml-cpu/ggml-cpu.c
++++ b/ggml/src/ggml-cpu/ggml-cpu.c
+@@ -842,7 +842,7 @@ static inline const char * ggml_numa_local(const char * p) {
+ 
+ // The threads of a graph as groups, one per node: GGML_NUMA_STRATEGY_DISTRIBUTE puts thread
+ // ith on node ith % n_nodes. One group otherwise.
+-static int ggml_numa_n_groups(int nth) {
++int ggml_numa_n_groups(int nth) {
+     if (g_state.numa.numa_strategy == GGML_NUMA_STRATEGY_DISTRIBUTE && g_state.numa.n_nodes > 1) {
+         return MIN((int) g_state.numa.n_nodes, nth);
+     }
+diff --git a/ggml/src/ggml-cpu/repack.cpp b/ggml/src/ggml-cpu/repack.cpp
+index 2f5c4bca9..0eb14e56d 100644
+--- a/ggml/src/ggml-cpu/repack.cpp
++++ b/ggml/src/ggml-cpu/repack.cpp
+@@ -18,6 +18,12 @@
+ 
+ #include "repack.h"
+ 
++#if defined(__linux__)
++#include <sys/syscall.h>
++#include <unistd.h>
++#endif
++#include <climits>
++
+ #if defined(__GNUC__)
+ #pragma GCC diagnostic ignored "-Woverlength-strings"
+ #endif
+@@ -4546,9 +4552,57 @@ template <> void gemm<block_q2_K, 1, 16, GGML_TYPE_Q8_K>(int n, float * s, size_
+ }
+ #endif
+ 
++// MUL_MAT_ID experts across NUMA nodes. With --numa distribute on n nodes, the threads of node k
++// compute rows [share_row(k), share_row(k + 1)) of each expert, and those rows are placed on node k
++// (place_experts), so no thread reads the experts across nodes. One copy of the weights.
++static int64_t numa_share_row(int64_t nr, int k, int n, int64_t nb_cols) {
++    int64_t r = nr*k/n;
++    r = (r % nb_cols) ? r + nb_cols - r % nb_cols : r;
++    return r < nr ? r : nr;
++}
++
++#if defined(__linux__) && defined(SYS_mbind)
++// before the first touch: each page of the experts goes to the node of the share that holds its
++// first byte (a page that is already there is moved)
++static void numa_place_experts(const struct ggml_tensor * t, int64_t nb_cols) {
++    const int n = ggml_numa_n_groups(INT_MAX);
++    if (n < 2 || n > (int) (8*sizeof(unsigned long)) - 1 || t->ne[2] < 2 || t->data == nullptr) {
++        return;
++    }
++    const uintptr_t pg   = (uintptr_t) sysconf(_SC_PAGESIZE);
++    const uintptr_t base = (uintptr_t) t->data;
++    const uintptr_t end  = base + ggml_nbytes(t);
++    auto up = [&](uintptr_t p) { return (p + pg - 1) & ~(pg - 1); };
++    for (int64_t e = 0; e < t->ne[2]; ++e) {
++        for (int k = 0; k < n; ++k) {
++            const uintptr_t b0 = up(base + e*t->nb[2] + numa_share_row(t->ne[1], k, n, nb_cols)*t->nb[1]);
++            const uintptr_t b1 = k + 1 < n ? up(base + e*t->nb[2] + numa_share_row(t->ne[1], k + 1, n, nb_cols)*t->nb[1])
++                                           : (e + 1 < t->ne[2] ? up(base + (e + 1)*t->nb[2]) : up(end));
++            if (b1 <= b0) {
++                continue;
++            }
++            const unsigned long mask = 1ul << k;
++            // MPOL_BIND = 2, MPOL_MF_MOVE = 1 << 1
++            if (syscall(SYS_mbind, (void *) b0, b1 - b0, 2, &mask, 8*sizeof(mask), 1 << 1) != 0) {
++                static bool warned = false;
++                if (!warned) {
++                    warned = true;
++                    GGML_LOG_WARN("%s: mbind failed for %s, the experts stay where they are\n", __func__, t->name);
++                }
++                return;
++            }
++        }
++    }
++}
++#else
++static void numa_place_experts(const struct ggml_tensor *, int64_t) {}
++#endif
++
+ class tensor_traits_base : public ggml::cpu::tensor_traits {
+   public:
+     virtual int repack(struct ggml_tensor * t, const void * data, size_t data_size) = 0;
++    // place the MUL_MAT_ID experts of t across the NUMA nodes, see numa_place_experts
++    virtual void place(const struct ggml_tensor * t) = 0;
+ };
+ 
+ template <typename BLOC_TYPE, int64_t INTER_SIZE, int64_t NB_COLS, ggml_type PARAM_TYPE> class tensor_traits : public tensor_traits_base {
+@@ -4869,6 +4923,12 @@ template <typename BLOC_TYPE, int64_t INTER_SIZE, int64_t NB_COLS, ggml_type PAR
+ 
+         ggml_barrier(params->threadpool);
+ 
++        // one group of threads per NUMA node, ggml_numa_n_groups
++        const int ng   = ggml_numa_n_groups(nth);
++        const int grp  = ith % ng;
++        const int ig   = ith / ng;
++        const int nthg = (nth - grp + ng - 1) / ng;
++
+         // compute each matrix multiplication in sequence
+         for (int cur_a = 0; cur_a < n_as; ++cur_a) {
+             const int64_t cne1 = matrix_row_counts[cur_a];
+@@ -4882,8 +4942,11 @@ template <typename BLOC_TYPE, int64_t INTER_SIZE, int64_t NB_COLS, ggml_type PAR
+             //const int64_t nr0 = ne01; // src0 rows
+             const int64_t nr1 = cne1; // src1 rows
+ 
+-            int64_t src0_cur_start = (ith * ne01) / nth;
+-            int64_t src0_cur_end   = ((ith + 1) * ne01) / nth;
++            // the threads of node grp take that node's share of the rows (numa_place_experts)
++            const int64_t share0 = numa_share_row(ne01, grp, ng, NB_COLS);
++            const int64_t nr0    = numa_share_row(ne01, grp + 1, ng, NB_COLS) - share0;
++            int64_t src0_cur_start = share0 + (ig * nr0) / nthg;
++            int64_t src0_cur_end   = share0 + ((ig + 1) * nr0) / nthg;
+ 
+             // Align boundaries to NB_COLS - round up to ensure all data is included
+             src0_cur_start = (src0_cur_start % NB_COLS) ? src0_cur_start + NB_COLS - (src0_cur_start % NB_COLS) : src0_cur_start;
+@@ -4893,7 +4956,7 @@ template <typename BLOC_TYPE, int64_t INTER_SIZE, int64_t NB_COLS, ggml_type PAR
+             }
+ 
+             if (src0_cur_start >= src0_cur_end) {
+-                return;
++                continue;
+             }
+ 
+             for (int ir1 = 0; ir1 < nr1; ir1++) {
+@@ -4922,6 +4985,10 @@ template <typename BLOC_TYPE, int64_t INTER_SIZE, int64_t NB_COLS, ggml_type PAR
+                        (int) NB_COLS, (int) INTER_SIZE);
+         return ggml::cpu::repack::repack<BLOC_TYPE, INTER_SIZE, NB_COLS>(t, data, data_size);
+     }
++
++    void place(const struct ggml_tensor * t) override {
++        numa_place_experts(t, NB_COLS);
++    }
+ };
+ 
+ }  // namespace ggml::cpu::repack
+@@ -5164,6 +5231,9 @@ static const ggml::cpu::tensor_traits * ggml_repack_get_optimal_repack_type(cons
+ 
+ static enum ggml_status ggml_backend_cpu_repack_buffer_init_tensor(ggml_backend_buffer_t buffer, struct ggml_tensor * tensor) {
+     tensor->extra = (void *) const_cast<ggml::cpu::tensor_traits *>(ggml_repack_get_optimal_repack_type(tensor));
++    if (tensor->extra != nullptr) {
++        ((ggml::cpu::repack::tensor_traits_base *) tensor->extra)->place(tensor);
++    }
+ 
+     GGML_UNUSED(buffer);
+     return GGML_STATUS_SUCCESS;

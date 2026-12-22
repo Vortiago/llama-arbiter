@@ -1,4 +1,4 @@
-From d144c8e2e49da81a9f88b278c7d921353be554a8 Mon Sep 17 00:00:00 2001
+From 4e875d3e3632e45b712180be84eac474e836a00c Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Wed, 16 Dec 2026 22:49:52 +0100
 Subject: [PATCH] qwen35: d2t trims the MTP draft head in a file that also

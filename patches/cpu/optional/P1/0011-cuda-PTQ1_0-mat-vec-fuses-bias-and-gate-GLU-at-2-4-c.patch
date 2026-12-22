@@ -1,4 +1,4 @@
-From efff37a0ceafb2ece1960ef86782bd428f88edf0 Mon Sep 17 00:00:00 2001
+From 2cfb7a6281a0f7d2ea15b7987ca90e169248a72d Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Thu, 17 Dec 2026 00:17:01 +0100
 Subject: [PATCH] cuda: PTQ1_0 mat-vec fuses bias and gate + GLU at 2-4 columns

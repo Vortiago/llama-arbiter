@@ -1,4 +1,4 @@
-From 05e72720ea783d27600ad6cc2ba173f875f25b3d Mon Sep 17 00:00:00 2001
+From cb18acf56fe07535a42448ceb0371a3acafaae42 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Thu, 17 Dec 2026 00:53:17 +0100
 Subject: [PATCH] CUDA: run two MMVF products of one activation as one launch

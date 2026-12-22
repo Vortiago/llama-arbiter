@@ -1,0 +1,225 @@
+From 5e0ccf1292efe51a9aab7ed850691075cc736f8e Mon Sep 17 00:00:00 2001
+From: Vortiago <atle@havso.net>
+Date: Fri, 18 Dec 2026 21:39:22 +0100
+Subject: [PATCH] tests: repacked experts by NUMA node (fails: 264 of 528 pages
+ on the wrong node)
+
+With --numa distribute on several nodes, share k of each expert's rows must be on
+node k, and the result must equal the plain MUL_MAT_ID path.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01NqzAHJXsGE4PcbK3NPrPXL
+---
+ tests/CMakeLists.txt       |   1 +
+ tests/test-repack-numa.cpp | 190 +++++++++++++++++++++++++++++++++++++
+ 2 files changed, 191 insertions(+)
+ create mode 100644 tests/test-repack-numa.cpp
+
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+index 0d4c70aa3..5e45a725e 100644
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -193,6 +193,7 @@ if (NOT WIN32 OR NOT BUILD_SHARED_LIBS)
+     llama_build_and_test(test-batch-alloc.cpp  LABEL behavior  LINK llama)
+     llama_build_and_test(test-moe-split.cpp  LABEL behavior)
+     llama_build_and_test(test-cpu-moe-ffn.cpp  LABEL behavior)
++    llama_build_and_test(test-repack-numa.cpp  LABEL behavior)
+     llama_build_and_test(test-kv-cache.cpp LABEL behavior)
+     target_include_directories(test-kv-cache PRIVATE ${PROJECT_SOURCE_DIR}/src)
+     llama_build_and_test(test-chat.cpp  LABEL behavior  WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
+diff --git a/tests/test-repack-numa.cpp b/tests/test-repack-numa.cpp
+new file mode 100644
+index 000000000..05349d218
+--- /dev/null
++++ b/tests/test-repack-numa.cpp
+@@ -0,0 +1,190 @@
++// Repacked MUL_MAT_ID experts on a machine with several NUMA nodes, with --numa distribute.
++// The threads of node k compute the k-th share of the rows of each expert, and those rows sit on
++// node k, so no thread reads the experts across nodes. Checks:
++// 1. the pages of each share are on the node of its threads;
++// 2. the result equals the plain (not repacked) path.
++// Skips on a machine with one node.
++#include "ggml.h"
++#include "ggml-alloc.h"
++#include "ggml-backend.h"
++#include "ggml-cpu.h"
++
++#include <cmath>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <random>
++#include <vector>
++
++#if defined(__linux__)
++#include <sys/syscall.h>
++#include <unistd.h>
++#endif
++
++#define CHECK(c) do { if (!(c)) { fprintf(stderr, "%s:%d: CHECK(%s) failed\n", __FILE__, __LINE__, #c); exit(1); } } while (0)
++
++#if defined(__linux__) && defined(SYS_move_pages)
++// the node of each page of [p, p + n), -errno for a page that is not there
++static std::vector<int> page_nodes(const char * p, size_t n) {
++    const size_t pg = (size_t) sysconf(_SC_PAGESIZE);
++    std::vector<void *> pages;
++    for (size_t off = 0; off < n; off += pg) {
++        pages.push_back((void *) (p + off));
++    }
++    std::vector<int> status(pages.size(), -1);
++    CHECK(syscall(SYS_move_pages, 0, pages.size(), pages.data(), nullptr, status.data(), 0) == 0);
++    return status;
++}
++#endif
++
++int main() {
++#if !defined(__linux__) || !defined(SYS_move_pages)
++    printf("test-repack-numa: skipped (not Linux)\n");
++    return 0;
++#else
++    ggml_numa_init(GGML_NUMA_STRATEGY_DISTRIBUTE);
++    int n_nodes = 0;
++    while (n_nodes < 64) {
++        char path[64];
++        snprintf(path, sizeof(path), "/sys/devices/system/node/node%d", n_nodes);
++        if (access(path, F_OK) != 0) {
++            break;
++        }
++        n_nodes++;
++    }
++    if (!ggml_is_numa() || n_nodes < 2) {
++        printf("test-repack-numa: skipped (one NUMA node)\n");
++        return 0;
++    }
++
++    ggml_backend_dev_t dev = ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU);
++    ggml_backend_t be = ggml_backend_dev_init(dev, nullptr);
++    CHECK(be);
++    const int n_threads = 2*n_nodes;
++    ggml_backend_cpu_set_n_threads(be, n_threads);
++
++    ggml_backend_buffer_type_t repack_buft = nullptr;
++    {
++        auto reg = ggml_backend_dev_backend_reg(dev);
++        auto get_extra = (ggml_backend_dev_get_extra_bufts_t) ggml_backend_reg_get_proc_address(reg, "ggml_backend_dev_get_extra_bufts");
++        for (ggml_backend_buffer_type_t * e = get_extra ? get_extra(dev) : nullptr; e && *e; ++e) {
++            if (strcmp(ggml_backend_buft_name(*e), "CPU_REPACK") == 0) {
++                repack_buft = *e;
++            }
++        }
++    }
++    if (repack_buft == nullptr) {
++        printf("test-repack-numa: skipped (no CPU_REPACK buffer type)\n");
++        return 0;
++    }
++
++    // MXFP4 experts: 1024 rows of 512, 8 experts; one share of an expert is many pages
++    const int64_t ne00 = 512, ne01 = 1024, n_as = 8, n_used = 3, n_tok = 4;
++
++    ggml_init_params wp = { 4*ggml_tensor_overhead(), nullptr, true };
++    ggml_context * wctx = ggml_init(wp);
++    ggml_tensor * w_rp = ggml_new_tensor_3d(wctx, GGML_TYPE_MXFP4, ne00, ne01, n_as);
++    ggml_tensor * w_pl = ggml_new_tensor_3d(wctx, GGML_TYPE_MXFP4, ne00, ne01, n_as);
++    ggml_backend_buffer_t buf_rp = ggml_backend_buft_alloc_buffer(repack_buft, ggml_nbytes(w_rp) + 4096);
++    ggml_backend_buffer_t buf_pl = ggml_backend_alloc_buffer(be, ggml_nbytes(w_pl) + 4096);
++    CHECK(buf_rp && buf_pl);
++    {
++        ggml_tallocr ta = ggml_tallocr_new(buf_rp);
++        CHECK(ggml_tallocr_alloc(&ta, w_rp) == GGML_STATUS_SUCCESS);
++        ggml_tallocr tb = ggml_tallocr_new(buf_pl);
++        CHECK(ggml_tallocr_alloc(&tb, w_pl) == GGML_STATUS_SUCCESS);
++    }
++    CHECK(w_rp->extra != nullptr); // the repack buffer took the tensor
++
++    std::mt19937 rng(7);
++    std::normal_distribution<float> nd(0.0f, 0.02f);
++    {
++        std::vector<float> f(ne00*ne01*n_as);
++        for (float & v : f) {
++            v = nd(rng);
++        }
++        std::vector<uint8_t> q(ggml_nbytes(w_pl));
++        ggml_quantize_chunk(GGML_TYPE_MXFP4, f.data(), q.data(), 0, ne01*n_as, ne00, nullptr);
++        ggml_backend_tensor_set(w_rp, q.data(), 0, q.size());
++        ggml_backend_tensor_set(w_pl, q.data(), 0, q.size());
++    }
++
++    // 1. placement: share k of each expert's rows is on node k
++    {
++        const size_t pg = (size_t) sysconf(_SC_PAGESIZE);
++        int n_bad = 0, n_checked = 0;
++        for (int64_t e = 0; e < n_as; ++e) {
++            for (int k = 0; k < n_nodes; ++k) {
++                const int64_t r0 = ne01*k/n_nodes, r1 = ne01*(k + 1)/n_nodes;
++                const char * b = (const char *) w_rp->data + e*w_rp->nb[2] + r0*w_rp->nb[1];
++                const char * end = (const char *) w_rp->data + e*w_rp->nb[2] + r1*w_rp->nb[1];
++                // only the pages wholly inside the share
++                const char * pb = (const char *) (((uintptr_t) b + pg - 1) & ~(uintptr_t) (pg - 1));
++                const char * pe = (const char *) ((uintptr_t) end & ~(uintptr_t) (pg - 1));
++                if (pe <= pb) {
++                    continue;
++                }
++                for (int node : page_nodes(pb, pe - pb)) {
++                    n_checked++;
++                    n_bad += node != k;
++                }
++            }
++        }
++        printf("placement: %d of %d pages on the wrong node\n", n_bad, n_checked);
++        CHECK(n_checked > 0);
++        CHECK(n_bad == 0);
++    }
++
++    // 2. the result equals the plain path
++    ggml_init_params gp = { 64*ggml_tensor_overhead() + ggml_graph_overhead(), nullptr, true };
++    ggml_context * gctx = ggml_init(gp);
++    ggml_tensor * x   = ggml_new_tensor_3d(gctx, GGML_TYPE_F32, ne00, 1, n_tok);
++    ggml_tensor * ids = ggml_new_tensor_2d(gctx, GGML_TYPE_I32, n_used, n_tok);
++    ggml_set_input(x);
++    ggml_set_input(ids);
++    ggml_tensor * y_rp = ggml_mul_mat_id(gctx, w_rp, x, ids);
++    ggml_tensor * y_pl = ggml_mul_mat_id(gctx, w_pl, x, ids);
++    ggml_set_output(y_rp);
++    ggml_set_output(y_pl);
++    ggml_cgraph * gf = ggml_new_graph(gctx);
++    ggml_build_forward_expand(gf, y_rp);
++    ggml_build_forward_expand(gf, y_pl);
++    ggml_gallocr_t ga = ggml_gallocr_new(ggml_backend_get_default_buffer_type(be));
++    CHECK(ggml_gallocr_alloc_graph(ga, gf));
++
++    std::vector<float> xv(ne00*n_tok);
++    for (float & v : xv) {
++        v = nd(rng)*50;
++    }
++    std::vector<int32_t> iv(n_used*n_tok);
++    for (int64_t t = 0; t < n_tok; ++t) {
++        for (int64_t j = 0; j < n_used; ++j) {
++            iv[t*n_used + j] = (int32_t) ((t + 3*j) % n_as);
++        }
++    }
++    ggml_backend_tensor_set(x, xv.data(), 0, xv.size()*sizeof(float));
++    ggml_backend_tensor_set(ids, iv.data(), 0, iv.size()*sizeof(int32_t));
++    CHECK(ggml_backend_graph_compute(be, gf) == GGML_STATUS_SUCCESS);
++
++    std::vector<float> a(ggml_nelements(y_rp)), b(ggml_nelements(y_pl));
++    ggml_backend_tensor_get(y_rp, a.data(), 0, a.size()*sizeof(float));
++    ggml_backend_tensor_get(y_pl, b.data(), 0, b.size()*sizeof(float));
++    double err = 0, ref = 0;
++    for (size_t i = 0; i < a.size(); ++i) {
++        err += (a[i] - b[i])*(a[i] - b[i]);
++        ref += b[i]*b[i];
++    }
++    printf("result: nmse %.3g against the plain path\n", err/ref);
++    CHECK(ref > 0);
++    CHECK(err/ref < 1e-8);
++
++    ggml_gallocr_free(ga);
++    ggml_free(gctx);
++    ggml_backend_buffer_free(buf_rp);
++    ggml_backend_buffer_free(buf_pl);
++    ggml_free(wctx);
++    ggml_backend_free(be);
++    printf("test-repack-numa: OK\n");
++    return 0;
++#endif
++}

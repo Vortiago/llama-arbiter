@@ -1,4 +1,4 @@
-From 442059affcfa6b14b722164fdc37ef3aeaacd482 Mon Sep 17 00:00:00 2001
+From fef3f1bf8a80bb1920346907d339ad99aaa05b22 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Thu, 17 Dec 2026 15:05:33 +0100
 Subject: [PATCH] cuda: the grouped-head permute (CONT) -> the signed Hadamard

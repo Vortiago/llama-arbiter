@@ -213,7 +213,7 @@ The patches come in two tiers. On `94c8dd337` they were branch `rel/9.1` in
 changes. The measurements in the table are from the base each patch was made
 on, not from rel8; `docs/GPU-FOLLOWUPS.md` has rel8's own A/B.
 
-- **Core**, in `cpu/core/`, is 52 patches. It applies by default. Every
+- **Core**, in `cpu/core/`, is 58 patches. It applies by default. Every
   change in it gives the same bits as the base, except U4.
   U4 changes the order in which batch-1 decode attention sums, so its output
   is numerically close, not the same. core/0049 changes only which tokens the
@@ -279,9 +279,11 @@ To build with both optional sets, run:
     CPU_OPTIONAL="I1 Q1" tools/get-llama.sh
 
 On `28c8a81a9` the server patches and core give tree
-`8d473d96b0a539be4a70c177dce9947e72258f66`; with I1 and Q1,
-`696a993ccf458520f0d1331bda2d4e79c1ae573b`; with I1, P1 and Q1,
-`ff41f608d47320487be867773f941faf9a196f1e`. On `e14727229`, koishi's one
+`251121051d5790f0bd516037b8403c46d9c92689`; with I1 and Q1,
+`32e893d5e532eacd59d93b23a127371e6278f1ad`; with I1, P1 and Q1,
+`ad2993fa5c09df1c85d0eb6652d32a454fc0bb8f`, the tree of Nano's build
+`exp-nano-rsr` (branch `nano-rsr`, `220115f5a`). Without `core/0053` to
+`0058`, I1 P1 Q1 gives `ff41f608`. On `e14727229`, koishi's one
 build (core, I1, P1 0001-0024 and Q1) gave
 `3f1fcc5abeea6bd3abcf6c9c90522b0a06d846ea`. To get the branch back for
 `tools/export-cpu-patches.sh`, check out `28c8a81a9`, `git apply` the server
@@ -367,6 +369,23 @@ state width apart from `n_embd_out`), #35001 (merged `qkv_gate` and
   -o 'Q1=top-k|argsort'` and checked every combination of the optional
   sets. P1/0001 and P1/0017 have their upstream authors in their `From:`
   lines, set by hand.
+- `core/0053` to `0058` are new. They came with Nano (`gpu_nano`, arch
+  nemochonk) on its own build, `exp-nano-rsr`. Each is a test written
+  first and seen failing, then its fix. All three fixes go in core: none
+  changes the output of a model that does not use it.
+  - 0053, 0054: the repacked MUL_MAT_ID experts split by NUMA node. Only
+    a CPU repack buffer with `--numa distribute` on two or more nodes
+    runs the new code. The Qwen and Bonsai rows read their experts from
+    the mapped files, so they do not.
+  - 0055, 0057: draft rollback (rs replay) for nemochonk. A token runs
+    `ssm_householder_count` GDN steps there. Every other model has one
+    step a token, and its graph and buffers are the same as before.
+  - 0056, 0058: the CPU sampler leaves out the -inf logits that the
+    backend samplers left. Such a token has probability 0, so the pick
+    is the same. It only makes a chain without top-k cheaper.
+- `get-llama.sh BUILD=0` with `CPU_OPTIONAL="I1 P1 Q1"` on a fresh clone
+  gives the tree of `exp-nano-rsr`: `git diff --stat` between the two
+  trees is empty.
 
 ### Moved to e14727229
 
@@ -615,6 +634,9 @@ and 12.2% on tg128, so a smaller single-run change is not a result.
 | `core/0050` | | `test-cpu-moe-ffn` checks the fused CPU MoE FFN (core/0029, 0030) against the same ops one by one. It runs the expert shapes of Qwen4-35B-A3B and Qwen3.8-Flash-Next at Q8_0, every token count below 64 routed rows, on 1, 4 and 13 threads. | | tests only |
 | `core/0051` | | Each thread of the fused MoE op quantizes all of the op's input into its own copy. Before, the threads split the quantization and then every thread read all of it, so threads on both sockets wrote each cache line. | from the commit message, not measured here: koishi, 4-token verify step, gpu backend layout, Qwen4-35B-A3B 37.69 / 37.45 to 30.03 / 30.07 ms (-20%), Qwen3.8-Flash-Next 68.01 / 67.65 to 62.23 / 62.21 ms (-8%); CPU only on one node, no change | bit-exact: Q8_0 quantizes each block on its own (`test-cpu-moe-ffn`) |
 | `core/0052` | | qwen4exp: when the model has a `d2t` map, the MTP draft reads a head of only the mapped tokens and scatters its logits back to the full vocabulary, as upstream #29143 does for qwen35/qwen35moe. The map comes in a separate shard (`--shard`, `LLAMA_ARG_SHARD`), so the model file stays as downloaded. A model without `d2t` reads `output.weight` as before. | koishi gpu_q4, Qwen4-35B-A3B Q8_0, CTX 307200, 32768-token map, ABBA against rel9.2: gen-bench +5.8% / +5.4% (temp 0/1), depth 4k/32k +8.7% / +6.6%, draft 6.5 to 3.2 ms a step, acceptance 0.57 to 0.53-0.54, prefill within the spread, about +60 MB of VRAM (run/exp/qwen-opt/e2e/q4-d2t-r1) | same temp-0 replies |
+| `core/0053`, `0054` | | With `--numa distribute` on n nodes, the threads of node k compute share k of the rows of each repacked MUL_MAT_ID expert, and the repack buffer binds those pages to node k before the first touch. One copy of the weights; no thread reads an expert across nodes. One node, or no `--numa`: unchanged. 0053 is its test. | koishi gpu_nano (MXFP4 experts on the CPU), repacked with `--load-mode none --no-host` against the mapped file and its mirror: real tasks c01/r01/q01 29.4/30.2/31.2 to 36.0/33.7/34.3 tok/s, step 73 to 63 ms, prefill +8%; a load takes 65 s against 20 s | the same rows by other threads. `test-repack-numa`: each share on its node, and the result equals the plain path |
+| `core/0055`, `0057` | | nemochonk rolls a rejected draft back by rs replay, not by a state checkpoint each step and a second decode. The replay knows the GDN steps of a token (`n_gdn_steps`: the Householder steps) and a value padded to the key size. 0055 is its test. | koishi gpu_nano with 0056 and 0058, through the router, real tasks c01/r01/q01: 19.7/19.6/19.6 to 29.6/31.5/33.3 tok/s. The step loses the checkpoint (about 14 ms) and the CPU sampling fill (about 13 ms) of about 95 ms | `test-llama-archs` draft rollback check: nmse at most 1e-4 |
+| `core/0056`, `0058` | | The CPU sampler leaves out a candidate with a -inf logit, a token the backend samplers dropped. With top-k 0 and min-p on the backend, the CPU dist got all 262144 tokens. 0056 is its test. | see 0055: about 13 ms a step on gpu_nano (4.4 ms a row) | the same pick: such a token has probability 0. `test-backend-sampler` |
 | `optional/I1/0001, 0002` | I1 | A SIMD sigmoid, which the gated `dsv4_hc_pre` now uses row by row. | *paired* on stack2: pp512 +2.4%, 8k prefill +1.7% | at most 1.2e-7 per op. KLD 0.020, same top token 96.0%, PPL ratio 0.9972 ± 0.0037 at 512 |
 | `optional/Q1/0001, 0002` | Q1 | `ggml_argsort_top_k` passes k as a hint, and the CPU kernel sorts only the top k of a row. The MoE router sorted 512 ids to read 10. | *paired* on stack2: generate +0.9 to +3.2%, tg128 +1.3% | bit-exact (1047 cases). KLD 0.002, same top token 99.5%, PPL ratio 0.9984 ± 0.0015 at 512 |
 

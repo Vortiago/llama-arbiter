@@ -1,0 +1,162 @@
+From ffde33bb9ead7141c545ad177b598169fa325f6a Mon Sep 17 00:00:00 2001
+From: Vortiago <atle@havso.net>
+Date: Fri, 18 Dec 2026 23:44:11 +0100
+Subject: [PATCH] nemochonk: recurrent rollback (rs replay) for draft rejects
+
+Nano took a full recurrent-state checkpoint each step and decoded again after a rejected draft. The replay path now knows the Householder steps per token (n_gdn_steps: the gdn token axis is tokens*steps) and the value padded to the key size.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01NqzAHJXsGE4PcbK3NPrPXL
+---
+ src/llama-arch.cpp             |  1 +
+ src/llama-context.cpp          |  2 +-
+ src/llama-graph.cpp            |  3 ++-
+ src/llama-graph.h              |  1 +
+ src/llama-hparams.h            |  3 +++
+ src/llama-memory-recurrent.cpp |  9 +++++----
+ src/models/delta-net-base.cpp  | 15 ++++++++++-----
+ 7 files changed, 23 insertions(+), 11 deletions(-)
+
+diff --git a/src/llama-arch.cpp b/src/llama-arch.cpp
+index d6bde6fa1..14cedf0ac 100644
+--- a/src/llama-arch.cpp
++++ b/src/llama-arch.cpp
+@@ -1578,6 +1578,7 @@ bool llm_arch_supports_rs_rollback(const llm_arch & arch) {
+         case LLM_ARCH_BAILINGMOE3:
+         case LLM_ARCH_INKLING2:
+         case LLM_ARCH_INKLING2_LOOP:
++        case LLM_ARCH_NEMOCHONK:
+             return true;
+         default:
+             return false;
+diff --git a/src/llama-context.cpp b/src/llama-context.cpp
+index 8bc793636..5b9dbe7f2 100644
+--- a/src/llama-context.cpp
++++ b/src/llama-context.cpp
+@@ -202,7 +202,7 @@ llama_context::llama_context(
+     // delta-net rollback keeps one state and the inputs of the last ubatch; the gdn op replays the kept tokens before the new ones
+     cparams.rs_replay = cparams.n_rs_seq > 0 && (
+             model.arch == LLM_ARCH_QWEN35 || model.arch == LLM_ARCH_QWEN35MOE || model.arch == LLM_ARCH_QWEN4EXP ||
+-            model.arch == LLM_ARCH_CLOVER_MOE ||
++            model.arch == LLM_ARCH_CLOVER_MOE || model.arch == LLM_ARCH_NEMOCHONK ||
+             // KDA
+             model.arch == LLM_ARCH_KIMI_K3 || model.arch == LLM_ARCH_KIMI_K31 || model.arch == LLM_ARCH_GLM5_NEXT ||
+             model.arch == LLM_ARCH_BAILINGMOE3 || model.arch == LLM_ARCH_RAON1_MINI);
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+index 7ec143594..64bef7ce2 100644
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -606,7 +606,7 @@ void llm_graph_input_rs::set_input_rep(const llama_memory_recurrent_context * mc
+         const int64_t n_rep = mctx->get_rs_rep(s);
+         GGML_ASSERT(n_rep <= n_pend);
+ 
+-        reps[s] = n_rep;
++        reps[s] = n_rep*n_step;
+ 
+         // the conv history is [window | pending]: the window after the kept tokens
+         for (int64_t c = 0; c < n_conv; ++c) {
+@@ -4425,6 +4425,7 @@ static std::unique_ptr<llm_graph_input_rs> build_rs_inp_impl(
+ 
+         inp->n_conv = std::max(n_conv_r, n_conv_p);
+         inp->n_pend = cparams.n_rs_seq + 1;
++        inp->n_step = hparams.n_gdn_steps();
+ 
+         inp->rep_cols = ggml_new_tensor_2d(ctx0, GGML_TYPE_I32, inp->n_conv, n_seqs);
+         ggml_set_input(inp->rep_cols);
+diff --git a/src/llama-graph.h b/src/llama-graph.h
+index c4cf62d30..ba99cee78 100644
+--- a/src/llama-graph.h
++++ b/src/llama-graph.h
+@@ -352,6 +352,7 @@ public:
+     bool          has_rep  = false;
+     int64_t       n_conv   = 0;       // conv window columns, the widest conv of the model
+     int64_t       n_pend   = 0;       // pending slots per seq
++    int64_t       n_step   = 1;       // gdn steps per token
+     ggml_tensor * rep_n    = nullptr; // I32 [n_seqs], kept pending tokens
+     ggml_tensor * rep_cols = nullptr; // I32 [n_conv, n_seqs], conv history columns of the window after the kept tokens
+ 
+diff --git a/src/llama-hparams.h b/src/llama-hparams.h
+index fcaef3fe2..c618654f0 100644
+--- a/src/llama-hparams.h
++++ b/src/llama-hparams.h
+@@ -216,6 +216,9 @@ struct llama_hparams {
+     uint32_t ssm_dt_rank = 0;
+     uint32_t ssm_n_group = 0;
+     uint32_t ssm_householder_count = 0;
++
++    // gdn updates per token: the householder steps of a token are separate gdn steps
++    uint32_t n_gdn_steps() const { return ssm_householder_count ? ssm_householder_count : 1; }
+     float    ssm_decay_min = 0.0f;
+     float    ssm_norm_eps = 0.0f; // 0 = use f_norm_rms_eps
+ 
+diff --git a/src/llama-memory-recurrent.cpp b/src/llama-memory-recurrent.cpp
+index fb7f01a68..762546050 100644
+--- a/src/llama-memory-recurrent.cpp
++++ b/src/llama-memory-recurrent.cpp
+@@ -123,11 +123,12 @@ llama_memory_recurrent::llama_memory_recurrent(
+             // is one axis of each (-sm tensor). The gate is a scalar per head (g0 = 1), or per key dim for KDA (g0 = S_v)
+             const bool    kda  = hparams.n_embd_head_kda != 0;
+             const int64_t n_k  = kda ? (int64_t) hparams.n_embd_head_kda*hparams.n_head() : (int64_t) hparams.ssm_d_state*hparams.ssm_n_group;
+-            const int64_t n_v  = kda ? n_k : (int64_t) hparams.ssm_d_inner;
++            const int64_t n_v  = kda ? n_k : hparams.ssm_householder_count ? n_k : (int64_t) hparams.ssm_d_inner;
+             const int64_t n_gb = kda ? n_k : (int64_t) hparams.ssm_dt_rank;
+-            ggml_tensor * spk  = ggml_new_tensor_2d(ctx, type_s, n_k*n_pend, mem_size);
+-            ggml_tensor * spv  = ggml_new_tensor_2d(ctx, type_s, n_v*n_pend, mem_size);
+-            ggml_tensor * spgb = ggml_new_tensor_2d(ctx, type_s, n_gb*2*n_pend, mem_size);
++            const int64_t n_st = n_pend*hparams.n_gdn_steps();
++            ggml_tensor * spk  = ggml_new_tensor_2d(ctx, type_s, n_k*n_st, mem_size);
++            ggml_tensor * spv  = ggml_new_tensor_2d(ctx, type_s, n_v*n_st, mem_size);
++            ggml_tensor * spgb = ggml_new_tensor_2d(ctx, type_s, n_gb*2*n_st, mem_size);
+             ggml_format_name(spk,  "cache_spk_l%d",  i);
+             ggml_format_name(spv,  "cache_spv_l%d",  i);
+             ggml_format_name(spgb, "cache_spgb_l%d", i);
+diff --git a/src/models/delta-net-base.cpp b/src/models/delta-net-base.cpp
+index 4ea6fb757..48831f136 100644
+--- a/src/models/delta-net-base.cpp
++++ b/src/models/delta-net-base.cpp
+@@ -211,10 +211,15 @@ ggml_tensor * llm_build_delta_net_base::build_recurrent_attn_replay(
+ 
+     const auto kv_head = mctx_cur->get_head();
+ 
+-    const int64_t n_pend       = cparams.n_rs_seq + 1;
+     const int64_t n_seqs       = ubatch.n_seqs;
+     const int64_t n_seq_tokens = ubatch.n_seq_tokens;
+ 
++    // the gdn steps of the ubatch: n_step per token (householder steps), the pending slots too
++    const int64_t n_steps = q->ne[2];
++    const int64_t n_step  = hparams.n_gdn_steps();
++    GGML_ASSERT(n_steps == n_seq_tokens*n_step);
++    const int64_t n_pend  = (cparams.n_rs_seq + 1)*n_step;
++
+     const int64_t S_k = k->ne[0];
+     const int64_t H_k = k->ne[1];
+     const int64_t S_v = v->ne[0];
+@@ -249,7 +254,7 @@ ggml_tensor * llm_build_delta_net_base::build_recurrent_attn_replay(
+ 
+     // store the inputs of the new tokens as pending; only used when keep, a longer ubatch stores its first n_pend tokens
+     const auto store_inputs = [&]() {
+-        const int64_t n_st = std::min(n_seq_tokens, n_pend);
++        const int64_t n_st = std::min(n_steps, n_pend);
+ 
+         const auto store = [&](ggml_tensor * x, ggml_tensor * c, int64_t t0) {
+             ggml_tensor * x_st = ggml_view_4d(ctx0, x, x->ne[0], x->ne[1], n_st, n_seqs, x->nb[1], x->nb[2], x->nb[3], 0);
+@@ -267,16 +272,16 @@ ggml_tensor * llm_build_delta_net_base::build_recurrent_attn_replay(
+     // the gdn op replays the kept pending tokens, then runs the new tokens
+     ggml_tensor * result = ggml_gated_delta_net_ext(ctx0, q, k, v, g, b, s, pk, pv, pgb, inp->rep_n, keep);
+ 
+-    ggml_tensor * output = ggml_view_4d(ctx0, result, S_v, H_v, n_seq_tokens, n_seqs,
++    ggml_tensor * output = ggml_view_4d(ctx0, result, S_v, H_v, n_steps, n_seqs,
+             ggml_row_size(result->type, S_v),
+             ggml_row_size(result->type, S_v*H_v),
+-            ggml_row_size(result->type, S_v*H_v*n_seq_tokens), 0);
++            ggml_row_size(result->type, S_v*H_v*n_steps), 0);
+     cb(output, "attn_output", il);
+ 
+     // keep: the state after the replay, else the final state
+     ggml_tensor * new_state = ggml_view_2d(ctx0, result, hparams.n_embd_s(), n_seqs,
+             ggml_row_size(result->type, hparams.n_embd_s()),
+-            ggml_row_size(result->type, S_v*H_v*n_seq_tokens*n_seqs));
++            ggml_row_size(result->type, S_v*H_v*n_steps*n_seqs));
+     ggml_build_forward_expand(gf, ggml_cpy(ctx0, new_state, state_dst));
+ 
+     store_inputs();

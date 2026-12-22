@@ -1,0 +1,74 @@
+From c859de471c7460eabc18bf4abe7459d78c9e92f4 Mon Sep 17 00:00:00 2001
+From: Vortiago <atle@havso.net>
+Date: Fri, 18 Dec 2026 23:44:11 +0100
+Subject: [PATCH] sampling: CPU candidates after backend samplers skip -inf
+ logits
+
+A token a backend sampler dropped has a -inf logit and probability 0, so the CPU dist picks the same token without it. top_k 0 + min_p left all 262144 tokens as candidates (4.4 ms a row for dist).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01NqzAHJXsGE4PcbK3NPrPXL
+---
+ common/sampling.cpp   | 13 +++++++++----
+ src/llama-sampler.cpp | 15 ++++++++++-----
+ 2 files changed, 19 insertions(+), 9 deletions(-)
+
+diff --git a/common/sampling.cpp b/common/sampling.cpp
+index e32f85292..97c36edf7 100644
+--- a/common/sampling.cpp
++++ b/common/sampling.cpp
+@@ -122,15 +122,20 @@ static void fill_candidates(struct llama_context * ctx, int idx, std::vector<lla
+ 
+     if (sampled_probs) {
+         const uint32_t sampled_probs_count = llama_get_sampled_probs_count_ith(ctx, idx);
+-        cur.resize(sampled_probs_count);
++        // a -inf logit (a token the backend samplers dropped) can not be picked: leave it out
++        cur.clear();
+         for (uint32_t i = 0; i < sampled_probs_count; ++i) {
+-            cur[i] = llama_token_data{sampled_ids[i], sampled_logits[i], sampled_probs[i]};
++            if (sampled_logits[i] != -INFINITY) {
++                cur.push_back(llama_token_data{sampled_ids[i], sampled_logits[i], sampled_probs[i]});
++            }
+         }
+     } else if (sampled_logits) {
+         const uint32_t sampled_logits_count = llama_get_sampled_logits_count_ith(ctx, idx);
+-        cur.resize(sampled_logits_count);
++        cur.clear();
+         for (uint32_t i = 0; i < sampled_logits_count; i++) {
+-            cur[i] = llama_token_data{sampled_ids[i], sampled_logits[i], 0.0f};
++            if (sampled_logits[i] != -INFINITY) {
++                cur.push_back(llama_token_data{sampled_ids[i], sampled_logits[i], 0.0f});
++            }
+         }
+     } else {
+         const auto * logits = llama_get_logits_ith(ctx, idx);
+diff --git a/src/llama-sampler.cpp b/src/llama-sampler.cpp
+index ff073847d..ff5fd9082 100644
+--- a/src/llama-sampler.cpp
++++ b/src/llama-sampler.cpp
+@@ -973,15 +973,20 @@ llama_token llama_sampler_sample(struct llama_sampler * smpl, struct llama_conte
+ 
+     if (sampled_probs) {
+         const uint32_t sampled_probs_count = llama_get_sampled_probs_count_ith(ctx, idx);
+-        cur.resize(sampled_probs_count);
++        // a -inf logit (a token the backend samplers dropped) can not be picked: leave it out
++        cur.clear();
+         for (uint32_t i = 0; i < sampled_probs_count; ++i) {
+-            cur[i] = llama_token_data{sampled_ids[i], sampled_logits[i], sampled_probs[i]};
++            if (sampled_logits[i] != -INFINITY) {
++                cur.push_back(llama_token_data{sampled_ids[i], sampled_logits[i], sampled_probs[i]});
++            }
+         }
+     } else if (sampled_logits) {
+         const uint32_t sampled_logits_count = llama_get_sampled_logits_count_ith(ctx, idx);
+-        cur.resize(sampled_logits_count);
+-        for (llama_token i = 0; i < (int)sampled_logits_count; i++) {
+-            cur[i] = llama_token_data{sampled_ids[i], sampled_logits[i], 0.0f};
++        cur.clear();
++        for (uint32_t i = 0; i < sampled_logits_count; i++) {
++            if (sampled_logits[i] != -INFINITY) {
++                cur.push_back(llama_token_data{sampled_ids[i], sampled_logits[i], 0.0f});
++            }
+         }
+     } else {
+         const auto * logits = llama_get_logits_ith(ctx, idx);
