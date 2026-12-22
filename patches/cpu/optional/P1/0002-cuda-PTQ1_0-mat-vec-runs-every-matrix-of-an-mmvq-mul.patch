@@ -1,4 +1,4 @@
-From 213171bf540dbe05f4c08bfff57c236bd2f362b2 Mon Sep 17 00:00:00 2001
+From f01613710e05ac11a51286020fd28ddb87aa62d0 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Sat, 12 Dec 2026 00:02:17 +0100
 Subject: [PATCH] cuda: PTQ1_0 mat-vec runs every matrix of an mmvq multi group
@@ -25,10 +25,10 @@ Claude-Session: https://claude.ai/code/session_01NqzAHJXsGE4PcbK3NPrPXL
  2 files changed, 11 insertions(+), 5 deletions(-)
 
 diff --git a/ggml/src/ggml-cuda/mmvq.cu b/ggml/src/ggml-cuda/mmvq.cu
-index bdc678c78..33becf3c5 100644
+index c6335892f..f33e88f16 100644
 --- a/ggml/src/ggml-cuda/mmvq.cu
 +++ b/ggml/src/ggml-cuda/mmvq.cu
-@@ -1978,10 +1978,16 @@ void ggml_cuda_mul_mat_vec_q(
+@@ -1996,10 +1996,16 @@ void ggml_cuda_mul_mat_vec_q(
              const int64_t s13 = src1->nb[3] / ts_src1;
              quantize_row_q8_1_ptq1_0_pt_cuda(src1->data, src1->type, src1_q8_1.get(), ne10, s11, s12, s13, ne10_padded, ne11, ne12, ne13, stream);
  
@@ -50,10 +50,10 @@ index bdc678c78..33becf3c5 100644
          }
  #endif // !defined(GGML_USE_HIP)
 diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
-index 31ed4d30e..f65e1e993 100644
+index fae138d08..7e5fd91b4 100644
 --- a/tests/test-backend-ops.cpp
 +++ b/tests/test-backend-ops.cpp
-@@ -16370,7 +16370,7 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+@@ -16406,7 +16406,7 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
              test_cases.emplace_back(new test_mul_mat(type, GGML_TYPE_F32, 64,  n, 256,  {2, 1}, {1, 1}));
          }
      }

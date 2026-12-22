@@ -157,7 +157,7 @@ passes on untouched.
 
 ### A patched llama.cpp
 
-The backends run ggml-org llama.cpp master `e14727229` (16 December 2026),
+The backends run ggml-org llama.cpp master `28c8a81a9` (18 December 2026),
 the commit that `patches/llama-ref` names, with two sets of patches.
 
 The server patches in `patches/` change `llama-server`. One of them is
@@ -420,9 +420,12 @@ one pool per model, the default model's files in `RUN/slots`.
 - A swap:
   1. parks the old model's conversations;
   2. runs `SWAP_CMD OLD NEW` (default `bin/swap-model.sh`), which stops the
-     old model's backends and starts the new model's;
-  3. waits until every backend of the new model is up, at most
-     `SWAP_UP_TIMEOUT` seconds (default 600);
+     old model's backends and starts the new model's. Each start first reads
+     the row's weight files into RAM (`prime` in `bin/common.sh`: the
+     model's shards, its draft and each `LLAMA_ARG_SHARD` file), then waits
+     up to 2400 s for the backend's `/health`. A slow start fits in that;
+  3. waits until the router sees every backend of the new model up, at most
+     `SWAP_UP_TIMEOUT` seconds (default 600) after `SWAP_CMD` returns;
   4. writes the new model into `RUN/card-loaded`.
 - A swap that fails swaps back. The requests that waited for it get 503.
 - `/v1/models` gives each model `status.value`: `loaded` or `unloaded`.

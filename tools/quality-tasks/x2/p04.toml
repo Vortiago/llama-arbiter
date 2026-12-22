@@ -1,0 +1,33 @@
+id = "p04"
+set = "x2"
+category = "pm"
+kind = "backlog"
+language = "en"
+prompt = '''
+Sprint planning for one team with two capacities: 16 backend points and 12 frontend points. Each item uses some of each. Pick the set of items with the highest total value that fits both capacities, subject to: an item can only be taken if all its dependencies are taken in the same sprint; K4 and K11 are two alternative designs, so at most one of them may be taken; K12 is a legal fix and must be taken.
+
+| Item | Backend | Frontend | Value | Depends on |
+|---|---|---|---|---|
+| K1 | 5 | 0 | 9 | - |
+| K2 | 3 | 2 | 8 | K1 |
+| K3 | 0 | 5 | 7 | - |
+| K4 | 8 | 0 | 12 | - |
+| K5 | 2 | 3 | 6 | K3 |
+| K6 | 0 | 3 | 4 | - |
+| K7 | 5 | 5 | 15 | K4 |
+| K8 | 3 | 0 | 4 | - |
+| K9 | 0 | 8 | 11 | K6 |
+| K10 | 2 | 2 | 5 | - |
+| K11 | 4 | 0 | 7 | K8 |
+| K12 | 1 | 1 | 1 | - |
+
+End with one line `SELECTED: <item ids, comma separated>`.'''
+
+reference = '''
+Taking K4 with K7 uses 13 backend points for 27 value, but the best mix fits both capacities with more value.
+
+SELECTED: K1, K2, K3, K6, K8, K11, K12'''
+
+[scoring]
+method = "selected"
+want = ["K1", "K2", "K3", "K6", "K8", "K11", "K12"]

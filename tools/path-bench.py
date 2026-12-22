@@ -26,11 +26,16 @@ or run one round more than you count.
 
 No dependencies.
 """
-import argparse, collections, fcntl, glob, json, statistics, subprocess, sys, threading, time
+import argparse, collections, fcntl, glob, importlib.util, json, statistics, subprocess, sys, threading, time
 import urllib.error, urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+_spec = importlib.util.spec_from_file_location("gen_bench", ROOT / "tools" / "gen-bench.py")
+_gen = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_gen)
+n_tokens, head_tokens = _gen.n_tokens, _gen.head_tokens
+
 TEXT = ROOT / "tools" / "bench-text"
 LOCK = ROOT / "run" / "exp" / "bench.lock"
 
@@ -145,13 +150,6 @@ def erase_slot(url):
         print("erase failed on", url, e, file=sys.stderr)
 
 
-def head_tokens(url, text, n):
-    toks = call(url + "/tokenize", {"content": text}, timeout=120)["tokens"]
-    if len(toks) < n:
-        raise SystemExit(f"the text holds {len(toks)} tokens, fewer than {n}")
-    return call(url + "/detokenize", {"tokens": toks[:n]}, timeout=120)["content"]
-
-
 # ---------------------------------------------------------------- commands
 
 def gen_bench(url, out, name):
@@ -196,6 +194,9 @@ def cmd_read(a):
     out = Path(a.out); out.mkdir(parents=True, exist_ok=True)
     sizes = [int(s) for s in a.tokens.split(",")]
     text = (TEXT / "long-read.md").read_text()
+    have = n_tokens(a.url, text)
+    if have < max(sizes):
+        raise SystemExit(f"the text holds {have} tokens, fewer than {max(sizes)}")
     prompts = {n: head_tokens(a.url, text, n) for n in sizes}
     with Held(a.router, names_of(a.router, [a.url])):
         for r in range(1, a.rounds + 1):

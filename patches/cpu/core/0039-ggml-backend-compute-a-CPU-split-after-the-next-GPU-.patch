@@ -1,4 +1,4 @@
-From 945667fb4302c3ef1c7c0c55c06875a48c0c72d5 Mon Sep 17 00:00:00 2001
+From e62b93c0edb220605dc3feee7a80f3a003dcd894 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Wed, 2 Dec 2026 22:49:51 +0100
 Subject: [PATCH] ggml-backend: compute a CPU split after the next GPU split is
@@ -371,7 +371,7 @@ index 19ededb88..39697867c 100644
      cudaStream_t streams[GGML_CUDA_MAX_DEVICES][GGML_CUDA_MAX_STREAMS] = {};
      bool stream_used[GGML_CUDA_MAX_DEVICES][GGML_CUDA_MAX_STREAMS] = {};
 diff --git a/ggml/src/ggml-cuda/ggml-cuda.cu b/ggml/src/ggml-cuda/ggml-cuda.cu
-index 22492cef1..592bc2c2d 100644
+index f33ff64e3..03b12eb63 100644
 --- a/ggml/src/ggml-cuda/ggml-cuda.cu
 +++ b/ggml/src/ggml-cuda/ggml-cuda.cu
 @@ -1022,6 +1022,9 @@ ggml_backend_cuda_context::~ggml_backend_cuda_context() {
@@ -530,10 +530,10 @@ index bcd70c797..3576513ec 100644
  
  static ggml_guid_t ggml_backend_metal_guid(void) {
 diff --git a/ggml/src/ggml-opencl/ggml-opencl.cpp b/ggml/src/ggml-opencl/ggml-opencl.cpp
-index cc7d2de8a..d56b31d2c 100644
+index 10786d91c..cec0c3c7c 100644
 --- a/ggml/src/ggml-opencl/ggml-opencl.cpp
 +++ b/ggml/src/ggml-opencl/ggml-opencl.cpp
-@@ -2138,6 +2138,8 @@ static ggml_backend_i ggml_backend_opencl_i = {
+@@ -2142,6 +2142,8 @@ static ggml_backend_i ggml_backend_opencl_i = {
      /* .event_record            = */ NULL,
      /* .event_wait              = */ NULL,
      /* .graph_optimize          = */ NULL,
@@ -569,10 +569,10 @@ index 3b110be4e..0d1a4aaf7 100644
  
  ggml_backend_buffer_type_t ggml_backend_rpc_buffer_type(const char * endpoint, uint32_t device) {
 diff --git a/ggml/src/ggml-sycl/ggml-sycl.cpp b/ggml/src/ggml-sycl/ggml-sycl.cpp
-index bc51b390b..cd18ab184 100644
+index e58957ccf..00fce3f4e 100644
 --- a/ggml/src/ggml-sycl/ggml-sycl.cpp
 +++ b/ggml/src/ggml-sycl/ggml-sycl.cpp
-@@ -7567,6 +7567,8 @@ static ggml_backend_i ggml_backend_sycl_interface = {
+@@ -7581,6 +7581,8 @@ static ggml_backend_i ggml_backend_sycl_interface = {
      /* .event_record            = */ ggml_backend_sycl_event_record,
      /* .event_wait              = */ ggml_backend_sycl_event_wait,
      /* .graph_optimize          = */ ggml_backend_sycl_graph_optimize,
@@ -608,10 +608,10 @@ index 494a12532..381a064f1 100644
  
  static ggml_guid_t ggml_backend_vk_guid() {
 diff --git a/ggml/src/ggml-webgpu/ggml-webgpu.cpp b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
-index 983c89d84..47b6097f0 100644
+index dfda4e19a..4ef38e9c1 100644
 --- a/ggml/src/ggml-webgpu/ggml-webgpu.cpp
 +++ b/ggml/src/ggml-webgpu/ggml-webgpu.cpp
-@@ -4276,6 +4276,8 @@ static ggml_backend_i ggml_backend_webgpu_i = {
+@@ -4336,6 +4336,8 @@ static ggml_backend_i ggml_backend_webgpu_i = {
      /* .event_record            = */ ggml_backend_webgpu_event_record,
      /* .event_wait              = */ ggml_backend_webgpu_event_wait,
      /* .graph_optimize          = */ NULL,
@@ -621,10 +621,10 @@ index 983c89d84..47b6097f0 100644
  
  /* End GGML Backend Interface */
 diff --git a/ggml/src/ggml-zdnn/ggml-zdnn.cpp b/ggml/src/ggml-zdnn/ggml-zdnn.cpp
-index c7185aefa..0a2374f63 100644
+index 79d650f76..dfd7ee7f4 100644
 --- a/ggml/src/ggml-zdnn/ggml-zdnn.cpp
 +++ b/ggml/src/ggml-zdnn/ggml-zdnn.cpp
-@@ -594,6 +594,8 @@ static ggml_backend_i ggml_backend_zdnn_i = {
+@@ -628,6 +628,8 @@ static ggml_backend_i ggml_backend_zdnn_i = {
      /* .event_record           = */ NULL,
      /* .event_wait             = */ NULL,
      /* .graph_optimize         = */ NULL,

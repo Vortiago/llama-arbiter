@@ -1,0 +1,13 @@
+id = "m01"
+set = "s1"
+category = "math"
+kind = "math"
+language = "en"
+prompt = '''
+How many integers n with 1 <= n <= 1000 make n^2 + 1 divisible by 5?
+
+End your reply with one line of the form `ANSWER: <answer>`, and nothing after it.'''
+
+[scoring]
+method = "answer"
+want = ["400"]

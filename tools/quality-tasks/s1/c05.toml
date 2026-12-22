@@ -1,0 +1,23 @@
+id = "c05"
+set = "s1"
+category = "code"
+kind = "code"
+language = "en"
+prompt = '''
+Write a Python function `topo_order(n: int, edges: list[tuple[int,int]])` for nodes 0..n-1 where an edge (a, b) means a must come before b. Return the lexicographically smallest topological order as a list, or None if there is a cycle.
+
+Reply with one Python code block holding the complete solution (imports included). Do not include tests or example usage.'''
+
+[scoring]
+method = "checks"
+setup = '''
+import sys
+sys.setrecursionlimit(1500)
+from fractions import Fraction
+'''
+checks = [
+  "_eq(topo_order(4, [(1,0),(2,0),(3,1)]), [2, 3, 1, 0])",
+  "_eq(topo_order(3, [(0,1),(1,2),(2,0)]), None)",
+  "_eq(topo_order(3, []), [0, 1, 2])",
+  "_eq(topo_order(5, [(4,0),(3,0),(0,1),(2,1)]), [2, 3, 4, 0, 1])",
+]

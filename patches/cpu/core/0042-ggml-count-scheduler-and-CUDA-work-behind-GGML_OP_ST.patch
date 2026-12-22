@@ -1,4 +1,4 @@
-From b15f009c1fcea9e9730470522e4969e20f0e8070 Mon Sep 17 00:00:00 2001
+From 57955b36fcd5dc92527c7d7f84fc9db94f7c2f98 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Mon, 12 Oct 2026 16:05:07 +0200
 Subject: [PATCH] ggml: count scheduler and CUDA work behind GGML_OP_STATS
@@ -393,7 +393,7 @@ index 39697867c..ed2a61c0e 100644
          stream_used[device][curr_stream_no] = false;
      }
 diff --git a/ggml/src/ggml-cuda/common.cuh b/ggml/src/ggml-cuda/common.cuh
-index d0213417f..e48104b2e 100644
+index b589e1fe0..b0d44e622 100644
 --- a/ggml/src/ggml-cuda/common.cuh
 +++ b/ggml/src/ggml-cuda/common.cuh
 @@ -3,6 +3,7 @@
@@ -405,7 +405,7 @@ index d0213417f..e48104b2e 100644
  #include <cassert>
  #include <cfloat>
 diff --git a/ggml/src/ggml-cuda/ggml-cuda.cu b/ggml/src/ggml-cuda/ggml-cuda.cu
-index 592bc2c2d..83b0602cf 100644
+index 03b12eb63..555fa41fc 100644
 --- a/ggml/src/ggml-cuda/ggml-cuda.cu
 +++ b/ggml/src/ggml-cuda/ggml-cuda.cu
 @@ -910,6 +910,7 @@ ggml_cuda_graph * ggml_backend_cuda_context::cuda_graph(const ggml_cuda_graph_ke
@@ -644,7 +644,7 @@ index 000000000..f0aad8cf9
 +    }
 +}
 diff --git a/src/llama-context.cpp b/src/llama-context.cpp
-index 8281cf22f..88773f23a 100644
+index c84fa4282..8bc793636 100644
 --- a/src/llama-context.cpp
 +++ b/src/llama-context.cpp
 @@ -1,6 +1,7 @@
@@ -655,7 +655,7 @@ index 8281cf22f..88773f23a 100644
  #include "llama-arch.h"
  #include "llama-graph.h"
  #include "llama-impl.h"
-@@ -3491,6 +3492,8 @@ bool llama_context::sched_copy_experts(ggml_backend_t backend, const ggml_tensor
+@@ -3539,6 +3540,8 @@ bool llama_context::sched_copy_experts(ggml_backend_t backend, const ggml_tensor
                  continue;
              }
              if (next < e && !lctx->moe_cache->upload_experts(src, dst, next*expert_size, (e - next)*expert_size)) {
@@ -664,7 +664,7 @@ index 8281cf22f..88773f23a 100644
                  ggml_backend_tensor_set_async(backend, dst, (const uint8_t *) src->data + next*expert_size, next*expert_size, (e - next)*expert_size);
              }
              e   += n;
-@@ -3502,6 +3505,8 @@ bool llama_context::sched_copy_experts(ggml_backend_t backend, const ggml_tensor
+@@ -3550,6 +3553,8 @@ bool llama_context::sched_copy_experts(ggml_backend_t backend, const ggml_tensor
          const size_t padding = last < n_expert - 1 ? std::min<size_t>(expert_size, 512) : 0;
          const size_t size    = (last + 1 - next)*expert_size + padding;
          if (size > 0 && !(lctx->moe_cache && lctx->moe_cache->upload_experts(src, dst, offset, size))) {
@@ -673,7 +673,7 @@ index 8281cf22f..88773f23a 100644
              ggml_backend_tensor_set_async(backend, dst, (const uint8_t *) src->data + offset, offset, size);
          }
  
-@@ -5486,6 +5491,9 @@ void llama_perf_context_print(const llama_context * ctx) {
+@@ -5542,6 +5547,9 @@ void llama_perf_context_print(const llama_context * ctx) {
      LLAMA_LOG_INFO("%s:       total time = %10.2f ms / %5d tokens\n", __func__, (t_end_ms - data.t_start_ms), (data.n_p_eval + data.n_eval));
      LLAMA_LOG_INFO("%s:    graphs reused = %10d\n", __func__, data.n_reused);
      LLAMA_LOG_INFO("%s:   graph reallocs = %10d    / %5d        (same size) / (changed size)\n", __func__, data.n_reallocs_same, data.n_reallocs_diff);
@@ -1128,7 +1128,7 @@ index 000000000..5a5e0cf7a
 +    return fails ? 1 : 0;
 +}
 diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
-index 81a6d5ff4..a15087ae4 100644
+index 6c15faff1..c6fa728eb 100644
 --- a/tools/server/server-context.cpp
 +++ b/tools/server/server-context.cpp
 @@ -16,6 +16,7 @@
@@ -1139,7 +1139,7 @@ index 81a6d5ff4..a15087ae4 100644
  #include "llama.h"
  #include "../../src/llama-ext.h" // staging API: llama_get_embeddings_pool_span
  #include "log.h"
-@@ -870,6 +871,9 @@ struct server_slot {
+@@ -889,6 +890,9 @@ struct server_slot {
          }
  
          common_speculative_print_stats(spec);

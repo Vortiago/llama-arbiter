@@ -56,6 +56,7 @@ class FakeClient:
         self.failed = []               # (code, message)
         self.sent = None               # what relay was given to forward
         self.did = []                  # every operation, in order
+        self.wait = router.Wait()      # what it waited for before a backend
 
     def alive(self):
         self.asked.set()
@@ -374,11 +375,14 @@ class ATurnHoistsALateSystemMessage(unittest.TestCase):
 class ACardInUse:
     """A card another model's turn holds, so each turn has to wait for it."""
 
-    def enter(self, want=None, alive=None, wait=True):
+    def enter(self, want=None, alive=None, wait=True, key=None):
         return want if wait else None
 
     def leave(self):
         pass
+
+    def swap_seconds(self):
+        return 0.0
 
 
 @contextmanager
@@ -667,6 +671,28 @@ class ATurnWithNoFreeSlotWaits(unittest.TestCase):
         self.assertEqual(client.relayed, [("cpu", "c1")])
         self.assertEqual(pool.backends[0]["busy"], 0)
 
+    def test_the_time_it_queued_is_the_clients_wait(self):
+        pool = one_backend()
+        pool.backends[0].update(slots=1,
+                                slots_detail=[{"id": 0, "busy": False}])
+        pool.pins["first"] = parked_copy()
+        pool.pins["first"].update(slot=0, using=0, inflight=True)
+        client = FakeClient()
+        turn = threading.Thread(
+            target=pool.turn,
+            args=(router.Ask("/v1/chat/completions", prompt(10), "c1"), client),
+            daemon=True)
+        turn.start()
+        self.addCleanup(turn.join, 10)
+        self.assertTrue(client.asked.wait(10), "the turn never queued")
+        time.sleep(0.2)
+        with pool.cv:
+            pool.pins["first"]["inflight"] = False
+            pool.cv.notify_all()
+        turn.join(10)
+        self.assertGreaterEqual(client.wait.queue, 0.2)
+        self.assertEqual(client.wait.swap, 0.0)
+
 
 class ACacheIsWrittenToDiskOnce(unittest.TestCase):
     """Two saves of one conversation write the same file name from the same
@@ -819,6 +845,16 @@ class ATurnWritesWhatTheReplyDid(unittest.TestCase):
         row = self.request_event()
         self.assertEqual((row["tool_calls"], row["stop_reason"],
                           row["tool_errors"]), (3, "tool_use", 1))
+
+
+    def test_the_wait_before_a_backend_took_it_is_written(self):
+        client = FakeClient()
+        client.wait.add(0.5, 2.0)          # a card wait: 0.5 s queued, 2 s swapping
+        self.pool.turn(router.Ask("/v1/chat/completions", prompt(10), "c9"), client)
+        row = self.request_event()
+        self.assertEqual(row["swap_ms"], 2000)
+        self.assertGreaterEqual(row["queue_ms"], 500)
+        self.assertEqual(row["wait_ms"], row["queue_ms"] + row["swap_ms"])
 
 
 class TheEffortFieldSetsTheTemplate(unittest.TestCase):
@@ -1737,6 +1773,23 @@ class ASlotGivenBackIsNotSavedAgain(unittest.TestCase):
                          "a slot given back was saved under its name")
         self.assertEqual(cpu["busy"], 0)
         self.assertNotIn("c1", pool.waiting.turns)
+
+
+class AConversationIsNamedOnce(unittest.TestCase):
+    """A request that waits for its model's turn is named for the card's
+    queue and again for its pool. Ask.fields parses the body once, and
+    Ask.naming makes the guess from it once."""
+
+    def test_the_guess_is_made_once(self):
+        from unittest import mock
+        import router.pool.turn as turn
+        body = json.dumps({"messages": [{"role": "system", "content": "s" * 100},
+                                        {"role": "user", "content": "hi"}]}).encode()
+        ask = router.Ask("/v1/chat/completions", body)
+        with mock.patch.object(turn, "conversation_id", wraps=turn.conversation_id) as named:
+            first = ask.naming
+            self.assertEqual(ask.naming, first)
+        self.assertEqual(named.call_count, 1)
 
 
 if __name__ == "__main__":

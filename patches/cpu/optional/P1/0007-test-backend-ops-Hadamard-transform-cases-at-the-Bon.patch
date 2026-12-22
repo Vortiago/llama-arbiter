@@ -1,4 +1,4 @@
-From 458c664803e0b50db292b9fcf5299ae12c65f369 Mon Sep 17 00:00:00 2001
+From 2d9a2fe8e1ed12ae9f19b73318db93226ea1f209 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Wed, 16 Dec 2026 23:06:06 +0100
 Subject: [PATCH] test-backend-ops: Hadamard transform cases at the Bonsai 2.5
@@ -15,10 +15,10 @@ Claude-Session: https://claude.ai/code/session_01NqzAHJXsGE4PcbK3NPrPXL
  1 file changed, 13 insertions(+)
 
 diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
-index fa3aada66..b215ebe02 100644
+index 4d77a7adf..556e82527 100644
 --- a/tests/test-backend-ops.cpp
 +++ b/tests/test-backend-ops.cpp
-@@ -15535,6 +15535,12 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+@@ -15571,6 +15571,12 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
      test_cases.emplace_back(new test_mul_mat_hadamard(GGML_TYPE_F32, GGML_TYPE_F16, 4096, 1, 4096));
      test_cases.emplace_back(new test_mul_mat_hadamard(GGML_TYPE_F32, GGML_TYPE_F16, 8192, 1, 8192));
      test_cases.emplace_back(new test_mul_mat_hadamard(GGML_TYPE_F32, GGML_TYPE_F16, 1024, 7, 1024));  // many rows
@@ -31,7 +31,7 @@ index fa3aada66..b215ebe02 100644
  
      // src1 precision: few-row paths, aligned tiles, partial tiles (K and output), broadcast batches
      for (ggml_type type_a : {GGML_TYPE_F32, GGML_TYPE_F16, GGML_TYPE_Q8_0}) {
-@@ -18729,6 +18735,13 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
+@@ -18783,6 +18789,13 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
          }
      }
  

@@ -1,0 +1,17 @@
+id = "w06"
+set = "s1"
+category = "writing"
+kind = "writing"
+language = "nb"
+prompt = '''
+Gi bestemt form flertall på norsk bokmål av disse fem substantivene, i denne rekkefølgen: bok, mann, tre (treet), fot, barn.
+
+Avslutt svaret med én linje på formen `ANSWER: ord1, ord2, ord3, ord4, ord5`.'''
+
+[scoring]
+method = "constraints"
+min_words = 3
+
+[[scoring.constraints]]
+check = "answer_list"
+want = ["bøkene", "mennene", "trærne", "føttene", "barna"]

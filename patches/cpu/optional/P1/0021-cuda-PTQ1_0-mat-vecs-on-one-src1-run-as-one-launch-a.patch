@@ -1,0 +1,177 @@
+From 6ec3150e55ba554032aaaaa6020501d4263e7d3a Mon Sep 17 00:00:00 2001
+From: Vortiago <atle@havso.net>
+Date: Thu, 17 Dec 2026 14:48:06 +0100
+Subject: [PATCH] cuda: PTQ1_0 mat-vecs on one src1 run as one launch, and a
+ reshape does not stop the grouping
+
+The graph pass groups MMVQ products of one src1, but left out a product
+that any node right after it reads, a reshape included, as an op the
+evaluator might fuse with it. Only a bias ADD or a GLU fuses with a
+MUL_MAT, so only those keep it out now. In qwen35 the GDN qkv and z, and
+the attention q, k and v, now form groups.
+
+The dedicated PTQ1_0 kernel ran a group as one launch per matrix. It now
+runs the whole group as one launch: matrix k takes the CTAs after those
+of matrices 0..k-1. The CTA geometry does not depend on the row count,
+so each row is summed in the same order as before: bit-identical.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01NqzAHJXsGE4PcbK3NPrPXL
+---
+ ggml/src/ggml-cuda/fusion.cu       |  8 +++--
+ ggml/src/ggml-cuda/mmvq-ptq1_0.cuh | 49 +++++++++++++++++++++++++++---
+ ggml/src/ggml-cuda/mmvq.cu         | 15 +++------
+ 3 files changed, 55 insertions(+), 17 deletions(-)
+
+diff --git a/ggml/src/ggml-cuda/fusion.cu b/ggml/src/ggml-cuda/fusion.cu
+index 92dbde276..45836a358 100644
+--- a/ggml/src/ggml-cuda/fusion.cu
++++ b/ggml/src/ggml-cuda/fusion.cu
+@@ -280,14 +280,18 @@ static bool ggml_cuda_mul_mat_is_mmvf_on_weight(const ggml_tensor * node) {
+            ggml_cuda_should_use_mmvf(src0, src1->type, node->type, cc, ggml_cuda_info().devices[device].warp_size, src1->ne[1], false);
+ }
+ 
+-// A single-column MUL_MAT whose result an op right after it reads: the evaluator may fuse the two
+-// (bias, scale, GLU), so the grouping below leaves it in place.
++// A MUL_MAT whose result a bias ADD or a GLU right after it reads: the evaluator may fuse the two,
++// so the grouping below leaves it in place. Other readers (a view, a norm) do not fuse with it.
+ static bool ggml_cuda_mul_mat_may_fuse_next(const ggml_cgraph * cgraph, int node_idx) {
+     const ggml_tensor * node = cgraph->nodes[node_idx];
+     if (node->ne[1] != 1 && !ggml_cuda_mmvq_ptq1_0_can_fuse_mc(node->src[0], node)) {
+         return false;
+     }
+     for (int j = node_idx + 1; j < std::min(node_idx + 3, cgraph->n_nodes); ++j) {
++        const ggml_op op = cgraph->nodes[j]->op;
++        if (op != GGML_OP_ADD && op != GGML_OP_ADD_ID && op != GGML_OP_GLU) {
++            continue;
++        }
+         for (int s = 0; s < GGML_MAX_SRC; ++s) {
+             if (cgraph->nodes[j]->src[s] == node) {
+                 return true;
+diff --git a/ggml/src/ggml-cuda/mmvq-ptq1_0.cuh b/ggml/src/ggml-cuda/mmvq-ptq1_0.cuh
+index 8976d637e..f984875ba 100644
+--- a/ggml/src/ggml-cuda/mmvq-ptq1_0.cuh
++++ b/ggml/src/ggml-cuda/mmvq-ptq1_0.cuh
+@@ -341,16 +341,44 @@ static constexpr int ptq1_0_pt_min_blocks(const int ncols, const bool has_gate)
+            ncols <= 4 ? (has_gate ? 2 : PTQ1_0_PT_MINB_34) : 2;
+ }
+ 
++// A multi group (several matrices on one src1, fusion.multi_n > 0) runs as one launch: matrix k takes the CTAs
++// after those of matrices 0..k-1. Every matrix has the same K, so the CTA geometry is the same for all of them.
++// Sets the matrix, its output, its row count and the CTA index within it.
++static __device__ __forceinline__ void ptq1_0_pt_multi_select(
++        const ggml_cuda_mm_fusion_args_device & fusion, const int rows_per_cta,
++        const void * & vx, float * & dst, int & nrows_x, int & stride_col_dst, int & cta) {
++    cta = blockIdx.x;
++    if (fusion.multi_n == 0) {
++        return;
++    }
++    int cta_end = 0;
++#pragma unroll
++    for (int k = 0; k < GGML_CUDA_MMVQ_MULTI_MAX; ++k) {
++        if (k < fusion.multi_n && (int) blockIdx.x >= cta_end) {
++            vx             = fusion.multi_x[k];
++            dst            = fusion.multi_dst[k];
++            nrows_x        = fusion.multi_nrows[k];
++            stride_col_dst = fusion.multi_nrows[k];
++            cta            = blockIdx.x - cta_end;
++            cta_end       += (fusion.multi_nrows[k] + rows_per_cta - 1) / rows_per_cta;
++        }
++    }
++}
++
+ template <int ncols, int ROWS, bool has_fusion, bool has_gate>
+ __launch_bounds__(PTQ1_0_PT_THREADS, ptq1_0_pt_min_blocks(ncols, has_gate))
+ static __global__ void mul_mat_vec_ptq1_0_pt(
+         const void * vx_, const void * vy_, const ggml_cuda_mm_fusion_args_device fusion,
+         float * dst_,
+-        const int ncols_x, const int nrows_x, const int stride_row_x, const int stride_col_y, const int stride_col_dst,
++        const int ncols_x, const int nrows_x_, const int stride_row_x, const int stride_col_y, const int stride_col_dst_,
+         const int rows_per_cta, const uint3 bpr_fd, const uint3 rpc_fd) {
+     // GGML_CUDA_RESTRICT stays off the formal parameters: cudafe's host stub drops __restrict
+     // from the explicit specialization and MSVC/GCC then reject it (C2912 / "does not match
+     // any template declaration") when compiling sm_90/sm_120. Same pattern as mul_mat_vec_q.
++    int nrows_x        = nrows_x_;
++    int stride_col_dst = stride_col_dst_;
++    int cta;
++    ptq1_0_pt_multi_select(fusion, rows_per_cta, vx_, dst_, nrows_x, stride_col_dst, cta);
+     const void * GGML_CUDA_RESTRICT vx = vx_;
+     const void * GGML_CUDA_RESTRICT vy = vy_;
+     float      * GGML_CUDA_RESTRICT dst = dst_;
+@@ -363,7 +391,7 @@ static __global__ void mul_mat_vec_ptq1_0_pt(
+     [[maybe_unused]] float * partials_gate = partials + ncols*rows_per_cta*bprp;
+ 
+     const int nblk = ptq1_0_pt_nblk(ncols_x);  // plane stride of the PT layout
+-    const int row0 = rows_per_cta * blockIdx.x;
++    const int row0 = rows_per_cta * cta;
+     const int tid  = threadIdx.x;
+ 
+     // rows this CTA really owns (the last CTA may be short); clamped item rows read the last real row
+@@ -484,11 +512,15 @@ __launch_bounds__(PTQ1_0_PT_THREADS, ptq1_0_pt_min_blocks(ncols, has_gate))
+ static __global__ void mul_mat_vec_ptq1_0_pt_waves(
+         const void * vx_, const void * vy_, const ggml_cuda_mm_fusion_args_device fusion,
+         float * dst_,
+-        const int ncols_x, const int nrows_x, const int stride_row_x, const int stride_col_y, const int stride_col_dst,
++        const int ncols_x, const int nrows_x_, const int stride_row_x, const int stride_col_y, const int stride_col_dst_,
+         const int rows_per_cta, const int wave, const uint3 wave_fd, const uint3 wlast_fd, const uint3 rpc_fd) {
+     // GGML_CUDA_RESTRICT stays off the formal parameters: cudafe's host stub drops __restrict
+     // from the explicit specialization and MSVC/GCC then reject it (C2912 / "does not match
+     // any template declaration") when compiling sm_90/sm_120. Same pattern as mul_mat_vec_q.
++    int nrows_x        = nrows_x_;
++    int stride_col_dst = stride_col_dst_;
++    int cta;
++    ptq1_0_pt_multi_select(fusion, rows_per_cta, vx_, dst_, nrows_x, stride_col_dst, cta);
+     const void * GGML_CUDA_RESTRICT vx = vx_;
+     const void * GGML_CUDA_RESTRICT vy = vy_;
+     float      * GGML_CUDA_RESTRICT dst = dst_;
+@@ -503,7 +535,7 @@ static __global__ void mul_mat_vec_ptq1_0_pt_waves(
+     float * run = partials + ncols*rows_per_cta*wp*(has_gate ? 2 : 1); // [gate][k mod 4][pair], used with more than one wave
+ 
+     const int nblk = ptq1_0_pt_nblk(ncols_x);  // plane stride of the PT layout
+-    const int row0 = rows_per_cta * blockIdx.x;
++    const int row0 = rows_per_cta * cta;
+     const int tid  = threadIdx.x;
+ 
+     // rows this CTA really owns (the last CTA may be short); clamped item rows read the last real row
+@@ -661,7 +693,14 @@ static void mul_mat_vec_ptq1_0_pt_launch(
+     const uint3 wave_fd  = init_fastdiv_values((uint32_t) wave);
+     const uint3 wlast_fd = init_fastdiv_values((uint32_t) (bpr - ((bpr - 1) / wave) * wave));
+     const uint3 rpc_fd   = init_fastdiv_values((uint32_t) rows_per_cta);
+-    const dim3 block_nums((nrows_x + rows_per_cta - 1) / rows_per_cta, 1, 1);
++    int ctas = (nrows_x + rows_per_cta - 1) / rows_per_cta;
++    if (fusion.multi_n > 0) { // one launch for the whole multi group
++        ctas = 0;
++        for (int k = 0; k < fusion.multi_n; ++k) {
++            ctas += ((int) fusion.multi_nrows[k] + rows_per_cta - 1) / rows_per_cta;
++        }
++    }
++    const dim3 block_nums(ctas, 1, 1);
+     const dim3 block_dims(PTQ1_0_PT_THREADS, 1, 1);
+ 
+     const size_t smem = ptq1_0_pt_smem_bytes(bpr, ncols, nrows_x, has_gate);
+diff --git a/ggml/src/ggml-cuda/mmvq.cu b/ggml/src/ggml-cuda/mmvq.cu
+index 659287112..fb5ae05ed 100644
+--- a/ggml/src/ggml-cuda/mmvq.cu
++++ b/ggml/src/ggml-cuda/mmvq.cu
+@@ -2021,16 +2021,11 @@ void ggml_cuda_mul_mat_vec_q(
+             y_q8 = src1_q8_1.get();
+         }
+ 
+-        // a multi group: every matrix of it on the one quantized src1
+-        for (int k = 0; k < std::max(1, fusion_local.multi_n); ++k) {
+-            const bool multi = fusion_local.multi_n > 0;
+-            const bool done = mul_mat_vec_ptq1_0_pt_switch(
+-                multi ? fusion_local.multi_x[k] : src0->data, y_q8, fusion_local,
+-                multi ? fusion_local.multi_dst[k] : static_cast<float *>(dst_d), ne00,
+-                multi ? (int) fusion_local.multi_nrows[k] : ne01, ne11, src0->nb[1] / ts_src0, ne10_padded / QK8_1,
+-                multi ? (int) fusion_local.multi_nrows[k] : dst->nb[1] / ts_dst, 1, 1, stream);
+-            GGML_ASSERT(done);
+-        }
++        // a multi group runs as one launch: the kernel takes each matrix, its output and its rows from fusion_local
++        const bool done = mul_mat_vec_ptq1_0_pt_switch(
++            src0->data, y_q8, fusion_local, static_cast<float *>(dst_d), ne00, ne01, ne11,
++            src0->nb[1] / ts_src0, ne10_padded / QK8_1, dst->nb[1] / ts_dst, 1, 1, stream);
++        GGML_ASSERT(done);
+         return;
+     }
+ #endif // !defined(GGML_USE_HIP)

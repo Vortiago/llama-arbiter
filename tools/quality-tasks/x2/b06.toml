@@ -1,0 +1,117 @@
+id = "b06"
+set = "x2"
+category = "coding"
+kind = "bugfix"
+language = "en"
+prompt = '''
+This module has a bug. A test fails:
+
+```
+>>> parse_duration("250ms")
+Traceback (most recent call last):
+  File "<stdin>", line 1, in <module>
+  File "duration.py", line 38, in parse_duration
+    raise ValueError(f"bad duration: {text!r}")
+ValueError: bad duration: '250ms'
+```
+
+The module:
+
+```python
+{source}
+```
+
+Fix the module so it does what its docstrings say, in every case, not only the failing test.
+
+Reply with the complete updated module in one Python code block. Keep all existing names and behaviour unless the task says otherwise.'''
+
+reference = '''
+```python
+import re
+UNITS = {"d": 86400, "h": 3600, "m": 60, "s": 1, "ms": 0.001}
+ORDER = ["d", "h", "m", "s", "ms"]
+PART = re.compile(r"(\d+(?:\.\d+)?)(ms|d|h|m|s)")
+def parse_duration(text):
+    text = text.strip()
+    sign = 1
+    if text.startswith("-"):
+        sign = -1
+        text = text[1:]
+    if not text:
+        raise ValueError("empty")
+    total = 0.0; last = -1; pos = 0
+    for m in PART.finditer(text):
+        if m.start() != pos:
+            raise ValueError("bad")
+        num, unit = m.groups()
+        i = ORDER.index(unit)
+        if i <= last:
+            raise ValueError("order")
+        last = i
+        total += float(num) * UNITS[unit]
+        pos = m.end()
+    if pos != len(text):
+        raise ValueError("bad")
+    return sign * total
+```'''
+
+[scoring]
+method = "checks"
+source = '''
+"""Parse durations like '1h30m', '90s', '2d4h', '1.5h', '250ms'."""
+import re
+
+UNITS = {"d": 86400, "h": 3600, "m": 60, "s": 1, "ms": 0.001}
+ORDER = ["d", "h", "m", "s", "ms"]
+PART = re.compile(r"(\d+)(d|h|m|s|ms)")
+
+
+def parse_duration(text):
+    """Return the duration in seconds as a float.
+
+    - Units: d, h, m, s, ms. Each number may have a fractional part ('1.5h').
+    - Units must appear from largest to smallest, each at most once:
+      '1h30m' is fine; '30m1h' and '1m1m' raise ValueError.
+    - A leading '-' makes the whole duration negative ('-1h30m' is -5400.0).
+    - Surrounding whitespace is ignored; anything else that is not a
+      number-unit pair (including an empty string) raises ValueError.
+    """
+    text = text.strip()
+    sign = 1
+    if text.startswith("-"):
+        sign = -1
+        text = text[1:]
+    total = 0.0
+    last = -1
+    pos = 0
+    for m in PART.finditer(text):
+        if m.start() != pos:
+            raise ValueError(f"bad duration: {text!r}")
+        num, unit = m.groups()
+        i = ORDER.index(unit)
+        if i < last:
+            raise ValueError(f"units out of order: {text!r}")
+        last = i
+        total += float(num) * UNITS[unit]
+        pos = m.end()
+    if pos != len(text):
+        raise ValueError(f"bad duration: {text!r}")
+    return sign * total
+'''
+checks = [
+  "parse_duration('250ms') == 0.25",
+  "parse_duration('1h30m') == 5400.0",
+  "parse_duration('2d4h') == 187200.0",
+  "parse_duration('1.5h') == 5400.0",
+  "parse_duration('  90s ') == 90.0",
+  "parse_duration('-1h30m') == -5400.0",
+  "parse_duration('1m500ms') == 60.5",
+  "_raises(lambda: parse_duration('30m1h'), ValueError)",
+  "_raises(lambda: parse_duration('1m1m'), ValueError)",
+  "_raises(lambda: parse_duration(''), ValueError)",
+  "_raises(lambda: parse_duration('-'), ValueError)",
+  "_raises(lambda: parse_duration('5'), ValueError)",
+  "_raises(lambda: parse_duration('1h 30m'), ValueError)",
+  "_raises(lambda: parse_duration('.h'), ValueError)",
+  "isinstance(parse_duration('0s'), float) and parse_duration('0s') == 0.0",
+]

@@ -1,4 +1,4 @@
-From 0e4868e598ab07ffa72c89c0d620803217686c1d Mon Sep 17 00:00:00 2001
+From f7fd847dec9deb6987aef22645fe6ede14a1518e Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Wed, 7 Oct 2026 19:19:27 +0200
 Subject: [PATCH] perf(ggml-cuda): 16-row MMF tiles for matrices of few row
@@ -38,7 +38,7 @@ index ebc838f81..643ee65fd 100644
      switch (src0->type) {
          case GGML_TYPE_F32: {
 diff --git a/ggml/src/ggml-cuda/mmf.cuh b/ggml/src/ggml-cuda/mmf.cuh
-index 254bc8079..09bfb105f 100644
+index 75079f8c2..53a1eafde 100644
 --- a/ggml/src/ggml-cuda/mmf.cuh
 +++ b/ggml/src/ggml-cuda/mmf.cuh
 @@ -12,6 +12,7 @@
@@ -120,10 +120,10 @@ index 254bc8079..09bfb105f 100644
  
  #define DECL_MMF_CASE_EXTERN(cols) DECL_MMF_CASE_ALL(extern, cols)
 diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
-index 40d3c54a4..ae50e58b1 100644
+index 642f557ab..6a15f8621 100644
 --- a/tests/test-backend-ops.cpp
 +++ b/tests/test-backend-ops.cpp
-@@ -16338,6 +16338,14 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+@@ -16374,6 +16374,14 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
              test_cases.emplace_back(new test_mul_mat_id_shared(type, n, true));
          }
      }
@@ -138,7 +138,7 @@ index 40d3c54a4..ae50e58b1 100644
      for (ggml_type type : { GGML_TYPE_Q4_0, GGML_TYPE_Q4_K, GGML_TYPE_Q8_0 }) {
          for (int64_t n : { 1, 2, 4, 8, 9 }) {
              test_cases.emplace_back(new test_mul_mat_multi(type, 256, n, { 64, 5 }));
-@@ -18349,6 +18357,11 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
+@@ -18403,6 +18411,11 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
          }
      }
  

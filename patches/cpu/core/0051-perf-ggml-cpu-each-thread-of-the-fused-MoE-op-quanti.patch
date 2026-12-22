@@ -1,4 +1,4 @@
-From 6b1b88b363efd2d0dad699f8e6367fa71acda09f Mon Sep 17 00:00:00 2001
+From a8f8b5efb00dbcdb8e1398d0a70c11c83cd0f95c Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Thu, 10 Dec 2026 09:18:16 +0100
 Subject: [PATCH] perf(ggml-cpu): each thread of the fused MoE op quantizes the
@@ -31,7 +31,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  1 file changed, 21 insertions(+), 18 deletions(-)
 
 diff --git a/ggml/src/ggml-cpu/ggml-cpu.c b/ggml/src/ggml-cpu/ggml-cpu.c
-index b059a5ee3..83c4ea22a 100644
+index 13ab4eda5..481956c42 100644
 --- a/ggml/src/ggml-cpu/ggml-cpu.c
 +++ b/ggml/src/ggml-cpu/ggml-cpu.c
 @@ -2407,13 +2407,20 @@ static void ggml_compute_forward_mul_mat_id(
@@ -111,7 +111,7 @@ index b059a5ee3..83c4ea22a 100644
              }
          }
      }
-@@ -3830,7 +3833,7 @@ struct ggml_cplan ggml_graph_plan(
+@@ -3835,7 +3838,7 @@ struct ggml_cplan ggml_graph_plan(
                          // ggml_compute_forward_moe_ffn, which runs at the up node, holds both
                          // converted inputs: reserve it at the down node
                          if (src1->op == GGML_OP_GLU && src1->src[0] != NULL && src1->src[0]->op == GGML_OP_MUL_MAT_ID) {

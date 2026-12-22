@@ -1,4 +1,4 @@
-From dd67f6ca273c3f56488e234eea3c94cda70c9f99 Mon Sep 17 00:00:00 2001
+From 07bea431056a7141323407e23b5b181a490eb27b Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Mon, 5 Oct 2026 15:47:52 +0200
 Subject: [PATCH] perf(ggml): align large allocations to 2 MiB and hint

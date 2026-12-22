@@ -1,0 +1,22 @@
+id = "w08"
+set = "s1"
+category = "writing"
+kind = "writing"
+language = "en"
+prompt = "Explain photosynthesis to a ten-year-old in exactly two sentences, each at most 15 words, without using any commas. Reply with the two sentences only."
+
+[scoring]
+method = "constraints"
+min_words = 3
+
+[[scoring.constraints]]
+check = "sentences"
+n = 2
+
+[[scoring.constraints]]
+check = "absent"
+text = ","
+
+[[scoring.constraints]]
+check = "sentence_max_words"
+n = 15

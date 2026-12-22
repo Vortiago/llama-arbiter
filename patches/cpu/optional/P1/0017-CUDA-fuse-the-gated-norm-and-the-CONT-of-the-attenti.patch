@@ -1,4 +1,4 @@
-From 7fa3f23850b6988653dda2d4e0be18e53f18312f Mon Sep 17 00:00:00 2001
+From 5a1a1808d11befaf1217551eeb76f55fec336d29 Mon Sep 17 00:00:00 2001
 From: Chris Swenor <647451+cswenor@users.noreply.github.com>
 Date: Tue, 15 Dec 2026 00:53:49 -0400
 Subject: [PATCH] CUDA: fuse the gated norm and the CONT of the attention
@@ -230,7 +230,7 @@ index 3fb3a5420..92dbde276 100644
      for (int i = 0; i + 5 < cgraph->n_nodes; ++i) {
          if (cgraph->nodes[i]->op != GGML_OP_MUL_MAT_ID) {
 diff --git a/ggml/src/ggml-cuda/norm.cu b/ggml/src/ggml-cuda/norm.cu
-index 912903fd9..d78d1c15e 100644
+index b1f136cfb..2b35e1f49 100644
 --- a/ggml/src/ggml-cuda/norm.cu
 +++ b/ggml/src/ggml-cuda/norm.cu
 @@ -5,6 +5,7 @@
@@ -292,7 +292,7 @@ index 912903fd9..d78d1c15e 100644
 +
              if constexpr (do_vec) {
                  const int      ncols4 = ncols / 4;
-                 const float4 * mul4   = (const float4 *) mulc;
+                 [[maybe_unused]] const float4 * mul4 = (const float4 *) mulc;
 @@ -246,6 +265,13 @@ static __global__ void rms_norm_f32(const T *     x,
                              r.z *= scale_out;
                              r.w *= scale_out;

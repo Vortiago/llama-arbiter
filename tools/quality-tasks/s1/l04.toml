@@ -1,0 +1,13 @@
+id = "l04"
+set = "s1"
+category = "logic"
+kind = "logic"
+language = "en"
+prompt = '''
+On an island, knights always tell the truth and knaves always lie. A says: 'B is a knave.' B says: 'A and C are the same kind.' C says: 'I am a knight.' Using only these three statements, is A's type determined? If A's type is determined, answer KNIGHT or KNAVE for A; if not, answer UNDETERMINED.
+
+End your reply with one line of the form `ANSWER: <answer>`, and nothing after it.'''
+
+[scoring]
+method = "answer"
+want = ["undetermined"]

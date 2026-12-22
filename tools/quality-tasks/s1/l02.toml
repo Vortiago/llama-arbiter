@@ -1,0 +1,13 @@
+id = "l02"
+set = "s1"
+category = "logic"
+kind = "logic"
+language = "en"
+prompt = '''
+How many days are there from 10 February 2024 to 18 December 2026, counting both the first and the last day?
+
+End your reply with one line of the form `ANSWER: <answer>`, and nothing after it.'''
+
+[scoring]
+method = "answer"
+want = ["1043"]

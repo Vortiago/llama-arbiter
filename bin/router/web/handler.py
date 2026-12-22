@@ -6,12 +6,13 @@ from pathlib import Path
 from ..identity import client_facts, client_kind, session_key, short_key
 from ..card import SwapFailed
 from ..models import Models
-from ..pool.turn import Ask
+from ..pool.turn import Ask, Wait
 from ..protocol.body import fields_of, request_shape
 from ..protocol.splice import (AnthropicSplice, OaiUsageSplice, read_oai,
                                reply_facts, take_timings, wants_usage,
                                with_cache_write, with_usage)
-from ..protocol.sse import _say, anthropic, ping_for, sse_event, wants_ping
+from ..protocol.sse import (_say, anthropic, ping_for, sse_event, wait_comment,
+                             wants_ping)
 from ..protocol.systemone import SYSTEMONE, Refused, systemone_body, systemone_plan
 from ..transport import Gone, said_in
 from .config import CONFIG_FILES, client_config, host_only
@@ -56,6 +57,12 @@ MODEL_LISTS = frozenset({"/models", "/v1/models"})
 # The anthropic error types a turn can end in, by status, where one is not
 # api_error. Claude Code sends an overloaded turn again after a backoff.
 ERROR_TYPES = {529: "overloaded_error"}
+
+
+# What a request waited for before a backend took it, on every reply to a
+# request that reached _route and whose status line went out after the wait.
+WAIT_HEADERS = {"queue_ms": "X-Router-Queue-Ms", "swap_ms": "X-Router-Swap-Ms",
+                "wait_ms": "X-Router-Wait-Ms"}
 
 
 DROP_HEADERS = {"connection", "keep-alive", "proxy-authenticate", "te", "trailers",
@@ -135,6 +142,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
         pass                                   # the router prints its own line
 
     def do_GET(self):
+        # Per request, not per connection: one handler serves a whole
+        # keep-alive connection.
+        self.streaming = False                 # a stream has already begun
+        self.stop_ping = None                  # how to stop watching the client
+        self.line = None                       # the call to a backend, if any
+        self.timings = None                    # the reply's own timings, if any
+        self.usage = None                      # an anthropic reply's usage
+        self.reply_facts = None                # its tool calls and stop reason
+        self.system_fingerprint = None         # what the backend says it is
+        self.went = "closed its end"           # why the client stopped waiting
+        self.kind = client_kind(self.headers)  # which client program asked
+        self.facts = client_facts(self.headers)   # what it says about itself
+        self.wait = None                       # a Wait once _route has read the body
         if self.path.rstrip("/") == "/router/json":
             return self._send(200, json.dumps(self._models().status(), indent=2).encode())
         if self.command == "GET" and self.path.split("?")[0] in ("", "/", "/router"):
@@ -288,8 +308,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(payload)))
+        self._wait_headers()
         self.end_headers()
         self.wfile.write(payload)
+
+    def _wait_headers(self):
+        if self.wait is not None:
+            for field, ms in self.wait.fields().items():
+                self.send_header(WAIT_HEADERS[field], str(ms))
 
     def _error(self, code, message, say=None):
         """Answer with an error, and log it."""
@@ -455,18 +481,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if body is None:
             return
         path = self.path.split("?")[0].rstrip("/") or "/"
-        # Per request, not per connection: one handler serves a whole
-        # keep-alive connection.
-        self.streaming = False                 # a stream has already begun
-        self.stop_ping = None
-        self.line = None                       # the call to a backend, if any
-        self.timings = None                    # the reply's own timings, if any
-        self.usage = None                      # an anthropic reply's usage
-        self.reply_facts = None                # its tool calls and stop reason
-        self.system_fingerprint = None         # what the backend says it is
-        self.went = "closed its end"           # why the client stopped waiting
-        self.kind = client_kind(self.headers)  # which client program asked
-        self.facts = client_facts(self.headers)   # what it says about itself
+        self.wait = Wait()
 
         if self.command == "GET" and path in ("/props", "/slots"):
             return self._pool_props(path)
@@ -545,7 +560,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         gathers its answers rather than forwarding a stream."""
         self._send(200, json.dumps(payload).encode())
 
-    # Here because a request that never reaches _route uses them too.
+    # For a handler that has not run do_GET: a write that fails reads gone,
+    # and settle reads the other two.
     stop_ping = None                           # how to stop watching the client
     line = None
     gone = False                               # nothing more can reach it
@@ -601,8 +617,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.line = None
 
     def relay(self, be, fields, conv, body=None, prefilled=None, begun=None):
+        waited = self.wait.fields()
         if not self.streaming:
             self._attend()
+        elif waited["wait_ms"]:
+            # The headers went out before the wait ended.
+            self._chunk(wait_comment(waited))
         self._forward(be, fields, conv, body, prefilled, begun)
 
     def fail(self, code, message):
@@ -695,21 +715,31 @@ class Handler(http.server.BaseHTTPRequestHandler):
             pass                               # the client left
 
     def _send_whole_reply(self, be, conv, upstream, prefilled):
-        """Send a whole anthropic reply, with what the read pass prefilled
-        reported as a cache write. The usage changes its length, so it is
-        read whole first: a reply that is not streamed is short."""
+        """Send a whole reply, with what the read pass prefilled taken out of
+        its cache hits (as_cache_write). The usage changes its length, so it
+        is read whole first: a reply that is not streamed is short."""
+        oai = not anthropic(self.path.split("?")[0])
         with upstream:
-            body, timings = take_timings(
-                with_cache_write(upstream.read(), prefilled))
+            body = with_cache_write(upstream.read(), prefilled)
+            if oai:
+                usage, timings, fingerprint = read_oai(body)
+                self.system_fingerprint = fingerprint
+            else:
+                body, timings = take_timings(body)
+                self.reply_facts = reply_facts(body)
             self.timings = timings or None
-            self.reply_facts = reply_facts(body)
             self.send_response(upstream.status)
             for k, v in upstream.headers.items():
                 if k.lower() not in DROP_HEADERS:
                     self.send_header(k, v)
             self.send_header("Content-Length", str(len(body)))
+            self._wait_headers()
             self.end_headers()
             self.wfile.write(body)
+        if oai:
+            if usage:
+                self._note_oai_usage(be, conv, usage)
+            return
         try:
             usage = json.loads(body).get("usage")
         except (ValueError, AttributeError):
@@ -730,9 +760,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
                if isinstance(usage.get(full), int)})
         self.usage = usage
 
+    def _note_oai_usage(self, be, conv, usage):
+        """Log the openai usage the client was told."""
+        details = usage.get("prompt_tokens_details")
+        details = details if isinstance(details, dict) else {}
+        self.server.pool.events.write(
+            "usage", backend=be["name"],
+            conv=short_key(conv) if conv else None,
+            path=self.path.split("?")[0],
+            input=usage.get("prompt_tokens"),
+            output=usage.get("completion_tokens"),
+            cached=details.get("cached_tokens"))
+
     def _forward(self, be, fields, conv, body, prefilled=None, begun=None):
         """Send the backend's answer on to the client. `prefilled` is what a
-        read pass wrote, which an anthropic reply reports as a cache write.
+        read pass wrote, which the reply does not report as a cache hit.
         `fields` is the request a turn parsed, and `body` the bytes that say
         it, or None when the router changed it. `begun` is called once, when
         the prompt is read and the reply begins. Raises Gone when the client
@@ -768,7 +810,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         oai_tee = None
         if opened and not anthropic(path):
             asked = wants_usage(fields)
-            oai_tee = OaiUsageSplice(strip=not asked)
+            oai_tee = OaiUsageSplice(strip=not asked, prefilled=prefilled)
             if not asked:
                 fields, body = with_usage(fields), None
         if body is None:
@@ -798,7 +840,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         elif not opened:
             begins()                           # a whole reply comes at once
 
-        if (not opened and path in INFERENCE and anthropic(path)
+        if (not opened and path in INFERENCE
                 and (upstream.headers.get("Content-Type")
                      or "").startswith("application/json")):
             return self._send_whole_reply(be, conv, upstream, prefilled)
@@ -815,6 +857,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     self.send_header("Content-Length", length)
                 else:
                     self.send_header("Transfer-Encoding", "chunked")
+                self._wait_headers()
                 self.end_headers()
 
             # read1 returns what arrived. read waits for a full buffer.
@@ -832,14 +875,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
                       if opened and streamed and anthropic(path) else None)
             rewrite = splice or oai_tee
 
-            # A non-streamed openai reply carries its usage and timings in the
-            # body, where a streamed one carries them in the last chunk. Keep
-            # the body only where it is small and known: an inference reply.
-            capture = (not opened and path in INFERENCE and not anthropic(path)
-                       and (upstream.headers.get("Content-Type")
-                            or "").startswith("application/json"))
-            captured = bytearray() if capture else None
-
             try:
                 while True:
                     chunk = read(8192)
@@ -851,8 +886,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
                             begins()
                         if not chunk:
                             continue           # partial, or a dropped one
-                    if captured is not None:
-                        captured += chunk
                     put(chunk)
                 last = rewrite.tail() if rewrite else b""
                 if last:
@@ -861,23 +894,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     # The reply's own per-request numbers, for the turn record.
                     self.timings = oai_tee.timings or None
                     self.system_fingerprint = oai_tee.system_fingerprint
-                if captured is not None:
-                    usage, timings, fingerprint = read_oai(bytes(captured))
-                    self.timings = timings or self.timings
-                    self.system_fingerprint = fingerprint or self.system_fingerprint
                 if splice:
                     self.timings = splice.timings or None
                     self.reply_facts = splice.facts()
                 if splice and splice.reported:
                     self._note_usage(be, conv, splice.reported)
                 if oai_tee and oai_tee.usage:
-                    details = oai_tee.usage.get("prompt_tokens_details") or {}
-                    self.server.pool.events.write("usage", backend=be["name"],
-                                 conv=short_key(conv) if conv else None,
-                                 path=self.path.split("?")[0],
-                                 input=oai_tee.usage.get("prompt_tokens"),
-                                 output=oai_tee.usage.get("completion_tokens"),
-                                 cached=details.get("cached_tokens"))
+                    self._note_oai_usage(be, conv, oai_tee.usage)
                 self.settle()
                 if not length:
                     self.wfile.write(b"0\r\n\r\n")

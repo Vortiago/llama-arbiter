@@ -1,0 +1,36 @@
+id = "s03"
+set = "x2"
+category = "pm"
+kind = "stories"
+language = "en"
+prompt = '''
+Turn this request from our platform lead into user stories:
+
+"Partners integrate with our REST API and we keep getting hammered. Please add API keys per partner, created and revoked by our support staff in the admin UI. Each key gets a rate limit of requests per minute that support can set per key; when a partner goes over it they must get HTTP 429 with a Retry-After header. Partners need to see their own usage for the last 30 days on their dashboard. Revoked keys must stop working within one minute. We are NOT doing OAuth in this round, and billing for API usage is out of scope too."
+
+Write each story as a block that starts with a line `Story: <title>`, then `As a ..., I want ..., so that ...`, then acceptance criteria as lines starting with Given / When / Then (And is allowed). Cover every requirement in the request, add nothing the request does not ask for, and leave out what it rules out.'''
+
+reference = '''
+Story: Keys
+As support staff, I want to create and revoke an API key per partner so that we control access.
+Given a partner When I create a key Then it works
+Given a revoked key When it is used Then it stops working within one minute
+Story: Limits
+As support staff, I want to set a rate limit of requests per minute per key so that we are not hammered.
+Given a limit When a partner goes over it Then they get HTTP 429 with a Retry-After header
+Story: Usage
+As a partner, I want to see my usage for the last 30 days so that I can plan.
+Given my dashboard When I open it Then I see 30 days of usage'''
+
+[scoring]
+method = "stories"
+reqs = [
+  ["api key"],
+  ["revoke"],
+  ["requests per minute", "rate limit", "per minute"],
+  ["429"],
+  ["retry-after"],
+  ["30 days", "30-day"],
+  ["one minute", "1 minute", "60 seconds", "within a minute"],
+]
+banned = ["oauth", "billing", "invoice", "charge"]

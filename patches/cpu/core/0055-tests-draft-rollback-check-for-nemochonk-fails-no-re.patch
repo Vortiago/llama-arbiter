@@ -1,0 +1,38 @@
+From dbd099b1136784e6c9edc62b13b06f26312bed4e Mon Sep 17 00:00:00 2001
+From: Vortiago <atle@havso.net>
+Date: Fri, 18 Dec 2026 23:07:10 +0100
+Subject: [PATCH] tests: draft rollback check for nemochonk (fails: no
+ recurrent rollback)
+
+check_draft_rollback now also runs for nemochonk and requires that the
+context keeps n_rs_seq; nemochonk clamps it to 0 today.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01NqzAHJXsGE4PcbK3NPrPXL
+---
+ tests/test-llama-archs.cpp | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/tests/test-llama-archs.cpp b/tests/test-llama-archs.cpp
+index 98713f10d..b25780bbe 100644
+--- a/tests/test-llama-archs.cpp
++++ b/tests/test-llama-archs.cpp
+@@ -1259,6 +1259,9 @@ static double check_draft_rollback(llama_model * model, const std::vector<llama_
+     if (!lctx) {
+         throw std::runtime_error("failed to create llama context");
+     }
++    if (llama_n_rs_seq(lctx.get()) != n_draft_max) {
++        throw std::runtime_error("the context has no recurrent rollback");
++    }
+ 
+     common_batch batch(lctx.get());
+     for (uint32_t pos = 0; pos < n_tokens/2; pos++) {
+@@ -1763,7 +1766,7 @@ static int test_backends(const std::string & arch_filter, const size_t seed, con
+ 
+                         // the k-pool layout is updated in place when drafts are rejected
+                         // TODO: the meta backend aborts with n_rs_seq > 0 (view of permuted tensor not implemented)
+-                        if ((arch == LLM_ARCH_QWEN4EXP || arch == LLM_ARCH_GLM5_NEXT) && dc.split_mode != LLAMA_SPLIT_MODE_TENSOR) {
++                        if ((arch == LLM_ARCH_QWEN4EXP || arch == LLM_ARCH_GLM5_NEXT || arch == LLM_ARCH_NEMOCHONK) && dc.split_mode != LLAMA_SPLIT_MODE_TENSOR) {
+                             const double nmse_rollback = check_draft_rollback(model_and_ctx_dev.first.get(), tokens, logits_dev);
+                             if (!(nmse_rollback <= 1e-4)) {
+                                 if (test_ok) {

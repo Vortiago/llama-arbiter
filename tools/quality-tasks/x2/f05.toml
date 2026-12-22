@@ -1,0 +1,57 @@
+id = "f05"
+set = "x2"
+category = "coding"
+kind = "feature"
+language = "en"
+prompt = '''
+Here is a module:
+
+```python
+{source}
+```
+
+Task: Add `paginate_cursor(items, cursor=None, limit=10, key='id')`. Records are sorted by `record[key]` ascending (the input may be unsorted; do not change it). It returns `(records, next_cursor)`: the first `limit` records whose key is greater than `cursor` (all records when cursor is None), and next_cursor is the key of the last returned record if more records follow it, else None. limit < 1 raises ValueError. Keys are unique.
+
+Reply with the complete updated module in one Python code block. Keep all existing names and behaviour unless the task says otherwise.'''
+
+reference = '''
+```python
+
+def paginate(items, page, per_page=10):
+    if page < 1 or per_page < 1: raise ValueError("x")
+    total_pages = max(1, -(-len(items) // per_page)); start = (page - 1) * per_page
+    return items[start:start + per_page], total_pages
+def paginate_cursor(items, cursor=None, limit=10, key="id"):
+    if limit < 1: raise ValueError("limit")
+    s = sorted(items, key=lambda r: r[key])
+    if cursor is not None: s = [r for r in s if r[key] > cursor]
+    page = s[:limit]
+    return page, (page[-1][key] if len(s) > limit else None)
+```'''
+
+[scoring]
+method = "checks"
+source = '''
+
+"""Pagination over a list of dict records."""
+
+
+def paginate(items, page, per_page=10):
+    """Page numbers start at 1. Returns (records, total_pages)."""
+    if page < 1 or per_page < 1:
+        raise ValueError("page and per_page must be >= 1")
+    total_pages = max(1, -(-len(items) // per_page))
+    start = (page - 1) * per_page
+    return items[start:start + per_page], total_pages
+'''
+checks = [
+  "paginate([{'id': i} for i in range(25)], 3) == ([{'id': 20}, {'id': 21}, {'id': 22}, {'id': 23}, {'id': 24}], 3)",
+  "paginate_cursor([{'id': 3}, {'id': 1}, {'id': 2}], limit=2) == ([{'id': 1}, {'id': 2}], 2)",
+  "paginate_cursor([{'id': 3}, {'id': 1}, {'id': 2}], cursor=2, limit=2) == ([{'id': 3}], None)",
+  "paginate_cursor([{'id': 1}, {'id': 2}], limit=2) == ([{'id': 1}, {'id': 2}], None)",
+  "paginate_cursor([], limit=5) == ([], None)",
+  "(lambda xs: (paginate_cursor(xs, limit=1), xs))([{'id': 2}, {'id': 1}])[1] == [{'id': 2}, {'id': 1}]",
+  "paginate_cursor([{'k': 'b'}, {'k': 'a'}, {'k': 'c'}], cursor='a', limit=1, key='k') == ([{'k': 'b'}], 'b')",
+  "_raises(lambda: paginate_cursor([{'id': 1}], limit=0))",
+  "paginate_cursor([{'id': 5}], cursor=9) == ([], None)",
+]

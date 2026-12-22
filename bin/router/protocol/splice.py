@@ -44,7 +44,18 @@ def as_cache_write(usage, prefilled):
     own count calls it a cache read. The tokens move from
     cache_read_input_tokens, so the three input counts keep their sum:
     Claude Code sizes its context from that sum, and a larger one can start
-    a compaction early."""
+    a compaction early.
+
+    An openai usage has no field for a write. There the tokens leave
+    prompt_tokens_details.cached_tokens, and prompt_tokens stays the whole
+    prompt."""
+    details = usage.get("prompt_tokens_details")
+    if isinstance(details, dict):
+        moved = min(prefilled or 0, details.get("cached_tokens") or 0)
+        if moved <= 0:
+            return usage
+        return dict(usage, prompt_tokens_details=dict(
+            details, cached_tokens=details["cached_tokens"] - moved))
     moved = min(prefilled or 0, usage.get("cache_read_input_tokens") or 0)
     if moved <= 0:
         return usage
@@ -55,8 +66,8 @@ def as_cache_write(usage, prefilled):
 
 
 def with_cache_write(body, prefilled):
-    """A whole anthropic reply with its usage as_cache_write, or the body
-    as it came when that changes nothing or it is not one."""
+    """A whole reply with its usage as_cache_write, or the body as it came
+    when that changes nothing or it is not one."""
     try:
         reply = json.loads(body)
     except ValueError:
@@ -223,15 +234,18 @@ def read_oai(body):
 
 class OaiUsageSplice(Splice):
     """Read the usage figures out of an openai stream as they pass. The
-    chunk carrying them has no choices, so it can be removed.
+    chunk carrying them has no choices, so it can be removed. What the read
+    pass `prefilled` leaves its cached_tokens (as_cache_write), in the chunk
+    the client gets too.
 
     The final chunk also carries `timings`, the reply's own per-request
     numbers, and every chunk carries the backend's `system_fingerprint`. Both
     are kept for the turn record."""
 
-    def __init__(self, strip=False):
+    def __init__(self, strip=False, prefilled=None):
         super().__init__()
         self.strip = strip
+        self.prefilled = prefilled
         self.usage = {}
         self.timings = {}
         self.system_fingerprint = None
@@ -251,10 +265,15 @@ class OaiUsageSplice(Splice):
             if obj.get("system_fingerprint"):
                 self.system_fingerprint = obj["system_fingerprint"]
             if obj.get("choices") == [] and obj.get("usage"):
-                self.usage = obj["usage"]
+                usage = obj["usage"]
+                self.usage = (as_cache_write(usage, self.prefilled)
+                              if isinstance(usage, dict) else usage)
                 timings = obj.get("timings")
                 if isinstance(timings, dict) and timings:
                     self.timings = timings
                 if self.strip:
                     return b""
+                if self.usage is not usage:
+                    return (b"data: " + json.dumps(
+                        dict(obj, usage=self.usage)).encode() + b"\n\n")
         return raw

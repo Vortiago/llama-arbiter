@@ -1,0 +1,66 @@
+id = "r02"
+set = "x2"
+category = "coding"
+kind = "refactor"
+language = "en"
+prompt = '''
+Here is a module:
+
+```python
+{source}
+```
+
+Task: Refactor this module to remove the duplicated code: add one private helper `_fmt_person(u)` that both public functions call. Behaviour must not change.
+
+Reply with the complete updated module in one Python code block. Keep all existing names and behaviour unless the task says otherwise.'''
+
+reference = '''
+```python
+
+def _fmt_person(u):
+    name = (u.get("first", "") + " " + u.get("last", "")).strip() or "(no name)"
+    email = u.get("email", "").strip().lower()
+    line = name + (" <" + email + ">" if email else "")
+    return line + (" [disabled]" if u.get("disabled") else "")
+def fmt_user(u):
+    return _fmt_person(u)
+def fmt_admin(u):
+    return _fmt_person(u) + " (admin: " + ", ".join(sorted(u.get("roles", []))) + ")"
+```'''
+
+[scoring]
+method = "checks"
+setup = '''
+_USERS = [{}, {"first": "Ada", "last": "L", "email": " ADA@Example.ORG ", "roles": ["b", "a"]},
+          {"first": "", "last": "", "disabled": True}, {"last": "Solo", "email": "", "roles": []},
+          {"first": "Kari", "disabled": 1, "email": "k@y"}]
+'''
+source = '''
+
+def fmt_user(u):
+    name = (u.get("first", "") + " " + u.get("last", "")).strip() or "(no name)"
+    email = u.get("email", "").strip().lower()
+    line = name
+    if email:
+        line += " <" + email + ">"
+    if u.get("disabled"):
+        line += " [disabled]"
+    return line
+
+
+def fmt_admin(u):
+    name = (u.get("first", "") + " " + u.get("last", "")).strip() or "(no name)"
+    email = u.get("email", "").strip().lower()
+    line = name
+    if email:
+        line += " <" + email + ">"
+    if u.get("disabled"):
+        line += " [disabled]"
+    return line + " (admin: " + ", ".join(sorted(u.get("roles", []))) + ")"
+'''
+checks = [
+  "_same(fmt_user, _orig.fmt_user, [(u,) for u in _USERS])",
+  "_same(fmt_admin, _orig.fmt_admin, [(u,) for u in _USERS])",
+  "_calls(_SRC, 'fmt_user', '_fmt_person') and _calls(_SRC, 'fmt_admin', '_fmt_person')",
+  "_func_lines(_SRC, 'fmt_admin') <= 5",
+]

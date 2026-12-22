@@ -1,4 +1,4 @@
-From 83d0f43ee5ee83e9f1373b24f3658174461f23f1 Mon Sep 17 00:00:00 2001
+From 43ea23920cd68345527b266b0b9762784deb123c Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Wed, 2 Dec 2026 22:18:51 +0800
 Subject: [PATCH] dflash : slice output rows in draft graphs to fix reserve
@@ -33,10 +33,10 @@ with n_ubatch = 512, n_draft_max = 15).
  6 files changed, 49 insertions(+), 17 deletions(-)
 
 diff --git a/src/llama-model.cpp b/src/llama-model.cpp
-index 0d41abe18..876f45e95 100644
+index 23b38e494..2e1804d33 100644
 --- a/src/llama-model.cpp
 +++ b/src/llama-model.cpp
-@@ -4200,8 +4200,7 @@ bool llama_model_has_encoder(const llama_model * model) {
+@@ -4218,8 +4218,7 @@ bool llama_model_has_encoder(const llama_model * model) {
          case LLM_ARCH_T5:
          case LLM_ARCH_T5ENCODER:
          case LLM_ARCH_COHERE_ASR_V2:
@@ -218,10 +218,10 @@ index a60780d6a..67d3a5192 100644
      build_logits(cur);
  
 diff --git a/src/models/models.h b/src/models/models.h
-index 4c05b7d78..04f614d7e 100644
+index 39a2c11ad..2daee4f3b 100644
 --- a/src/models/models.h
 +++ b/src/models/models.h
-@@ -1689,7 +1689,7 @@ struct llama_model_dflash : public llama_model_base {
+@@ -1695,7 +1695,7 @@ struct llama_model_dflash : public llama_model_base {
          void          build_inject_ctx_mix();
          void          store_inject_kv(ggml_tensor * Kcur, ggml_tensor * Vcur, int il);
          ggml_tensor * build_inp_tokens();

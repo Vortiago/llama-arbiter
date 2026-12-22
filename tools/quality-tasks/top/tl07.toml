@@ -1,0 +1,15 @@
+id = "tl07"
+set = "top"
+category = "coding"
+kind = "longctx"
+language = "en"
+prompt = "Below is source code from an HTTP router for local LLM backends. Answer the question at the end from the code.\n\n{corpus}\n\nQuestion: A model's effort_map comes from the text \"medium=high, xhigh=xhigh, max=xhigh\". `with_template_effort` gets these five request bodies, in turn: (a) path /v1/chat/completions, body {\"reasoning_effort\": \"max\", \"chat_template_kwargs\": {\"reasoning_effort\": \"low\"}}; (b) path /v1/messages, body {\"output_config\": {\"effort\": \"high\"}}; (c) path /v1/messages, body {\"output_config\": {\"effort\": \"medium\"}, \"chat_template_kwargs\": {\"reasoning_effort\": \"low\"}}; (d) path /v1/chat/completions, body {\"reasoning_effort\": \"none\"}; (e) path /v1/messages, body {\"output_config\": {\"effort\": \"medium\"}}. For each, what is the value of chat_template_kwargs.reasoning_effort in the body it returns? Answer with five values in order, comma separated, writing unset where the key is absent.\n\nEnd with one line `ANSWER: <answer>`."
+reference = "x\nANSWER: xhigh, unset, low, unset, high"
+
+[corpus]
+file = "top/corpus/router-532a3c8e.txt"
+sha256 = "e54f36223101e3b68f4b89fb475f67e1820a50bebf2c4583a4801fe293cfaa02"
+
+[scoring]
+method = "answer"
+want = ["xhigh, unset, low, unset, high"]

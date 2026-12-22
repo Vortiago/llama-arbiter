@@ -1,4 +1,4 @@
-From 9d6a66a7569ec92e872333b623e33710e9a114c6 Mon Sep 17 00:00:00 2001
+From 43320c74a9eb41831e57d9aef36ccc59e61cf69a Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Wed, 7 Oct 2026 12:46:27 +0200
 Subject: [PATCH] cuda: skip a stream synchronize when nothing was submitted
@@ -76,7 +76,7 @@ index 5d581c081..902e7796d 100644
              ggml_cuda_set_device(device);
              CUBLAS_CHECK(cublasCreate(&cublas_handles[device][curr_stream_no]));
 diff --git a/ggml/src/ggml-cuda/ggml-cuda.cu b/ggml/src/ggml-cuda/ggml-cuda.cu
-index a9a4d8625..212020f73 100644
+index dae89f566..87459793b 100644
 --- a/ggml/src/ggml-cuda/ggml-cuda.cu
 +++ b/ggml/src/ggml-cuda/ggml-cuda.cu
 @@ -2454,7 +2454,7 @@ static void ggml_backend_cuda_synchronize(ggml_backend_t backend) {

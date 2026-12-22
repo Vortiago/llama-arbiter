@@ -1,4 +1,4 @@
-From 0ab03110c62726d57fb9581f6719cde0a6bf8013 Mon Sep 17 00:00:00 2001
+From f51407d8251c714db67e99a0989799d22e0c87a3 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Mon, 5 Oct 2026 21:37:17 +0200
 Subject: [PATCH] refactor(ggml-cpu): name the live-cell test of the sparse
@@ -24,7 +24,7 @@ Claude-Session: https://claude.ai/code/session_01PSPFwkoM7cKXVVQWfzQpjs
  1 file changed, 15 insertions(+), 7 deletions(-)
 
 diff --git a/ggml/src/ggml-cpu/ops.cpp b/ggml/src/ggml-cpu/ops.cpp
-index 5e3f423e8..3fb7ec814 100644
+index 79b7bb532..f9c327e97 100644
 --- a/ggml/src/ggml-cpu/ops.cpp
 +++ b/ggml/src/ggml-cpu/ops.cpp
 @@ -9736,18 +9736,23 @@ static int64_t ggml_fa_sparse_n_head_blocks(int64_t rk2) {

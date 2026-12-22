@@ -14,6 +14,8 @@ whole turn run with no socket.
                            relayed, or None
     system_fingerprint     what the backend that replied says it is, or None
     went                   why the client stopped waiting, once alive() is False
+    wait                   a Wait: what the request waited for before a
+                           backend took it. The card and the turn add to it
     alive()                False once the client has gone
     open(opening)          start the stream, with its protocol's opening event
     settle()               stop the keep-alive. Twice is safe
@@ -32,6 +34,7 @@ whole turn run with no socket.
 """
 
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import cached_property
 
@@ -135,7 +138,9 @@ def name_conversation(ask):
     """Which conversation this turn belongs to, and how the router knew it.
 
     The conversation the client named beats a guess from the prompt, and
-    covers /v1/messages, where the system prompt is a separate field.
+    covers /v1/messages, where the system prompt is a separate field. Read it
+    as Ask.naming, which decides once per request: a request that waits for
+    the card is named for the card's queue and again for its pool.
     """
     if ask.conv:
         return ask.conv, "header"
@@ -144,6 +149,36 @@ def name_conversation(ask):
         return named, "cache_key"
     named = conversation_id(ask.fields)
     return named, ("hash" if named else "none")
+
+
+class Wait:
+    """What one request waited for before a backend took it: its place in
+    a queue, and model swaps. Seconds."""
+
+    def __init__(self):
+        self.queue = 0.0
+        self.swap = 0.0
+
+    def add(self, queue, swap=0.0):
+        self.queue += queue
+        self.swap += swap
+
+    @contextmanager
+    def timed(self, swap_clock):
+        """Add the time spent inside. What swap_clock(), the seconds spent
+        swapping so far, grew by meanwhile is swap; the rest is queue."""
+        began, swapped = time.monotonic(), swap_clock()
+        try:
+            yield
+        finally:
+            waited = time.monotonic() - began
+            swap = min(waited, swap_clock() - swapped)
+            self.add(waited - swap, swap)
+
+    def fields(self):
+        """Milliseconds, as the request event and the reply headers give them."""
+        queue, swap = round(1000 * self.queue), round(1000 * self.swap)
+        return {"queue_ms": queue, "swap_ms": swap, "wait_ms": queue + swap}
 
 
 @dataclass(frozen=True)
@@ -172,6 +207,8 @@ class Ask:
         look and never again: a body is megabytes. Every step of the turn
         reads this one, so nothing may change it."""
         return fields_of(self.body)
+
+    naming = cached_property(name_conversation)
 
 
 class Turn:
@@ -214,7 +251,7 @@ class Turn:
         if not largest:
             return client.fail(503, "no backend is up yet")
 
-        conv, conv_source = name_conversation(ask)
+        conv, conv_source = ask.naming
         work = "typed" if ask.plan else None
         # The backend has never heard of the router's typed path.
         up_path = SYSTEMONE_UP if ask.plan else ask.path
@@ -272,6 +309,7 @@ class Turn:
             # dropped.
             waited_on = pool.waiting.end(ticket)
         waited = time.time() - start
+        client.wait.add(waited)
         if not got:
             # Only if this turn held it: Flow is keyed by conversation,
             # so otherwise this deletes the running turn's row.
@@ -434,6 +472,7 @@ class Turn:
                               backend=be["name"], started=started,
                               took=round(took, 3), waited=round(waited, 3),
                               left=left or None, **read, **record,
+                              **client.wait.fields(),
                               tool_errors=errors, **client.facts,
                               **(client.reply_facts or {}))
             # Only POST reaches a turn: the handler refuses every other method

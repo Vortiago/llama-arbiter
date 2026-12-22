@@ -1,0 +1,13 @@
+id = "h10"
+set = "h"
+category = "math"
+kind = "math"
+language = "en"
+prompt = '''
+The look-and-say sequence starts 1, 11, 21, 1211, 111221, ... (term 1 is '1'). How many digits does term 10 have?
+
+End your reply with one line of the form `ANSWER: <answer>`, and nothing after it.'''
+
+[scoring]
+method = "answer"
+want = ["20"]

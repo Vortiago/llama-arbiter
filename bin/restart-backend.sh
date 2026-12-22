@@ -32,6 +32,14 @@ read -r _ port script rest <<<"$row"
 # shellcheck disable=SC2206  # rest is a list of VAR=value words, by design
 env=($rest "${sweep[@]}")
 
+# shellcheck disable=SC2086
+row_on_card $rest
+case $? in
+  1) echo "$name is not on the card ($(card_model) is). The next swap starts it from the table."
+     exit 0 ;;
+  2) die "no card model, so $name is left alone" ;;
+esac
+
 echo "draining $name (this waits for work already running)..."
 # mktemp, not /tmp/drain.$$: curl -o follows a symlink planted at a guessable
 # name, and the reply then lands wherever that link points.

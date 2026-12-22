@@ -1,0 +1,55 @@
+id = "f03"
+set = "x2"
+category = "coding"
+kind = "feature"
+language = "en"
+prompt = '''
+Here is a module:
+
+```python
+{source}
+```
+
+Task: Change `pick_backend(backends, model, exclude=())`: skip backends whose name is in `exclude`; among the rest pick the lowest `pref`, then the lowest `busy`, then the alphabetically first `name`. Backends with `busy` >= a new optional key `slots` (default 1 when the key is missing) are full and skipped, unless every eligible backend is full, in which case pick among the full ones by the same order.
+
+Reply with the complete updated module in one Python code block. Keep all existing names and behaviour unless the task says otherwise.'''
+
+reference = '''
+```python
+
+def pick_backend(backends, model, exclude=()):
+    el = [b for b in backends if b["up"] and b["model"] == model and b["name"] not in exclude]
+    free = [b for b in el if b["busy"] < b.get("slots", 1)]
+    pool = free or el
+    if not pool: return None
+    return min(pool, key=lambda b: (b["pref"], b["busy"], b["name"]))["name"]
+```'''
+
+[scoring]
+method = "checks"
+source = '''
+
+"""Pick a backend for a request."""
+
+
+def pick_backend(backends, model):
+    """backends: list of dicts with name, model, up (bool), busy (int), pref (int).
+    Return the name of an up backend serving `model` with the lowest pref, or None."""
+    best = None
+    for b in backends:
+        if not b["up"] or b["model"] != model:
+            continue
+        if best is None or b["pref"] < best["pref"]:
+            best = b
+    return best["name"] if best else None
+'''
+checks = [
+  "pick_backend([], 'm') is None",
+  "pick_backend([{'name':'a','model':'m','up':True,'busy':0,'pref':1},{'name':'b','model':'m','up':True,'busy':0,'pref':0}], 'm') == 'b'",
+  "pick_backend([{'name':'b','model':'m','up':True,'busy':0,'pref':0,'slots':2},{'name':'a','model':'m','up':True,'busy':1,'pref':0,'slots':2}], 'm') == 'b'",
+  "pick_backend([{'name':'b','model':'m','up':True,'busy':0,'pref':0},{'name':'a','model':'m','up':True,'busy':0,'pref':0}], 'm') == 'a'",
+  "pick_backend([{'name':'a','model':'m','up':True,'busy':0,'pref':0}], 'm', exclude={'a'}) is None",
+  "pick_backend([{'name':'a','model':'m','up':True,'busy':1,'pref':0},{'name':'z','model':'m','up':True,'busy':0,'pref':5}], 'm') == 'z'",
+  "pick_backend([{'name':'a','model':'m','up':True,'busy':3,'pref':0,'slots':2},{'name':'b','model':'m','up':True,'busy':2,'pref':0,'slots':2}], 'm') == 'b'",
+  "pick_backend([{'name':'a','model':'m','up':False,'busy':0,'pref':0},{'name':'b','model':'x','up':True,'busy':0,'pref':0}], 'm') is None",
+]

@@ -1,0 +1,94 @@
+From 68f74e6f8fdc4da23692e4b3923002fee7a1e0dc Mon Sep 17 00:00:00 2001
+From: Vortiago <atle@havso.net>
+Date: Fri, 18 Dec 2026 23:11:56 +0100
+Subject: [PATCH] tests: CPU dist after backend min_p gets only the finite
+ candidates (fails: all vocab)
+
+With min_p on the backend and dist on the CPU (no top-k), the backend hands
+over every logit. The CPU chain should see only the finite ones and pick
+the token a dist over all the logits picks.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01NqzAHJXsGE4PcbK3NPrPXL
+---
+ tests/test-backend-sampler.cpp | 60 ++++++++++++++++++++++++++++++++++
+ 1 file changed, 60 insertions(+)
+
+diff --git a/tests/test-backend-sampler.cpp b/tests/test-backend-sampler.cpp
+index a8b5f5a9f..258f29050 100644
+--- a/tests/test-backend-sampler.cpp
++++ b/tests/test-backend-sampler.cpp
+@@ -896,6 +896,65 @@ static void test_dist_and_cpu(const test_params & params) {
+     printf("backend dist & cpu sampling test PASSED\n");
+ }
+ 
++// min_p on the backend, dist on the CPU (no top-k): the backend hands over every logit, -inf for the tokens min_p
++// dropped. The CPU chain gets only the finite ones, and picks the token a dist over all the logits picks.
++static void test_min_p_cpu_dist(const test_params & params) {
++    const int seq_id = 0;
++
++    common_params_sampling sp;
++    sp.seed             = 88;
++    sp.temp             = 1.0f;
++    sp.min_p            = 0.05f;
++    sp.samplers         = {COMMON_SAMPLER_TYPE_MIN_P};
++    sp.backend_sampling = true;
++
++    common_sampler_ptr smpl(common_sampler_init(params.model.get(), sp));
++    std::vector<llama_sampler_seq_config> configs = {{ seq_id, common_sampler_get(smpl.get()) }};
++
++    test_context test_ctx(params, configs);
++    GGML_ASSERT(test_ctx.decode({{seq_id, "Write a Python function"}}));
++
++    for (int step = 0; step < 4; ++step) {
++        const int32_t idx = test_ctx.idx_for_seq(seq_id);
++
++        const uint32_t      n      = llama_get_sampled_logits_count_ith(test_ctx.ctx.get(), idx);
++        const float       * logits = llama_get_sampled_logits_ith(test_ctx.ctx.get(), idx);
++        const llama_token * ids    = llama_get_sampled_candidates_ith(test_ctx.ctx.get(), idx);
++        GGML_ASSERT(n == (uint32_t) test_ctx.n_vocab);
++
++        // the reference: a dist with the same seed and the same accepted count, over all the logits
++        std::vector<llama_token_data> all(n);
++        uint32_t n_finite = 0;
++        for (uint32_t i = 0; i < n; ++i) {
++            all[i] = llama_token_data{ids[i], logits[i], 0.0f};
++            n_finite += std::isfinite(logits[i]);
++        }
++        GGML_ASSERT(n_finite > 0 && n_finite < n);
++        llama_sampler_ptr ref(llama_sampler_init_dist(sp.seed));
++        for (int i = 0; i < step; ++i) {
++            llama_sampler_accept(ref.get(), 0);
++        }
++        llama_token_data_array all_p = { all.data(), all.size(), -1, false };
++        llama_sampler_apply(ref.get(), &all_p);
++        const llama_token expected = all_p.data[all_p.selected].id;
++
++        const llama_token token = common_sampler_sample(smpl.get(), test_ctx.ctx.get(), idx);
++        const auto * cand = common_sampler_get_candidates(smpl.get(), false);
++        printf("min_p cpu dist step %d: %u finite of %u, cpu candidates %zu, token %d (expected %d)\n",
++               step, n_finite, n, cand->size, token, expected);
++        GGML_ASSERT(cand->size == n_finite);
++        for (size_t i = 0; i < cand->size; ++i) {
++            GGML_ASSERT(std::isfinite(cand->data[i].logit));
++        }
++        GGML_ASSERT(token == expected);
++
++        common_sampler_accept(smpl.get(), token, true);
++        GGML_ASSERT(test_ctx.decode_token(token));
++    }
++
++    printf("min_p backend, dist cpu test PASSED\n");
++}
++
+ static void test_logit_bias(const test_params & params) {
+     const auto * model = params.model.get();
+     const auto * vocab = llama_model_get_vocab(model);
+@@ -2168,6 +2227,7 @@ static const backend_test_case BACKEND_TESTS[] = {
+     { "test_top_k",                  test_top_k,                  true },
+     { "test_top_p",                  test_top_p,                  true },
+     { "test_min_p",                  test_min_p,                  true },
++    { "test_min_p_cpu_dist",         test_min_p_cpu_dist,         true },
+     { "test_logit_bias",             test_logit_bias,             true },
+     { "test_penalties",              test_penalties,              true },
+     // multiple sequences

@@ -1,0 +1,88 @@
+id = "g01"
+set = "top"
+category = "coding"
+kind = "feature"
+language = "en"
+prompt = "Here is a module:\n\n```python\n{source}\n```\n\nTask: Implement `resolve` and `apply_patch` following RFC 6901 (JSON Pointer) and RFC 6902 (JSON Patch), with these rules:\n- Pointers: \"\" is the whole document; otherwise a pointer starts with \"/\" and each token unescapes \"~1\" to \"/\" and then \"~0\" to \"~\"; a \"~\" followed by anything other than 0 or 1 is invalid. A key may be the empty string.\n- Array tokens are decimal numbers without leading zeros (\"0\" is fine, \"01\" is not), and must be an existing index. The token \"-\" (one past the end) is only valid as the target of an add (it appends) and is an error everywhere else.\n- Operations: add, remove, replace, move, copy, test, with the RFC 6902 meaning. add on an existing object key replaces its value; add into an array inserts at the index (index == length is allowed); add or replace at \"\" replaces the whole document; removing \"\" is an error. replace and remove need the target to exist; an add needs its parent to exist.\n- move: \"from\" must exist; moving a value into one of its own children is an error; moving a location onto itself does nothing. copy and add store a deep copy, so later changes to the patch value or to the source do not leak in.\n- test compares with JSON equality: numbers compare by value (1 equals 1.0), but booleans are not numbers (true does not equal 1, false does not equal 0); objects compare key by key regardless of order, arrays element by element in order.\n- A missing \"op\" or \"path\", a missing \"value\" (add, replace, test) or \"from\" (move, copy), or an unknown op is an error.\n- Every error raises PatchError. apply_patch never changes its input `doc`, also when it raises part-way through a patch.\n\nReply with the complete updated module in one Python code block. Keep all existing names and behaviour unless the task says otherwise."
+reference = "```python\nimport copy\n\n\nclass PatchError(ValueError):\n    pass\n\n\ndef _tokens(pointer):\n    if pointer == \"\":\n        return []\n    if not isinstance(pointer, str) or not pointer.startswith(\"/\"):\n        raise PatchError(f\"bad pointer {pointer!r}\")\n    out = []\n    for t in pointer[1:].split(\"/\"):\n        i = 0\n        s = \"\"\n        while i < len(t):\n            if t[i] == \"~\":\n                if i + 1 < len(t) and t[i + 1] in \"01\":\n                    s += \"~\" if t[i + 1] == \"0\" else \"/\"\n                    i += 2\n                    continue\n                raise PatchError(\"bad escape\")\n            s += t[i]\n            i += 1\n        out.append(s)\n    return out\n\n\ndef _index(tok, n, allow_end):\n    if tok == \"-\" and allow_end:\n        return n\n    if not tok.isdigit() or (len(tok) > 1 and tok[0] == \"0\"):\n        raise PatchError(f\"bad index {tok!r}\")\n    i = int(tok)\n    if i > n or (i == n and not allow_end):\n        raise PatchError(\"index out of range\")\n    return i\n\n\ndef resolve(doc, pointer):\n    cur = doc\n    for t in _tokens(pointer):\n        if isinstance(cur, dict):\n            if t not in cur:\n                raise PatchError(\"missing key\")\n            cur = cur[t]\n        elif isinstance(cur, list):\n            cur = cur[_index(t, len(cur), False)]\n        else:\n            raise PatchError(\"not a container\")\n    return cur\n\n\ndef _parent(doc, pointer):\n    toks = _tokens(pointer)\n    if not toks:\n        raise PatchError(\"root\")\n    return resolve(doc, \"\".join(\"/\" + t.replace(\"~\", \"~0\").replace(\"/\", \"~1\") for t in toks[:-1])), toks[-1]\n\n\ndef _add(doc, path, value):\n    if path == \"\":\n        return value\n    par, k = _parent(doc, path)\n    if isinstance(par, dict):\n        par[k] = value\n    elif isinstance(par, list):\n        par.insert(_index(k, len(par), True), value)\n    else:\n        raise PatchError(\"not a container\")\n    return doc\n\n\ndef _remove(doc, path):\n    if path == \"\":\n        raise PatchError(\"cannot remove root\")\n    par, k = _parent(doc, path)\n    if isinstance(par, dict):\n        if k not in par:\n            raise PatchError(\"missing\")\n        return doc, par.pop(k)\n    if isinstance(par, list):\n        return doc, par.pop(_index(k, len(par), False))\n    raise PatchError(\"not a container\")\n\n\ndef _eq(a, b):\n    if isinstance(a, bool) or isinstance(b, bool):\n        return type(a) is type(b) and a == b\n    if isinstance(a, (int, float)) and isinstance(b, (int, float)):\n        return a == b\n    if isinstance(a, dict) and isinstance(b, dict):\n        return a.keys() == b.keys() and all(_eq(a[k], b[k]) for k in a)\n    if isinstance(a, list) and isinstance(b, list):\n        return len(a) == len(b) and all(_eq(x, y) for x, y in zip(a, b))\n    return type(a) is type(b) and a == b\n\n\ndef apply_patch(doc, ops):\n    doc = copy.deepcopy(doc)\n    for op in ops:\n        if not isinstance(op, dict) or \"op\" not in op or \"path\" not in op:\n            raise PatchError(\"bad op\")\n        o, path = op[\"op\"], op[\"path\"]\n        if o in (\"add\", \"replace\", \"test\") and \"value\" not in op:\n            raise PatchError(\"missing value\")\n        if o in (\"move\", \"copy\") and \"from\" not in op:\n            raise PatchError(\"missing from\")\n        if o == \"add\":\n            doc = _add(doc, path, copy.deepcopy(op[\"value\"]))\n        elif o == \"remove\":\n            doc, _ = _remove(doc, path)\n        elif o == \"replace\":\n            resolve(doc, path)\n            if path == \"\":\n                doc = copy.deepcopy(op[\"value\"])\n            else:\n                doc, _ = _remove(doc, path)\n                doc = _add(doc, path, copy.deepcopy(op[\"value\"]))\n        elif o == \"move\":\n            frm = op[\"from\"]\n            if frm == path:\n                resolve(doc, frm)\n                continue\n            if path.startswith(frm + \"/\"):\n                raise PatchError(\"move into own child\")\n            doc, v = _remove(doc, frm)\n            doc = _add(doc, path, v)\n        elif o == \"copy\":\n            doc = _add(doc, path, copy.deepcopy(resolve(doc, op[\"from\"])))\n        elif o == \"test\":\n            if not _eq(resolve(doc, path), op[\"value\"]):\n                raise PatchError(\"test failed\")\n        else:\n            raise PatchError(f\"unknown op {o!r}\")\n    return doc\n```"
+
+[scoring]
+method = "checks"
+source = '''
+"""JSON Pointer (RFC 6901) and JSON Patch (RFC 6902) on plain Python data
+(dict, list, str, int, float, bool, None)."""
+
+
+class PatchError(ValueError):
+    """Raised for every invalid pointer, invalid operation or failed test."""
+
+
+def resolve(doc, pointer):
+    """Return the value that `pointer` refers to in `doc`."""
+    raise NotImplementedError
+
+
+def apply_patch(doc, ops):
+    """Apply the list of operations `ops` and return the new document.
+    `doc` itself is never changed."""
+    raise NotImplementedError
+'''
+timeout = 60
+checks = [
+  "resolve({'foo': ['bar', 'baz'], '': 0, 'a/b': 1, 'c%d': 2, 'e^f': 3, 'g|h': 4, 'i\\\\j': 5, 'k\"l': 6, ' ': 7, 'm~n': 8}, '') == {'foo': ['bar', 'baz'], '': 0, 'a/b': 1, 'c%d': 2, 'e^f': 3, 'g|h': 4, 'i\\\\j': 5, 'k\"l': 6, ' ': 7, 'm~n': 8}",
+  "resolve({'foo': ['bar', 'baz'], '': 0, 'a/b': 1, 'c%d': 2, 'e^f': 3, 'g|h': 4, 'i\\\\j': 5, 'k\"l': 6, ' ': 7, 'm~n': 8}, '/foo') == ['bar', 'baz']",
+  "resolve({'foo': ['bar', 'baz'], '': 0, 'a/b': 1, 'c%d': 2, 'e^f': 3, 'g|h': 4, 'i\\\\j': 5, 'k\"l': 6, ' ': 7, 'm~n': 8}, '/foo/0') == 'bar'",
+  "resolve({'foo': ['bar', 'baz'], '': 0, 'a/b': 1, 'c%d': 2, 'e^f': 3, 'g|h': 4, 'i\\\\j': 5, 'k\"l': 6, ' ': 7, 'm~n': 8}, '/') == 0",
+  "resolve({'foo': ['bar', 'baz'], '': 0, 'a/b': 1, 'c%d': 2, 'e^f': 3, 'g|h': 4, 'i\\\\j': 5, 'k\"l': 6, ' ': 7, 'm~n': 8}, '/a~1b') == 1",
+  "resolve({'foo': ['bar', 'baz'], '': 0, 'a/b': 1, 'c%d': 2, 'e^f': 3, 'g|h': 4, 'i\\\\j': 5, 'k\"l': 6, ' ': 7, 'm~n': 8}, '/m~0n') == 8",
+  "resolve({'foo': ['bar', 'baz'], '': 0, 'a/b': 1, 'c%d': 2, 'e^f': 3, 'g|h': 4, 'i\\\\j': 5, 'k\"l': 6, ' ': 7, 'm~n': 8}, '/ ') == 7",
+  "resolve({'~1': 'x', '/': 'y'}, '/~01') == 'x'",
+  "resolve({'a': {'b': {'c': [1, {'d': None}]}}}, '/a/b/c/1/d') is None",
+  "issubclass(PatchError, ValueError)",
+  "_raises(lambda: resolve({'a': 1}, 'a'), PatchError)",
+  "_raises(lambda: resolve({'a': 1}, '/b'), PatchError)",
+  "_raises(lambda: resolve([1, 2], '/2'), PatchError)",
+  "_raises(lambda: resolve([1, 2], '/01'), PatchError)",
+  "_raises(lambda: resolve([1, 2], '/-'), PatchError)",
+  "_raises(lambda: resolve({'a': 1}, '/a/b'), PatchError)",
+  "_raises(lambda: resolve({'a~': 1}, '/a~'), PatchError)",
+  "_raises(lambda: resolve({'a': 1}, '/~2'), PatchError)",
+  "apply_patch({'a': 1}, [{'op': 'add', 'path': '/b', 'value': 2}]) == {'a': 1, 'b': 2}",
+  "apply_patch({'a': 1}, [{'op': 'add', 'path': '/a', 'value': 9}]) == {'a': 9}",
+  "apply_patch([1, 2], [{'op': 'add', 'path': '/1', 'value': 5}]) == [1, 5, 2]",
+  "apply_patch([1, 2], [{'op': 'add', 'path': '/-', 'value': 5}]) == [1, 2, 5]",
+  "apply_patch([1, 2], [{'op': 'add', 'path': '/2', 'value': 5}]) == [1, 2, 5]",
+  "_raises(lambda: apply_patch([1, 2], [{'op': 'add', 'path': '/3', 'value': 5}]), PatchError)",
+  "_raises(lambda: apply_patch({}, [{'op': 'add', 'path': '/a/b', 'value': 5}]), PatchError)",
+  "apply_patch({'a': 1}, [{'op': 'add', 'path': '', 'value': [1]}]) == [1]",
+  "apply_patch({}, [{'op': 'add', 'path': '/x', 'value': None}]) == {'x': None}",
+  "_raises(lambda: apply_patch({}, [{'op': 'add', 'path': '/x'}]), PatchError)",
+  "apply_patch({'a': 1, 'b': 2}, [{'op': 'remove', 'path': '/a'}]) == {'b': 2}",
+  "apply_patch([1, 2, 3], [{'op': 'remove', 'path': '/1'}]) == [1, 3]",
+  "_raises(lambda: apply_patch({'a': 1}, [{'op': 'remove', 'path': '/b'}]), PatchError)",
+  "_raises(lambda: apply_patch([1], [{'op': 'remove', 'path': '/-'}]), PatchError)",
+  "apply_patch({'a': 1}, [{'op': 'replace', 'path': '/a', 'value': [2]}]) == {'a': [2]}",
+  "apply_patch([1, 2], [{'op': 'replace', 'path': '/0', 'value': 9}]) == [9, 2]",
+  "_raises(lambda: apply_patch({'a': 1}, [{'op': 'replace', 'path': '/b', 'value': 2}]), PatchError)",
+  "apply_patch({'a': 1}, [{'op': 'replace', 'path': '', 'value': 'x'}]) == 'x'",
+  "apply_patch({'a': {'b': 1}, 'c': {}}, [{'op': 'move', 'from': '/a/b', 'path': '/c/d'}]) == {'a': {}, 'c': {'d': 1}}",
+  "apply_patch([1, 2, 3, 4], [{'op': 'move', 'from': '/1', 'path': '/3'}]) == [1, 3, 4, 2]",
+  "apply_patch({'a': 1}, [{'op': 'move', 'from': '/a', 'path': '/a'}]) == {'a': 1}",
+  "_raises(lambda: apply_patch({'a': {'b': 1}}, [{'op': 'move', 'from': '/a', 'path': '/a/b/c'}]), PatchError)",
+  "_raises(lambda: apply_patch({'a': 1}, [{'op': 'move', 'from': '/x', 'path': '/y'}]), PatchError)",
+  "apply_patch({'a': [1]}, [{'op': 'copy', 'from': '/a', 'path': '/b'}, {'op': 'add', 'path': '/b/-', 'value': 2}]) == {'a': [1], 'b': [1, 2]}",
+  "_raises(lambda: apply_patch({'a': 1}, [{'op': 'copy', 'path': '/b'}]), PatchError)",
+  "apply_patch({'a': [1, {'b': 'x'}]}, [{'op': 'test', 'path': '/a', 'value': [1, {'b': 'x'}]}]) == {'a': [1, {'b': 'x'}]}",
+  "apply_patch({'a': 1}, [{'op': 'test', 'path': '/a', 'value': 1.0}]) == {'a': 1}",
+  "_raises(lambda: apply_patch({'a': 1}, [{'op': 'test', 'path': '/a', 'value': True}]), PatchError)",
+  "_raises(lambda: apply_patch({'a': 0}, [{'op': 'test', 'path': '/a', 'value': False}]), PatchError)",
+  "_raises(lambda: apply_patch({'a': 'x'}, [{'op': 'test', 'path': '/a', 'value': 'y'}]), PatchError)",
+  "_raises(lambda: apply_patch({'a': [1, 2]}, [{'op': 'test', 'path': '/a', 'value': [2, 1]}]), PatchError)",
+  "apply_patch({'a': None}, [{'op': 'test', 'path': '/a', 'value': None}]) == {'a': None}",
+  "_raises(lambda: apply_patch({}, [{'op': 'frob', 'path': '/a'}]), PatchError)",
+  "_raises(lambda: apply_patch({}, [{'path': '/a', 'value': 1}]), PatchError)",
+  "(lambda d: (apply_patch(d, [{'op': 'add', 'path': '/a/-', 'value': 2}]), d)[1] == {'a': [1]})({'a': [1]})",
+  "(lambda d: (_raises(lambda: apply_patch(d, [{'op': 'add', 'path': '/b', 'value': 1}, {'op': 'remove', 'path': '/zz'}])), d)[1] == {'a': [1]})({'a': [1]})",
+  "(lambda v: (lambda r: (v.append(9), r)[1] == {'x': [1]})(apply_patch({}, [{'op': 'add', 'path': '/x', 'value': v}])))([1])",
+  "apply_patch({'a': 1}, []) == {'a': 1}",
+]

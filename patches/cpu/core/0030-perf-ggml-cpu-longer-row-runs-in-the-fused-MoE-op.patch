@@ -1,4 +1,4 @@
-From fe71182c6366bb93bfeb8ad2f1eeea959ce9ea8b Mon Sep 17 00:00:00 2001
+From 2afc742c5a1bcf6d8c7b71726d9cc5c23f772630 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Thu, 8 Oct 2026 02:58:29 +0200
 Subject: [PATCH] perf(ggml-cpu): longer row runs in the fused MoE op
@@ -25,7 +25,7 @@ Claude-Session: https://claude.ai/code/session_01C6MCJC4HTKxvuGjKjqDuqQ
  1 file changed, 5 insertions(+), 4 deletions(-)
 
 diff --git a/ggml/src/ggml-cpu/ggml-cpu.c b/ggml/src/ggml-cpu/ggml-cpu.c
-index 9944e2c53..52a7c853a 100644
+index e1b9bfcdf..5a7b1eeae 100644
 --- a/ggml/src/ggml-cpu/ggml-cpu.c
 +++ b/ggml/src/ggml-cpu/ggml-cpu.c
 @@ -2332,10 +2332,11 @@ static void ggml_compute_forward_mul_mat_id(

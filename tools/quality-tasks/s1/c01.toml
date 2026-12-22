@@ -1,0 +1,24 @@
+id = "c01"
+set = "s1"
+category = "code"
+kind = "code"
+language = "en"
+prompt = '''
+Write a Python function `roman_to_int(s: str) -> int` that converts a valid Roman numeral (1 to 3999, subtractive notation) to an integer.
+
+Reply with one Python code block holding the complete solution (imports included). Do not include tests or example usage.'''
+
+[scoring]
+method = "checks"
+setup = '''
+import sys
+sys.setrecursionlimit(1500)
+from fractions import Fraction
+'''
+checks = [
+  "_eq(roman_to_int('III'), 3)",
+  "_eq(roman_to_int('LVIII'), 58)",
+  "_eq(roman_to_int('MCMXCIV'), 1994)",
+  "_eq(roman_to_int('MMMCMXCIX'), 3999)",
+  "_eq(roman_to_int('XLIX'), 49)",
+]

@@ -1,0 +1,27 @@
+id = "c08"
+set = "s1"
+category = "code"
+kind = "code"
+language = "en"
+prompt = '''
+Write a Python function `parse_duration(s: str) -> int` that parses strings like '1h30m15s', '45m', '2h', '10s' into total seconds. Units h, m, s must appear at most once each and in that order; each needs at least one digit. Raise ValueError for anything else, including the empty string.
+
+Reply with one Python code block holding the complete solution (imports included). Do not include tests or example usage.'''
+
+[scoring]
+method = "checks"
+setup = '''
+import sys
+sys.setrecursionlimit(1500)
+from fractions import Fraction
+'''
+checks = [
+  "_eq(parse_duration('1h30m15s'), 5415)",
+  "_eq(parse_duration('45m'), 2700)",
+  "_eq(parse_duration('2h5s'), 7205)",
+  "_raises(lambda: parse_duration(''), ValueError)",
+  "_raises(lambda: parse_duration('5m1h'), ValueError)",
+  "_raises(lambda: parse_duration('h'), ValueError)",
+  "_raises(lambda: parse_duration('1h1h'), ValueError)",
+  "_raises(lambda: parse_duration('10'), ValueError)",
+]
