@@ -4,6 +4,7 @@ import math, subprocess, time
 from pathlib import Path
 from collections import deque
 from ..identity import short_key
+from .disks import Disks
 
 class History:
     """Slot-seconds by phase, per history bucket. Between two polls a slot
@@ -172,12 +173,13 @@ def resident_bytes(be):
 
 
 class Machine:
-    """CPU, memory and GPU load, sampled beside the backend poll. nvidia-smi
+    """CPU, memory, disk and GPU load, sampled beside the backend poll. nvidia-smi
     costs 50 to 100 ms, so it runs as a child and is collected on a later
     pass. A missing command turns the gpu row off."""
 
     def __init__(self, nodes=None, stat=Path("/proc/stat"), gpu_cmd=GPU_CMD,
-                 gpu_poll=10.0):
+                 gpu_poll=10.0, disks=None):
+        self.disks = disks or Disks()
         self.nodes = read_nodes() if nodes is None else nodes
         self.gpu_poll = gpu_poll
         self.stat = stat
@@ -205,6 +207,7 @@ class Machine:
                 self.mem[node["id"]] = node_meminfo((node["path"] / "meminfo").read_text())
             except (OSError, TypeError):
                 pass
+        self.disks.sample(now)
         self._gpu(now)
 
     def _gpu(self, now):
@@ -271,7 +274,7 @@ class Machine:
         gpu = self.gpu if self.gpu_ok else None
         out["gpu.util"] = gpu["util"] if gpu else None
         out["gpu.vram"] = gpu["vram_used"] if gpu else None
-        return out
+        return out | self.disks.gauges()
 
     def report(self, backends):
         """Current values for the dashboard. `resident_bytes` is the most any
@@ -286,7 +289,8 @@ class Machine:
                           "cache": mem.get("cache"),
                           "resident_bytes": max([resident_bytes(be) for be in here], default=0),
                           "backends": [be["name"] for be in here]})
-        return {"nodes": nodes, "gpu": self.gpu if self.gpu_ok else None}
+        return {"nodes": nodes, "gpu": self.gpu if self.gpu_ok else None,
+                "disks": self.disks.report()}
 
 
 class Flow:

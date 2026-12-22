@@ -3,7 +3,7 @@
 import { num } from "./format.js";
 
 const NONE = "–";
-const GIB = 2 ** 30;
+const MIB = 2 ** 20, GIB = 2 ** 30;
 
 /** @typedef {number | null | undefined} Maybe */
 
@@ -44,6 +44,12 @@ export function big(n) {
 export function gib(bytes, digits = 1) {
   if (bytes == null) return NONE;
   return `${num(bytes / GIB, { minimumFractionDigits: digits, maximumFractionDigits: digits })} GiB`;
+}
+
+/** What a disk moves. @param {Maybe} perSecond bytes */
+export function speed(perSecond) {
+  if (perSecond == null) return NONE;
+  return perSecond < GIB / 10 ? `${num(Math.round(perSecond / MIB))} MiB/s` : `${gib(perSecond, 2)}/s`;
 }
 
 /** @param {number} part @param {number} whole */

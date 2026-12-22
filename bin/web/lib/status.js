@@ -31,7 +31,8 @@
 /** @typedef {{ path: string, total: number, free: number }} Mount */
 /** @typedef {{ id: number, cpu: number | null, total?: number | null, free?: number | null, cache?: number | null,
  *              resident_bytes: number }} Node */
-/** @typedef {{ nodes?: Node[], gpu?: { util: number, vram_used: number, vram_total: number } | null,
+/** Bytes a second. @typedef {{ path: string, read: number | null, write: number | null }} Disk */
+/** @typedef {{ nodes?: Node[], disks?: Disk[], gpu?: { util: number, vram_used: number, vram_total: number } | null,
  *              mounts: Record<string, Mount[]> }} Machine */
 /** @typedef {{ name: string, kind: string, bytes: number, loads?: number, conv?: string,
  *              used?: number | null, parked_at?: number | null }} CacheFile */

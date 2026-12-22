@@ -28,7 +28,7 @@ test("a node that does not say its memory has only its work", () => {
 
 test("a node whose cache is smaller than its models' weights is a fault", () => {
   const short = machine({ nodes: [node({ cache: 90 * GIB })] });
-  assert.deepEqual(gaugesOf(short, history).map((g) => g.bad), [false, false, false, true]);
+  assert.deepEqual(gaugesOf(short, history).map((g) => Boolean(g.bad)), [false, false, false, true]);
 });
 
 test("a machine with no gpu has no gpu gauges", () => {
@@ -39,4 +39,19 @@ test("a line is the share of the full height, and a gap is a gap", () => {
   assert.equal(spark([0, 100], 100), "M0.0 43.0L240.0 2.0");
   assert.equal(spark([0, null, 100], 100), "M0.0 43.0M240.0 2.0");
   assert.equal(spark([], 100), "");
+});
+
+test("each disk has a gauge, with a line for what is read and one for what is written", () => {
+  const disks = [{ path: "/mnt/fast", read: 1.5 * GIB, write: 0 }, { path: "/", read: null, write: null }];
+  const moved = { load: { "disk./mnt/fast.read": series([0], 1.5 * GIB), "disk./mnt/fast.write": series([0.75 * GIB], 0) } };
+  const [fast, root] = gaugesOf(machine({ gpu: null, nodes: [], disks }), moved);
+  assert.deepEqual([fast.name, fast.now, fast.read, fast.write], ["Disk fast", "1.50 GiB/s", "1.50 GiB/s", "0 MiB/s"]);
+  assert.deepEqual([fast.line, fast.second], ["M0.0 43.0L240.0 2.0", "M0.0 22.5L240.0 43.0"]);
+  assert.deepEqual([root.name, root.now, root.read], ["Disk /", "–", "–"]);
+});
+
+test("a slow trickle does not fill a disk's gauge", () => {
+  const disks = [{ path: "/mnt/fast", read: 1024, write: 0 }];
+  const moved = { load: { "disk./mnt/fast.read": series([1024], 1024) } };
+  assert.equal(gaugesOf(machine({ gpu: null, nodes: [], disks }), moved)[0].line, "M0.0 43.0L240.0 43.0");
 });

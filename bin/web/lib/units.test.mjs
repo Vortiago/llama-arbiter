@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { setLocale } from "./format.js";
-import { big, gib, median, progress, rate, secs, share, span } from "./units.js";
+import { big, gib, median, progress, rate, secs, share, speed, span } from "./units.js";
 
 setLocale("en");
 
@@ -26,6 +26,11 @@ test("tokens in few digits", () => {
 
 test("rates keep a decimal below 100", () => {
   assert.deepEqual([rate(27), rate(6.26), rate(412.4)], ["27.0", "6.3", "412"]);
+});
+
+test("a disk's speed, in MiB until it is a tenth of a GiB", () => {
+  assert.deepEqual([speed(0), speed(52428800), speed(107374183), speed(1610612736), speed(null)],
+    ["0 MiB/s", "50 MiB/s", "0.10 GiB/s", "1.50 GiB/s", "–"]);
 });
 
 test("bytes in GiB, and shares in percent", () => {
