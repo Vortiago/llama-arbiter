@@ -4236,7 +4236,7 @@ class TheSampleEventKeepsTheLongSeries(unittest.TestCase):
                   cache={"evictions": 2, "checkpoints": 5})
         for i in range(3):
             be["counters"]["tokens_predicted_total"] += 5
-            pool.watch._sample(100.0 + i)
+            pool.watch.samples.take(100.0 + i)
         got = self.samples()
         self.assertEqual(len(got), 1)
         self.assertEqual(got[0]["counters"]["cpu"]["tokens_predicted_total"], 10.0)
@@ -4252,7 +4252,7 @@ class TheSampleEventKeepsTheLongSeries(unittest.TestCase):
         pool = make_pool([backend("a0", 0), backend("a1", 1)], events=self.log,
                          tuning=tuning, watch=False, model="alpha")
         pool.backends[0].update(up=True)
-        pool.watch._sample(100.0)
+        pool.watch.samples.take(100.0)
         got = self.samples()[-1]
         self.assertEqual((got["model"], got["up"]), ("alpha", 1))
 
@@ -4262,7 +4262,7 @@ class TheSampleEventKeepsTheLongSeries(unittest.TestCase):
                          watch=False)
         pool.backends[0].update(up=True)
         for i in range(5):
-            pool.watch._sample(100.0 + i)
+            pool.watch.samples.take(100.0 + i)
         self.assertEqual(self.samples(), [])
 
     def test_a_counter_that_went_backwards_is_a_restart_taken_as_it_stands(self):
@@ -4273,11 +4273,11 @@ class TheSampleEventKeepsTheLongSeries(unittest.TestCase):
                          watch=False)
         be = pool.backends[0]
         be.update(up=True, counters={"tokens_predicted_total": 100.0})
-        pool.watch._sample(100.0)
+        pool.watch.samples.take(100.0)
         be["counters"]["tokens_predicted_total"] = 200.0
-        pool.watch._sample(101.0)
+        pool.watch.samples.take(101.0)
         be["counters"]["tokens_predicted_total"] = 5.0     # it restarted
-        pool.watch._sample(102.0)
+        pool.watch.samples.take(102.0)
         got = self.samples()
         self.assertEqual(got[-1]["counters"]["cpu"]["tokens_predicted_total"],
                          105.0)                            # 100 + 5
@@ -4290,12 +4290,12 @@ class TheSampleEventKeepsTheLongSeries(unittest.TestCase):
         pool = make_pool([backend("cpu", 0)], events=self.log, watch=False)
         be = pool.backends[0]
         be.update(up=True, slots_detail=[{"phase": "reading", "tg_rate": None}])
-        pool.watch._sample(100.0)
+        pool.watch.samples.take(100.0)
         pool.watch.history.push(pool.backends, 100.0)
         be["slots_detail"] = [{"phase": "generating", "tg_rate": 10.0}]
-        pool.watch._sample(105.0)
+        pool.watch.samples.take(105.0)
         pool.watch.history.push(pool.backends, 105.0)
-        charge = pool.watch.sample_charge["cpu"]
+        charge = pool.watch.samples.charge["cpu"]
         hist = pool.watch.history.rows["cpu"]["cur"]
         self.assertEqual((charge["read"], charge["gen"]), (5.0, 0.0))
         self.assertEqual((hist["read"], hist["gen"]), (5.0, 0.0))
@@ -7119,26 +7119,26 @@ class RatesCanBeReset(unittest.TestCase):
 
     def test_nothing_is_subtracted_before_a_reset(self):
         counters = {"prompt_tokens_total": 900.0, "prompt_seconds_total": 30.0}
-        self.assertEqual(self.pool.watch.since_reset(self.cpu, counters), counters)
+        self.assertEqual(self.pool.watch.rates.since_reset(self.cpu, counters), counters)
 
     def test_a_reset_makes_the_counters_start_from_now(self):
-        self.pool.watch.reset_rates({"prompt_tokens_total": 900.0,
+        self.pool.watch.rates.reset({"prompt_tokens_total": 900.0,
                                "prompt_seconds_total": 30.0})
         later = {"prompt_tokens_total": 1500.0, "prompt_seconds_total": 50.0}
-        seen = self.pool.watch.since_reset(self.cpu, later)
+        seen = self.pool.watch.rates.since_reset(self.cpu, later)
         self.assertEqual(seen["prompt_tokens_total"], 600.0)
         self.assertEqual(seen["prompt_seconds_total"], 20.0)
 
     def test_a_counter_that_went_backwards_starts_again(self):
         """The backend restarted, so its counters did too."""
-        self.pool.watch.reset_rates({"prompt_tokens_total": 900.0})
-        seen = self.pool.watch.since_reset(self.cpu, {"prompt_tokens_total": 10.0})
+        self.pool.watch.rates.reset({"prompt_tokens_total": 900.0})
+        seen = self.pool.watch.rates.since_reset(self.cpu, {"prompt_tokens_total": 10.0})
         self.assertEqual(seen["prompt_tokens_total"], 10.0)
 
     def test_it_says_when_the_count_started(self):
-        self.assertIsNone(self.pool.watch.rates_since)
-        self.pool.watch.reset_rates({})
-        self.assertIsNotNone(self.pool.watch.rates_since)
+        self.assertIsNone(self.pool.watch.rates.since)
+        self.pool.watch.rates.reset({})
+        self.assertIsNotNone(self.pool.watch.rates.since)
 
 
 class ARateNeedsEnoughToDivideBy(unittest.TestCase):

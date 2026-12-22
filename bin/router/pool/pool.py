@@ -926,7 +926,7 @@ class Pool:
             return {"backends": rows,
                     "slots_hold": held,
                     "flow": self.flow.report(),
-                    "rates_since": self.watch.rates_since,
+                    "rates_since": self.watch.rates.since,
                     "cache_choices": [dict(self.choices[c], conv=short_key(c))
                                       for c in reversed(self.choices)],
                     "machine": machine,

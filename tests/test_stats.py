@@ -32,7 +32,7 @@ def request(ts, model=None, read=0, cached=0, pre_ms=None, gen=0, tg=None, clien
 
 
 def sample(ts, model=None, seconds=60.0, up=1):
-    """As Watch._sample writes it: model, seconds and up first."""
+    """As Samples writes it: model, seconds and up first."""
     row = {"ts": ts, "event": "sample"}
     if model is not None:
         row["model"] = model
