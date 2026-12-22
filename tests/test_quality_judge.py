@@ -1,30 +1,18 @@
 """The blind pairwise judge of tools/quality-bench.py: packets, blinding,
 the verdict rules and the scores. No model is called."""
 import contextlib
-import importlib.util
 import io
 import json
-import shutil
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "tools"))
-import quality_judge as J  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_quality_bench import bench, tmp  # noqa: E402
 
-SPEC = importlib.util.spec_from_file_location("quality_bench", ROOT / "tools" / "quality-bench.py")
-bench = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(bench)
+J = bench.J
 
 LENGTH_RULE = "Do not reward length; a shorter answer that covers the same is better."
-
-
-def tmp():
-    d = tempfile.mkdtemp()
-    unittest.addModuleCleanup(shutil.rmtree, d)
-    return Path(d)
 
 
 class Rubrics(unittest.TestCase):
