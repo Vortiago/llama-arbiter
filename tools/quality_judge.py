@@ -251,7 +251,7 @@ def score(key, verdict_dir):
             continue
         try:
             vs = _read_verdicts(path)
-        except (json.JSONDecodeError, AttributeError) as e:
+        except json.JSONDecodeError as e:
             invalid[pid] = f"not JSON lines: {e}"
             continue
         if not all(isinstance(v, dict) for v in vs):
