@@ -138,6 +138,15 @@ class AViewHasItsOwnAddress(unittest.TestCase):
         self.assertEqual(self.ask("fonts/chakra-petch-600.woff2")[:2], (200, "font/woff2"))
 
 
+class TheNamesOfThisMachine(unittest.TestCase):
+    def test_router_names_adds_to_them(self):
+        own = router.own_names({})
+        self.assertIn("localhost", own)
+        self.assertEqual(router.own_names({"ROUTER_NAMES": "Box.example, gate"}) - own,
+                         {"box.example", "gate"})
+        self.assertNotIn("", own)
+
+
 class TheRightPingForTheProtocol(unittest.TestCase):
     """Each protocol has its own keep-alive, and a client only accepts its own.
 

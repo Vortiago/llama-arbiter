@@ -8,7 +8,7 @@ from .models import Models, build_models
 from .settings import Tuning
 from .store.events import EventLog
 from .store.stats import ModelStats
-from .web.handler import Handler, passed_paths
+from .web.handler import Handler, own_names, passed_paths
 from .web.server import Server, Stamped
 
 def build(env=None):
@@ -130,6 +130,7 @@ if __name__ == "__main__":
         server.stats = ModelStats(POOL.events, list(MODELS.pools), MODELS.default)
         server.stats.read_in_background()
     server.passed = passed_paths()
+    server.names = own_names()
     server.control_key = os.environ.get("ROUTER_CONTROL_KEY")
     if not server.control_key:
         print("[router] ROUTER_CONTROL_KEY is unset: drain, resume and "

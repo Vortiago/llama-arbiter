@@ -1,6 +1,7 @@
 """The public port: what it serves and what it refuses."""
 
-import hmac, http.client, http.server, io, json, os, select, socket, threading, time
+import hmac, http.client, http.server, io, ipaddress, json, os, select, socket
+import threading, time
 import urllib.parse
 from pathlib import Path
 from ..identity import client_facts, client_kind, session_key, short_key
@@ -70,13 +71,39 @@ DROP_HEADERS = {"connection", "keep-alive", "proxy-authenticate", "te", "trailer
                 "transfer-encoding", "upgrade", "content-length", "host"}
 
 
-def onward(headers):
+def own_names(env=None):
+    """The names a browser may know this machine by. ROUTER_NAMES adds to
+    them, comma separated."""
+    env = os.environ if env is None else env
+    name = socket.gethostname().lower()
+    return ({"localhost", name, f"{name}.local"}
+            | {n.strip().lower() for n in env.get("ROUTER_NAMES", "").split(",")
+               if n.strip()})
+
+
+def is_own_page(headers, names):
+    """Whether the page that asks is the router's own: it came from the
+    address it asks, and that address is this machine's. Any site can point a
+    name of its own at this machine, and then its Origin and Host agree too."""
+    try:
+        page = urllib.parse.urlsplit(headers.get("Origin") or "")
+        name = page.hostname
+    except ValueError:
+        return False
+    if not name or page.netloc.lower() != (headers.get("Host") or "").lower():
+        return False
+    try:
+        return name in names or bool(ipaddress.ip_address(name))
+    except ValueError:
+        return False                           # neither ours nor an address
+
+
+def onward(headers, names):
     """The client's headers a backend gets. The router's own page is no
     stranger, so its Origin is left out: a backend knows only its own address
     and would refuse it. Any other page's Origin stays, for the backend to
     refuse."""
-    page = urllib.parse.urlsplit(headers.get("Origin") or "").netloc.lower()
-    own = page and page == (headers.get("Host") or "").lower()
+    own = is_own_page(headers, names)
     return {k: v for k, v in headers.items() if k.lower() not in DROP_HEADERS
             and not (own and k.lower() == "origin")}
 
@@ -843,7 +870,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if self.gone:
                 raise ClientLeft()
 
-        headers = onward(self.headers)
+        headers = onward(self.headers, self.server.names)
         # llama-server 404s on a trailing slash, which a base url ending in
         # /v1 joined with /models produces.
         path, sep, query = self.path.partition("?")

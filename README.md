@@ -294,6 +294,10 @@ a short list of endpoints that a client asks about itself, and it refuses the
 rest. `PASS_THROUGH` adds to that list. Do not put a backend on a public
 address.
 
+A page may chat only when it is the router's own dashboard. Open the dashboard
+by an IP address, by `localhost`, or by the machine's host name. For any other
+name, put the name in `ROUTER_NAMES`, comma separated.
+
 ### On a Mac
 
 An Apple silicon Mac runs one backend, on its GPU. It has one memory and no

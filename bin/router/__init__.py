@@ -78,7 +78,7 @@ from .store.files import (Store, adopt_files, opening_key, shelf_of,
 from .transport import Gone, Overloaded, Rejected, http_post, http_post_watched, said, said_in
 from .web.config import CONFIG_FILES, client_config, default_provider, host_only
 from .web.handler import (DROP_HEADERS, INFERENCE, MIME, PASSED, WEB, Handler,
-                          on_the_page, passed_paths)
+                          on_the_page, own_names, passed_paths)
 from .web.server import Server, Stamped
 from .models import Models, asked_model, build_models, store_for
 from .pool.turn import model_fields
@@ -99,7 +99,7 @@ __all__ = ["ANTHROPIC_PING", "AnthropicSplice", "Ask", "CONFIG_FILES",
     "image_tokens", "images_in", "last_used", "leading_system",
     "message_shape", "name_conversation", "node_busy", "node_meminfo",
     "noul_criteria", "on_the_page", "opening_event", "opening_key",
-    "parse_cpulist", "passed_paths", "per_second", "ping_for", "prefills",
+    "own_names", "parse_cpulist", "passed_paths", "per_second", "ping_for", "prefills",
     "prompt_cuts", "prompt_key", "read_backend_table", "read_config",
     "read_table", "models_in", "model_tuning", "MODEL_SETTINGS",
     "read_event", "read_nodes", "read_oai", "read_only", "read_vision",

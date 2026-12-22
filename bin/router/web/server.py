@@ -1,7 +1,7 @@
 """The HTTP server, and stamped output."""
 
 import http.client, http.server, socket, sys, threading, time
-from .handler import PASSED
+from .handler import PASSED, own_names
 
 class Server(http.server.ThreadingHTTPServer):
     daemon_threads = True
@@ -18,6 +18,7 @@ class Server(http.server.ThreadingHTTPServer):
     # Each model over time (store/stats.py), or None with the event log off.
     stats = None
     passed = PASSED
+    names = own_names({})
     provider = None
     # The shared secret the control endpoints need, or None. None leaves them
     # open: set it only where the router is reachable by others.
