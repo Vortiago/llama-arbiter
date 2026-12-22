@@ -120,20 +120,10 @@ def fake_post(url, path, body, timeout=900):
 
 @mock.patch.object(gen_bench, "post", fake_post)
 class HeadTokens(unittest.TestCase):
-    def assert_reaches(self, text, target):
-        head = gen_bench.head_tokens("", text, target)
-        self.assertTrue(text.startswith(head))
-        n = gen_bench.n_tokens("", head)
-        self.assertLessEqual(n, target)
-        self.assertGreaterEqual(n, target - 2)
-
-    def test_a_long_early_line_does_not_end_the_cut(self):
-        self.assert_reaches("short\n" + "x" * 40000 + "\n" + "y = 1\n" * 1000, 4096)
-
-    def test_a_first_cut_a_little_over_the_target_is_not_empty(self):
-        # 51 tokens a 200-character line: the first cut of 4 characters a
-        # token is under 1% over 4096 tokens.
-        self.assert_reaches(("z" * 199 + "\n") * 500, 4096)
+    def test_the_head_is_the_first_target_tokens(self):
+        text = "short\n" + "x" * 400 + "\n" + "y = 1\n" * 100
+        toks = fake_post("", "/tokenize", {"content": text})["tokens"]
+        self.assertEqual(gen_bench.head_tokens("", text, 150), "".join(toks[:150]))
 
     def test_a_short_text_is_taken_whole(self):
         text = "a = 1\n" * 10
