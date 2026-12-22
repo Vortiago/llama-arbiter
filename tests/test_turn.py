@@ -1642,3 +1642,20 @@ class ASlotGivenBackIsNotSavedAgain(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AConversationIsNamedOnce(unittest.TestCase):
+    """A request that waits for its model's turn is named for the card's
+    queue and again for its pool. A guess from the body parses megabytes,
+    so it is made once per request."""
+
+    def test_the_body_is_read_once(self):
+        from unittest import mock
+        import router.pool.turn as turn
+        body = json.dumps({"messages": [{"role": "system", "content": "s" * 100},
+                                        {"role": "user", "content": "hi"}]}).encode()
+        ask = router.Ask("/v1/chat/completions", body)
+        with mock.patch.object(turn, "conversation_id", wraps=turn.conversation_id) as named:
+            first = router.name_conversation(ask)
+            self.assertEqual(router.name_conversation(ask), first)
+        self.assertEqual(named.call_count, 1)
