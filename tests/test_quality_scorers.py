@@ -410,6 +410,13 @@ class Notes(unittest.TestCase):
         self.assertEqual(Q.score(sc, "Nå kan du betale med Apple Pay, og det er raskt for alle kunder."), 1.0)
         self.assertAlmostEqual(Q.score(sc, "Now you can pay with Apple Pay and it is quick for all."), 0.5 + 0.5 * 3 / 4)
 
+    def test_bokmal_is_the_norwegian_check_of_constraints(self):
+        """One English word, such as a name, does not make a note English."""
+        sc = dict(self.S, must=[["apple pay"]], bokmal=True)
+        reply = "Nå kan du betale med Apple Pay i appen The Shop, og det er raskt for alle kunder."
+        self.assertTrue(Q.norwegian(reply))
+        self.assertEqual(Q.score(sc, reply), 1.0)
+
 
 if __name__ == "__main__":
     unittest.main()
