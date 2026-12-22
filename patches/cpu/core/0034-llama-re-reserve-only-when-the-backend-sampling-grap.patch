@@ -1,4 +1,4 @@
-From fe57b3158acf21f629856d87bcc1cdcc7e53e4cb Mon Sep 17 00:00:00 2001
+From 797935018d768d411a365503fe4fec8fe91eae50 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Thu, 8 Oct 2026 10:43:52 +0200
 Subject: [PATCH] llama: re-reserve only when the backend sampling graph
@@ -29,10 +29,10 @@ Claude-Session: https://claude.ai/code/session_01C6MCJC4HTKxvuGjKjqDuqQ
  4 files changed, 66 insertions(+), 12 deletions(-)
 
 diff --git a/src/llama-context.cpp b/src/llama-context.cpp
-index 25fab9fd5..8281cf22f 100644
+index 9d2352b95..c84fa4282 100644
 --- a/src/llama-context.cpp
 +++ b/src/llama-context.cpp
-@@ -950,11 +950,13 @@ void llama_context::sched_reserve() {
+@@ -979,11 +979,13 @@ void llama_context::sched_reserve() {
      // the contexts that share the compute buffers must be done with them, before this context uses or grows them
      sched_sync_family();
  
@@ -47,7 +47,7 @@ index 25fab9fd5..8281cf22f 100644
  
      LLAMA_LOG_INFO("%s: reserving ...\n", __func__);
  
-@@ -1934,16 +1936,17 @@ bool llama_context::set_sampler(llama_seq_id seq_id, llama_sampler * sampler) {
+@@ -1980,16 +1982,17 @@ bool llama_context::set_sampler(llama_seq_id seq_id, llama_sampler * sampler) {
  
      LLAMA_LOG_DEBUG("%s: seq_id = %d, sampler = %p\n", __func__, (int) seq_id, (void *) sampler);
  
@@ -68,7 +68,7 @@ index 25fab9fd5..8281cf22f 100644
          return false;
      }
  
-@@ -1959,8 +1962,7 @@ bool llama_context::set_sampler(llama_seq_id seq_id, llama_sampler * sampler) {
+@@ -2005,8 +2008,7 @@ bool llama_context::set_sampler(llama_seq_id seq_id, llama_sampler * sampler) {
          sampler->iface->backend_init(sampler, buft, cparams.n_outputs_max_per_seq);
  
          sampling.samplers[seq_id] = sampler;
@@ -78,7 +78,7 @@ index 25fab9fd5..8281cf22f 100644
  
          return true;
      }
-@@ -1968,18 +1970,14 @@ bool llama_context::set_sampler(llama_seq_id seq_id, llama_sampler * sampler) {
+@@ -2014,18 +2016,14 @@ bool llama_context::set_sampler(llama_seq_id seq_id, llama_sampler * sampler) {
      if (sampler && !can_offload) {
          LLAMA_LOG_WARN("%s: sampler '%s' for seq_id = %d, cannot be offloaded to the backend\n", __func__, llama_sampler_name(sampler), seq_id);
  
@@ -100,10 +100,10 @@ index 25fab9fd5..8281cf22f 100644
      return true;
  }
 diff --git a/src/llama-context.h b/src/llama-context.h
-index 2da9e49b4..44bd0d84f 100644
+index 6d96a3436..2bb4341b8 100644
 --- a/src/llama-context.h
 +++ b/src/llama-context.h
-@@ -382,6 +382,10 @@ private:
+@@ -390,6 +390,10 @@ private:
          // !samplers.empty() to check if any samplers are active
          std::map<llama_seq_id, llama_sampler *> samplers;
  

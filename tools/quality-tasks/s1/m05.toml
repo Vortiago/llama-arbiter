@@ -1,0 +1,13 @@
+id = "m05"
+set = "s1"
+category = "math"
+kind = "math"
+language = "en"
+prompt = '''
+How many permutations of 9 distinct items leave no item in its original position?
+
+End your reply with one line of the form `ANSWER: <answer>`, and nothing after it.'''
+
+[scoring]
+method = "answer"
+want = ["133496"]

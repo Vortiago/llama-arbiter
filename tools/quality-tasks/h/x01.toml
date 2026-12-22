@@ -1,0 +1,24 @@
+id = "x01"
+set = "h"
+category = "writing"
+kind = "writing"
+language = "nn"
+prompt = "Skriv nøyaktig tre setningar på nynorsk om kvifor folk likar å gå på tur i fjellet. Bruk berre nynorsk, ikkje bokmål. Svar berre med setningane."
+
+[scoring]
+method = "constraints"
+min_words = 3
+
+[[scoring.constraints]]
+check = "sentences"
+n = 3
+
+[[scoring.constraints]]
+check = "marker_words"
+words = ["eg", "ikkje", "kva", "frå", "berre", "korleis", "kvar", "vere", "ein", "eit", "mykje", "no"]
+min = 2
+
+[[scoring.constraints]]
+check = "marker_words"
+words = ["jeg", "ikke", "hva", "fra", "bare", "hvordan", "hvor", "være", "mye", "nå", "hvis"]
+max = 0

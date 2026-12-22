@@ -1,0 +1,13 @@
+id = "l06"
+set = "s1"
+category = "logic"
+kind = "logic"
+language = "en"
+prompt = '''
+Anna, Bjørn, Cecilie and Dag each own one pet: a cat, a dog, a fish and a parrot. Anna does not own the cat or the dog. Bjørn owns the fish or the parrot. Cecilie owns neither the dog nor the fish. Dag does not own the cat. Bjørn does not own the parrot. Who owns the dog? Answer with the name.
+
+End your reply with one line of the form `ANSWER: <answer>`, and nothing after it.'''
+
+[scoring]
+method = "answer"
+want = ["dag"]

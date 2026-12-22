@@ -1,0 +1,13 @@
+id = "h11"
+set = "h"
+category = "math"
+kind = "math"
+language = "en"
+prompt = '''
+Five friends, Ola, Kari, Per, Lise and Nils, sit in seats 1 to 5 in a row. Kari sits directly to the right of Per (Kari's seat = Per's seat + 1). Ola is not in seat 1 or 5. Lise is in seat 1 or 5. Kari is not in seat 1 or 5. Nils sits somewhere to the left of Ola (a lower seat number). Per is not in seat 1. Ola and Lise do not sit next to each other. List the names from seat 1 to seat 5, separated by commas.
+
+End your reply with one line of the form `ANSWER: <answer>`, and nothing after it.'''
+
+[scoring]
+method = "answer"
+want = ["nils,ola,per,kari,lise"]

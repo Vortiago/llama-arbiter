@@ -1,0 +1,16 @@
+id = "d01"
+set = "x2"
+category = "pm"
+kind = "tradeoff"
+language = "en"
+prompt = '''
+We must choose one option for the next 6 weeks. Facts: a customer contract has a penalty of NOK 40 000 for each full week the SSO feature is late after its deadline, which is 4 weeks from now. SSO needs 5 developer-weeks of work. The team has 2 developers. Option A: build SSO first with both developers, then the reporting feature. Option B: one developer on SSO, one on reporting, in parallel. Option C: reporting first (3 developer-weeks, both developers), then SSO. Reporting has no deadline and earns NOK 10 000 per week once live. Work splits perfectly between developers and nothing else changes. Over the 6 weeks, which option gives the best total money outcome (reporting income minus penalties)?
+
+End with one line `ANSWER: <A, B or C>`.'''
+
+reference = '''
+ANSWER: C'''
+
+[scoring]
+method = "choice"
+want = "C"

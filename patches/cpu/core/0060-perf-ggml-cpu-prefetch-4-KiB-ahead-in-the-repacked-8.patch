@@ -1,0 +1,40 @@
+From bbe895c540dc42d6f13053dd164a9c3a2b265ad5 Mon Sep 17 00:00:00 2001
+From: Vortiago <atle@havso.net>
+Date: Tue, 22 Dec 2026 13:37:49 +0100
+Subject: [PATCH] perf(ggml-cpu): prefetch 4 KiB ahead in the repacked 8x8 gemv
+
+The rows of a thread are one run of memory, and the hardware prefetcher stops at each 4 KiB page.
+Two-node bench (Nano FFN, MXFP4 experts, halves layout, 36 threads), median us per call:
+1 token 334 -> 317-321, 3 tokens 813 -> 766, 16 tokens 3801 -> 3338. Same outputs.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01NqzAHJXsGE4PcbK3NPrPXL
+---
+ ggml/src/ggml-cpu/arch/x86/repack.cpp | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/ggml/src/ggml-cpu/arch/x86/repack.cpp b/ggml/src/ggml-cpu/arch/x86/repack.cpp
+index b048e3874..92f273de4 100644
+--- a/ggml/src/ggml-cpu/arch/x86/repack.cpp
++++ b/ggml/src/ggml-cpu/arch/x86/repack.cpp
+@@ -517,6 +517,8 @@ void ggml_quantize_mat_q8_K_4x8(const float * GGML_RESTRICT x, void * GGML_RESTR
+ 
+ #if defined(__AVX2__) || defined(__AVX512F__)
+ 
++#define GGML_REPACK_GEMV_PREFETCH 4096
++
+ // GEMV for 8x blocks of 32 4-bit quants with a single scale factor per block
+ template<typename block_tx8>
+ static void gemv_q4_b32_8x8_q8_0_lut_avx(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, const void * GGML_RESTRICT vy, int nr, int nc, __m256i signextendlut) {
+@@ -557,6 +559,11 @@ static void gemv_q4_b32_8x8_q8_0_lut_avx(int n, float * GGML_RESTRICT s, size_t
+             __m256 acc_row = _mm256_setzero_ps();
+ 
+             for (int64_t b = 0; b < nb; b++) {
++                // the rows of a thread are one run of memory: read ahead of the hardware prefetcher, which stops at each 4 KiB page
++                _mm_prefetch((const char *) (b_ptr + b) + GGML_REPACK_GEMV_PREFETCH,       _MM_HINT_T0);
++                _mm_prefetch((const char *) (b_ptr + b) + GGML_REPACK_GEMV_PREFETCH + 64,  _MM_HINT_T0);
++                _mm_prefetch((const char *) (b_ptr + b) + GGML_REPACK_GEMV_PREFETCH + 128, _MM_HINT_T0);
++
+                 // Load 8 blocks of 32 interleaved as 8 bytes (B0 - B7)
+                 const __m256i rhs_raw_vec_0123_0 = _mm256_loadu_si256((const __m256i *)(b_ptr[b].qs));
+                 const __m256i rhs_raw_vec_4567_0 = _mm256_loadu_si256((const __m256i *)(b_ptr[b].qs) + 1);

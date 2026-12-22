@@ -108,18 +108,20 @@ class Models:
         want = said if said in self.pools else None
         model = self.card.enter(want, wait=False)
         if model is None:
-            # The wait can be a whole turn and a swap, and a client drops a
-            # quiet stream. turn.run's own open is then a no-op.
-            if wants_stream(ask.fields):
-                client.open(opening_event(ask.path, ask.fields))
-            try:
-                model = self.card.enter(want, alive=client.alive)
-            except ClientGone:
-                client.settle()
-                return client.fail(503, "the client left while waiting for its model's turn")
-            except BaseException:
-                client.settle()
-                raise
+            with client.wait.timed(self.card.swap_seconds):
+                # The wait can be a whole turn and a swap, and a client drops a
+                # quiet stream. turn.run's own open is then a no-op.
+                if wants_stream(ask.fields):
+                    client.open(opening_event(ask.path, ask.fields))
+                try:
+                    model = self.card.enter(want, alive=client.alive,
+                                            key=ask.naming[0])
+                except ClientGone:
+                    client.settle()
+                    return client.fail(503, "the client left while waiting for its model's turn")
+                except BaseException:
+                    client.settle()
+                    raise
         try:
             return self.pools[model].turn(ask, client)
         finally:

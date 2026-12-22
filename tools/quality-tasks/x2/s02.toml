@@ -1,0 +1,36 @@
+id = "s02"
+set = "x2"
+category = "pm"
+kind = "stories"
+language = "nb"
+prompt = '''
+Lag brukerhistorier av denne forespørselen fra kontorsjefen:
+
+"Vi må få orden på møterommene. Ansatte skal kunne booke et møterom i intranettet for et tidsrom, og de skal se hvilke rom som er ledige før de booker. Det skal ikke gå an å dobbeltbooke et rom. Den som har booket, må kunne avlyse, og da skal rommet bli ledig med en gang. Rom som ikke er tatt i bruk innen 15 minutter etter start, skal frigis automatisk. Resepsjonen vil ha en oversikt over dagens bookinger. Integrasjon med Outlook-kalenderen tar vi neste år, ikke nå. Vi skal heller ikke ta betalt for rommene."
+
+Skriv hver brukerhistorie som en blokk som begynner med linjen `Brukerhistorie: <tittel>`, så `Som ... vil jeg ... slik at ...`, så akseptansekriterier som linjer som begynner med Gitt / Når / Så (Og er lov). Dekk alle kravene i forespørselen, ikke legg til noe den ikke ber om, og utelat det den utelukker.'''
+
+reference = '''
+Brukerhistorie: Booke rom
+Som ansatt vil jeg booke et møterom slik at jeg har et sted å møtes.
+Gitt at et rom er ledig Når jeg booker et tidsrom Så er rommet mitt
+Og et rom som allerede er booket kan ikke dobbeltbookes
+Brukerhistorie: Avlyse
+Som ansatt vil jeg avlyse slik at andre kan bruke rommet.
+Gitt en booking Når jeg avlyser Så blir rommet ledig med en gang
+Gitt en booking Når ingen har tatt rommet i bruk innen 15 minutter Så frigis rommet
+Brukerhistorie: Oversikt
+Som resepsjon vil jeg se dagens bookinger slik at jeg kan hjelpe gjester.
+Gitt dagens bookinger Når jeg åpner oversikten Så ser jeg alle'''
+
+[scoring]
+method = "stories"
+reqs = [
+  ["book"],
+  ["ledig"],
+  ["dobbeltbook", "dobbel", "overlapp", "allerede er booket", "allerede booket", "opptatt"],
+  ["avlys"],
+  ["15 minutt"],
+  ["resepsjon"],
+]
+banned = ["outlook", "betal", "faktur", "pris"]

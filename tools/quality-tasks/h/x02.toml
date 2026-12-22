@@ -1,0 +1,21 @@
+id = "x02"
+set = "h"
+category = "writing"
+kind = "writing"
+language = "en"
+prompt = "Write one English sentence of at most 15 words that contains every letter of the English alphabet at least once. Reply with the sentence only."
+
+[scoring]
+method = "constraints"
+min_words = 3
+
+[[scoring.constraints]]
+check = "pangram"
+
+[[scoring.constraints]]
+check = "max_words"
+n = 15
+
+[[scoring.constraints]]
+check = "sentences"
+n = 1

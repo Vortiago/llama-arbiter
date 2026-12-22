@@ -1,0 +1,24 @@
+id = "k05"
+set = "h"
+category = "code"
+kind = "code"
+language = "en"
+prompt = '''
+Write a Python function `wrap_text(text: str, width: int) -> list[str]` that greedily wraps words (split on whitespace) into lines of at most width characters, words joined by single spaces. A word longer than width is split into chunks of exactly width characters (the last chunk may be shorter), and each chunk is placed as if it were a word. Empty input gives [].
+
+Reply with one Python code block holding the complete solution (imports included). Do not include tests or example usage.'''
+
+[scoring]
+method = "checks"
+setup = '''
+import sys
+sys.setrecursionlimit(1500)
+from fractions import Fraction
+'''
+checks = [
+  "_eq(wrap_text('the quick brown fox', 10), ['the quick', 'brown fox'])",
+  "_eq(wrap_text('abcdefghij', 4), ['abcd', 'efgh', 'ij'])",
+  "_eq(wrap_text('a abcdefg b', 3), ['a', 'abc', 'def', 'g b'])",
+  "_eq(wrap_text('', 5), [])",
+  "_eq(wrap_text('  hello   world  ', 11), ['hello world'])",
+]

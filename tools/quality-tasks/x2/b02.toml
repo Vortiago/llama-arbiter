@@ -1,0 +1,55 @@
+id = "b02"
+set = "x2"
+category = "coding"
+kind = "bugfix"
+language = "en"
+prompt = '''
+This module has a bug. A test fails:
+
+```
+def test_case():
+    assert get_header([("Content-Type", "text/html")], "content-type") == "text/html"
+
+    assert get_header([("Content-Type", "text/html")], "content-type") == "text/html"
+AssertionError: assert None == 'text/html' 
+```
+
+The module:
+
+```python
+{source}
+```
+
+Fix the module so it does what its docstrings say, in every case, not only the failing test.
+
+Reply with the complete updated module in one Python code block. Keep all existing names and behaviour unless the task says otherwise.'''
+
+reference = '''
+```python
+
+def get_header(headers, name, default=None):
+    found = [v.strip() for k, v in headers if k.lower() == name.lower()]
+    return ", ".join(found) if found else default
+```'''
+
+[scoring]
+method = "checks"
+source = '''
+
+def get_header(headers, name, default=None):
+    """headers: list of (name, value) pairs as received. Header names are
+    case-insensitive. If a header occurs more than once, return the values
+    joined with ', ' in the order received. Surrounding whitespace in values
+    is removed."""
+    found = [v for k, v in headers if k == name]
+    if not found:
+        return default
+    return ", ".join(found)
+'''
+checks = [
+  "get_header([('Content-Type', 'text/html')], 'content-type') == 'text/html'",
+  "get_header([('X-A', ' 1 '), ('x-a', '2')], 'X-a') == '1, 2'",
+  "get_header([], 'x', 'd') == 'd'",
+  "get_header([('A', 'x')], 'B') is None",
+  "get_header([('Set-Cookie', 'a=1'), ('Other', 'z'), ('SET-COOKIE', 'b=2')], 'set-cookie') == 'a=1, b=2'",
+]

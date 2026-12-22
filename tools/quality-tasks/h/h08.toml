@@ -1,0 +1,13 @@
+id = "h08"
+set = "h"
+category = "math"
+kind = "math"
+language = "en"
+prompt = '''
+What is the sum of all positive integers n for which n^2 - 19n + 99 is a perfect square?
+
+End your reply with one line of the form `ANSWER: <answer>`, and nothing after it.'''
+
+[scoring]
+method = "answer"
+want = ["38"]

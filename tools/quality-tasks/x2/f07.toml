@@ -1,0 +1,139 @@
+id = "f07"
+set = "x2"
+category = "coding"
+kind = "feature"
+language = "en"
+prompt = '''
+Here is a module:
+
+```python
+{source}
+```
+
+Task: Extend `next_fire` to full cron syntax. Each field is a comma-separated list of items; an item is `*`, a number, or a range `a-b` (a <= b), each optionally followed by `/n` (a step, n >= 1; `a/n` means a-max/n). The month field also accepts JAN-DEC and the day-of-week field SUN-SAT, case-insensitive, also inside ranges. Day-of-week 0 and 7 are both Sunday. If both the day-of-month and day-of-week fields are restricted, a day matches when EITHER matches; a field counts as unrestricted when it starts with `*` (so `*/10` is unrestricted for this rule and both fields must then match). Any malformed field, value out of range or empty list item raises ValueError, and so does an expression with no matching minute within 5 years after `after`.
+
+Reply with the complete updated module in one Python code block. Keep all existing names and behaviour unless the task says otherwise.'''
+
+reference = '''
+```python
+"""Minimal cron matcher. Fields: minute hour day-of-month month day-of-week."""
+from datetime import datetime, timedelta
+
+RANGES = [(0, 59), (0, 23), (1, 31), (1, 12), (0, 7)]
+NAMES = [None, None, None,
+         {m: i + 1 for i, m in enumerate("JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC".split())},
+         {d: i for i, d in enumerate("SUN MON TUE WED THU FRI SAT".split())}]
+
+
+def _num(s, names, lo, hi):
+    if names and s.upper() in names:
+        v = names[s.upper()]
+    elif s.isdigit():
+        v = int(s)
+    else:
+        raise ValueError(s)
+    if not lo <= v <= hi:
+        raise ValueError(s)
+    return v
+
+
+def parse_field(text, lo, hi, names=None):
+    out = set()
+    for item in text.split(","):
+        if item == "":
+            raise ValueError(text)
+        rng, _, step = item.partition("/")
+        if _:
+            if not step.isdigit() or int(step) == 0:
+                raise ValueError(text)
+            step = int(step)
+        else:
+            step = 1
+        if rng == "*":
+            a, b = lo, hi
+        elif "-" in rng:
+            x, y = rng.split("-", 1)
+            a, b = _num(x, names, lo, hi), _num(y, names, lo, hi)
+            if a > b:
+                raise ValueError(text)
+        else:
+            a = _num(rng, names, lo, hi)
+            b = hi if _ else a
+        out |= set(range(a, b + 1, step))
+    return out
+
+
+def next_fire(expr, after):
+    parts = expr.split()
+    if len(parts) != 5:
+        raise ValueError("need 5 fields")
+    mins, hours, doms, months, dows = (parse_field(p, lo, hi, n) for p, (lo, hi), n in zip(parts, RANGES, NAMES))
+    if 7 in dows:
+        dows = (dows - {7}) | {0}
+    dom_star, dow_star = parts[2].startswith("*"), parts[4].startswith("*")
+    t = after.replace(second=0, microsecond=0) + timedelta(minutes=1)
+    end = after + timedelta(days=366 * 5)
+    while t <= end:
+        dm, wm = t.day in doms, (t.weekday() + 1) % 7 in dows
+        day = (dm and wm) if (dom_star or dow_star) else (dm or wm)
+        if day and t.month in months and t.hour in hours and t.minute in mins:
+            return t
+        if not (day and t.month in months):
+            t = (t + timedelta(days=1)).replace(hour=0, minute=0)
+        elif t.hour not in hours:
+            t = (t + timedelta(hours=1)).replace(minute=0)
+        else:
+            t += timedelta(minutes=1)
+    raise ValueError("no match within 5 years")
+```'''
+
+[scoring]
+method = "checks"
+source = '''
+"""Minimal cron matcher. Fields: minute hour day-of-month month day-of-week."""
+from datetime import datetime, timedelta
+
+RANGES = [(0, 59), (0, 23), (1, 31), (1, 12), (0, 6)]
+
+
+def parse_field(text, lo, hi):
+    """Set of allowed values. Only `*` and a single number are supported."""
+    if text == "*":
+        return set(range(lo, hi + 1))
+    v = int(text)
+    if not lo <= v <= hi:
+        raise ValueError(f"{text} out of range {lo}-{hi}")
+    return {v}
+
+
+def next_fire(expr, after):
+    """First minute strictly after `after` that matches `expr`."""
+    parts = expr.split()
+    if len(parts) != 5:
+        raise ValueError("need 5 fields")
+    mins, hours, doms, months, dows = (parse_field(p, lo, hi) for p, (lo, hi) in zip(parts, RANGES))
+    t = after.replace(second=0, microsecond=0) + timedelta(minutes=1)
+    while True:
+        if (t.minute in mins and t.hour in hours and t.day in doms and t.month in months
+                and (t.weekday() + 1) % 7 in dows):
+            return t
+        t += timedelta(minutes=1)
+'''
+checks = [
+  "next_fire('*/15 * * * *', datetime(2026,3,1,10,7,30)) == datetime(2026,3,1,10,15)",
+  "next_fire('0 9 * * 1-5', datetime(2026,1,2,9,0)) == datetime(2026,1,5,9,0)",
+  "next_fire('30 8 * * sun', datetime(2026,1,1)) == datetime(2026,1,4,8,30)",
+  "next_fire('0 0 * * 7', datetime(2026,1,1)) == next_fire('0 0 * * 0', datetime(2026,1,1))",
+  "next_fire('0 0 1 jan-mar/2 *', datetime(2026,1,15)) == datetime(2026,3,1)",
+  "next_fire('0 12 13 * 5', datetime(2026,1,1)) == datetime(2026,1,2,12,0)",
+  "next_fire('0 0 */10 * 1', datetime(2026,1,2)) == datetime(2026,5,11)",
+  "next_fire('0 0 1,15 * 1', datetime(2026,1,2)) == datetime(2026,1,5)",
+  "next_fire('0 0 29 2 *', datetime(2026,1,1)) == datetime(2028,2,29)",
+  "_raises(lambda: next_fire('0 0 30 2 *', datetime(2026,1,1)), ValueError)",
+  "next_fire('5,10-12 3 * * *', datetime(2026,1,1,3,10)) == datetime(2026,1,1,3,11)",
+  "next_fire('10-50/20 * * * *', datetime(2026,1,1,0,30)) == datetime(2026,1,1,0,50)",
+  "next_fire('59 23 31 12 *', datetime(2026,12,31,23,59)) == datetime(2027,12,31,23,59)",
+  "all(_raises(lambda e=e: next_fire(e, datetime(2026,1,1)), ValueError) for e in ['60 * * * *', '* * 0 * *', '*/0 * * * *', '5-1 * * * *', '* * * * 8', '1,,2 * * * *', '* * * foo *', '* * * *'])",
+  "next_fire('0 0 1 * MON', datetime(2026,6,1)) == datetime(2026,6,8)",
+  "next_fire('0 0 * * *', datetime(2026,1,1,0,0,0,1)) == datetime(2026,1,2)",
+]

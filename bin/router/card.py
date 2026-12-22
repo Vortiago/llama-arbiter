@@ -25,6 +25,7 @@ the loaded model goes on. A request for another model waits:
 The swap itself is the caller's (__main__): park the old model's caches,
 stop its backends and start the new model's.
 """
+import bisect
 import threading
 import time
 
@@ -61,12 +62,15 @@ class Card:
         self.running = 0
         self.waiting = {m: [] for m in self.models}   # arrival times, oldest first
         self.swap_to = None                           # the model a swap is loading
-        self.swap_since = None                        # when that swap began, unix time
+        self.swap_began = None                        # when that swap began
+        self.swap_since = None                        # the same, in unix time
+        self.swapped = 0.0                            # seconds every ended swap took
         self.failed = {}                              # model -> (when, message)
         self.held = None                              # the model a hold keeps
         self.hold_count = 0                           # holds so far, to time each out
         self.hold_entered = 0                         # the hold number that is in
         self.hold_until = None                        # when that hold ends by itself
+        self.left = {}                                # key -> (arrival, when its client left)
 
     def _deadline(self):
         """When the loaded model closes: at the end of its turn, or at once
@@ -86,7 +90,7 @@ class Card:
                  if times and m != self.loaded]
         return min(heads)[1] if heads else None
 
-    def enter(self, want=None, alive=None, wait=True):
+    def enter(self, want=None, alive=None, wait=True, key=None):
         """Wait until `want` (None: any) is loaded and open. Returns the model
         to run on; call leave() after the turn. Raises SwapFailed when the
         swap this request waited for failed, and ClientGone when alive()
@@ -95,15 +99,23 @@ class Card:
         if want is not None and want not in self.waiting:
             raise ValueError(f"no model {want!r}")
         with self.cv:
-            key = want or self.loaded
-            arrived = time.monotonic()
-            self.waiting[key].append(arrived)
+            queue = want or self.loaded
+            came = arrived = time.monotonic()
+            # A retry of a request whose client left within a turn keeps the
+            # first try's place. A swap that failed before it came is still
+            # no answer to it.
+            self.left = {k: v for k, v in self.left.items() if came - v[1] < self.turn}
+            if key is not None and key in self.left:
+                arrived = self.left.pop(key)[0]
+            bisect.insort(self.waiting[queue], arrived)
             try:
                 while True:
                     if alive is not None and not alive():
+                        if key is not None:
+                            self.left[key] = (arrived, time.monotonic())
                         raise ClientGone()
                     fail = self.failed.get(want)
-                    if fail and arrived <= fail[0]:
+                    if fail and came <= fail[0]:
                         raise SwapFailed(fail[1])
                     now = time.monotonic()
                     deadline = self._deadline()
@@ -129,7 +141,7 @@ class Card:
                              if w is not None]
                     self.cv.wait(min(waits) if waits else None)
             finally:
-                self.waiting[key].remove(arrived)
+                self.waiting[queue].remove(arrived)
                 self.cv.notify_all()
 
     def leave(self):
@@ -194,7 +206,8 @@ class Card:
         old, started = self.loaded, time.monotonic()
         waiters = len(self.waiting[new])
         oldest = round(started - self.waiting[new][0], 1)
-        self.swap_to, self.swap_since = new, time.time()
+        self.swap_to = new
+        self.swap_began, self.swap_since = started, time.time()
         self.cv.release()
         error = None
         try:
@@ -207,20 +220,31 @@ class Card:
                 error += f"; loading {old} again failed too: {e2}"
         finally:
             self.cv.acquire()
-        self.swap_to = self.swap_since = None
-        self.turn_started = self.idle_since = time.monotonic()
+        ended = time.monotonic()
+        took = ended - started
+        self.swap_to = self.swap_began = self.swap_since = None
+        self.swapped += took
+        self.turn_started = self.idle_since = ended
         if error is None:
             self.loaded = new
             self.failed.pop(new, None)
         else:
-            self.failed[new] = (time.monotonic(), error)
-        seconds = round(time.monotonic() - started, 2)
+            self.failed[new] = (ended, error)
+        seconds = round(took, 2)
         self.events.write("swap", **{"from": old}, to=new, ok=error is None,
                           seconds=seconds, waiters=waiters, oldest_wait=oldest,
                           error=error)
         print(f"[router] swap {old} -> {new}: "
               + ("done" if error is None else error) + f" in {seconds} s", flush=True)
         self.cv.notify_all()
+
+    def swap_seconds(self):
+        """Seconds spent swapping since the start, the running swap
+        included. A request's swap wait is its growth while it waited."""
+        with self.cv:
+            running = (time.monotonic() - self.swap_began
+                       if self.swap_began is not None else 0.0)
+            return self.swapped + running
 
     def status(self):
         with self.cv:

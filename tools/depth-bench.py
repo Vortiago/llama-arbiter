@@ -17,9 +17,10 @@ the router's backends: the slot files land in DIR, and DIR may not be under
 run/slots. The tool checks that each saved file is in DIR and stops if not.
 
 The two builds of an A/B write different text, so tok/s alone mixes speed
-with acceptance. Compare ms per step and the slopes. The gen_* fields come
-from core/0043 (server step timings); a build without them gives tok/s only.
-No dependencies.
+with acceptance. Compare ms per step and the slopes. --temperature, --top-p,
+--top-k and --min-p set those fields of the temp 1 requests, as in gen-bench;
+the backend's own settings give the rest. The gen_* fields come from core/0043
+(server step timings); a build without them gives tok/s only. No dependencies.
 """
 import argparse, importlib.util, json, pathlib, sys, time
 
@@ -29,7 +30,7 @@ gen_bench = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(gen_bench)
 
 PARTS = gen_bench.PARTS
-SAMPLING = gen_bench.SAMPLING
+TEMPS = gen_bench.TEMPS
 post, n_tokens, head_tokens, ab_order = gen_bench.post, gen_bench.n_tokens, gen_bench.head_tokens, gen_bench.ab_order
 
 # A restore leaves the last token or two of the prefix to read again at the
@@ -166,12 +167,12 @@ def fill(url, slot, prefix, name, slot_dir):
         sys.exit(f"{url} did not save {name} into {slot_dir}: is its --slot-save-path {slot_dir}?")
 
 
-def run_rep(url, slot, prefix, suffix, suffix_n, name, temp, seed, n_predict):
+def run_rep(url, slot, prefix, suffix, suffix_n, name, samp, seed, n_predict):
     t0 = time.monotonic()
     res = post(url, f"/slots/{slot}?action=restore", {"filename": name}, timeout=3600)
     restore_s = time.monotonic() - t0
     row = gen_bench.run_one_body(url, {"prompt": prefix + suffix, "n_predict": n_predict, "cache_prompt": True,
-                                       "id_slot": slot, "seed": seed, "stream": False, **SAMPLING[temp]})
+                                       "id_slot": slot, "seed": seed, "stream": False, **samp})
     row["restore_s"] = round(restore_s, 3)
     row["n_restored"] = res.get("n_restored")
     row["suffix_n"] = suffix_n
@@ -179,7 +180,7 @@ def run_rep(url, slot, prefix, suffix, suffix_n, name, temp, seed, n_predict):
     return row
 
 
-def main():
+def parser():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("url", nargs="?", help="one test backend, e.g. http://127.0.0.1:8097")
     ap.add_argument("--a", help="backend A of an A/B")
@@ -196,6 +197,12 @@ def main():
     ap.add_argument("--reuse", action="store_true", help="keep slot files already in --slot-dir")
     ap.add_argument("--out", help="JSONL to append rows to (default: run/exp/depth-bench-<time>.jsonl)")
     ap.add_argument("--summarize", metavar="JSONL", help="print the summary of a written file and exit")
+    gen_bench.add_sampling_args(ap)
+    return ap
+
+
+def main():
+    ap = parser()
     a = ap.parse_args()
 
     if a.summarize:
@@ -217,8 +224,9 @@ def main():
     slot_dir = check_slot_dir(a.slot_dir)
     temps = [float(t) for t in a.temps.split(",")]
     for t in temps:
-        if t not in SAMPLING:
+        if t not in TEMPS:
             ap.error(f"temp {t}: only 0 and 1 are defined")
+    overrides = gen_bench.sampling_overrides(a)
     depths = [int(d) for d in a.depths.split(",")]
     out = pathlib.Path(a.out or ROOT / "run/exp" / time.strftime("depth-bench-%Y%m%d-%H%M%S.jsonl"))
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -249,9 +257,10 @@ def main():
                 for temp in temps:
                     for label in ab_order(list(urls), rep):
                         r = {"label": label, "url": urls[label], "depth": depth, "prefix_tokens": prefix_n,
-                             "temp": temp, "rep": rep, "seed": a.seed, "time": time.time()}
+                             "temp": temp, "rep": rep, "seed": a.seed, "time": time.time(),
+                             "sampling": gen_bench.sampling(temp, overrides)}
                         r.update(run_rep(urls[label], a.slot, prefix, suffix, suffix_n, slot_name(label, depth),
-                                         temp, a.seed, a.n_predict))
+                                         r["sampling"], a.seed, a.n_predict))
                         rows.append(r)
                         fh.write(json.dumps(r) + "\n")
                         fh.flush()

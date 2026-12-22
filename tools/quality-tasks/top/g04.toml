@@ -1,0 +1,63 @@
+id = "g04"
+set = "top"
+category = "coding"
+kind = "feature"
+language = "en"
+prompt = "Here is a module:\n\n```python\n{source}\n```\n\nTask: Rewrite `price_invoice(lines, discount_code=None)` to these rules. Each line is a dict with \"sku\", \"qty\", \"unit_price\" and \"vat\".\n- Money is exact: use decimal arithmetic, never floats. `unit_price` is a string of digits with an optional \".\" and one or two decimals (\"19.90\", \"100\", \"0.5\"). Anything else (a number type, a sign, an exponent, three decimals, an empty string, \".5\") raises ValueError. `qty` must be an int of at least 1 (bool is not accepted). `vat` is \"standard\" (25 %), \"reduced\" (15 %) or \"zero\" (0 %); anything else raises ValueError.\n- A line's net is qty x unit_price.\n- Discount codes, applied per line to the line net before VAT, each line discount rounded half up to 0.01: \"TEN\" takes 10 % off every line. \"BULK\" takes 15 % off lines with qty of 10 or more. \"FLAT50\" takes 50.00 off the order, or the whole order net if that is less: it is split over the lines in proportion to their nets, each share rounded down to 0.01, and the øre left over goes to the line with the largest net (the first such line on a tie). Codes are case-sensitive; an unknown code raises ValueError.\n- VAT is computed per VAT rate on the sum of the discounted line nets of that rate, rounded half up to 0.01 (not per line).\n- Return {\"net\": total discounted net, \"vat\": {rate name: VAT amount}, \"total\": net + all VAT}. Amounts are strings with exactly two decimals. \"vat\" has one entry for each rate that occurs in the lines, in the order the rates first occur, also when the amount is \"0.00\". No lines gives net and total \"0.00\" and an empty \"vat\".\n\nReply with the complete updated module in one Python code block. Keep all existing names and behaviour unless the task says otherwise."
+reference = "```python\nimport re\nfrom decimal import Decimal, ROUND_HALF_UP\n\nRATES = {\"standard\": Decimal(\"0.25\"), \"reduced\": Decimal(\"0.15\"), \"zero\": Decimal(\"0\")}\nC = Decimal(\"0.01\")\n\n\ndef _q(x):\n    return x.quantize(C, rounding=ROUND_HALF_UP)\n\n\ndef price_invoice(lines, discount_code=None):\n    nets = []\n    for ln in lines:\n        qty, price, vat = ln.get(\"qty\"), ln.get(\"unit_price\"), ln.get(\"vat\")\n        if type(qty) is not int or qty < 1:\n            raise ValueError(\"qty\")\n        if not isinstance(price, str) or not re.fullmatch(r\"\\d+(\\.\\d{1,2})?\", price):\n            raise ValueError(\"unit_price\")\n        if vat not in RATES:\n            raise ValueError(\"vat\")\n        nets.append(qty * Decimal(price))\n    if discount_code is None:\n        disc = [Decimal(0)] * len(nets)\n    elif discount_code == \"TEN\":\n        disc = [_q(n * Decimal(\"0.10\")) for n in nets]\n    elif discount_code == \"BULK\":\n        disc = [_q(n * Decimal(\"0.15\")) if ln[\"qty\"] >= 10 else Decimal(0) for n, ln in zip(nets, lines)]\n    elif discount_code == \"FLAT50\":\n        total = sum(nets, Decimal(0))\n        amount = min(Decimal(50), total)\n        if total == 0:\n            disc = [Decimal(0)] * len(nets)\n        else:\n            disc = [(n * amount / total).quantize(C, rounding=\"ROUND_DOWN\") for n in nets]\n            rest = amount - sum(disc, Decimal(0))\n            big = max(range(len(nets)), key=lambda i: (nets[i], -i))\n            disc[big] += rest\n    else:\n        raise ValueError(\"unknown discount code\")\n    groups = {}\n    for ln, n, d in zip(lines, nets, disc):\n        groups[ln[\"vat\"]] = groups.get(ln[\"vat\"], Decimal(0)) + (n - d)\n    net = sum(groups.values(), Decimal(0))\n    vat = {g: _q(v * RATES[g]) for g, v in groups.items()}\n    total = net + sum(vat.values(), Decimal(0))\n    return {\"net\": f\"{net:.2f}\", \"vat\": {g: f\"{v:.2f}\" for g, v in vat.items()}, \"total\": f\"{total:.2f}\"}\n```"
+
+[scoring]
+method = "checks"
+source = '''
+"""Pricing an invoice in NOK."""
+
+
+def price_invoice(lines, discount_code=None):
+    """Price a list of invoice lines. See the task for the rules."""
+    total = 0.0
+    for ln in lines:
+        total += ln["qty"] * float(ln["unit_price"])
+    return {"net": f"{total:.2f}", "vat": {}, "total": f"{total:.2f}"}
+'''
+timeout = 60
+checks = [
+  "(lambda L: price_invoice([]) == {'net': '0.00', 'vat': {}, 'total': '0.00'})(lambda q, p, v='standard': {'sku': 'x', 'qty': q, 'unit_price': p, 'vat': v})",
+  "(lambda L: price_invoice([L(1, '100')]) == {'net': '100.00', 'vat': {'standard': '25.00'}, 'total': '125.00'})(lambda q, p, v='standard': {'sku': 'x', 'qty': q, 'unit_price': p, 'vat': v})",
+  "(lambda L: price_invoice([L(3, '19.90')]) == {'net': '59.70', 'vat': {'standard': '14.93'}, 'total': '74.63'})(lambda q, p, v='standard': {'sku': 'x', 'qty': q, 'unit_price': p, 'vat': v})",
+  "(lambda L: price_invoice([L(1, '10.10', 'reduced')]) == {'net': '10.10', 'vat': {'reduced': '1.52'}, 'total': '11.62'})(lambda q, p, v='standard': {'sku': 'x', 'qty': q, 'unit_price': p, 'vat': v})",
+  "(lambda L: price_invoice([L(2, '0.01'), L(1, '0.01')]) == {'net': '0.03', 'vat': {'standard': '0.01'}, 'total': '0.04'})(lambda q, p, v='standard': {'sku': 'x', 'qty': q, 'unit_price': p, 'vat': v})",
+  "(lambda L: price_invoice([L(1, '0.02'), L(1, '0.02', 'reduced')]) == {'net': '0.04', 'vat': {'standard': '0.01', 'reduced': '0.00'}, 'total': '0.05'})(lambda q, p, v='standard': {'sku': 'x', 'qty': q, 'unit_price': p, 'vat': v})",
+  "(lambda L: price_invoice([L(1, '0.1')]*3) == {'net': '0.30', 'vat': {'standard': '0.08'}, 'total': '0.38'})(lambda q, p, v='standard': {'sku': 'x', 'qty': q, 'unit_price': p, 'vat': v})",
+  "(lambda L: price_invoice([L(1, '99.99', 'zero')]) == {'net': '99.99', 'vat': {'zero': '0.00'}, 'total': '99.99'})(lambda q, p, v='standard': {'sku': 'x', 'qty': q, 'unit_price': p, 'vat': v})",
+  "(lambda L: price_invoice([L(1, '100'), L(2, '50', 'reduced'), L(1, '20', 'zero')]) == {'net': '220.00', 'vat': {'standard': '25.00', 'reduced': '15.00', 'zero': '0.00'}, 'total': '260.00'})(lambda q, p, v='standard': {'sku': 'x', 'qty': q, 'unit_price': p, 'vat': v})",
+  "(lambda L: price_invoice([L(1, '0.05')]) == {'net': '0.05', 'vat': {'standard': '0.01'}, 'total': '0.06'})(lambda q, p, v='standard': {'sku': 'x', 'qty': q, 'unit_price': p, 'vat': v})",
+  "(lambda L: price_invoice([L(1, '0.06')]) == {'net': '0.06', 'vat': {'standard': '0.02'}, 'total': '0.08'})(lambda q, p, v='standard': {'sku': 'x', 'qty': q, 'unit_price': p, 'vat': v})",
+  "(lambda L: price_invoice([L(1, '0')]) == {'net': '0.00', 'vat': {'standard': '0.00'}, 'total': '0.00'})(lambda q, p, v='standard': {'sku': 'x', 'qty': q, 'unit_price': p, 'vat': v})",
+  "(lambda L: price_invoice([L(1, '100')], 'TEN') == {'net': '90.00', 'vat': {'standard': '22.50'}, 'total': '112.50'})(lambda q, p, v='standard': {'sku': 'x', 'qty': q, 'unit_price': p, 'vat': v})",
+  "(lambda L: price_invoice([L(1, '0.05'), L(1, '0.05')], 'TEN') == {'net': '0.08', 'vat': {'standard': '0.02'}, 'total': '0.10'})(lambda q, p, v='standard': {'sku': 'x', 'qty': q, 'unit_price': p, 'vat': v})",
+  "(lambda L: price_invoice([L(10, '10'), L(9, '10')], 'BULK') == {'net': '175.00', 'vat': {'standard': '43.75'}, 'total': '218.75'})(lambda q, p, v='standard': {'sku': 'x', 'qty': q, 'unit_price': p, 'vat': v})",
+  "(lambda L: price_invoice([L(10, '0.33', 'reduced')], 'BULK') == {'net': '2.80', 'vat': {'reduced': '0.42'}, 'total': '3.22'})(lambda q, p, v='standard': {'sku': 'x', 'qty': q, 'unit_price': p, 'vat': v})",
+  "(lambda L: price_invoice([L(1, '100'), L(1, '100', 'reduced')], 'FLAT50') == {'net': '150.00', 'vat': {'standard': '18.75', 'reduced': '11.25'}, 'total': '180.00'})(lambda q, p, v='standard': {'sku': 'x', 'qty': q, 'unit_price': p, 'vat': v})",
+  "(lambda L: price_invoice([L(1, '30')], 'FLAT50') == {'net': '0.00', 'vat': {'standard': '0.00'}, 'total': '0.00'})(lambda q, p, v='standard': {'sku': 'x', 'qty': q, 'unit_price': p, 'vat': v})",
+  "(lambda L: price_invoice([L(1, '10'), L(1, '10'), L(1, '10'), L(1, '10', 'zero')], 'FLAT50') == {'net': '0.00', 'vat': {'standard': '0.00', 'zero': '0.00'}, 'total': '0.00'})(lambda q, p, v='standard': {'sku': 'x', 'qty': q, 'unit_price': p, 'vat': v})",
+  "(lambda L: price_invoice([L(1, '100'), L(1, '100'), L(1, '100', 'zero')], 'FLAT50') == {'net': '250.00', 'vat': {'standard': '41.67', 'zero': '0.00'}, 'total': '291.67'})(lambda q, p, v='standard': {'sku': 'x', 'qty': q, 'unit_price': p, 'vat': v})",
+  "(lambda L: price_invoice([L(1, '20', 'zero'), L(1, '70'), L(1, '70', 'reduced')], 'FLAT50') == {'net': '110.00', 'vat': {'zero': '0.00', 'standard': '12.03', 'reduced': '7.22'}, 'total': '129.25'})(lambda q, p, v='standard': {'sku': 'x', 'qty': q, 'unit_price': p, 'vat': v})",
+  "(lambda L: price_invoice([L(1, '0')], 'FLAT50') == {'net': '0.00', 'vat': {'standard': '0.00'}, 'total': '0.00'})(lambda q, p, v='standard': {'sku': 'x', 'qty': q, 'unit_price': p, 'vat': v})",
+  "(lambda L: price_invoice([L(1000000, '0.01')]) == {'net': '10000.00', 'vat': {'standard': '2500.00'}, 'total': '12500.00'})(lambda q, p, v='standard': {'sku': 'x', 'qty': q, 'unit_price': p, 'vat': v})",
+  "(lambda L: _raises(lambda: price_invoice([L(0, '1')]), ValueError))(lambda q, p, v='standard': {'sku': 'x', 'qty': q, 'unit_price': p, 'vat': v})",
+  "(lambda L: _raises(lambda: price_invoice([L(-1, '1')]), ValueError))(lambda q, p, v='standard': {'sku': 'x', 'qty': q, 'unit_price': p, 'vat': v})",
+  "(lambda L: _raises(lambda: price_invoice([L(1.0, '1')]), ValueError))(lambda q, p, v='standard': {'sku': 'x', 'qty': q, 'unit_price': p, 'vat': v})",
+  "(lambda L: _raises(lambda: price_invoice([L(True, '1')]), ValueError))(lambda q, p, v='standard': {'sku': 'x', 'qty': q, 'unit_price': p, 'vat': v})",
+  "(lambda L: _raises(lambda: price_invoice([L(1, 1)]), ValueError))(lambda q, p, v='standard': {'sku': 'x', 'qty': q, 'unit_price': p, 'vat': v})",
+  "(lambda L: _raises(lambda: price_invoice([L(1, 1.5)]), ValueError))(lambda q, p, v='standard': {'sku': 'x', 'qty': q, 'unit_price': p, 'vat': v})",
+  "(lambda L: _raises(lambda: price_invoice([L(1, '1.005')]), ValueError))(lambda q, p, v='standard': {'sku': 'x', 'qty': q, 'unit_price': p, 'vat': v})",
+  "(lambda L: _raises(lambda: price_invoice([L(1, '-1')]), ValueError))(lambda q, p, v='standard': {'sku': 'x', 'qty': q, 'unit_price': p, 'vat': v})",
+  "(lambda L: _raises(lambda: price_invoice([L(1, '1e2')]), ValueError))(lambda q, p, v='standard': {'sku': 'x', 'qty': q, 'unit_price': p, 'vat': v})",
+  "(lambda L: _raises(lambda: price_invoice([L(1, '1', 'high')]), ValueError))(lambda q, p, v='standard': {'sku': 'x', 'qty': q, 'unit_price': p, 'vat': v})",
+  "(lambda L: _raises(lambda: price_invoice([L(1, '')]), ValueError))(lambda q, p, v='standard': {'sku': 'x', 'qty': q, 'unit_price': p, 'vat': v})",
+  "(lambda L: _raises(lambda: price_invoice([L(1, '.5')]), ValueError))(lambda q, p, v='standard': {'sku': 'x', 'qty': q, 'unit_price': p, 'vat': v})",
+  "(lambda L: _raises(lambda: price_invoice([L(1, '1')], 'ten'), ValueError))(lambda q, p, v='standard': {'sku': 'x', 'qty': q, 'unit_price': p, 'vat': v})",
+  "(lambda L: _raises(lambda: price_invoice([], 'NOPE'), ValueError))(lambda q, p, v='standard': {'sku': 'x', 'qty': q, 'unit_price': p, 'vat': v})",
+  "(lambda L: isinstance(price_invoice([L(1, '1')])['total'], str))(lambda q, p, v='standard': {'sku': 'x', 'qty': q, 'unit_price': p, 'vat': v})",
+  "(lambda L: list(price_invoice([L(1, '1', 'zero'), L(1, '1')])['vat']) == ['zero', 'standard'])(lambda q, p, v='standard': {'sku': 'x', 'qty': q, 'unit_price': p, 'vat': v})",
+]

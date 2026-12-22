@@ -1,0 +1,59 @@
+id = "t02"
+set = "x2"
+category = "coding"
+kind = "tests"
+language = "en"
+prompt = '''
+Write unit tests for `merge_windows` below. Use plain `assert` statements inside functions named `test_...`, with no test framework (no pytest import, no fixtures). The tests must pass on this code and should catch any change to its documented behaviour, including edge cases and the exceptions it raises.
+
+```python
+{source}
+```
+
+Reply with one Python code block holding only the test functions (and any imports they need); do not repeat the function under test.'''
+
+reference = '''
+```python
+
+def test_all():
+    assert merge_windows([(5, 6), (1, 2)]) == [(1, 2), (5, 6)]
+    assert merge_windows([(1, 3), (3, 4)]) == [(1, 4)]
+    assert merge_windows([(1, 2), (4, 5)], gap=2) == [(1, 5)]
+    assert merge_windows([(1, 2), (4, 5)], gap=1) == [(1, 2), (4, 5)]
+    assert merge_windows([(1, 10), (2, 3)]) == [(1, 10)]
+    assert merge_windows([]) == []
+    assert isinstance(merge_windows([(1, 2)])[0], tuple)
+    for g in (-1, -0.5):
+        try:
+            merge_windows([], gap=g); assert False
+        except ValueError:
+            pass
+```'''
+
+[scoring]
+method = "mutants"
+source = '''
+
+def merge_windows(windows, gap=0):
+    """windows: list of (start, end) pairs with start <= end, in any order.
+    Merge windows that overlap or are at most `gap` apart (end + gap >= next
+    start). Return a sorted list of (start, end) tuples. gap < 0 raises
+    ValueError."""
+    if gap < 0:
+        raise ValueError("gap must be >= 0")
+    out = []
+    for s, e in sorted(windows):
+        if out and out[-1][1] + gap >= s:
+            out[-1] = (out[-1][0], max(out[-1][1], e))
+        else:
+            out.append((s, e))
+    return out
+'''
+mutants = [
+  ["gap < 0", "gap < -1"],
+  ["out[-1][1] + gap >= s", "out[-1][1] + gap > s"],
+  ["max(out[-1][1], e)", "e"],
+  ["sorted(windows)", "windows"],
+  ["out[-1][1] + gap >= s", "out[-1][1] >= s"],
+  ["out.append((s, e))", "out.append([s, e])"],
+]

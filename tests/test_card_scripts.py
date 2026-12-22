@@ -6,6 +6,7 @@ start_backend and stop_backend are replaced by stubs that print their call,
 so no backend starts. stop_backend itself runs against a process that looks
 like a backend.
 """
+import json
 import os
 import shutil
 import subprocess
@@ -18,6 +19,7 @@ sys_path_test = str(Path(__file__).resolve().parent)
 import sys
 sys.path.insert(0, sys_path_test)
 from test_end_to_end import wait_for
+from test_one_table import row
 
 BIN = Path(__file__).resolve().parent.parent / "bin"
 
@@ -85,6 +87,19 @@ class Rows(unittest.TestCase):
     def test_stop_backends_stops_the_rows_of_one_model(self):
         _, out, _ = run_lib("stop_backends beta", self.run_dir)
         self.assertEqual(out, ["stop b0", "stop b1"])
+
+    def test_with_card_turns_only_the_card_models_rows_are_on_the_card(self):
+        script = ('card_model() { echo beta; }; '
+                  'for a in alpha beta; do row_on_card CTX=1 ALIAS=$a; echo $?; done')
+        _, out, _ = run_lib(script, self.run_dir, CARD_TURNS="1")
+        self.assertEqual(out, ["1", "0"])
+        _, out, _ = run_lib(script, self.run_dir)
+        self.assertEqual(out, ["0", "0"])
+
+    def test_no_card_model_is_status_2(self):
+        _, out, _ = run_lib('card_model() { return 1; }; row_on_card ALIAS=beta; echo $?',
+                            self.run_dir, CARD_TURNS="1")
+        self.assertEqual(out, ["2"])
 
 
 def fake_backend(test):
@@ -424,6 +439,24 @@ class Lifecycle(unittest.TestCase):
         self.assertTrue(alive(self.pid("a0")))
         self.assertTrue(self.ram.exists())
 
+    def warmups(self):
+        log = self.root / "curl.log"
+        return [line for line in log.read_text().splitlines()
+                if line.endswith("/completion")] if log.exists() else []
+
+    def test_a_restart_warms_the_expert_split(self):
+        """Unwarmed, the first real prefill paid the expert pin (about a
+        minute). The router marked the backend down: 503s (18 Dec 2026)."""
+        done = self.lib("restart_backend a0 1 lives.sh LLAMA_MOE_SPLIT=4096")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(self.warmups(), ["http://127.0.0.1:1/completion"])
+
+    def test_a_swap_warms_each_backend_once(self):
+        done = self.lib('backend_rows() { echo "a0 1 lives.sh ALIAS=alpha LLAMA_MOE_SPLIT=4096"; }; '
+                        "start_backends alpha")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(self.warmups(), ["http://127.0.0.1:1/completion"])
+
     def test_a_backend_that_dies_at_load_fails_its_restart(self):
         done = self.lib("restart_backend a0 1 dies.sh", HEALTH="7")
         self.assertNotEqual(done.returncode, 0)
@@ -481,13 +514,21 @@ class RestartBackend(unittest.TestCase):
             f'RUN={root}/run\n'
             f'backend_row() {{ echo "a0 1 {script} ALIAS=alpha"; }}\n'
             'die() { echo "$*" >&2; exit 1; }\n')
+        if "CARD_LOADED" in env:
+            (root / "run" / "card-loaded").write_text(env.pop("CARD_LOADED") + "\n")
+            table = root / "backends.json"
+            table.write_text(json.dumps([row("a0", 1, "alpha", script), row("b0", 2, "beta", script)]))
+            env.update(CARD_TURNS="1", ROUTER_BACKENDS=str(table),
+                       DEFAULT_MODEL="alpha", PYTHONPATH=str(BIN))
         done = subprocess.run(["bash", str(root / "bin" / "restart-backend.sh"), "a0"],
                               env=root_env(root, **env),
                               capture_output=True, text=True, timeout=60)
+        self.out = done.stdout
+        self.started = (root / "run" / "a0.pid").exists()
         log = root / "curl.log"
         return done.returncode, [line.rsplit("/router/", 1)[1]
                                  for line in log.read_text().splitlines()
-                                 if "/router/" in line]
+                                 if "/router/" in line] if log.exists() else []
 
     def test_a_backend_that_does_not_come_up_is_put_back_in_service(self):
         """Drained means "coming back": turns wait for it without a limit.
@@ -504,6 +545,21 @@ class RestartBackend(unittest.TestCase):
 
     def test_a_backend_that_came_up_is_put_back_in_service(self):
         code, said = self.restart("lives.sh", HEALTH="0")
+        self.assertEqual(code, 0)
+        self.assertEqual(said, ["drain/a0", "resume/a0"])
+
+    def test_a_row_off_the_card_is_left_to_the_next_swap(self):
+        """With CARD_TURNS=1 a row of a model the card does not hold is
+        swapped out. Started, it put two models on the card: CUDA out of
+        memory, and a false "its turns get a 503" (18 Dec 2026)."""
+        code, said = self.restart("lives.sh", HEALTH="0", CARD_LOADED="beta")
+        self.assertEqual(code, 0)
+        self.assertEqual(said, [])
+        self.assertFalse(self.started)
+        self.assertIn("not on the card", self.out)
+
+    def test_a_row_on_the_card_restarts(self):
+        code, said = self.restart("lives.sh", HEALTH="0", CARD_LOADED="alpha")
         self.assertEqual(code, 0)
         self.assertEqual(said, ["drain/a0", "resume/a0"])
 

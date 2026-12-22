@@ -2,9 +2,13 @@
 """Generate speed of one llama-server backend, or of two in an A/B.
 
 Sends a fixed prompt set straight to a backend's /completion, with
-cache_prompt false and n_predict 256, at temperature 0 and at the backends'
-sampling defaults (temp 1.0, top-p 0.95, top-k 20, min-p 0). Writes one JSON
-line per request as it goes, then prints a summary.
+cache_prompt false and n_predict 256, at temperature 0 and at temperature 1.
+At temperature 1 the backend's own settings give top-p, top-k and min-p: each
+row sets its model's. Writes one JSON line per request as it goes, then
+prints a summary.
+
+--temperature, --top-p, --top-k and --min-p set those fields of the temp 1
+requests. Temp 0 stays greedy. Each row records the sampling it sent.
 
     python3 tools/gen-bench.py URL --out run/exp/gen.jsonl
     python3 tools/gen-bench.py --a URL --b URL --reps 3 --out run/exp/gen-ab.jsonl
@@ -29,10 +33,32 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 # is the share of decode spent in scheduler syncs (GGML_OP_STATS=1 only).
 PARTS = ("gap", "prep", "yield", "draft", "ckpt", "decode", "sync", "spec", "sample", "emit")
 
-SAMPLING = {
-    0.0: {"temperature": 0.0},
-    1.0: {"temperature": 1.0, "top_p": 0.95, "top_k": 20, "min_p": 0.0},
-}
+TEMPS = (0.0, 1.0)
+
+SAMPLING_ARGS = (("--temperature", float), ("--top-p", float), ("--top-k", int), ("--min-p", float))
+
+
+def add_sampling_args(ap):
+    for flag, kind in SAMPLING_ARGS:
+        ap.add_argument(flag, type=kind, help=f"{flag[2:]} of the temp 1 requests (default: the backend's own settings)")
+
+
+def sampling_overrides(a):
+    """The sampling args that were given, as request fields."""
+    out = {}
+    for flag, _ in SAMPLING_ARGS:
+        key = flag[2:].replace("-", "_")
+        if getattr(a, key) is not None:
+            out[key] = getattr(a, key)
+    return out
+
+
+def sampling(temp, overrides):
+    """The request's sampling fields: greedy at temp 0, else the temperature
+    and the overrides. The backend's own settings give the rest."""
+    if temp == 0.0:
+        return {"temperature": 0.0}
+    return {"temperature": temp, **overrides}
 
 
 # ---------------------------------------------------------------- summary math
@@ -160,31 +186,18 @@ def n_tokens(url, text):
 
 
 def head_tokens(url, text, target):
-    """The longest run of whole lines from the start of text with at most
-    target tokens, found by scaling the char count by the token ratio."""
-    lines = text.splitlines(keepends=True)
-    chars = target * 4
-    best = ""
-    for _ in range(6):
-        cut, size = [], 0
-        for line in lines:
-            if size + len(line) > chars:
-                break
-            cut.append(line)
-            size += len(line)
-        piece = "".join(cut)
-        n = n_tokens(url, piece)
-        if n <= target:
-            best = max(best, piece, key=len)
-        if n == 0 or abs(n - target) < target * 0.02 or size == len(text):
-            break
-        chars = int(size * target / n)
-    return best
+    """The start of text, cut to its first target tokens."""
+    toks = post(url, "/tokenize", {"content": text})["tokens"]
+    return post(url, "/detokenize", {"tokens": toks[:target]})["content"]
 
 
 def build_prompts(url, long_file, long_tokens, edit_file):
-    long_text = head_tokens(url, pathlib.Path(long_file).read_text(errors="replace"), long_tokens)
-    edit_text = head_tokens(url, pathlib.Path(edit_file).read_text(errors="replace"), 1200)
+    def code(path, tokens):
+        # A cut mid-line still closes its fence on a line of its own.
+        text = head_tokens(url, pathlib.Path(path).read_text(errors="replace"), tokens)
+        return text if text.endswith("\n") else text + "\n"
+    long_text = code(long_file, long_tokens)
+    edit_text = code(edit_file, 1200)
     asks = {
         "code": "Write a Python module that parses an nginx access log from stdin and prints the ten "
                 "slowest request paths with their p50 and p99 latency. Use only the standard library, "
@@ -210,9 +223,9 @@ def build_prompts(url, long_file, long_tokens, edit_file):
     return prompts
 
 
-def run_one(url, prompt, temp, seed, n_predict):
+def run_one(url, prompt, samp, seed, n_predict):
     return run_one_body(url, {"prompt": prompt, "n_predict": n_predict, "cache_prompt": False,
-                              "seed": seed, "stream": False, **SAMPLING[temp]})
+                              "seed": seed, "stream": False, **samp})
 
 
 def run_one_body(url, body):
@@ -250,6 +263,7 @@ def main():
     ap.add_argument("--long-file", default=str(ROOT / "tools/bench-text/source-file.txt"))
     ap.add_argument("--long-tokens", type=int, default=8000)
     ap.add_argument("--edit-file", default=str(ROOT / "tools/perf-ab.py"))
+    add_sampling_args(ap)
     ap.add_argument("--out", help="JSONL to append rows to (default: run/exp/gen-bench-<time>.jsonl)")
     ap.add_argument("--summarize", metavar="JSONL", help="print the summary of a written file and exit")
     a = ap.parse_args()
@@ -271,8 +285,9 @@ def main():
 
     temps = [float(t) for t in a.temps.split(",")]
     for t in temps:
-        if t not in SAMPLING:
+        if t not in TEMPS:
             ap.error(f"temp {t}: only 0 and 1 are defined")
+    overrides = sampling_overrides(a)
     pids = a.prompts.split(",")
     out = pathlib.Path(a.out or ROOT / "run/exp" / time.strftime("gen-bench-%Y%m%d-%H%M%S.jsonl"))
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -292,8 +307,9 @@ def main():
                 for pid in pids:
                     for label in ab_order(list(urls), rep):
                         r = {"label": label, "url": urls[label], "prompt": pid, "temp": temp,
-                             "rep": rep, "seed": a.seed, "time": time.time()}
-                        r.update(run_one(urls[label], prompts[pid], temp, a.seed, a.n_predict))
+                             "rep": rep, "seed": a.seed, "time": time.time(),
+                             "sampling": sampling(temp, overrides)}
+                        r.update(run_one(urls[label], prompts[pid], r["sampling"], a.seed, a.n_predict))
                         rows.append(r)
                         fh.write(json.dumps(r) + "\n")
                         fh.flush()

@@ -1,0 +1,34 @@
+id = "q01"
+set = "x2"
+category = "pm"
+kind = "spec"
+language = "en"
+prompt = '''
+Review this spec for a password reset feature.
+
+R1. A user requests a reset by entering their email address.
+R2. The reset link is sent by email and expires after 30 minutes.
+R3. The reset page must not reveal whether an email address has an account.
+R4. If the email address has no account, show the message "No account found for this address".
+R5. The new password must meet the password policy.
+R6. A reset link can be used once.
+R7. All of the user's sessions are signed out after a successful reset.
+R8. The reset link stays valid for 24 hours so users on slow email can still use it.
+R9. Users are limited to a number of reset requests per hour.
+R10. Successful resets are logged with time and IP address.
+R11. After a successful reset the user stays signed in on the device they used.
+R12. The email is sent in the user's preferred language.
+
+List every pair of requirements that contradict each other as a line `CONFLICT: Rx, Ry`, and every requirement that cannot be built or tested as written because information is missing as a line `MISSING: Rx`. List only real problems. After the lines you may add one short sentence per line explaining it.'''
+
+reference = '''
+CONFLICT: R2, R8
+CONFLICT: R3, R4
+CONFLICT: R7, R11
+MISSING: R5
+MISSING: R9'''
+
+[scoring]
+method = "spec_f1"
+conflicts = [["R2", "R8"], ["R3", "R4"], ["R7", "R11"]]
+missing = ["R5", "R9"]

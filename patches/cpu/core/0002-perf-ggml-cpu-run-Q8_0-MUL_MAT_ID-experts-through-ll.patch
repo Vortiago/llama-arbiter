@@ -1,4 +1,4 @@
-From 8abbf2b3ffe8ce7bfc43724ebe1312df977af957 Mon Sep 17 00:00:00 2001
+From 513af3eb2d16e3be71201f37af47587c8bff1116 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Mon, 5 Oct 2026 15:41:53 +0200
 Subject: [PATCH] perf(ggml-cpu): run Q8_0 MUL_MAT_ID experts through
@@ -55,7 +55,7 @@ Claude-Session: https://claude.ai/code/session_01PSPFwkoM7cKXVVQWfzQpjs
  1 file changed, 240 insertions(+)
 
 diff --git a/ggml/src/ggml-cpu/ggml-cpu.c b/ggml/src/ggml-cpu/ggml-cpu.c
-index 425aaf318..507f1b455 100644
+index dc1a34978..df956a280 100644
 --- a/ggml/src/ggml-cpu/ggml-cpu.c
 +++ b/ggml/src/ggml-cpu/ggml-cpu.c
 @@ -1730,6 +1730,227 @@ static void ggml_compute_forward_mul_mat_id_scale(
@@ -322,7 +322,7 @@ index 425aaf318..507f1b455 100644
          // tiled takes over if profitable for this expert (see tiled.h)
          if (ggml_compute_forward_mul_mat_id_tiled(params, dst, cur_a, cne1, (const int32_t *) &MMID_MATRIX_ROW(cur_a, 0), tiled_scratch)) {
              continue;
-@@ -3107,6 +3343,10 @@ struct ggml_cplan ggml_graph_plan(
+@@ -3112,6 +3348,10 @@ struct ggml_cplan ggml_graph_plan(
                          // Workspace for tiled (see tiled.h)
                          cur = GGML_PAD(cur, 64);
                          cur += ggml_tiled_wdata_size(n_tasks, node);

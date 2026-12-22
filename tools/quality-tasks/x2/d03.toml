@@ -1,0 +1,16 @@
+id = "d03"
+set = "x2"
+category = "pm"
+kind = "tradeoff"
+language = "nb"
+prompt = '''
+Vi må velge hva vi lanserer først. Fakta: Funksjon X tar 4 uker og gir 300 nye kunder per måned etter lansering. Funksjon Y tar 2 uker og gir 120 nye kunder per måned etter lansering. Teamet kan bare jobbe med én funksjon om gangen, og begge skal lages. Regn en måned som 4 uker. Hvilken rekkefølge gir flest nye kunder i løpet av de første 12 ukene? Alternativ A: X først, så Y. Alternativ B: Y først, så X. Alternativ C: det blir likt.
+
+Avslutt med én linje `SVAR: <A, B eller C>`.'''
+
+reference = '''
+SVAR: A'''
+
+[scoring]
+method = "choice"
+want = "A"

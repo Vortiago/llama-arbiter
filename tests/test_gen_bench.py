@@ -4,8 +4,10 @@ No server: each case gives the rows a run would write and checks the
 numbers the summary prints from them.
 """
 import importlib.util
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 SPEC = importlib.util.spec_from_file_location(
     "gen_bench", Path(__file__).resolve().parent.parent / "tools" / "gen-bench.py")
@@ -99,6 +101,80 @@ class ABOrder(unittest.TestCase):
         self.assertEqual(gen_bench.ab_order(["a", "b"], 0), ["a", "b"])
         self.assertEqual(gen_bench.ab_order(["a", "b"], 1), ["b", "a"])
         self.assertEqual(gen_bench.ab_order(["a"], 1), ["a"])
+
+
+def fake_post(url, path, body, timeout=900):
+    """A server whose tokenizer makes one token of each 4 characters of a
+    line and one of its newline."""
+    if path == "/tokenize":
+        toks = []
+        for line in body["content"].splitlines(keepends=True):
+            text = line.rstrip("\n")
+            toks += [text[i:i + 4] for i in range(0, len(text), 4)]
+            toks += ["\n"] * (len(line) - len(text))
+        return {"tokens": toks}
+    if path == "/detokenize":
+        return {"content": "".join(body["tokens"])}
+    raise AssertionError(path)
+
+
+@mock.patch.object(gen_bench, "post", fake_post)
+class HeadTokens(unittest.TestCase):
+    def test_the_head_is_the_first_target_tokens(self):
+        text = "short\n" + "x" * 400 + "\n" + "y = 1\n" * 100
+        toks = fake_post("", "/tokenize", {"content": text})["tokens"]
+        self.assertEqual(gen_bench.head_tokens("", text, 150), "".join(toks[:150]))
+
+    def test_a_short_text_is_taken_whole(self):
+        text = "a = 1\n" * 10
+        self.assertEqual(gen_bench.head_tokens("", text, 4096), text)
+
+
+class Prompts(unittest.TestCase):
+    def test_a_code_cut_mid_line_still_closes_its_fence_on_a_line_of_its_own(self):
+        def post(url, path, body, timeout=900):
+            if path == "/apply-template":
+                return {"prompt": body["messages"][0]["content"]}
+            return fake_post(url, path, body, timeout)
+        with mock.patch.object(gen_bench, "post", post), tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "m.py"
+            f.write_text("def a_long_function_name(self):\n    return 1\n" * 400)
+            prompts = gen_bench.build_prompts("", str(f), 30, str(f))
+        for pid in ("summary", "edit"):
+            with self.subTest(pid):
+                self.assertTrue(prompts[pid].endswith("\n```"))
+                self.assertFalse(prompts[pid].endswith("\n\n```"))
+
+
+class Sampling(unittest.TestCase):
+    def test_greedy_ignores_the_overrides(self):
+        self.assertEqual(gen_bench.sampling(0.0, {"top_p": 1.0, "temperature": 0.7}), {"temperature": 0.0})
+
+    def test_temp_1_without_overrides_leaves_the_rest_to_the_backend(self):
+        """A backend's defaults are its row's sampling. Sent from here, Qwen's
+        top-p, top-k and min-p measured Nano at Qwen's sampling."""
+        self.assertEqual(gen_bench.sampling(1.0, {}), {"temperature": 1.0})
+
+    def test_temp_1_sends_only_the_overrides_given(self):
+        self.assertEqual(gen_bench.sampling(1.0, {"min_p": 0.005}),
+                         {"temperature": 1.0, "min_p": 0.005})
+
+    def test_the_args_give_only_the_overrides_set(self):
+        import argparse
+        ap = argparse.ArgumentParser()
+        gen_bench.add_sampling_args(ap)
+        self.assertEqual(gen_bench.sampling_overrides(ap.parse_args([])), {})
+        a = ap.parse_args(["--temperature", "0.8", "--top-p", "1.0", "--top-k", "0", "--min-p", "0.005"])
+        self.assertEqual(gen_bench.sampling_overrides(a),
+                         {"temperature": 0.8, "top_p": 1.0, "top_k": 0, "min_p": 0.005})
+
+    def test_a_request_sends_the_sampling_it_is_given(self):
+        sent = []
+        with mock.patch.object(gen_bench, "post",
+                               lambda url, path, body, timeout=900: sent.append(body) or {"timings": {}}):
+            gen_bench.run_one("", "p", gen_bench.sampling(1.0, {"min_p": 0.005}), 1, 8)
+        self.assertEqual(sent[0]["min_p"], 0.005)
+        self.assertNotIn("top_p", sent[0])
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-From 9397fae82f05c62975abfea7f4100134b1fd76a9 Mon Sep 17 00:00:00 2001
+From b6a0b18b4f6cb9740270bff4bcfe878ad0475bf1 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Tue, 13 Oct 2026 23:52:47 +0200
 Subject: [PATCH] ggml-backend: do not compute a split with a custom op behind

@@ -232,6 +232,28 @@ class Draft(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("--spec-type draft-mtp --spec-draft-n-max 2", out)
 
+    def test_ngram_drafts_first_from_the_context_then_the_model_draft(self):
+        # ngram-mod drafts when the last 24 tokens repeat earlier context
+        # (an edit that copies code); else the model draft runs. Upstream's
+        # n-min 48 / n-max 64 drafted 57-64 tokens with ~5 right on Nano.
+        code, out, _ = launch("qwen-mtp.sh", DRAFT="none", NGRAM_N_MIN="4", NGRAM_N_MAX="16")
+        self.assertEqual(code, 0)
+        self.assertIn("--spec-type ngram-mod,draft-mtp --spec-draft-n-max 3"
+                      " --spec-ngram-mod-n-min 4 --spec-ngram-mod-n-max 16", out)
+
+    def test_without_ngram_n_max_there_is_no_ngram_draft(self):
+        code, out, _ = launch("qwen-mtp.sh", DRAFT="none")
+        self.assertEqual(code, 0)
+        self.assertNotIn("ngram", out)
+
+    def test_every_backend_starts_without_the_fit_pass(self):
+        # The scripts set the layers and the context. On 17 Dec the fit
+        # pass changed nothing on any row and took 1.5-2.5 s of each swap.
+        for script in ("qwen-mtp.sh", "qwen-mtp-cpu.sh"):
+            code, out, _ = launch(script)
+            self.assertEqual(code, 0, script)
+            self.assertIn("--fit off", out, script)
+
     def test_an_unknown_draft_type_is_refused(self):
         code, _, err = launch("qwen-mtp.sh", DRAFT_TYPE="eagle")
         self.assertNotEqual(code, 0)
@@ -445,6 +467,18 @@ class TheRowWinsOverTheConfigFile(unittest.TestCase):
         self.assertIn("not-a-name=2", err)
 
 
+def numactl_stub(tmp):
+    """The shell env of a numactl that logs its arguments to tmp/numactl.log,
+    then runs the command after `--` unbound."""
+    stubs = tmp / "stubs"
+    stubs.mkdir()
+    numactl = stubs / "numactl"
+    numactl.write_text('#!/bin/sh\necho "$@" >> "%s/numactl.log"\n'
+                       'while [ "$1" != "--" ]; do shift; done; shift; exec "$@"\n' % tmp)
+    numactl.chmod(0o755)
+    return {"PATH": f"{stubs}:{os.environ['PATH']}"}
+
+
 class Prime(unittest.TestCase):
     """prime reads the weights before the server maps them. A model that
     LLAMA_NUMA_MIRROR mirrors has a copy per node, and each node maps its
@@ -458,14 +492,8 @@ class Prime(unittest.TestCase):
                 (tmp / top / "Q8_0").mkdir(parents=True)
                 for n in (1, 2):
                     (tmp / top / "Q8_0" / f"m-0000{n}-of-00002.gguf").write_text("w")
-            stubs = tmp / "stubs"
-            stubs.mkdir()
-            numactl = stubs / "numactl"
-            numactl.write_text('#!/bin/sh\necho "$@" >> "%s/numactl.log"\n'
-                               'while [ "$1" != "--" ]; do shift; done; shift; exec "$@"\n' % tmp)
-            numactl.chmod(0o755)
             code, _, err = launch(
-                "qwen-mtp.sh", shell={"PATH": f"{stubs}:{os.environ['PATH']}"},
+                "qwen-mtp.sh", shell=numactl_stub(tmp),
                 PRIME="1", MODEL=str(tmp / "models/Q8_0/m-00001-of-00002.gguf"),
                 NODE="0,1", NUMA_MODE="distribute",
                 LLAMA_NUMA_MIRROR=f"1:{tmp}/models/={tmp}/models-node1/")
@@ -478,6 +506,25 @@ class Prime(unittest.TestCase):
             # node 1, and it generated 12% slower (11 Dec 2026).
             self.assertIn(f"--cpunodebind=0 --membind=0 -- {place} 0 {tmp}/models/Q8_0/m-00001-of-00002.gguf "
                           f"{tmp}/models/Q8_0/m-00002-of-00002.gguf", log)
+
+    def test_the_shards_a_row_appends_are_read_too(self):
+        # Nano loads as `-m mtp-noheads.gguf --shard main1,main2`: the 58 GB
+        # of weights are in the shards, not in MODEL's own file set.
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            (tmp / "nano").mkdir()
+            head = tmp / "nano" / "mtp-noheads.gguf"
+            main = [tmp / "nano" / f"main-0000{n}-of-00002.gguf" for n in (1, 2)]
+            for path in (head, *main):
+                path.write_text("w")
+            code, _, err = launch(
+                "qwen-mtp.sh", shell=numactl_stub(tmp),
+                PRIME="1", MODEL=str(head), DRAFT_TYPE="mtp", DRAFT="none",
+                LLAMA_ARG_SHARD=f"{main[0]},{main[1]}",
+                NODE="0,1", NUMA_MODE="distribute")
+            self.assertEqual(code, 0, err)
+            log = (tmp / "numactl.log").read_text()
+            self.assertIn(f"place-pages.py 0 {head} {main[0]} {main[1]}\n", log)
 
 
 class PlacePages(unittest.TestCase):
@@ -550,12 +597,8 @@ class PrimeMakesMissingCopies(unittest.TestCase):
             (tmp / "models" / "Q8_0").mkdir(parents=True)
             for n in (1, 2):
                 (tmp / "models" / "Q8_0" / f"m-0000{n}-of-00002.gguf").write_text("w")
-            stubs = tmp / "stubs"
-            stubs.mkdir()
-            (stubs / "numactl").write_text('#!/bin/sh\necho "$@" >> "%s/numactl.log"\n' % tmp)
-            (stubs / "numactl").chmod(0o755)
             code, _, err = launch(
-                "qwen-mtp.sh", shell={"PATH": f"{stubs}:{os.environ['PATH']}"},
+                "qwen-mtp.sh", shell=numactl_stub(tmp),
                 PRIME="1", MODEL=str(tmp / "models/Q8_0/m-00001-of-00002.gguf"),
                 NODE="0,1", NUMA_MODE="distribute",
                 LLAMA_NUMA_MIRROR=f"1:{tmp}/models/={tmp}/ram/")

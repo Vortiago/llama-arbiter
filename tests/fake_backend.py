@@ -867,8 +867,10 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                          **({"logprobs": {"content": [
                              {"token": wrote, "top_logprobs": probs}]}}
                             if probs else {})}],
+            # As usage_json_oaicompat in llama-server says it.
             "usage": {"prompt_tokens": cached + read, "completion_tokens": 1,
-                      "total_tokens": cached + read + 1},
+                      "total_tokens": cached + read + 1,
+                      "prompt_tokens_details": {"cached_tokens": cached}},
             # llama.cpp attaches the timings to a chat reply as well as to a
             # /completion one (to_json_oaicompat_chat). The router's read pass
             # posts to the client's own path, so this is where `read` and

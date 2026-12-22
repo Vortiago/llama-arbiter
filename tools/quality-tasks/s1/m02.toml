@@ -1,0 +1,13 @@
+id = "m02"
+set = "s1"
+category = "math"
+kind = "math"
+language = "en"
+prompt = '''
+What are the last four digits of 7^2026?
+
+End your reply with one line of the form `ANSWER: <answer>`, and nothing after it.'''
+
+[scoring]
+method = "answer"
+want = ["5649"]

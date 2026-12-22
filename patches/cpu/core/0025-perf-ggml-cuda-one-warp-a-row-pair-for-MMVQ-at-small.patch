@@ -1,4 +1,4 @@
-From def10556d2e8902bcb16996cd4be6b147b5fd142 Mon Sep 17 00:00:00 2001
+From f45d5879ac4ec79fba016664954bd9cc9eea9cf0 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Wed, 7 Oct 2026 19:20:17 +0200
 Subject: [PATCH] perf(ggml-cuda): one warp a row pair for MMVQ at small K
@@ -22,10 +22,10 @@ Claude-Session: https://claude.ai/code/session_01C6MCJC4HTKxvuGjKjqDuqQ
  2 files changed, 123 insertions(+)
 
 diff --git a/ggml/src/ggml-cuda/mmvq.cu b/ggml/src/ggml-cuda/mmvq.cu
-index a1f5869c4..4cbe645d9 100644
+index ae108b977..f896690f1 100644
 --- a/ggml/src/ggml-cuda/mmvq.cu
 +++ b/ggml/src/ggml-cuda/mmvq.cu
-@@ -1075,6 +1075,90 @@ static __global__ void mul_mat_vec_q(
+@@ -1093,6 +1093,90 @@ static __global__ void mul_mat_vec_q(
      }
  }
  
@@ -116,7 +116,7 @@ index a1f5869c4..4cbe645d9 100644
  // Dedicated MoE multi-token kernel.
  // Grid: (ceil(nrows_x / c_rows_per_block), nchannels_dst)
  // Block: (warp_size, ncols_dst) - each warp handles one token independently.
-@@ -1431,6 +1515,34 @@ static void mul_mat_vec_q_switch_ncols_dst(
+@@ -1449,6 +1533,34 @@ static void mul_mat_vec_q_switch_ncols_dst(
          return idle * 8 <= iters_wide * 2;
      };
  
@@ -152,10 +152,10 @@ index a1f5869c4..4cbe645d9 100644
          // Multi-token MUL_MAT_ID path - dedicated MoE kernel
          mul_mat_vec_q_moe_launch<type>(
 diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
-index ae50e58b1..2acadea59 100644
+index 6a15f8621..de9ed26a6 100644
 --- a/tests/test-backend-ops.cpp
 +++ b/tests/test-backend-ops.cpp
-@@ -16338,6 +16338,17 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+@@ -16374,6 +16374,17 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
              test_cases.emplace_back(new test_mul_mat_id_shared(type, n, true));
          }
      }

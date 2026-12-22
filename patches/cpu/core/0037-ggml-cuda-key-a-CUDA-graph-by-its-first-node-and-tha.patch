@@ -1,4 +1,4 @@
-From fb2bbdca20f262e789cdf61d563ae30e7d1afcde Mon Sep 17 00:00:00 2001
+From 8b670b8fad84a7e31784c2fc7ea9bc9840030b41 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Thu, 8 Oct 2026 09:27:31 +0200
 Subject: [PATCH] ggml-cuda: key a CUDA graph by its first node and that node's
@@ -87,7 +87,7 @@ index 902e7796d..d2fda490e 100644
      // Check if any CUDA graph is enabled for this context (used by kernels that need to know
      // if graphs are in use without having access to the specific graph key)
 diff --git a/ggml/src/ggml-cuda/ggml-cuda.cu b/ggml/src/ggml-cuda/ggml-cuda.cu
-index 212020f73..412a81e59 100644
+index 87459793b..241aabfac 100644
 --- a/ggml/src/ggml-cuda/ggml-cuda.cu
 +++ b/ggml/src/ggml-cuda/ggml-cuda.cu
 @@ -897,7 +897,7 @@ ggml_backend_cuda_context::ggml_backend_cuda_context(int device) :

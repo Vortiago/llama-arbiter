@@ -12,10 +12,8 @@ import io
 import itertools
 import json
 import os
-import random
 import shlex
 import signal
-import socket
 import stat
 import sys
 import tempfile
@@ -35,6 +33,8 @@ import gencap_cell  # noqa: E402  the module gencap imported, found on the path 
 import gencap_memory  # noqa: E402
 import gencap_pinning  # noqa: E402
 import gencap_readers  # noqa: E402
+sys.path.insert(0, str(HERE))
+from ports import free_ports  # noqa: E402
 
 GIB = gencap_memory.GIB
 Sample = gencap_readers.Sample
@@ -337,26 +337,6 @@ class ReaderPrompt(unittest.TestCase):
 def list_options(*argv):
     return parse("gencap-list", "--cells", "c.txt", "--build", "b", "--state", "s.bin",
                  "--pid-dir", "pids", *argv)
-
-
-def is_free(port):
-    with socket.socket() as probe:
-        try:
-            probe.bind(("127.0.0.1", port))
-        except OSError:
-            return False
-        return True
-
-
-def free_ports(count):
-    """The first of `count` free ports in a row. Each backend and reader takes the next one.
-
-    Below the kernel's ephemeral range, so another test's stub with port 0 never lands there.
-    """
-    for first in random.sample(range(20000, 30000, 8), 200):
-        if all(is_free(first + k) for k in range(count)):
-            return first
-    raise RuntimeError(f"expected {count} free ports in a row, found none")
 
 
 class StubCase(unittest.TestCase):

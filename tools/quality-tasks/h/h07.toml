@@ -1,0 +1,13 @@
+id = "h07"
+set = "h"
+category = "math"
+kind = "math"
+language = "en"
+prompt = '''
+What is the total number of 1 bits in the binary representations of all integers from 1 to 1000 inclusive?
+
+End your reply with one line of the form `ANSWER: <answer>`, and nothing after it.'''
+
+[scoring]
+method = "answer"
+want = ["4938"]

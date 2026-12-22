@@ -1,0 +1,27 @@
+id = "p01"
+set = "x2"
+category = "pm"
+kind = "backlog"
+language = "en"
+prompt = '''
+Sprint planning. Capacity is 13 story points. Pick the set of backlog items with the highest total value that fits, subject to: an item can only be taken if all its dependencies are taken in the same sprint; item G has a contractual deadline at the end of this sprint and must be taken.
+
+| Item | Points | Value | Depends on |
+|---|---|---|---|
+| A | 5 | 8 | - |
+| B | 3 | 5 | A |
+| C | 8 | 13 | - |
+| D | 2 | 3 | - |
+| E | 3 | 7 | D |
+| F | 5 | 7 | C |
+| G | 3 | 2 | - |
+| H | 2 | 4 | G |
+
+End with one line `SELECTED: <item letters, comma separated>`.'''
+
+reference = '''
+SELECTED: A, D, E, G'''
+
+[scoring]
+method = "selected"
+want = ["A", "D", "E", "G"]

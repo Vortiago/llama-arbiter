@@ -6,9 +6,12 @@ Both stub backends stay up: the swap here only records its call. What a real
 swap does to the backends is bin/swap-model.sh's (test_launch_scripts.py).
 """
 import http.client
+import io
 import json
+import re
 import sys
 import threading
+import time
 import unittest
 from dataclasses import replace
 import urllib.error
@@ -20,9 +23,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import router
 import test_end_to_end
-from router.card import Card
+from router.card import Card, ClientGone
 from test_end_to_end import EndToEnd, wait_for
 from test_card import Recorder
+from test_turn import FakeClient
+
+
+def chat(model, **more):
+    """A chat body that asks `model` for two tokens. None names no model."""
+    body = {"messages": [{"role": "user", "content": "hello"}], "max_tokens": 2, **more}
+    if model:
+        body["model"] = model
+    return body
 
 
 class TwoModels(EndToEnd):
@@ -44,9 +56,11 @@ class TwoModels(EndToEnd):
         self.assertTrue(wait_for(lambda: all(be["up"] for be in self.models.backends())))
         self.swaps = []
         self.failing = None
+        self.swap_takes = 0.0
 
         def swap(old, new):
             self.swaps.append((old, new))
+            time.sleep(self.swap_takes)
             if new == self.failing:
                 raise RuntimeError(f"{new} did not start")
 
@@ -63,18 +77,20 @@ class TwoModels(EndToEnd):
         with urllib.request.urlopen(self.url + path, timeout=10) as reply:
             return json.load(reply)
 
-    def ask(self, model):
-        body = {"messages": [{"role": "user", "content": "hello"}], "max_tokens": 2}
-        if model:
-            body["model"] = model
+    def _post(self, path, body):
+        """POST a JSON body and read the reply. (status, headers)."""
         request = urllib.request.Request(
-            self.url + "/v1/chat/completions", data=json.dumps(body).encode(),
+            self.url + path, data=json.dumps(body).encode(),
             headers={"Content-Type": "application/json"}, method="POST")
         try:
             with urllib.request.urlopen(request, timeout=30) as reply:
-                return reply.status
+                reply.read()
+                return reply.status, reply.headers
         except urllib.error.HTTPError as err:
-            return err.code
+            return err.code, err.headers
+
+    def ask(self, model):
+        return self._post("/v1/chat/completions", chat(model))[0]
 
 
 class CardInFrontOfTwoModels(TwoModels):
@@ -97,6 +113,62 @@ class CardInFrontOfTwoModels(TwoModels):
         # Now beta holds the card: a name it does not know stays there.
         self.assertEqual(self.ask("a-client-name"), 200)
         self.assertEqual(len(self.b0.answers), 2)
+
+    def requests(self):
+        return [r for r in self.models.default_pool.events.rows
+                if r["event"] == "request"]
+
+    def test_the_request_event_counts_the_swap_it_waited_for(self):
+        self.swap_takes = 0.3
+        self.assertEqual(self.ask("beta"), 200)
+        self.assertTrue(wait_for(self.requests))
+        row = self.requests()[-1]
+        self.assertGreaterEqual(row["swap_ms"], 300)
+        self.assertLess(row["queue_ms"], 300)
+        self.assertEqual(row["wait_ms"], row["queue_ms"] + row["swap_ms"])
+
+    def headers(self, path, body):
+        """The router's wait headers on the reply to one POST, as ints."""
+        said = self._post(path, body)[1]
+        return {name: int(said[f"X-Router-{name}-Ms"]) if said[f"X-Router-{name}-Ms"]
+                else None for name in ("Queue", "Swap", "Wait")}
+
+    def test_the_reply_headers_carry_the_swap_it_waited_for(self):
+        self.swap_takes = 0.3
+        got = self.headers("/v1/chat/completions", chat("beta"))
+        self.assertGreaterEqual(got["Swap"], 300)
+        self.assertEqual(got["Wait"], got["Queue"] + got["Swap"])
+
+    def test_every_reply_carries_the_wait_headers(self):
+        for path in ("/v1/chat/completions", "/v1/messages", "/apply-template"):
+            got = self.headers(path, chat("alpha"))
+            self.assertEqual(got["Swap"], 0, path)
+            self.assertEqual(got["Wait"], got["Queue"], path)
+
+    def test_a_later_status_request_on_the_connection_has_no_wait_headers(self):
+        port = int(self.url.rsplit(":", 1)[1])
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        self.addCleanup(conn.close)
+        conn.request("POST", "/v1/chat/completions", json.dumps(chat("alpha")),
+                     {"content-type": "application/json"})
+        reply = conn.getresponse()
+        reply.read()
+        self.assertIsNotNone(reply.getheader("X-Router-Wait-Ms"))
+        conn.request("GET", "/router/json")
+        reply = conn.getresponse()
+        reply.read()
+        self.assertIsNone(reply.getheader("X-Router-Wait-Ms"))
+
+    def test_a_failed_swap_says_how_long_it_waited(self):
+        self.failing = "beta"
+        self.swap_takes = 0.2
+        got = self.headers("/v1/chat/completions", {"model": "beta", "messages": []})
+        self.assertGreaterEqual(got["Swap"], 400)  # the swap, and the swap back
+
+    def test_a_request_for_the_loaded_model_waits_for_no_swap(self):
+        self.assertEqual(self.ask("alpha"), 200)
+        self.assertTrue(wait_for(self.requests))
+        self.assertEqual(self.requests()[-1]["swap_ms"], 0)
 
     def test_a_failed_swap_answers_503(self):
         self.failing = "beta"
@@ -127,33 +199,23 @@ class CardInFrontOfTwoModels(TwoModels):
         self.assertEqual((code, answer["released"]), (200, True))
         self.assertIsNone(self.get("/router/json")["card"]["held"])
 
-    def test_a_turn_waits_on_the_card_with_its_clients_alive(self):
-        """The card's wait ends when the client leaves, as the slot wait does."""
-        from router.card import ClientGone
+    def test_a_turn_waits_on_the_card_with_its_client_and_conversation(self):
+        """The card's wait ends when the client leaves, as the slot wait
+        does, and the card knows a retry by its conversation."""
         seen = {}
 
-        def enter(want=None, alive=None, wait=True):
+        def enter(want=None, alive=None, wait=True, key=None):
             if not wait:
                 return None
-            seen["alive"] = alive
+            seen.update(alive=alive, key=key)
             raise ClientGone()
 
         self.models.card.enter = enter
-
-        class Client:
-            def alive(self):
-                return False
-
-            def fail(self, code, message):
-                return (code, message)
-
-            def settle(self):
-                pass
-
-        ask = router.Ask("/v1/chat/completions", b'{"model": "beta"}')
-        client = Client()
-        self.assertEqual(self.models.turn(ask, client)[0], 503)
-        self.assertEqual(seen["alive"], client.alive)
+        ask = router.Ask("/v1/chat/completions", json.dumps({"model": "beta"}).encode(), conv="c1")
+        client = FakeClient(alive=False)
+        self.models.turn(ask, client)
+        self.assertEqual(client.failed[0][0], 503)
+        self.assertEqual(seen, {"alive": client.alive, "key": "c1"})
 
     def test_a_hold_time_that_is_no_positive_finite_number_is_400(self):
         for seconds in ("0", "-5", "inf", "nan"):
@@ -266,8 +328,18 @@ class CardWiring(TwoModels):
             self.card().swap("alpha", "beta")
 
 
-if __name__ == "__main__":
-    unittest.main()
+class AStreamThatDidNotWaitSaysNothingOfIt(unittest.TestCase):
+    """A stream's headers go out before its wait ends, so an SSE comment
+    says what it waited for. One that did not wait has nothing to say."""
+
+    def test_no_wait_comment_without_a_wait(self):
+        handler = router.Handler.__new__(router.Handler)
+        handler.wfile = io.BytesIO()
+        handler.streaming = True
+        handler.wait = router.Wait()
+        handler._forward = lambda *args, **kwargs: None
+        handler.relay({"name": "b0"}, {}, "c1")
+        self.assertEqual(handler.wfile.getvalue(), b"")
 
 
 class AStreamWaitingForItsModelIsKeptAlive(TwoModels):
@@ -282,13 +354,12 @@ class AStreamWaitingForItsModelIsKeptAlive(TwoModels):
         self.models.card.hold("alpha", 60)       # beta waits until the release
         self.addCleanup(self.models.card.release)
 
-    def stream(self, model):
-        body = json.dumps({"model": model, "stream": True, "max_tokens": 2,
-                           "messages": [{"role": "user", "content": "hello"}]})
+    def stream(self, model, path="/v1/chat/completions"):
+        body = json.dumps(chat(model, stream=True))
         port = int(self.url.rsplit(":", 1)[1])
         conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
         self.addCleanup(conn.close)
-        conn.request("POST", "/v1/chat/completions", body,
+        conn.request("POST", path, body,
                      {"content-type": "application/json"})
         return conn.getresponse()
 
@@ -302,6 +373,24 @@ class AStreamWaitingForItsModelIsKeptAlive(TwoModels):
         self.assertIn(b"[DONE]", rest)
         self.assertEqual(self.swaps, [("alpha", "beta")])
 
+    def test_the_stream_says_how_long_it_waited_before_the_reply(self):
+        """Its headers went out before the wait ended, so an SSE comment
+        says it, ahead of the backend's first event."""
+        self.swap_takes = 0.3
+        for path, first in (("/v1/chat/completions", b"data: {"),
+                            ("/v1/messages", b"event: content_block")):
+            reply = self.stream("beta", path)
+            reply.read(1)
+            self.models.card.release()
+            rest = reply.read()
+            said = re.search(rb": router queue_ms=(\d+) swap_ms=(\d+) wait_ms=(\d+)\n\n", rest)
+            self.assertIsNotNone(said, path)
+            queue, swap, wait = map(int, said.groups())
+            self.assertEqual(wait, queue + swap)
+            self.assertLess(said.start(), rest.index(first), path)
+            self.models.card.hold("alpha", 60)
+        self.assertGreaterEqual(swap, 300)
+
     def test_a_swap_that_fails_after_the_stream_opened_says_so_in_it(self):
         self.failing = "beta"
         reply = self.stream("beta")
@@ -309,3 +398,7 @@ class AStreamWaitingForItsModelIsKeptAlive(TwoModels):
         reply.read(1)
         self.models.card.release()
         self.assertIn(b"beta did not start", reply.read())
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -176,7 +176,12 @@ class Pool:
 
     def wait_up(self, timeout):
         """Wait until every backend of this pool is up. False when the
-        timeout comes first."""
+        timeout comes first. A backend that is down is polled first: a swap
+        waits here once the new backend answers, and the next poll can be
+        seconds away."""
+        for be in self.backends:
+            if not be["up"]:
+                self.watch.poll(be)
         with self.cv:
             return self.cv.wait_for(
                 lambda: all(be["up"] for be in self.backends), timeout=timeout)

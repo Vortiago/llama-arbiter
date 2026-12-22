@@ -1,4 +1,4 @@
-From ca6eabc568a6f772d697d2ac658a48b9d834396d Mon Sep 17 00:00:00 2001
+From 58a3c60e5c6ed7e9d6b7ba744ee1cec6a5eb3c82 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Thu, 8 Oct 2026 12:22:46 +0200
 Subject: [PATCH] tests: set_sampler_same_graph picks with the chain

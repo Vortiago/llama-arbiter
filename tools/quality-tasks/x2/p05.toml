@@ -1,0 +1,32 @@
+id = "p05"
+set = "x2"
+category = "pm"
+kind = "backlog"
+language = "en"
+prompt = '''
+Plan the next release. The release has room for 20 story points in total, and each of the two teams (A and B) can deliver at most 12 points. Pick the set of items with the highest total value, subject to: an item can only be taken if all its dependencies are taken too; a customer was promised E4 or E8, so at least one of them must be taken.
+
+| Item | Team | Points | Value | Depends on |
+|---|---|---|---|---|
+| E1 | A | 3 | 5 | - |
+| E2 | A | 5 | 9 | E1 |
+| E3 | B | 2 | 2 | - |
+| E4 | B | 8 | 14 | E3 |
+| E5 | A | 5 | 8 | - |
+| E6 | B | 3 | 6 | E5 |
+| E7 | A | 1 | 1 | - |
+| E8 | B | 5 | 7 | E7 |
+| E9 | B | 3 | 7 | E2 |
+| E10 | A | 2 | 3 | - |
+| E11 | A | 4 | 6 | E10, E3 |
+
+End with one line `SELECTED: <item ids, comma separated>`.'''
+
+reference = '''
+Team A gets E1, E2, E10 (10 points), team B gets E3, E4 (10 points); total 20 points, value 33.
+
+SELECTED: E1, E2, E3, E4, E10'''
+
+[scoring]
+method = "selected"
+want = ["E1", "E2", "E3", "E4", "E10"]

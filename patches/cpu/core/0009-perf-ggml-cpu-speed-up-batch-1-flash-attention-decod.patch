@@ -1,4 +1,4 @@
-From 13e8c44845da3aeca3391fc767e26b66db1cca9c Mon Sep 17 00:00:00 2001
+From 9a808ca49297768d9bc48f9e7def810e71485355 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Mon, 5 Oct 2026 15:47:52 +0200
 Subject: [PATCH] perf(ggml-cpu): speed up batch-1 flash attention decode
@@ -68,10 +68,10 @@ index 2c62e6976..ae3658f93 100644
  
  #include <utility>
 diff --git a/ggml/src/ggml-cpu/ggml-cpu.c b/ggml/src/ggml-cpu/ggml-cpu.c
-index 311d0eaf7..e21456dd6 100644
+index 1dd2b46c9..b9da0c49c 100644
 --- a/ggml/src/ggml-cpu/ggml-cpu.c
 +++ b/ggml/src/ggml-cpu/ggml-cpu.c
-@@ -3555,9 +3555,10 @@ struct ggml_cplan ggml_graph_plan(
+@@ -3560,9 +3560,10 @@ struct ggml_cplan ggml_graph_plan(
                          size_t prefill  = sizeof(float)*(GGML_FA_TILE_Q*DK + 2*GGML_FA_TILE_Q*GGML_FA_TILE_KV + GGML_FA_TILE_Q*DV + GGML_FA_TILE_KV*DV + GGML_FA_TILE_KV*DK + DK)*n_tasks;
  
                          // Decode path: n_kv_chunks = n_tasks (one chunk per thread)
@@ -85,7 +85,7 @@ index 311d0eaf7..e21456dd6 100644
                          cur += MAX(prefill, decode);
                      } break;
 diff --git a/ggml/src/ggml-cpu/ops.cpp b/ggml/src/ggml-cpu/ops.cpp
-index 0b937a5c7..91465235f 100644
+index 92d7fd16d..06a79460f 100644
 --- a/ggml/src/ggml-cpu/ops.cpp
 +++ b/ggml/src/ggml-cpu/ops.cpp
 @@ -9078,6 +9078,12 @@ void ggml_compute_forward_top_k(

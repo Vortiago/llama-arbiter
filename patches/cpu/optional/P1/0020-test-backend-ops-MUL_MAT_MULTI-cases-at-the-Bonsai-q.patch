@@ -1,0 +1,77 @@
+From d253bd790f967ff8b14d0023817cdc602d7e952b Mon Sep 17 00:00:00 2001
+From: Vortiago <atle@havso.net>
+Date: Thu, 17 Dec 2026 14:41:16 +0100
+Subject: [PATCH] test-backend-ops: MUL_MAT_MULTI cases at the Bonsai qkv + z
+ and q + k + v shapes
+
+A product can be read through a reshape, as qwen35 reads its qkv and z
+projections. Eval and perf cases at K = 5120: GDN qkv + z (10240 + 6144
+rows) and attention q + k + v (12288 + 1024 + 1024 rows), 1-4 columns,
+with and without the reshape.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01NqzAHJXsGE4PcbK3NPrPXL
+---
+ tests/test-backend-ops.cpp | 26 ++++++++++++++++++++++----
+ 1 file changed, 22 insertions(+), 4 deletions(-)
+
+diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
+index 0894cf1f4..f8e0bf0d7 100644
+--- a/tests/test-backend-ops.cpp
++++ b/tests/test-backend-ops.cpp
+@@ -8339,11 +8339,12 @@ struct test_mul_mat_multi : public test_case {
+     const int64_t k;
+     const int64_t n;
+     const std::vector<int64_t> rows;
++    const bool reshape; // each product is read through a reshape, as qwen35 reads its qkv and z
+ 
+-    test_mul_mat_multi(ggml_type type, int64_t k, int64_t n, std::vector<int64_t> rows)
+-        : type(type), k(k), n(n), rows(std::move(rows)) {}
++    test_mul_mat_multi(ggml_type type, int64_t k, int64_t n, std::vector<int64_t> rows, bool reshape = false)
++        : type(type), k(k), n(n), rows(std::move(rows)), reshape(reshape) {}
+ 
+-    std::string vars() override { return VARS_TO_STR4(type, k, n, rows); }
++    std::string vars() override { return VARS_TO_STR5(type, k, n, rows, reshape); }
+     std::string op_desc(ggml_tensor *) override { return "MUL_MAT_MULTI"; }
+     bool run_whole_graph() override { return true; }
+     double max_nmse_err() override { return 5e-4; }
+@@ -8361,7 +8362,8 @@ struct test_mul_mat_multi : public test_case {
+         ggml_set_name(x, "x");
+         std::vector<ggml_tensor *> outs;
+         for (int64_t r : rows) {
+-            outs.push_back(ggml_mul_mat(ctx, ggml_new_tensor_2d(ctx, type, k, r), x));
++            ggml_tensor * mm = ggml_mul_mat(ctx, ggml_new_tensor_2d(ctx, type, k, r), x);
++            outs.push_back(reshape ? ggml_reshape_3d(ctx, mm, r, n, 1) : mm);
+         }
+         // concat from the back, so the products are the first nodes of the graph, in order
+         ggml_tensor * out = outs.back();
+@@ -16866,6 +16868,14 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+             test_cases.emplace_back(new test_mul_mat_multi(type, 256, n, { 64, 5 }));
+             test_cases.emplace_back(new test_mul_mat_multi(type, 256, n, { 3, 130, 1 }));
+             test_cases.emplace_back(new test_mul_mat_multi(type, 1024, n, { 32, 7, 64, 2, 96, 33 }));
++            test_cases.emplace_back(new test_mul_mat_multi(type, 256, n, { 3, 130, 1 }, true));
++        }
++    }
++    // Ternary-Bonsai-2.5-27B: GDN qkv + z and attention q + k + v on one input, 1 token and the MTP verify batches
++    for (int64_t n : { 1, 2, 3, 4 }) {
++        for (bool reshape : { false, true }) {
++            test_cases.emplace_back(new test_mul_mat_multi(GGML_TYPE_PTQ1_0, 5120, n, { 10240, 6144 }, reshape));
++            test_cases.emplace_back(new test_mul_mat_multi(GGML_TYPE_PTQ1_0, 5120, n, { 12288, 1024, 1024 }, reshape));
+         }
+     }
+ 
+@@ -19272,6 +19282,14 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
+         test_cases.emplace_back(new test_ffn_chain(GGML_TYPE_PTQ1_0, 17408, n, 5120, 4));
+     }
+ 
++    // Ternary-Bonsai-2.5-27B: GDN qkv + z and attention q + k + v on one input; with the reshape as the model reads them
++    for (int64_t n : { 1, 2, 3, 4 }) {
++        for (bool reshape : { false, true }) {
++            test_cases.emplace_back(new test_mul_mat_multi(GGML_TYPE_PTQ1_0, 5120, n, { 10240, 6144 }, reshape));
++            test_cases.emplace_back(new test_mul_mat_multi(GGML_TYPE_PTQ1_0, 5120, n, { 12288, 1024, 1024 }, reshape));
++        }
++    }
++
+     // Ternary-Bonsai-2.5-27B: F32 ssm_alpha and ssm_beta (5120 -> 48), 1 token, the MTP verify batches and up to 8 columns
+     for (int n : {1, 2, 3, 4, 5, 8}) {
+         test_cases.emplace_back(new test_mul_mat(GGML_TYPE_F32, GGML_TYPE_F32, 48, n, 5120, {1, 1}, {1, 1}));

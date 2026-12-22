@@ -1,4 +1,4 @@
-From dc22305820229bfb2f3cc309d74a36b5d167b765 Mon Sep 17 00:00:00 2001
+From 4a092d8bf6b05116c530c60de00e0e78d80eaed6 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Tue, 8 Dec 2026 07:52:52 +0100
 Subject: [PATCH] spec : DFlash fills the draft cache up to the target's
@@ -22,7 +22,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  1 file changed, 33 insertions(+), 1 deletion(-)
 
 diff --git a/common/speculative.cpp b/common/speculative.cpp
-index bc8fb873e..8e585a3ad 100644
+index 123d0625f..dfbcc8c64 100644
 --- a/common/speculative.cpp
 +++ b/common/speculative.cpp
 @@ -1173,6 +1173,28 @@ protected:

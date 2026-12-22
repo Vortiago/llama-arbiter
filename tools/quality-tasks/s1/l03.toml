@@ -1,0 +1,13 @@
+id = "l03"
+set = "s1"
+category = "logic"
+kind = "logic"
+language = "en"
+prompt = '''
+How many times does the letter r occur in the text 'strawberry raspberry'?
+
+End your reply with one line of the form `ANSWER: <answer>`, and nothing after it.'''
+
+[scoring]
+method = "answer"
+want = ["6"]

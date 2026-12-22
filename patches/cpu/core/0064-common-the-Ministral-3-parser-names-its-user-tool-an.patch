@@ -1,0 +1,43 @@
+From 2a8d78c1c24ba6879785f5deb7af9a6fa5131f25 Mon Sep 17 00:00:00 2001
+From: Vortiago <atle@havso.net>
+Date: Tue, 22 Dec 2026 17:16:41 +0100
+Subject: [PATCH] common: the Ministral 3 parser names its user, tool and
+ system turns
+
+The Ministral 3 parser (Ministral 3, NemoChonk) now sets message delimiters: [INST] for a user turn,
+[TOOL_RESULTS] for a tool result and [SYSTEM_PROMPT] for the system turn, as the other parsers name
+their turns. The server then finds the user messages in a prompt and places context checkpoints at
+user turns (the last one, and others at least --checkpoint-min-step apart), as it does for the
+other templates.
+
+A recurrent model such as NemoChonk had only the two checkpoints near the end of each prompt and the
+one at its start. When a next prompt dropped more than n_batch tokens of the tail, the server went
+back to the start checkpoint and read the whole prompt again. An agent that adds a request to the
+last user turn and then drops it did this on each turn.
+
+[TOOL_RESULTS] is not mapped to the user role: a tool result is not a user message.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01NqzAHJXsGE4PcbK3NPrPXL
+---
+ common/parsers/ministral3.cpp | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/common/parsers/ministral3.cpp b/common/parsers/ministral3.cpp
+index 9a37d0299..cbd584d30 100644
+--- a/common/parsers/ministral3.cpp
++++ b/common/parsers/ministral3.cpp
+@@ -61,6 +61,13 @@ common_chat_params common_chat_params_init_ministral_3(const common_chat_templat
+         "[ARGS]",
+     };
+ 
++    // lets the server find user turns in the prompt and place context checkpoints there
++    data.message_delimiters = {
++        { COMMON_CHAT_ROLE_USER,   "[INST]"          },
++        { COMMON_CHAT_ROLE_TOOL,   "[TOOL_RESULTS]"  },
++        { COMMON_CHAT_ROLE_SYSTEM, "[SYSTEM_PROMPT]" },
++    };
++
+     if (inputs.has_continuation()) {
+         const auto & msg = inputs.continue_msg;
+ 

@@ -1,0 +1,31 @@
+id = "w05"
+set = "s1"
+category = "writing"
+kind = "writing"
+language = "en"
+prompt = '''
+Summarize the following text in at most 40 words. Keep the word 'budget' and the year of the bridge delay.
+
+The city council met on Tuesday to discuss next year's plans. After four hours, members agreed to raise the budget for public libraries by 12 percent, to delay the new bridge until 2027 because steel prices rose, and to hire six more bus drivers so night routes can run every 20 minutes. Two members voted against the bridge delay, arguing that the old bridge needs urgent repair.
+
+Reply with the summary only.'''
+
+[scoring]
+method = "constraints"
+min_words = 3
+
+[[scoring.constraints]]
+check = "max_words"
+n = 40
+
+[[scoring.constraints]]
+check = "contains"
+text = "budget"
+
+[[scoring.constraints]]
+check = "contains"
+text = "2027"
+
+[[scoring.constraints]]
+check = "min_words"
+n = 10

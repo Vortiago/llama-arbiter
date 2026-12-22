@@ -1,0 +1,15 @@
+id = "x03"
+set = "h"
+category = "writing"
+kind = "writing"
+language = "en"
+prompt = "Write a paragraph about coffee with exactly five sentences, where every sentence has exactly seven words. Reply with the paragraph only."
+
+[scoring]
+method = "constraints"
+min_words = 3
+
+[[scoring.constraints]]
+check = "sentence_words"
+count = 5
+n = 7
