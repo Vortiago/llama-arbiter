@@ -140,7 +140,7 @@ class SeveralGenerators(unittest.TestCase):
         """The generator a carried turn from the cpu claims a slot on."""
         with self.pool.cv:
             place = self.pool.generate_queue._join(1000, self.cpu)
-            got = self.pool.generate_queue._claim_generator(place)
+            got = self.pool.generate_queue.claim_generator(place)
             self.pool.generate_queue._leave(place)
         return got and got[0]
 

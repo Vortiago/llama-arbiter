@@ -1649,7 +1649,7 @@ class AFaultInTheWaitGivesTheReaderBackOnce(unittest.TestCase):
         def fault(*args, **kwargs):
             raise RuntimeError("a fault in the wait")
 
-        pool.generate_queue._wait_to_generate = fault
+        pool.generate_queue.wait_to_generate = fault
         client = FakeClient()
         pool.turn(router.Ask("/v1/chat/completions", prompt(10), "c1"),
                   client)
@@ -1696,7 +1696,7 @@ class AFaultInTheWaitGivesTheReaderBackOnce(unittest.TestCase):
         def fault(*args, **kwargs):
             raise RuntimeError("a fault in the wait")
 
-        pool.generate_queue._wait_to_generate = fault
+        pool.generate_queue.wait_to_generate = fault
         client = FakeClient()
         pool.turn(router.Ask("/v1/chat/completions", prompt(10), "c1"),
                   client)

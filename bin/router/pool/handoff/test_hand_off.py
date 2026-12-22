@@ -134,13 +134,14 @@ class HandOff(unittest.TestCase):
         reader that may not, the read was parked, the reader given back, and
         the turn ended Overloaded after its whole patience."""
         self.pool.tuning = replace(self.pool.tuning, generate_patience=0.5)
-        carry = self.pool.generate_queue._carry
+        join = self.pool.generate_queue._join
 
         def generator_goes_down(*args, **kwargs):
+            place = join(*args, **kwargs)
             self.gpu["up"] = False
-            return carry(*args, **kwargs)
+            return place
 
-        self.pool.generate_queue._carry = generator_goes_down
+        self.pool.generate_queue._join = generator_goes_down
         self.assertIs(self.go(self.mover()), self.cpu)
         self.assertEqual(self.cpu["busy"], 1, "the caller holds its reader")
 

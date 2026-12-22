@@ -57,7 +57,7 @@ class WhoIsWaiting(unittest.TestCase):
                     500, self.pool.backends[1])
             started.set()
             try:
-                self.pool.generate_queue._wait_to_generate(place, lambda: not len(seen))
+                self.pool.generate_queue.wait_to_generate(place, lambda: not len(seen))
             finally:
                 with self.pool.cv:
                     self.pool.generate_queue._leave(place)
