@@ -95,6 +95,14 @@ class Answer(unittest.TestCase):
                 self.assertEqual(Q.score(self.S, "Work...\n" + reply), 1.0)
         self.assertEqual(Q.score({"method": "choice", "want": "B"}, "**ANSWER**: B"), 1.0)
 
+    def test_the_norwegian_tag_counts(self):
+        self.assertEqual(Q.score(self.S, "Svaret er dette.\nSVAR: 400"), 1.0)
+
+    def test_the_tag_starts_its_line_after_markup_only(self):
+        self.assertEqual(Q.score(self.S, "Work...\n### ANSWER: 400"), 1.0)
+        self.assertEqual(Q.score(self.S, "Work...\n> **Answer:** 400"), 1.0)
+        self.assertEqual(Q.score(self.S, "Work...\nFinal answer: 400"), 0.0)
+
     def test_a_number_may_carry_seconds_and_a_name_may_carry_a_call(self):
         self.assertEqual(Q.score({"method": "answer", "want": ["15"]}, "ANSWER: 15 seconds"), 1.0)
         self.assertEqual(Q.score({"method": "answer", "want": ["release"]}, "ANSWER: release()"), 1.0)
@@ -114,6 +122,10 @@ class ReviewLine(unittest.TestCase):
 
     def test_plus_sign_backticks_and_spacing_do_not_count(self):
         self.assertEqual(Q.score(self.S, "ANSWER: `+    if  not timeout:`"), 1.0)
+
+    def test_the_norwegian_tag_and_markup_around_the_line_do_not_count(self):
+        self.assertEqual(Q.score(self.S, "SVAR: if not timeout:"), 1.0)
+        self.assertEqual(Q.score(self.S, "**ANSWER: `if not timeout:`**"), 1.0)
 
 
 class Choice(unittest.TestCase):
@@ -369,6 +381,10 @@ class Backlog(unittest.TestCase):
 
     def test_the_last_line_counts(self):
         self.assertEqual(Q.score(self.SET, "SELECTED: A, D, E, G\nSELECTED: C"), 0.0)
+
+    def test_a_heading_or_quote_mark_before_the_tag_does_not_count(self):
+        self.assertEqual(Q.score(self.SET, "### SELECTED: A, D, E, G"), 1.0)
+        self.assertEqual(Q.score(self.ORDER, "> ORDER: T1, T5, T4, T2"), 1.0)
 
 
 class SpecIssues(unittest.TestCase):
