@@ -38,7 +38,7 @@
   .key.read::before { background: var(--prompt); }
   .key.write::before { background: var(--reply); }
 
-  .gauge { display: grid; gap: 8px; }
+  .gauge { display: grid; gap: 8px; align-content: start; }
   .gauge .value { font-size: 24px; line-height: 1.2; }
   .gauge svg { width: 100%; height: 44px; }
   .gauge path { fill: none; stroke: var(--prompt); stroke-width: 2; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
