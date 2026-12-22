@@ -89,6 +89,12 @@ class Answer(unittest.TestCase):
         self.assertEqual(Q.score({"method": "answer", "want": ["Tuesday"]}, "ANSWER: `TUESDAY`"), 1.0)
         self.assertEqual(Q.score({"method": "answer", "want": ["Nils, Ola, Per"]}, "ANSWER: nils,ola,per"), 1.0)
 
+    def test_markup_and_case_of_the_tag_do_not_count(self):
+        for reply in ("**ANSWER**: 400", "**ANSWER:** 400", "Answer: 400", "`ANSWER`: 400"):
+            with self.subTest(reply):
+                self.assertEqual(Q.score(self.S, "Work...\n" + reply), 1.0)
+        self.assertEqual(Q.score({"method": "choice", "want": "B"}, "**ANSWER**: B"), 1.0)
+
     def test_a_number_may_carry_seconds_and_a_name_may_carry_a_call(self):
         self.assertEqual(Q.score({"method": "answer", "want": ["15"]}, "ANSWER: 15 seconds"), 1.0)
         self.assertEqual(Q.score({"method": "answer", "want": ["release"]}, "ANSWER: release()"), 1.0)
