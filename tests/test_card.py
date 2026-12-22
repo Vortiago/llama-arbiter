@@ -178,6 +178,57 @@ class Scheduler(unittest.TestCase):
         self.assertFalse(swap_row["ok"])
         self.assertIn("beta did not start", swap_row["error"])
 
+    def test_a_retry_keeps_its_place_in_the_queue(self):
+        """A client that gives up and sends the same conversation again
+        keeps the arrival time of its first try (17 Dec 2026: /v1/systemone
+        retried every 900 s and each retry went to the back)."""
+        self.card = Card(["alpha", "beta", "gamma"], loaded="alpha", swap=self.swap,
+                         turn=self.turn, idle=self.idle, events=self.events)
+        hold, slow = self.busy()
+        gone = threading.Event()
+        first = threading.Thread(target=lambda: self.assertRaises(
+            ClientGone, self.card.enter, "beta", alive=lambda: not gone.is_set(),
+            key="c1"), daemon=True)
+        first.start()
+        self.assertTrue(wait_for(lambda: self.card.status()["waiting"]["beta"] == 1))
+        time.sleep(0.1)
+        self.work("gamma")
+        self.assertTrue(wait_for(lambda: self.card.status()["waiting"]["gamma"] == 1))
+        gone.set()
+        first.join(5)
+        threading.Thread(target=lambda: self.card.enter("beta", key="c1"),
+                         daemon=True).start()
+        self.assertTrue(wait_for(lambda: self.card.status()["waiting"]["beta"] == 1))
+        self.assertEqual(self.card.status()["next"], "beta")
+        hold.set()
+
+    def test_a_retry_that_comes_after_a_failed_swap_starts_a_new_swap(self):
+        """The failure answers the requests that waited for that swap. A
+        retry that arrives after it is a new request, though it keeps its
+        first try's place in the queue."""
+        fails = [True]
+        gone = threading.Event()
+
+        def swap(old, new):
+            self.swaps.append((old, new))
+            if new == "beta" and fails:
+                fails.pop()
+                gone.wait(5)
+                raise RuntimeError("boom")
+
+        self.card.swap = swap
+        first = threading.Thread(target=lambda: self.assertRaises(
+            ClientGone, self.card.enter, "beta", alive=lambda: not gone.is_set(),
+            key="c1"), daemon=True)
+        first.start()
+        self.assertTrue(wait_for(lambda: self.card.status()["swap_to"] == "beta"))
+        gone.set()
+        first.join(5)
+        self.assertTrue(wait_for(lambda: self.card.status()["swap_to"] is None))
+        self.assertEqual(self.card.enter("beta", key="c1"), "beta")
+        self.card.leave()
+        self.assertEqual(self.swaps[-1], ("alpha", "beta"))
+
 
 class Turn(Scheduler):
     """The loaded model's turn: once another model waits, the loaded one
@@ -258,59 +309,6 @@ class Turn(Scheduler):
         slow.join(5)
         time.sleep(0.2)
         self.assertEqual(self.swaps, [], "nobody is left to swap for")
-
-
-    def test_a_retry_keeps_its_place_in_the_queue(self):
-        """A client that gives up and sends the same conversation again
-        keeps the arrival time of its first try (17 Dec 2026: /v1/systemone
-        retried every 900 s and each retry went to the back)."""
-        self.card = Card(["alpha", "beta", "gamma"], loaded="alpha", swap=self.swap,
-                         turn=30.0, idle=self.idle, events=self.events)
-        hold, slow = self.busy()
-        gone = threading.Event()
-        first = threading.Thread(target=lambda: self.assertRaises(
-            ClientGone, self.card.enter, "beta", alive=lambda: not gone.is_set(),
-            key="c1"), daemon=True)
-        first.start()
-        self.assertTrue(wait_for(lambda: self.card.status()["waiting"]["beta"] == 1))
-        time.sleep(0.1)
-        self.work("gamma")
-        self.assertTrue(wait_for(lambda: self.card.status()["waiting"]["gamma"] == 1))
-        gone.set()
-        first.join(5)
-        threading.Thread(target=lambda: self.card.enter("beta", key="c1"),
-                         daemon=True).start()
-        self.assertTrue(wait_for(lambda: self.card.status()["waiting"]["beta"] == 1))
-        self.assertEqual(self.card.status()["next"], "beta")
-        hold.set()
-
-    def test_a_retry_that_comes_after_a_failed_swap_starts_a_new_swap(self):
-        """The failure answers the requests that waited for that swap. A
-        retry that arrives after it is a new request, though it keeps its
-        first try's place in the queue."""
-        fails = [True]
-        gone = threading.Event()
-
-        def swap(old, new):
-            self.swaps.append((old, new))
-            if new == "beta" and fails:
-                fails.pop()
-                gone.wait(5)
-                raise RuntimeError("boom")
-
-        self.card = Card(MODELS, loaded="alpha", swap=swap, turn=30.0,
-                         idle=self.idle, events=self.events)
-        first = threading.Thread(target=lambda: self.assertRaises(
-            ClientGone, self.card.enter, "beta", alive=lambda: not gone.is_set(),
-            key="c1"), daemon=True)
-        first.start()
-        self.assertTrue(wait_for(lambda: self.card.status()["swap_to"] == "beta"))
-        gone.set()
-        first.join(5)
-        self.assertTrue(wait_for(lambda: self.card.status()["swap_to"] is None))
-        self.assertEqual(self.card.enter("beta", key="c1"), "beta")
-        self.card.leave()
-        self.assertEqual(self.swaps[-1], ("alpha", "beta"))
 
 
 class IdleGrace(Scheduler):
