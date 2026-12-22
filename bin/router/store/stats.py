@@ -75,7 +75,7 @@ class ModelStats:
         # Each list in time order. The files are read in date order and each
         # is written about in time order, so a row goes at the end but for
         # the few that two threads wrote out of order (add).
-        # (ts, read, cached, out, tg, pre_ms, client)
+        # (ts, read, cached, out, tg, pre_ms, client, started)
         self.requests = {m: [] for m in self.models}
         self.samples = {m: [] for m in self.models}   # (ts, seconds)
         self.swaps = []                                # (ts, {field: value})
@@ -133,7 +133,7 @@ class ModelStats:
                 add(self._of(row.get("model"), self.requests), (
                     row["ts"], row.get("read_prompt_n") or 0, row.get("read_cache_n") or 0,
                     row.get("gen_n") or 0, row.get("tg"), row.get("pre_ms"),
-                    row.get("client") or "other"))
+                    row.get("client") or "other", row.get("started") or "other"))
 
     def _of(self, model, rows):
         """The list a row of `model` goes in. A model no longer served is
@@ -165,9 +165,9 @@ class ModelStats:
              "card_s": [0.0] * count}
         gen = [[] for _ in range(count)]
         pre = [[] for _ in range(count)]
-        clients = {}
+        clients, starts = {}, {}
         rows = self.requests[model]
-        for ts, read, cached, out, tg, pre_ms, client in rows[bisect.bisect_left(rows, (start,)):]:
+        for ts, read, cached, out, tg, pre_ms, client, started in rows[bisect.bisect_left(rows, (start,)):]:
             i = index(ts)
             if i >= count:
                 break
@@ -180,6 +180,7 @@ class ModelStats:
             if read >= MIN_READ and pre_ms:
                 pre[i].append(read / pre_ms * 1000)
             clients[client] = clients.get(client, 0) + 1
+            starts[started] = starts.get(started, 0) + 1
         samples = self.samples[model]
         for ts, seconds in samples[bisect.bisect_left(samples, (start,)):]:
             # A sample covers the seconds before it. Split it at bucket edges.
@@ -199,5 +200,6 @@ class ModelStats:
         totals["gen_tps"] = percentiles([v for vs in gen for v in vs])
         totals["pre_tps"] = percentiles([v for vs in pre for v in vs])
         totals["clients"] = clients
+        totals["starts"] = starts
         return {"name": model, "buckets": b, "totals": totals,
                 "last_used": rows[-1][0] if rows else None}
