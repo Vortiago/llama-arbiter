@@ -231,12 +231,9 @@ def spearman(xs, ys):
         return None
 
 
-def _read_verdicts(path):
-    out = []
-    for line in path.read_text().splitlines():
-        if line.strip():
-            out.append(json.loads(line))
-    return out
+def read_jsonl(path):
+    """The JSON values of a JSON lines file. Blank lines are skipped."""
+    return [json.loads(line) for line in Path(path).read_text().splitlines() if line.strip()]
 
 
 def score(key, verdict_dir):
@@ -252,7 +249,7 @@ def score(key, verdict_dir):
             missing.append(pid)
             continue
         try:
-            vs = _read_verdicts(path)
+            vs = read_jsonl(path)
         except json.JSONDecodeError as e:
             invalid[pid] = f"not JSON lines: {e}"
             continue

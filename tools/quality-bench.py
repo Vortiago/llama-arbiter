@@ -96,14 +96,9 @@ def router_wait(headers):
 
 def done_runs(out):
     """The task runs (J.run_key) of the rows without an error."""
-    done = set()
-    if Path(out).exists():
-        with open(out) as f:
-            for line in f:
-                r = json.loads(line)
-                if not r.get("error"):
-                    done.add(J.run_key(r))
-    return done
+    if not Path(out).exists():
+        return set()
+    return {J.run_key(r) for r in J.read_jsonl(out) if not r.get("error")}
 
 
 def run(tasks, url, model, out, runs, max_tokens, sampling, timeout=7200, effort=None, quant=None):
@@ -396,11 +391,7 @@ def table(lines, build=None, settings=None, models=None, judge=None):
 
 
 def read_rows(paths):
-    rows = []
-    for path in paths:
-        with open(path) as f:
-            rows += [json.loads(line) for line in f if line.strip()]
-    return rows
+    return [r for path in paths for r in J.read_jsonl(path)]
 
 
 def main(argv=None):

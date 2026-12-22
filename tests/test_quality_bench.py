@@ -116,9 +116,7 @@ def good(body):
     return "```python\ndef f():\n    return 1\n\ndef g():\n    return 2\n```", "stop"
 
 
-def rows(path):
-    with open(path) as f:
-        return [json.loads(line) for line in f]
+rows = bench.J.read_jsonl
 
 
 class TaskFiles(unittest.TestCase):
