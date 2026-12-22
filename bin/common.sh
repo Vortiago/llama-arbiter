@@ -181,12 +181,12 @@ SAMPLING=(--temp "${TEMP:-1.0}" --top-p "${TOP_P:-0.95}" --top-k "${TOP_K:-20}"
 draft_args() {
   [[ $DRAFT_TYPE == none ]] && return 0
   [[ $1 == none ]] || printf '%s\n' --model-draft "$1"
-  local spec=draft-$DRAFT_TYPE
-  (( ${NGRAM_N_MAX:-0} > 0 )) && spec=ngram-mod,$spec
-  printf '%s\n' --spec-type "$spec" --spec-draft-n-max "${DRAFT_N_MAX:-3}"
-  (( ${NGRAM_N_MAX:-0} > 0 )) && printf '%s\n' --spec-ngram-mod-n-min "${NGRAM_N_MIN:-4}" \
-    --spec-ngram-mod-n-max "$NGRAM_N_MAX"
-  return 0
+  local spec=draft-$DRAFT_TYPE ngram=()
+  if (( ${NGRAM_N_MAX:-0} > 0 )); then
+    spec=ngram-mod,$spec
+    ngram=(--spec-ngram-mod-n-min "${NGRAM_N_MIN:-4}" --spec-ngram-mod-n-max "$NGRAM_N_MAX")
+  fi
+  printf '%s\n' --spec-type "$spec" --spec-draft-n-max "${DRAFT_N_MAX:-3}" "${ngram[@]}"
 }
 mapfile -t MTP_ARGS < <(draft_args "$DRAFT")
 
