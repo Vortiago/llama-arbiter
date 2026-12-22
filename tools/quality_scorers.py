@@ -6,6 +6,7 @@ says what each one gives.
 
 Code from a reply runs only in run_sandboxed.
 """
+import contextlib
 import json
 import os
 import re
@@ -73,14 +74,11 @@ def run_sandboxed(runner, files, timeout=30):
             try:
                 p.wait(timeout=timeout)
             except subprocess.TimeoutExpired:
-                os.killpg(p.pid, signal.SIGKILL)
-                p.wait()
                 return None
             finally:
-                try:
+                with contextlib.suppress(ProcessLookupError):
                     os.killpg(p.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
+                p.wait()
         with open(out_path, errors="replace") as f:
             found = [ln[len(mark):] for ln in f.read().splitlines() if ln.startswith(mark)]
         try:
