@@ -217,16 +217,18 @@ class Card:
                 error += f"; loading {old} again failed too: {e2}"
         finally:
             self.cv.acquire()
+        ended = time.monotonic()
+        took = ended - started
         self.swap_to = None
-        self.swapped += time.monotonic() - started
+        self.swapped += took
         self.swap_began = None
-        self.turn_started = self.idle_since = time.monotonic()
+        self.turn_started = self.idle_since = ended
         if error is None:
             self.loaded = new
             self.failed.pop(new, None)
         else:
-            self.failed[new] = (time.monotonic(), error)
-        seconds = round(time.monotonic() - started, 2)
+            self.failed[new] = (ended, error)
+        seconds = round(took, 2)
         self.events.write("swap", **{"from": old}, to=new, ok=error is None,
                           seconds=seconds, waiters=waiters, oldest_wait=oldest,
                           error=error)
