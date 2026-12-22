@@ -18,9 +18,9 @@ run/slots. The tool checks that each saved file is in DIR and stops if not.
 
 The two builds of an A/B write different text, so tok/s alone mixes speed
 with acceptance. Compare ms per step and the slopes. --temperature, --top-p,
---top-k and --min-p replace the temp 1 sampling, as in gen-bench. The gen_* fields come
-from core/0043 (server step timings); a build without them gives tok/s only.
-No dependencies.
+--top-k and --min-p set those fields of the temp 1 requests, as in gen-bench;
+the backend's own settings give the rest. The gen_* fields come from core/0043
+(server step timings); a build without them gives tok/s only. No dependencies.
 """
 import argparse, importlib.util, json, pathlib, sys, time
 
@@ -30,7 +30,7 @@ gen_bench = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(gen_bench)
 
 PARTS = gen_bench.PARTS
-SAMPLING = gen_bench.SAMPLING
+TEMPS = gen_bench.TEMPS
 post, n_tokens, head_tokens, ab_order = gen_bench.post, gen_bench.n_tokens, gen_bench.head_tokens, gen_bench.ab_order
 
 # A restore leaves the last token or two of the prefix to read again at the
@@ -224,7 +224,7 @@ def main():
     slot_dir = check_slot_dir(a.slot_dir)
     temps = [float(t) for t in a.temps.split(",")]
     for t in temps:
-        if t not in SAMPLING:
+        if t not in TEMPS:
             ap.error(f"temp {t}: only 0 and 1 are defined")
     overrides = gen_bench.sampling_overrides(a)
     depths = [int(d) for d in a.depths.split(",")]
