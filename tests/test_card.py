@@ -284,6 +284,34 @@ class Turn(Scheduler):
         self.assertEqual(self.card.status()["next"], "beta")
         hold.set()
 
+    def test_a_retry_that_comes_after_a_failed_swap_starts_a_new_swap(self):
+        """The failure answers the requests that waited for that swap. A
+        retry that arrives after it is a new request, though it keeps its
+        first try's place in the queue."""
+        fails = [True]
+        gone = threading.Event()
+
+        def swap(old, new):
+            self.swaps.append((old, new))
+            if new == "beta" and fails:
+                fails.pop()
+                gone.wait(5)
+                raise RuntimeError("boom")
+
+        self.card = Card(MODELS, loaded="alpha", swap=swap, turn=30.0,
+                         idle=self.idle, events=self.events)
+        first = threading.Thread(target=lambda: self.assertRaises(
+            ClientGone, self.card.enter, "beta", alive=lambda: not gone.is_set(),
+            key="c1"), daemon=True)
+        first.start()
+        self.assertTrue(wait_for(lambda: self.card.status()["swap_to"] == "beta"))
+        gone.set()
+        first.join(5)
+        self.assertTrue(wait_for(lambda: self.card.status()["swap_to"] is None))
+        self.assertEqual(self.card.enter("beta", key="c1"), "beta")
+        self.card.leave()
+        self.assertEqual(self.swaps[-1], ("alpha", "beta"))
+
 
 class IdleGrace(Scheduler):
     """During its turn a model keeps the card for `idle` seconds after its
