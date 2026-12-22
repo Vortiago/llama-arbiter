@@ -19,6 +19,7 @@ sys_path_test = str(Path(__file__).resolve().parent)
 import sys
 sys.path.insert(0, sys_path_test)
 from test_end_to_end import wait_for
+from test_one_table import row
 
 BIN = Path(__file__).resolve().parent.parent / "bin"
 
@@ -516,11 +517,7 @@ class RestartBackend(unittest.TestCase):
         if "CARD_LOADED" in env:
             (root / "run" / "card-loaded").write_text(env.pop("CARD_LOADED") + "\n")
             table = root / "backends.json"
-            table.write_text(json.dumps([
-                {"name": name, "url": f"http://127.0.0.1:{port}", "pref": 0,
-                 "prefill": True, "generate": True, "node": 0, "model": model,
-                 "launch": script}
-                for name, port, model in (("a0", 1, "alpha"), ("b0", 2, "beta"))]))
+            table.write_text(json.dumps([row("a0", 1, "alpha", script), row("b0", 2, "beta", script)]))
             env.update(CARD_TURNS="1", ROUTER_BACKENDS=str(table),
                        DEFAULT_MODEL="alpha", PYTHONPATH=str(BIN))
         done = subprocess.run(["bash", str(root / "bin" / "restart-backend.sh"), "a0"],
