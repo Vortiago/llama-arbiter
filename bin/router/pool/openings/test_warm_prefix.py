@@ -16,8 +16,8 @@ class WarmPrefix(PrefixCase, unittest.TestCase):
     result instead of reading the same tokens again."""
 
     def test_loads_the_deepest_saved_opening(self):
-        self.pool.openings.files["k1"] = "base-k1.park"
-        self.pool.openings.files["k2"] = "deep-k2.park"
+        self.pool.openings.shelf.files["k1"] = "base-k1.park"
+        self.pool.openings.shelf.files["k2"] = "deep-k2.park"
         post = linked(self.pool, self.talker())
         self.assertTrue(self.warm(post, cuts=self.CUTS))
         self.assertEqual(self.paths(post), ["restore"])
@@ -37,12 +37,12 @@ class WarmPrefix(PrefixCase, unittest.TestCase):
         """A llama.cpp of another state version refuses every file the old
         one saved. Kept, the opening failed to load on every request, and
         nobody read a new one, because the router still had it."""
-        self.pool.openings.files["k1"] = "base-k1.park"
+        self.pool.openings.shelf.files["k1"] = "base-k1.park"
         (SANDBOX.store.slots / "base-k1.park").write_bytes(b"old")
         post = self.refusing(router.Rejected(
             "400 on /slots/1?action=restore: invalid slot save file"))
         self.assertFalse(self.warm(post))
-        self.assertNotIn("k1", self.pool.openings.files)
+        self.assertNotIn("k1", self.pool.openings.shelf.files)
         self.assertFalse((SANDBOX.store.slots / "base-k1.park").exists())
 
         post = linked(self.pool, self.talker())
@@ -52,13 +52,13 @@ class WarmPrefix(PrefixCase, unittest.TestCase):
 
     def test_an_opening_on_a_backend_that_is_down_is_kept(self):
         """No answer is not a refusal: the backend may be restarting."""
-        self.pool.openings.files["k1"] = "base-k1.park"
+        self.pool.openings.shelf.files["k1"] = "base-k1.park"
         post = self.refusing(ConnectionRefusedError("connection refused"))
         self.assertFalse(self.warm(post))
-        self.assertIn("k1", self.pool.openings.files)
+        self.assertIn("k1", self.pool.openings.shelf.files)
 
     def test_reads_nothing_when_the_opening_is_already_on_the_shelf(self):
-        self.pool.openings.files["k1"] = "base-k1.park"
+        self.pool.openings.shelf.files["k1"] = "base-k1.park"
         post = linked(self.pool, self.talker())
         self.assertTrue(self.warm(post))
         self.assertEqual(self.paths(post), ["restore"])
@@ -67,7 +67,7 @@ class WarmPrefix(PrefixCase, unittest.TestCase):
         """In memory it is lost on the restart that needs it most. Nothing
         else writes this file often enough: a build happens once per opening,
         so without a write here the count and the order are a week stale."""
-        self.pool.openings.files["k1"] = "base-k1.park"
+        self.pool.openings.shelf.files["k1"] = "base-k1.park"
         self.assertTrue(self.warm(self.talker()))
         self.assertEqual(SANDBOX.store.read_openings(),
                          [{"key": "k1", "file": "base-k1.park", "loads": 1}])
@@ -79,7 +79,7 @@ class WarmPrefix(PrefixCase, unittest.TestCase):
         self.assertTrue(self.warm(post, system="rules"))
         self.assertEqual(self.paths(post),
                          ["render", "render", "prefill", "save"])
-        self.assertIn("k1", self.pool.openings.files)
+        self.assertIn("k1", self.pool.openings.shelf.files)
 
     def test_the_read_of_an_opening_watches_the_client(self):
         """Reading an opening is the longest call the router makes: tens of
@@ -105,13 +105,19 @@ class WarmPrefix(PrefixCase, unittest.TestCase):
         self.cpu["busy"] = 3
         post = linked(self.pool, self.talker())
         self.assertTrue(self.warm(post, system="rules"))
-        self.assertIn("k1", self.pool.openings.files)
+        self.assertIn("k1", self.pool.openings.shelf.files)
+
+    def test_a_file_too_small_to_be_a_state_is_not_kept(self):
+        """The slot changed hands between the read and the save."""
+        post = linked(self.pool, self.talker(written=1))
+        self.assertFalse(self.warm(post, system="rules"))
+        self.assertNotIn("k1", self.pool.openings.shelf.files)
 
     def test_it_measures_the_deeper_cut_and_reads_only_the_opening(self):
         """A deeper cut was built 0 times and loaded 0 times in 51 hours of
         real traffic. It is still found, because it is what the choice event
         measures the fork question with, but nothing reads it."""
-        self.pool.openings.files["k1"] = "base-k1.park"
+        self.pool.openings.shelf.files["k1"] = "base-k1.park"
         self.pool.holds.slots[("cpu", 0)] = {"k1", "k2"}
         post = linked(self.pool, self.talker())
         self.warm(post, cuts=self.CUTS)
@@ -154,8 +160,8 @@ class WarmPrefix(PrefixCase, unittest.TestCase):
         self.assertEqual(post.calls, [])
 
     def test_a_failed_load_is_not_fatal(self):
-        self.pool.openings.files["k1"] = "base-k1.park"
-        self.pool.openings.files["k2"] = "deep-k2.park"
+        self.pool.openings.shelf.files["k1"] = "base-k1.park"
+        self.pool.openings.shelf.files["k2"] = "deep-k2.park"
         self.assertFalse(self.warm(self.talker(fail_on="restore"),
                                    cuts=self.CUTS))
 
@@ -173,11 +179,11 @@ class WarmPrefix(PrefixCase, unittest.TestCase):
 
         The opening loaded has to be the one at the FRONT. Loading the one
         already last asserted the order it had been given, and passed with
-        _load_prefix's move_to_end deleted."""
-        self.pool.openings.files["k0"] = "base-k0.park"
-        self.pool.openings.files["k1"] = "base-k1.park"
+        Shelf.load's move_to_end deleted."""
+        self.pool.openings.shelf.files["k0"] = "base-k0.park"
+        self.pool.openings.shelf.files["k1"] = "base-k1.park"
         self.warm(self.talker(), cuts=[(0, "k0")])
-        self.assertEqual(list(self.pool.openings.files), ["k1", "k0"])
+        self.assertEqual(list(self.pool.openings.shelf.files), ["k1", "k0"])
 
 
 class WhatTheCachesDecided(unittest.TestCase):
@@ -205,7 +211,7 @@ class WhatTheCachesDecided(unittest.TestCase):
 
     def test_it_records_why_an_opening_was_not_cut_deeper(self):
         """The interesting case: a request shares only the system prompt."""
-        self.pool.openings.files["k1"] = "base-k1.park"
+        self.pool.openings.shelf.files["k1"] = "base-k1.park"
         self.pool.pins["new"] = pin("cpu1_1", slot=None, inflight=True)
         post = linked(self.pool, FakeLink())
         self.pool.openings.warm_prefix("new", [(0, "k1"), (1, "k2")], [], "", [],
@@ -216,12 +222,12 @@ class WhatTheCachesDecided(unittest.TestCase):
         self.assertIsNone(chose["shared"], "nothing else held a deeper cut")
 
     def test_it_records_a_deeper_cut_when_a_slot_holds_one(self):
-        self.pool.openings.files["k1"] = "base-k1.park"
+        self.pool.openings.shelf.files["k1"] = "base-k1.park"
         self.pool.holds.slots[("cpu1_1", 0)] = {"k1", "k2"}
         self.pool.pins["new"] = pin("cpu1_1", slot=None, inflight=True)
         # The plan here is "load", which restores through the link. Without a
         # stand-in that is a real POST to http://cpu, swallowed by
-        # _load_prefix's except, so the case passed while asking a live
+        # Shelf.load's except, so the case passed while asking a live
         # backend to overwrite one of its slots.
         linked(self.pool, FakeLink())
         self.pool.openings.warm_prefix("new", [(0, "k1"), (1, "k2")], [{}, {}], "", [],

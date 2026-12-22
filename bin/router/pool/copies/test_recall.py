@@ -149,7 +149,7 @@ class ACopyIsNoUseWhenTheOpeningChanges(unittest.TestCase):
         """warm_prefix returns early for a conversation that has a copy, so
         dropping the copy is what puts it back on the path that loads one."""
         self.park("tools-v1")
-        self.pool.openings.files["tools-v2"] = "base-tools-v2.park"
+        self.pool.openings.shelf.files["tools-v2"] = "base-tools-v2.park"
         post = FakeLink(written=SANDBOX.tuning.park_floor + 1)
 
         self.drop("tools-v2")

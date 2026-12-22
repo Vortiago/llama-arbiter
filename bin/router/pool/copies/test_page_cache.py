@@ -6,6 +6,7 @@ import unittest
 from dataclasses import replace
 
 import router
+from router.pool.openings.plan import Plan, Prompt, Start
 from router.testing import FakeLink, make_pool, pin
 
 
@@ -57,23 +58,25 @@ class ASlotFileLeavesThePageCache(unittest.TestCase):
         self.assertEqual(self.store.settled, [("c.park", ["restore"])])
 
     def test_an_opening_load_settles_its_file(self):
-        self.assertTrue(self.pool.openings._load_prefix("k" * 16, "base-k.park",
+        self.assertTrue(self.pool.openings.shelf.load("k" * 16, "base-k.park",
                                                self.cpu, 0))
         self.assertEqual(self.store.settled, [("base-k.park", ["restore"])])
 
     def test_an_opening_build_settles_its_file(self):
-        self.assertTrue(self.pool.openings._read_prefix(
-            (0, "k" * 16), [{"role": "user", "content": "hi"}], "rules", [],
-            self.cpu, 0, "/v1/messages", lambda: True))
+        self.assertTrue(self.pool.openings.builder.read(
+            Plan("read", "k" * 16, upto=1),
+            Prompt([{"role": "user", "content": "hi"}], "rules", [],
+                   self.cpu, 0, "/v1/messages", lambda: True)))
         self.assertEqual([name for name, _ in self.store.settled],
                          ["base-" + "k" * 16 + ".park"])
         self.assertEqual(self.store.settled[0][1][-1], "save")
 
     def test_a_deep_opening_build_settles_its_file(self):
-        start = ("d" * 16, "the shared start", "k" * 16, 0, None)
-        self.assertTrue(self.pool.openings._read_start(
-            start, [{"role": "user", "content": "the shared start, then"}],
-            "rules", [], self.cpu, 0, "/v1/messages", lambda: True, None))
+        self.assertTrue(self.pool.openings.builder.read(
+            Plan("start", "d" * 16,
+                 start=Start("the shared start", "k" * 16, None)),
+            Prompt([{"role": "user", "content": "the shared start, then"}],
+                   "rules", [], self.cpu, 0, "/v1/messages", lambda: True)))
         self.assertEqual([name for name, _ in self.store.settled],
                          ["deep-" + "d" * 16 + ".park"])
         self.assertEqual(self.store.settled[0][1][-1], "save")

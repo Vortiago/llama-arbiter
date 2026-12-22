@@ -630,8 +630,8 @@ class TheFirstSessionSavesTheOpening(EndToEnd):
         url = self.serve(pool)
         self.turn(url, "asker", system=LONG_SYSTEM)
 
-        self.assertTrue(pool.openings.files, "the opening was not kept")
-        name = next(iter(pool.openings.files.values()))
+        self.assertTrue(pool.openings.shelf.files, "the opening was not kept")
+        name = next(iter(pool.openings.shelf.files.values()))
         self.assertTrue(name.startswith("base-") and name.endswith(".park"))
         # Two renderings, then the read of the opening itself.
         self.assertEqual(self.cpu.templates, 2)
@@ -645,7 +645,7 @@ class TheFirstSessionSavesTheOpening(EndToEnd):
         pool = self.pool([self.stub("cpu", 1, slots=2)])
         url = self.serve(pool)
         self.turn(url, "first", system=LONG_SYSTEM)
-        name = next(iter(pool.openings.files.values()))
+        name = next(iter(pool.openings.shelf.files.values()))
         before = self.cpu.templates
 
         self.turn(url, "second", system=LONG_SYSTEM)
@@ -676,8 +676,8 @@ class AnOpenCodeSessionHasAnOpeningToo(EndToEnd):
         url = self.serve(pool)
         self.turn(url, "opencode", system=LONG_SYSTEM, tools=self.TOOLS)
 
-        self.assertTrue(pool.openings.files, "the opening was not kept")
-        name = next(iter(pool.openings.files.values()))
+        self.assertTrue(pool.openings.shelf.files, "the opening was not kept")
+        name = next(iter(pool.openings.shelf.files.values()))
         self.assertIn(name, self.cpu.saves)
         self.assertTrue((SANDBOX.store.slots / name).exists())
 
@@ -685,7 +685,7 @@ class AnOpenCodeSessionHasAnOpeningToo(EndToEnd):
         pool = self.pool([self.stub("cpu", 1, slots=2)])
         url = self.serve(pool)
         self.turn(url, "first", system=LONG_SYSTEM, tools=self.TOOLS)
-        name = next(iter(pool.openings.files.values()))
+        name = next(iter(pool.openings.shelf.files.values()))
 
         self.turn(url, "second", system=LONG_SYSTEM, tools=self.TOOLS)
         self.assertIn(name, self.cpu.restores, "it did not load the opening")
@@ -713,7 +713,7 @@ class SessionsThatStartTogether(EndToEnd):
         for n, box in enumerate(boxes):
             self.assertNotIn("error", box, f"session {n}: {box.get('error')}")
 
-        name = next(iter(pool.openings.files.values()))
+        name = next(iter(pool.openings.shelf.files.values()))
         read = [c for c in self.cpu.completions if c["read"] > 0]
         self.assertEqual(self.cpu.saves.count(name), 1,
                          f"the opening was saved {self.cpu.saves.count(name)} "

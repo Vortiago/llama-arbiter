@@ -94,7 +94,7 @@ class Dashboard:
         configs = {be["name"]: pool.watch.read_settings(be)
                    for be in pool.backends}
         with pool.cv:
-            openings = pool.openings.report()
+            openings = pool.openings.shelf.report()
             choices = pool.holds.choices
             return {"backends": [self._backend_row(be, configs[be["name"]])
                                  for be in sorted(pool.backends, key=lambda b:
@@ -109,7 +109,7 @@ class Dashboard:
                     "waiting_to_generate": pool.generate_queue.waiting(),
                     "waiting_detail": pool.waiting.report(now),
                     "pinned_conversations": len(pool.pins),
-                    "saved_prompts": len(pool.openings.files),
+                    "saved_prompts": len(pool.openings.shelf.files),
                     "recent_files": list(self.files),
                     "recent_requests": list(self.requests),
                     "history": pool.watch.history.snapshot(),
@@ -135,7 +135,7 @@ class Dashboard:
     def _disk(self, openings, mounts):
         """The slot files and the disks they are on. Held under the lock."""
         pool = self.pool
-        disk = disk_summary(pool.pins, pool.openings.files, pool.openings.sizes,
+        disk = disk_summary(pool.pins, pool.openings.shelf.files, pool.openings.shelf.sizes,
                             pool.tuning)
         disk["files"] = (openings["bases"] + openings["deeps"]
                          + pool.copies.kept.report())

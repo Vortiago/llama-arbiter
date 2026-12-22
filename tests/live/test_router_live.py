@@ -365,16 +365,16 @@ class SavedOpeningsAreLoaded(LiveRouter):
 
     def test_the_opening_is_read_and_kept(self):
         self.first_session()
-        self.assertTrue(wait_for(lambda: bool(self.pool_.openings.files), patience=180),
+        self.assertTrue(wait_for(lambda: bool(self.pool_.openings.shelf.files), patience=180),
                         "no opening was kept")
-        name = next(iter(self.pool_.openings.files.values()))
+        name = next(iter(self.pool_.openings.shelf.files.values()))
         kept = SANDBOX.store.slots / name
         self.assertTrue(kept.exists())
         self.assertGreater(kept.stat().st_size, SANDBOX.tuning.park_floor)
 
     def test_a_second_session_starts_from_it_instead_of_reading_it(self):
         self.first_session()
-        self.assertTrue(wait_for(lambda: bool(self.pool_.openings.files), patience=180),
+        self.assertTrue(wait_for(lambda: bool(self.pool_.openings.shelf.files), patience=180),
                         "no opening was kept")
         before = self.be.mark()
         self.turn(self.url, "second", self.head + [{"role": "user", "content": "Two."}])
@@ -389,7 +389,7 @@ class SavedOpeningsAreLoaded(LiveRouter):
     def test_an_opening_is_only_any_use_to_a_session_that_shares_it(self):
         """The control. A different system prompt has nothing to load."""
         self.first_session()
-        self.assertTrue(wait_for(lambda: bool(self.pool_.openings.files), patience=180))
+        self.assertTrue(wait_for(lambda: bool(self.pool_.openings.shelf.files), patience=180))
         before = self.be.mark()
         self.turn(self.url, "stranger",
                   self.opening("different") + [{"role": "user", "content": "Two."}])

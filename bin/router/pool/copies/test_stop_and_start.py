@@ -213,8 +213,8 @@ class ComeBackAfterRestart(unittest.TestCase):
             openings=[{"key": "old", "file": "base-old.park", "loads": 0},
                       {"key": "busy", "file": "base-busy.park", "loads": 41}],
             names=["base-busy.park", "base-old.park"])   # built the other way
-        self.assertEqual(list(pool.openings.files), ["old", "busy"])
-        self.assertEqual(pool.openings.loads["busy"], 41)
+        self.assertEqual(list(pool.openings.shelf.files), ["old", "busy"])
+        self.assertEqual(pool.openings.shelf.loads["busy"], 41)
 
     def test_an_opening_it_was_never_told_about_keeps_its_place(self):
         """Last, by the mtime it came in with: nothing says it is unused, so
@@ -222,13 +222,13 @@ class ComeBackAfterRestart(unittest.TestCase):
         pool = self.restarted(
             openings=[{"key": "known", "file": "base-known.park", "loads": 3}],
             names=["base-known.park", "base-new.park"])
-        self.assertEqual(list(pool.openings.files), ["known", "new"])
+        self.assertEqual(list(pool.openings.shelf.files), ["known", "new"])
 
     def test_a_shelf_file_it_cannot_parse_is_simply_ignored(self):
         pool = self.restarted(openings="not a list",
                               names=["base-a.park", "base-b.park"])
-        self.assertEqual(list(pool.openings.files), ["a", "b"])
-        self.assertEqual(pool.openings.loads, {})
+        self.assertEqual(list(pool.openings.shelf.files), ["a", "b"])
+        self.assertEqual(pool.openings.shelf.loads, {})
 
     def restarted(self, openings, names):
         """A pool adopting `names` with `openings` left by the last run."""
@@ -246,8 +246,8 @@ class ComeBackAfterRestart(unittest.TestCase):
 
     def test_it_writes_down_what_the_openings_earned(self):
         pool = self.restarted(openings=[], names=["base-a.park"])
-        pool.openings.loads["a"] = 7
-        pool.openings.save_openings()
+        pool.openings.shelf.loads["a"] = 7
+        pool.openings.shelf.save()
         self.assertEqual(
             SANDBOX.store.read_openings(),
             [{"key": "a", "file": "base-a.park", "loads": 7}])

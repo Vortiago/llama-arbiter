@@ -19,7 +19,7 @@ class PrefillStaysOffABackendThatDoesNotRead(unittest.TestCase):
     runs there; nothing in the rule is about the hardware."""
 
     def setUp(self):
-        # _read_prefix links a file into the slot directory. setUp hands
+        # Builder.read links a file into the slot directory. setUp hands
         # this store to the pool, so the link cannot land in a running
         # router's own.
         root = Path(tempfile.mkdtemp())

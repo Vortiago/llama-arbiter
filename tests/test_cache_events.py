@@ -210,10 +210,10 @@ class TheLogFollowsWhatThePoolDecided(unittest.TestCase):
                                 store=SANDBOX.store, watch=False)
 
     def test_an_unshared_deep_cut_is_written_as_a_fork_of_its_holder(self):
-        self.pool.openings.files["k1"] = "base-k1.park"
+        self.pool.openings.shelf.files["k1"] = "base-k1.park"
         self.pool.holds.slots[("cpu", 0)] = {"k2"}
         self.pool.pins["parent"] = {"backend": "cpu", "slot": 0}
-        self.pool.openings._load_prefix = lambda *a, **k: True
+        self.pool.openings.shelf.load = lambda *a, **k: True
         self.pool.link = QuietLink()
         self.pool.openings.warm_prefix("child", [(0, "k1"), (3, "k2")],
                               [{"role": "user", "content": "x"}], "", [],
@@ -228,9 +228,9 @@ class TheLogFollowsWhatThePoolDecided(unittest.TestCase):
         self.assertEqual(choice["shelf"], "base")
 
     def test_a_load_says_which_shelf_and_how_long_the_read_took(self):
-        self.pool.openings.files["k1"] = "base-k1.park"
+        self.pool.openings.shelf.files["k1"] = "base-k1.park"
         self.pool.link = QuietLink()
-        self.assertTrue(self.pool.openings._load_prefix("k1", "base-k1.park",
+        self.assertTrue(self.pool.openings.shelf.load("k1", "base-k1.park",
                                                self.pool.backends[0], 0))
         self.log.flush()
         load = [r for r in rows_of(self.dir) if r["event"] == "load"][-1]

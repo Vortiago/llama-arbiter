@@ -159,7 +159,7 @@ class AdoptFiles(unittest.TestCase):
         removed = []
         pool.adopt(["base-k1.park", "base-k2.park", "old.park"],
                    remove=removed.append)
-        self.assertEqual(pool.openings.files,
+        self.assertEqual(pool.openings.shelf.files,
                          OrderedDict(k1="base-k1.park", k2="base-k2.park"))
         self.assertEqual(removed, ["old.park"])
 
@@ -213,5 +213,5 @@ class BlockOnTheFasterDisk(unittest.TestCase):
         pool = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0}],
                            watch=False)
         pool.adopt()
-        self.assertEqual(pool.openings.files, OrderedDict())
+        self.assertEqual(pool.openings.shelf.files, OrderedDict())
         self.assertFalse((self.slots / "base-k1.park").is_symlink())

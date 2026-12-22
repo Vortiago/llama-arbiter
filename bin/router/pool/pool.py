@@ -95,14 +95,14 @@ class Pool:
         remove = remove or self.store.drop
         if names is None:
             names = self.store.parked_names()
-        starts = self.openings.read_last_run(names)
+        starts = self.openings.shelf.read_last_run(names)
         by_file = self.copies.kept.read_last_run()
         openings, sizes, parked, spent = adopt_files(names, set(by_file),
                                                     store=self.store,
                                                     tuning=self.tuning,
                                                     deep=set(starts))
         with self.cv:
-            self.openings.adopt(openings, sizes, starts)
+            self.openings.shelf.adopt(openings, sizes, starts)
             spent += self.copies.kept.adopt({name: by_file[name] for name in parked})
             # After the trim, not `parked`, which counts what the last run
             # left rather than what this one is keeping: the line read
@@ -110,7 +110,7 @@ class Pool:
             keeping = sum(1 for p in self.pins.values() if p.get("parked"))
         for name in spent:
             remove(name)
-        self.openings.save_openings()      # trimmed, so write it
+        self.openings.shelf.save()      # trimmed, so write it
         if spent:
             # Or the map still vouches for files this start has deleted,
             # until whenever the next turn happens to park.

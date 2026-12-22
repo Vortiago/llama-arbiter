@@ -2,6 +2,7 @@
 import unittest
 
 import router
+from router.pool.openings.render import render_block
 from router.testing import FakeLink, make_pool, render as fake_render
 
 
@@ -29,7 +30,7 @@ class AnOpeningIsRenderedByItsOwnProtocol(unittest.TestCase):
                 asked.append(route)
                 return {"prompt": "rendered"}
 
-        pool.openings._render_block("rules", [], [{"role": "user", "content": "hi"}],
+        render_block("rules", [], [{"role": "user", "content": "hi"}],
                            pool.backends[0], Rendering(), "/v1/messages",
                            lambda: True)
         self.assertEqual(set(asked), {"/v1/messages/apply-template"})
@@ -60,7 +61,7 @@ class AnOpeningIsWhatEveryNextTurnShares(unittest.TestCase):
             def render(inner, be, route, payload, alive, timeout=None):
                 return {"prompt": template(payload["messages"])}
 
-        return pool.openings._render_block("rules", [], head, pool.backends[0],
+        return render_block("rules", [], head, pool.backends[0],
                                   Rendering(), "/v1/chat/completions",
                                   lambda: True)
 
@@ -99,7 +100,7 @@ class AnOpeningRendersWithTheRequestsTemplateOptions(unittest.TestCase):
                 sent.append(payload.get("chat_template_kwargs"))
                 return {"prompt": "rendered"}
 
-        pool.openings._render_block("rules", [], [{"role": "user", "content": "hi"}],
+        render_block("rules", [], [{"role": "user", "content": "hi"}],
                            pool.backends[0], Rendering(),
                            "/v1/chat/completions", lambda: True,
                            template=self.KWARGS)

@@ -96,6 +96,14 @@ class OneSessionReadsTheOpeningForAll(unittest.TestCase):
         self.warm("second", opening, "task two", post)     # should load it
         self.assertEqual(len(loaded), 1, "the second one did not load it")
 
+    def test_one_whose_client_left_does_not_wait(self):
+        """The wait holds a slot that another turn could read in."""
+        self.pool.openings.builder.building["k"] = time.time()
+        began = time.time()
+        self.assertFalse(self.pool.openings.builder.wait_for(
+            "k", self.be, 0, alive=lambda: False))
+        self.assertLess(time.time() - began, SANDBOX.tuning.build_patience)
+
     def test_a_build_that_fails_does_not_strand_the_others(self):
         opening = "R" * 40000
 

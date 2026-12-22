@@ -2,6 +2,7 @@
 import unittest
 
 import router
+from router.pool.openings.render import render_block
 from router.testing import FakeLink, SANDBOX, make_pool
 
 
@@ -111,7 +112,7 @@ class ToolsBelongToTheOpening(unittest.TestCase):
                 sent.append(payload)
                 return {"prompt": "rendered"}
 
-        pool.openings._render_block("rules", self.TOOLS,
+        render_block("rules", self.TOOLS,
                            [{"role": "user", "content": "hi"}],
                            pool.backends[0], Rendering(), "/v1/messages",
                            lambda: True)
