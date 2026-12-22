@@ -7,7 +7,7 @@ from ..identity import client_facts, client_kind, session_key, short_key
 from ..card import SwapFailed
 from ..models import Models
 from ..pool.turn import Ask
-from ..protocol.body import request_shape
+from ..protocol.body import fields_of, request_shape
 from ..protocol.splice import (AnthropicSplice, OaiUsageSplice, read_oai,
                                reply_facts, take_timings, wants_usage,
                                with_cache_write, with_usage)
@@ -599,10 +599,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.stop_ping()
             self.stop_ping = None
 
-    def relay(self, be, body, conv, prefilled=None):
+    def relay(self, be, fields, conv, body=None, prefilled=None):
         try:
             self._forward(be, body, conv, opened=self.streaming,
-                          prefilled=prefilled)
+                          prefilled=prefilled, fields=fields)
         except ClientLeft as gone:
             print(f"[router] {short_key(conv) if conv else 'a client'} left "
                   f"{gone} ({self.went})", flush=True)
@@ -727,9 +727,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             **{short: usage[full] for full, short in names.items()
                if isinstance(usage.get(full), int)})
 
-    def _forward(self, be, body, conv=None, opened=False, prefilled=None):
+    def _forward(self, be, body, conv=None, opened=False, prefilled=None,
+                 fields=None):
         """Send the backend's answer on to the client. `prefilled` is what a
-        read pass wrote, which an anthropic reply reports as a cache write."""
+        read pass wrote, which an anthropic reply reports as a cache write.
+        `fields` is the request a turn parsed, and `body` the bytes that say
+        it, or None when the router changed it."""
         headers = {k: v for k, v in self.headers.items()
                    if k.lower() not in DROP_HEADERS}
         # llama-server 404s on a trailing slash, which a base url ending in
@@ -739,17 +742,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
         # A streamed openai reply reports no usage unless asked. The router
         # asks, reads the figures and removes the chunk when the client did
         # not ask. The anthropic route reports usage unprompted.
-        data, oai_tee = body or None, None
-        if opened and body and not anthropic(path):
-            if wants_usage(body):
-                oai_tee = OaiUsageSplice(strip=False)
-            else:
-                injected = with_usage(body)
-                if injected is not None:
-                    data, oai_tee = injected, OaiUsageSplice(strip=True)
+        sent, oai_tee = fields, None
+        if opened and not anthropic(path):
+            asked = wants_usage(fields)
+            oai_tee = OaiUsageSplice(strip=not asked)
+            if not asked:
+                sent = with_usage(fields)
+        if body is None or sent is not fields:
+            body = json.dumps(sent).encode()
         try:
             upstream = self.server.pool.link.open(
-                be, target, data, headers, self.command,
+                be, target, body or None, headers, self.command,
                 self.server.pool.tuning.forward_timeout)
         except Exception as e:
             # With `opened` the status line went out long ago. A second HTTP
@@ -759,7 +762,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._error(502, f"{be['name']}: {e}")
 
         if upstream.status >= 400:
-            shape = request_shape(body)
+            shape = request_shape(fields_of(body) if fields is None else fields)
             print(f"[router] {be['name']} refused {self.path.split('?')[0]} "
                   f"with {upstream.status}: {shape}", flush=True)
             if opened:

@@ -1302,27 +1302,27 @@ class RequestShape(unittest.TestCase):
         body = json.dumps({"messages": [{"role": "system", "content": "a"},
                                         {"role": "user", "content": "b"},
                                         {"role": "system", "content": "c"}]})
-        self.assertEqual(router.request_shape(body.encode())["roles"],
+        self.assertEqual(router.request_shape(router.fields_of(body))["roles"],
                          ["system", "user", "system"])
 
     def test_notes_a_top_level_system_field(self):
         body = json.dumps({"system": "be terse", "messages": []})
-        self.assertEqual(router.request_shape(body.encode())["system"], "str")
+        self.assertEqual(router.request_shape(router.fields_of(body))["system"], "str")
 
     def test_notes_when_there_is_no_system_field(self):
         body = json.dumps({"messages": []})
-        self.assertIsNone(router.request_shape(body.encode())["system"])
+        self.assertIsNone(router.request_shape(router.fields_of(body))["system"])
 
     def test_counts_tools(self):
         body = json.dumps({"messages": [], "tools": [{"name": "a"}, {"name": "b"}]})
-        self.assertEqual(router.request_shape(body.encode())["tools"], 2)
+        self.assertEqual(router.request_shape(router.fields_of(body))["tools"], 2)
 
     def test_keeps_no_message_text(self):
         body = json.dumps({"messages": [{"role": "user", "content": "SECRET"}]})
-        self.assertNotIn("SECRET", json.dumps(router.request_shape(body.encode())))
+        self.assertNotIn("SECRET", json.dumps(router.request_shape(router.fields_of(body))))
 
     def test_a_body_it_cannot_parse_has_no_shape(self):
-        self.assertIsNone(router.request_shape(b"not json"))
+        self.assertIsNone(router.request_shape(None))
 
 
 class HoistSystem(unittest.TestCase):

@@ -14,9 +14,11 @@ whole turn run with no socket.
     alive()                False once the client has gone
     open(opening)          start the stream, with its protocol's opening event
     settle()               stop the keep-alive. Twice is safe
-    relay(be, body, conv, prefilled)
-                           send this backend's reply to the client, with what
-                           the read pass prefilled reported as a cache write
+    relay(be, fields, conv, body, prefilled)
+                           ask this backend for the reply and send it to the
+                           client, with what the read pass prefilled reported
+                           as a cache write. `body` is the bytes the client
+                           sent, or None when `fields` is not what they say
     answer(payload)        send one whole reply the router composed. Raises
                            Gone when the client has left
     fail(code, message)    say the turn cannot be served. Once a stream has
@@ -24,7 +26,6 @@ whole turn run with no socket.
                            that opened one may only be able to send `message`
 """
 
-import json
 import time
 from dataclasses import dataclass
 from functools import cached_property
@@ -235,8 +236,7 @@ class Turn:
         fields, effort, asked_effort = with_template_effort(
             fields, ask.path, pool.tuning.effort_map)
         # A body nothing changed goes on as the bytes the client sent.
-        body = (ask.body if fields is ask.fields
-                else json.dumps(fields).encode())
+        body = ask.body if fields is ask.fields else None
         cuts, messages, system, tools = prompt_cuts(fields, pool.tuning)
         errors = tool_errors(messages)
         start = time.time()
@@ -342,7 +342,7 @@ class Turn:
                                  slot if serving is be else None,
                                  client, start, read_stats)
             else:
-                client.relay(serving, body, conv,
+                client.relay(serving, fields, conv, body,
                              read_stats.get("read_prompt_n"))
         except Gone as gone:
             # Nobody to answer. What the read got through is parked below.

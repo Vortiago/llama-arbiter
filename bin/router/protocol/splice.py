@@ -185,34 +185,19 @@ class AnthropicSplice(Splice):
             self.thinking_tokens = details["thinking_tokens"]
 
 
-def wants_usage(body):
+def wants_usage(fields):
     """True when an openai stream request asked for the usage chunk itself."""
-    try:
-        fields = json.loads(body)
-    except Exception:
-        return False
     opts = fields.get("stream_options") if isinstance(fields, dict) else None
     return bool(isinstance(opts, dict) and opts.get("include_usage"))
 
 
-def with_usage(body):
-    """A copy of the body with stream_options.include_usage set, or None. A
-    streamed openai reply carries no usage unless asked. The answer is a
-    final chunk with no choices (probe-usage.py)."""
-    try:
-        fields = json.loads(body)
-    except Exception:
-        return None
-    if not isinstance(fields, dict):
-        return None
+def with_usage(fields):
+    """The same request with stream_options.include_usage set. A streamed
+    openai reply carries no usage unless asked. The answer is a final chunk
+    with no choices (probe-usage.py)."""
     opts = fields.get("stream_options")
     opts = dict(opts) if isinstance(opts, dict) else {}
-    opts["include_usage"] = True
-    fields["stream_options"] = opts
-    try:
-        return json.dumps(fields).encode()
-    except (TypeError, ValueError):
-        return None
+    return dict(fields, stream_options=dict(opts, include_usage=True))
 
 
 def read_oai(body):

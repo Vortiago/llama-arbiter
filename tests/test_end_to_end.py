@@ -831,6 +831,31 @@ class TheReplyTimingsReachTheTurnRecord(EndToEnd):
         self.assertIsNotNone(request["ctx"])
 
 
+class TheRelayParsesNothingAgain(EndToEnd):
+    """The turn parsed the body. The relay asks for the usage chunk on the
+    client's behalf, and reads and changes that same parse to do it."""
+
+    def test_a_streamed_turn_is_parsed_once_by_the_router(self):
+        url = self.serve(self.pool([self.stub("gpu", 0)]))
+        body = json.dumps(dict(json.loads(self.body("c1", "x" * 200_000)),
+                               stream=True)).encode()
+        loads, parsed = json.loads, []
+
+        def watched(text, *args, **kw):
+            if text == body:           # the stub parses what it is sent
+                parsed.append(len(text))
+            return loads(text, *args, **kw)
+
+        json.loads = watched
+        self.addCleanup(setattr, json, "loads", loads)
+        request = urllib.request.Request(
+            url + "/v1/chat/completions", data=body,
+            headers={"Content-Type": "application/json"}, method="POST")
+        with urllib.request.urlopen(request, timeout=30) as reply:
+            reply.read()
+        self.assertEqual(len(parsed), 1)
+
+
 class TheReadPassGeneratesNothing(EndToEnd):
     """Whatever name the client puts its token limit under, the pass that
     reads the prompt asks for no tokens, and only the reply generates."""

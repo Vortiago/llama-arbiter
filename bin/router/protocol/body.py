@@ -219,9 +219,8 @@ def common_prefix(first, second):
     return first[:n]
 
 
-def request_shape(body):
+def request_shape(fields):
     """Describe a request's shape without keeping its text."""
-    fields = fields_of(body)
     if not isinstance(fields, dict):
         return None
     messages = fields.get("messages")

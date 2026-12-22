@@ -356,17 +356,19 @@ class TheStreamKeepsWhatItShould(unittest.TestCase):
         self.assertEqual(tee.usage, {})
 
     def test_the_ask_sets_the_option_and_nothing_else_changes(self):
-        body = json.dumps({"model": "m", "messages": [], "stream": True}).encode()
-        injected = json.loads(router.with_usage(body))
-        self.assertTrue(injected["stream_options"]["include_usage"])
-        self.assertEqual(injected["model"], "m")
-        self.assertFalse(router.wants_usage(body))
-        self.assertTrue(router.wants_usage(json.dumps(
-            {"stream_options": {"include_usage": True}}).encode()))
+        fields = {"model": "m", "messages": [], "stream": True,
+                  "stream_options": {"include_usage": False, "other": 1}}
+        before = json.dumps(fields)
+        injected = router.with_usage(fields)
+        self.assertEqual(injected, dict(fields, stream_options={
+            "include_usage": True, "other": 1}))
+        self.assertEqual(json.dumps(fields), before)
+        self.assertFalse(router.wants_usage(fields))
+        self.assertTrue(router.wants_usage(injected))
 
-    def test_a_body_that_is_not_json_is_left_alone(self):
-        self.assertIsNone(router.with_usage(b"not json"))
-        self.assertFalse(router.wants_usage(b"not json"))
+    def test_a_request_that_is_not_an_object_asks_for_no_usage(self):
+        for fields in (None, [1, 2]):
+            self.assertFalse(router.wants_usage(fields))
 
 
 class ARequestNamesItsClient(unittest.TestCase):

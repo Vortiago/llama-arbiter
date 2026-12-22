@@ -68,10 +68,11 @@ class FakeClient:
     def settle(self):
         self.did.append("settle")
 
-    def relay(self, be, body, conv, prefilled=None):
+    def relay(self, be, fields, conv, body=None, prefilled=None):
         self.relayed.append((be["name"], conv))
         self.did.append("relay")
-        self.sent = body               # the body the backend was asked with
+        # the body the backend was asked with
+        self.sent = json.dumps(fields).encode() if body is None else body
         self.prefilled = prefilled     # what the read pass wrote
 
     def answer(self, payload):
