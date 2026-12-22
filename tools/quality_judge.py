@@ -162,7 +162,7 @@ def check(packet, verdicts):
     seen = set()
     for v in verdicts:
         pair = v.get("pair")
-        if pair not in want:
+        if not isinstance(pair, str) or pair not in want:
             return f"pair {pair!r} is not in the packet"
         if pair in seen:
             return f"pair {pair} is judged twice"
