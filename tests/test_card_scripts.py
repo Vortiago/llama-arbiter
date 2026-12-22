@@ -87,6 +87,19 @@ class Rows(unittest.TestCase):
         _, out, _ = run_lib("stop_backends beta", self.run_dir)
         self.assertEqual(out, ["stop b0", "stop b1"])
 
+    def test_with_card_turns_only_the_card_models_rows_are_on_the_card(self):
+        script = ('card_model() { echo beta; }; '
+                  'for a in alpha beta; do row_on_card CTX=1 ALIAS=$a; echo $?; done')
+        _, out, _ = run_lib(script, self.run_dir, CARD_TURNS="1")
+        self.assertEqual(out, ["1", "0"])
+        _, out, _ = run_lib(script, self.run_dir)
+        self.assertEqual(out, ["0", "0"])
+
+    def test_no_card_model_is_status_2(self):
+        _, out, _ = run_lib('card_model() { return 1; }; row_on_card ALIAS=beta; echo $?',
+                            self.run_dir, CARD_TURNS="1")
+        self.assertEqual(out, ["2"])
+
 
 def fake_backend(test):
     """A process that looks like a backend to `ours`. Not a child of the

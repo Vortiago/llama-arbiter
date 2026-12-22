@@ -248,6 +248,16 @@ card_model() {
   RUN=$RUN PYTHONPATH="$ROOT/bin${PYTHONPATH:+:$PYTHONPATH}" python3 -m router.rows card-model
 }
 
+# row_on_card <VAR=value ...>: may the row's backend run? With CARD_TURNS=1
+# only the rows of card_model may: a row of another model puts two models on
+# the card. bin/swap-model.sh starts those. Status 2: no card model.
+row_on_card() {
+  [[ ${CARD_TURNS:-0} == 1 ]] || return 0
+  local card
+  card=$(card_model) || return 2
+  [[ $(row_model "$@") == "$card" ]]
+}
+
 # The one place the router starts. Source common.sh first: it reads
 # config.local.sh, which exports ROUTER_BACKENDS.
 start_router() {
