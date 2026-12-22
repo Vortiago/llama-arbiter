@@ -341,14 +341,19 @@
 # reverse order against rel11-one: same temp-0 replies, same real-task
 # tokens, real-task step ms -0.06 to -0.14%, same VRAM
 # (run/exp/rel11-gate/e2e/bonsai-r12, bonsai-r12b).
-# Measured, not moved: gpu_q38 and gpu_q4 stay on rel10-one. Against it,
-# rel11-one has the same temp-0 replies and VRAM, but is slower:
+# Against rel10-one, rel11-one had the same temp-0 replies and VRAM on
+# gpu_q38 and gpu_q4, but measured slower in two runs each in reverse
+# order (run/exp/rel11-gate/e2e/q38, q4):
 #   q38: depth +0.5 to +1.1%, gen-bench +1.1/+0.4%, real tasks +0.2%
 #   q4:  depth +0.6 to +1.4%, gen-bench +1.4/+0.9%, real tasks +0.6 to +0.9%
-# The step parts split the loss two ways. In 2 of the 4 rel11-one starts
-# the ckpt part (speculative checkpoint save and restore) was 0.3-0.9 ms
-# higher; in no rel10-one start was it. The decode part leans +0.1 to
-# +0.4 ms. The cause search goes on (run/exp/rel11-gate/e2e/q38, q4).
+# A q38 profile finds no build cause: per-op times and OP_STATS counts are
+# equal; the gate gap was the ckpt restore time per start (e2e/q38-prof).
+# Since 22 Dec 2026 gpu_q38 (21:10) and gpu_q4 (21:16) also run
+# llama.cpp-rel12-one, so all four rows run the one build. One start each:
+# same temp-0 replies as the gate, same VRAM at start (14203 and 15195
+# MiB), same real-task tokens. Real-task step ms over all steps: q38 70.64
+# (gate starts 69.80-70.50), q4 37.37 (gate 37.26-37.78)
+# (run/exp/rel11-gate/e2e/q38-r12, q4-r12).
 # koishi's fourth model (18 Dec 2026): Mistral 5 Nano (NemoChonk Nano
 # 95B-A7B, arch nemochonk), as mistral5-nano-mtp on gpu_nano :8083.
 # BF16 trunk on the card, MXFP4 experts on the CPU, read from the mapped
