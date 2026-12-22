@@ -117,15 +117,14 @@ def router_wait(headers):
 
 
 def done_runs(out):
-    """(model, id, rep) of the rows without an error: the key `summarize`
-    counts a task run by."""
+    """The task runs (J.run_key) of the rows without an error."""
     done = set()
     if Path(out).exists():
         with open(out) as f:
             for line in f:
                 r = json.loads(line)
                 if not r.get("error"):
-                    done.add((r["model"], r["id"], r["rep"]))
+                    done.add(J.run_key(r))
     return done
 
 
@@ -140,7 +139,7 @@ def run(tasks, url, model, out, runs, max_tokens, sampling, timeout=7200, effort
     prompts = {}
     for rep in range(runs):
         for t in tasks:
-            if (model, t["id"], rep) in done:
+            if J.run_key({"model": model, "effort": effort, "id": t["id"], "rep": rep}) in done:
                 continue
             if t["id"] not in prompts:
                 prompts[t["id"]] = render(t)
@@ -341,9 +340,7 @@ def summarize(rows, by="category"):
     """One line per model, set and category (or kind). The last row of a
     task run counts. Rows with an error are counted, not scored. spread is
     the range of the per-run means, None with one run."""
-    last = {}
-    for r in rows:
-        last[(r["model"], r["id"], r["rep"])] = r
+    last = {J.run_key(r): r for r in rows}
     groups = {}
     for r in last.values():
         groups.setdefault((r["model"], r["set"], r[by]), []).append(r)

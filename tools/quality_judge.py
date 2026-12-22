@@ -90,14 +90,17 @@ def labels(n):
     return out
 
 
+def run_key(r):
+    """The task run of a row: (model, effort JSON, task id, rep)."""
+    return r["model"], json.dumps(r.get("effort") or {}, sort_keys=True), r["id"], r["rep"]
+
+
 def answers(rows):
     """Per task id: {(model, effort JSON, rep): content}. The last row of a
     task run counts; a row with an error is left out."""
-    last = {}
-    for r in rows:
-        last[(r["id"], r["model"], json.dumps(r.get("effort") or {}, sort_keys=True), r["rep"])] = r
+    last = {run_key(r): r for r in rows}
     out = {}
-    for (tid, model, effort, rep), r in last.items():
+    for (model, effort, tid, rep), r in last.items():
         if not r.get("error"):
             out.setdefault(tid, {})[(model, effort, rep)] = r.get("content") or ""
     return out

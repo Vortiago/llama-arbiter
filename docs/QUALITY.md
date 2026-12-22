@@ -105,8 +105,9 @@ The time fields:
   router reads the prompt in a request of its own first. So `prompt_ms`
   leaves most of the prompt out, and `model_s` is the better time.
 
-Run the same command again to resume: it skips every task run that has a
-row without an error, and retries the rest.
+A task run is one model, effort, task and run. Run the same command again
+to resume: it skips every task run that has a row without an error, and
+retries the rest.
 
 The scorecard:
 
