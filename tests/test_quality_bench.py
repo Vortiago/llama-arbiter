@@ -292,6 +292,15 @@ class Run(unittest.TestCase):
         stub.close()
         self.assertEqual([r["finish"] for r in rows(self.out)], ["length", "length"])
 
+    def test_without_sampling_none_is_sent_so_the_backend_row_sets_it(self):
+        stub = Stub(good)
+        with redirect_stdout(io.StringIO()):
+            bench.main(["run", "--url", stub.url, "--model", "any-model", "--out", str(self.out),
+                        "--sets", "s1", "--only", "m01", "--runs", "1"])
+        stub.close()
+        self.assertFalse({"temperature", "top_p", "top_k", "min_p"} & set(stub.bodies[0]))
+        self.assertIsNone(rows(self.out)[0]["sampling"])
+
     def test_production_sampling_comes_from_the_table(self):
         self.assertEqual(bench.sampling_for("qwen4-35b-a3b-mtp", None),
                          {"temperature": 1.0, "top_p": 0.95, "top_k": 20, "min_p": 0.0})
