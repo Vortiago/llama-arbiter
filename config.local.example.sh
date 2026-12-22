@@ -279,6 +279,11 @@
 # draft otherwise. The user wants it in normal use on every model. Upstream's
 # n-min 48 / n-max 64 drafted 57-64 tokens with about 5 accepted on Nano
 # (run/exp/nano-speed/card, 18 Dec).
+# Since 22 Dec 2026 gpu_q38, gpu_q4 and gpu_bonsai also set
+# TEMP=1.0 TOP_P=0.95 TOP_K=20 MIN_P=0.0 (gpu_nano sets its own). These are
+# the bin/common.sh defaults, so the launch lines do not change. Every row
+# sets its sampling itself: the benches send no sampling fields, and a change
+# to the defaults must not change a row.
 # Since 17 Dec 2026 gpu_bonsai's SERVER_MTP is exp-bonsai-batch6
 # (P1 0001-0021 in the old numbers, now 0001-0019):
 # at draft count 3, gen-bench 77.9/81.8 -> 80.4/84.3, depth 77.2/64.3 ->
