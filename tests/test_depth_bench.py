@@ -7,6 +7,7 @@ import importlib.util
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 SPEC = importlib.util.spec_from_file_location("depth_bench", ROOT / "tools" / "depth-bench.py")
@@ -88,13 +89,9 @@ class Sampling(unittest.TestCase):
             sent.append((path, body))
             return {"timings": {}} if path == "/completion" else {"n_restored": 1}
 
-        real = depth_bench.post, depth_bench.gen_bench.post
-        depth_bench.post = depth_bench.gen_bench.post = fake
-        try:
+        with mock.patch.object(depth_bench, "post", fake), mock.patch.object(depth_bench.gen_bench, "post", fake):
             depth_bench.run_rep("", 0, "pre", "q", 1, "s.bin",
                                 depth_bench.gen_bench.sampling(1.0, {"top_p": 1.0, "top_k": 0}), 1, 8)
-        finally:
-            depth_bench.post, depth_bench.gen_bench.post = real
         body = dict(sent)["/completion"]
         self.assertEqual((body["top_p"], body["top_k"], body["temperature"]), (1.0, 0, 1.0))
 

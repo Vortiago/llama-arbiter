@@ -5,9 +5,9 @@ numbers the summary prints from them.
 """
 import importlib.util
 import tempfile
-import pathlib
 import unittest
 from pathlib import Path
+from unittest import mock
 
 SPEC = importlib.util.spec_from_file_location(
     "gen_bench", Path(__file__).resolve().parent.parent / "tools" / "gen-bench.py")
@@ -118,14 +118,8 @@ def fake_post(url, path, body, timeout=900):
     raise AssertionError(path)
 
 
+@mock.patch.object(gen_bench, "post", fake_post)
 class HeadTokens(unittest.TestCase):
-    def setUp(self):
-        self.real_post = gen_bench.post
-        gen_bench.post = fake_post
-
-    def tearDown(self):
-        gen_bench.post = self.real_post
-
     def assert_reaches(self, text, target):
         head = gen_bench.head_tokens("", text, target)
         self.assertTrue(text.startswith(head))
@@ -152,14 +146,10 @@ class Prompts(unittest.TestCase):
             if path == "/apply-template":
                 return {"prompt": body["messages"][0]["content"]}
             return fake_post(url, path, body, timeout)
-        real, gen_bench.post = gen_bench.post, post
-        try:
-            with tempfile.TemporaryDirectory() as d:
-                f = pathlib.Path(d) / "m.py"
-                f.write_text("def a_long_function_name(self):\n    return 1\n" * 400)
-                prompts = gen_bench.build_prompts("", str(f), 30, str(f))
-        finally:
-            gen_bench.post = real
+        with mock.patch.object(gen_bench, "post", post), tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "m.py"
+            f.write_text("def a_long_function_name(self):\n    return 1\n" * 400)
+            prompts = gen_bench.build_prompts("", str(f), 30, str(f))
         for pid in ("summary", "edit"):
             with self.subTest(pid):
                 self.assertTrue(prompts[pid].endswith("\n```"))
@@ -190,12 +180,9 @@ class Sampling(unittest.TestCase):
 
     def test_a_request_sends_the_sampling_it_is_given(self):
         sent = []
-        real = gen_bench.post
-        gen_bench.post = lambda url, path, body, timeout=900: sent.append(body) or {"timings": {}}
-        try:
+        with mock.patch.object(gen_bench, "post",
+                               lambda url, path, body, timeout=900: sent.append(body) or {"timings": {}}):
             gen_bench.run_one("", "p", gen_bench.sampling(1.0, {"min_p": 0.005}), 1, 8)
-        finally:
-            gen_bench.post = real
         self.assertEqual(sent[0]["min_p"], 0.005)
         self.assertNotIn("top_p", sent[0])
 
