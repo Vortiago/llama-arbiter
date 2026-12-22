@@ -441,13 +441,10 @@ def score_spec_f1(sc, text):
     return 2 * p * r / (p + r)
 
 
-NOTES_BOKMAL = {"og", "er", "ikke", "på", "kan", "nå", "med", "for", "du", "det"}
-
-
 def score_notes(sc, text):
     """Half the share of `must` items covered, half the share of rules met:
     at most max_words words, no ticket IDs, no `must_not` term, and with
-    `bokmal`, written in Norwegian Bokmål and not English."""
+    `bokmal`, norwegian()."""
     t = text.strip()
     low = t.lower()
     w = words(t)
@@ -457,8 +454,7 @@ def score_notes(sc, text):
              not re.search(r"\b[A-Z]{2,}-\d+\b", t),
              all(x not in low for x in sc["must_not"])]
     if sc.get("bokmal"):
-        nbw = sum(1 for x in w if x.lower() in NOTES_BOKMAL)
-        parts.append(nbw >= 3 and not re.search(r"\b(the|and|you|with)\b", low))
+        parts.append(norwegian(t))
     cov = sum(1 for r in sc["must"] if any(k in low for k in r)) / len(sc["must"])
     return 0.5 * cov + 0.5 * sum(parts) / len(parts)
 

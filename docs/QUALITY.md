@@ -163,7 +163,7 @@ score is from 0 to 1.
 | `order` | `backlog` | 1 for the exact order. Else 0.5 times the share of items in the right place. |
 | `spec_f1` | `spec` | F1 of the issues found against the planted ones. `CONFLICT: Rx, Ry` (or `KONFLIKT`) names a pair. `MISSING: Rx` (or `MANGLER`) names a gap. |
 | `stories` | `stories` | 0.2 for the format: at least three story blocks, each with As, Given, When and Then. 0.6 times the share of requirements covered. 0.2 if no Given/When/Then/And line names a term the request rules out. Under 20 words: 0. |
-| `notes` | `notes` | 0.5 times the share of `must` items covered, plus 0.5 times the share of rules met: at most `max_words` words, no ticket IDs, no `must_not` term, and (with `bokmal`) written in Bokmål. Under 10 words: 0. |
+| `notes` | `notes` | 0.5 times the share of `must` items covered, plus 0.5 times the share of rules met: at most `max_words` words, no ticket IDs, no `must_not` term, and (with `bokmal`) written in Bokmål: common Bokmål words are over 12% of the words, with at most one common English word, as the `norwegian` constraint checks. Under 10 words: 0. |
 | `constraints` | writing, one `notes` task | The mean of the `constraints` met. Some give a share, such as an acrostic. A reply under `min_words` words scores 0. |
 
 Each `checks` task can give `setup` code, which runs before the reply, and
