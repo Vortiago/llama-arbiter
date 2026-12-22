@@ -5174,6 +5174,13 @@ class ReadOnly(unittest.TestCase):
         self.assertEqual(asked["n_predict"], 0)
         self.assertNotIn("max_tokens", asked)
 
+    def test_asks_for_none_under_every_name_the_request_uses(self):
+        """The server takes max_completion_tokens over max_tokens, and
+        OpenCode sends that one. Left standing, the read pass wrote a whole
+        reply that nobody read."""
+        for name in ("max_completion_tokens", "max_output_tokens", "n_predict"):
+            self.assertEqual(self.ask(**{name: 900})[name], 0, name)
+
     def test_does_not_stream_a_reply_it_throws_away(self):
         self.assertFalse(self.ask()["stream"])
 

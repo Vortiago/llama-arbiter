@@ -393,6 +393,12 @@ def tool_errors(messages):
     return errors
 
 
+# The names llama.cpp reads a token limit from: n_predict and its aliases
+# (server-schema.cpp), and max_output_tokens on /v1/responses.
+TOKEN_LIMITS = ("n_predict", "max_completion_tokens", "max_tokens",
+                "max_output_tokens")
+
+
 def read_only(body):
     """The same request, asking for zero tokens. The read happens on a
     prefiller. The router chooses where to generate after the read."""
@@ -408,12 +414,11 @@ def read_only(body):
     fields.pop("stream_options", None)
     # Zero, not one. A generated token lands in the slot, and a restored slot
     # has no checkpoint to rewind to, so the next request re-reads everything.
-    if "n_predict" in fields:
-        fields["n_predict"] = 0
-    else:
+    # Under every name the body uses: the server ranks them, and one left
+    # standing can win over the zero.
+    for name in TOKEN_LIMITS:
+        if name in fields:
+            fields[name] = 0
+    if "n_predict" not in fields:
         fields["max_tokens"] = 0
-    # llama.cpp copies max_output_tokens over max_tokens unconditionally
-    # (server_chat_convert_responses_to_chatcmpl).
-    if "max_output_tokens" in fields:
-        fields["max_output_tokens"] = 0
     return fields

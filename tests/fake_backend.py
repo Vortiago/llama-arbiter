@@ -151,8 +151,9 @@ def tokens_in(text):
 
 
 def want_tokens(body):
-    """How many tokens this request asks for, under either name, or None."""
-    for name in ("n_predict", "max_tokens"):
+    """How many tokens this request asks for, or None. The server takes the
+    first of these names a body carries (server-schema.cpp, n_predict)."""
+    for name in ("n_predict", "max_completion_tokens", "max_tokens"):
         if isinstance(body.get(name), int):
             return body[name]
     return None
