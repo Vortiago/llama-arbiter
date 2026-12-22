@@ -1,0 +1,188 @@
+From 7d36c6ea99f20538e9c3975d240f8ce312fe19d2 Mon Sep 17 00:00:00 2001
+From: Vortiago <atle@havso.net>
+Date: Tue, 22 Dec 2026 13:37:49 +0100
+Subject: [PATCH] tests: MXFP4 MUL_MAT_ID in the CPU_REPACK buffer gives each
+ token the same outputs as the token alone
+
+The repack buffer with the experts of Nano's shapes: each token's outputs must equal those of the
+token run alone, bit for bit, and be near those of the plain CPU buffer (NMSE <= 1e-10).
+2 to 17 tokens that share experts, 1/4/13 threads, and a second pass with --numa distribute.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01NqzAHJXsGE4PcbK3NPrPXL
+---
+ tests/CMakeLists.txt             |   1 +
+ tests/test-repack-mmid-mxfp4.cpp | 152 +++++++++++++++++++++++++++++++
+ 2 files changed, 153 insertions(+)
+ create mode 100644 tests/test-repack-mmid-mxfp4.cpp
+
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+index 5e45a725e..47c8afdc9 100644
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -194,6 +194,7 @@ if (NOT WIN32 OR NOT BUILD_SHARED_LIBS)
+     llama_build_and_test(test-moe-split.cpp  LABEL behavior)
+     llama_build_and_test(test-cpu-moe-ffn.cpp  LABEL behavior)
+     llama_build_and_test(test-repack-numa.cpp  LABEL behavior)
++    llama_build_and_test(test-repack-mmid-mxfp4.cpp  LABEL behavior)
+     llama_build_and_test(test-kv-cache.cpp LABEL behavior)
+     target_include_directories(test-kv-cache PRIVATE ${PROJECT_SOURCE_DIR}/src)
+     llama_build_and_test(test-chat.cpp  LABEL behavior  WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
+diff --git a/tests/test-repack-mmid-mxfp4.cpp b/tests/test-repack-mmid-mxfp4.cpp
+new file mode 100644
+index 000000000..d9f84c2d2
+--- /dev/null
++++ b/tests/test-repack-mmid-mxfp4.cpp
+@@ -0,0 +1,152 @@
++// MUL_MAT_ID with MXFP4 experts in the CPU_REPACK buffer: each token's outputs must be the same, bit
++// for bit, as when that token goes through the op alone, and near those of the experts in a plain CPU
++// buffer (the sums run in another order). The tokens share experts, so an expert gets 1 to n_tok rows,
++// as at decode, MTP verify and prompt reads. A second pass runs with --numa distribute.
++#include "ggml.h"
++#include "ggml-alloc.h"
++#include "ggml-backend.h"
++#include "ggml-cpu.h"
++
++#include <algorithm>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <random>
++#include <vector>
++
++#define CHECK(c) do { if (!(c)) { fprintf(stderr, "%s:%d: CHECK(%s) failed\n", __FILE__, __LINE__, #c); exit(1); } } while (0)
++
++// y = MUL_MAT_ID(w, x, ids) on the backend; x is [n_in, 1, n_tok], ids [n_used, n_tok]
++static std::vector<float> mmid(ggml_backend_t be, ggml_tensor * w, const std::vector<float> & x, const std::vector<int32_t> & ids, int n_used, int n_tok) {
++    ggml_init_params gp = { 16*ggml_tensor_overhead() + ggml_graph_overhead(), nullptr, true };
++    ggml_context * ctx = ggml_init(gp);
++    CHECK(ctx);
++    ggml_tensor * xt = ggml_new_tensor_3d(ctx, GGML_TYPE_F32, w->ne[0], 1, n_tok);
++    ggml_tensor * it = ggml_new_tensor_2d(ctx, GGML_TYPE_I32, n_used, n_tok);
++    ggml_tensor * y  = ggml_mul_mat_id(ctx, w, xt, it);
++    ggml_cgraph * gf = ggml_new_graph(ctx);
++    ggml_build_forward_expand(gf, y);
++    ggml_gallocr_t ga = ggml_gallocr_new(ggml_backend_get_default_buffer_type(be));
++    CHECK(ggml_gallocr_alloc_graph(ga, gf));
++    ggml_backend_tensor_set(xt, x.data(), 0, x.size()*sizeof(float));
++    ggml_backend_tensor_set(it, ids.data(), 0, ids.size()*sizeof(int32_t));
++    CHECK(ggml_backend_graph_compute(be, gf) == GGML_STATUS_SUCCESS);
++    std::vector<float> out(ggml_nelements(y));
++    ggml_backend_tensor_get(y, out.data(), 0, out.size()*sizeof(float));
++    ggml_gallocr_free(ga);
++    ggml_free(ctx);
++    return out;
++}
++
++int main() {
++    // Nano's experts: up 768 -> 4096 and down 4096 -> 768, top-10; fewer and narrower experts to keep the test small
++    struct shape { const char * name; int n_in, n_out, n_used; };
++    const shape shapes[] = { { "up", 768, 280, 10 }, { "down", 4096, 72, 10 } };
++    const int n_as = 32;
++
++    int n_fail = 0;
++    for (const bool numa : { false, true }) {
++        if (numa) {
++            ggml_numa_init(GGML_NUMA_STRATEGY_DISTRIBUTE);
++            if (!ggml_is_numa()) {
++                break;
++            }
++        }
++
++        ggml_backend_dev_t dev = ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU);
++        CHECK(dev);
++        ggml_backend_t be = ggml_backend_dev_init(dev, nullptr);
++        CHECK(be);
++        ggml_backend_buffer_type_t buft = nullptr;
++        auto get_extra = (ggml_backend_dev_get_extra_bufts_t) ggml_backend_reg_get_proc_address(ggml_backend_dev_backend_reg(dev), "ggml_backend_dev_get_extra_bufts");
++        for (ggml_backend_buffer_type_t * e = get_extra ? get_extra(dev) : nullptr; e && *e; ++e) {
++            if (strcmp(ggml_backend_buft_name(*e), "CPU_REPACK") == 0) {
++                buft = *e;
++            }
++        }
++        if (!buft) {
++            printf("test-repack-mmid-mxfp4: skipped (no CPU_REPACK buffer type)\n");
++            return 0;
++        }
++
++        for (const shape & s : shapes) {
++            ggml_init_params wp = { ggml_tensor_overhead(), nullptr, true };
++            ggml_context * wctx = ggml_init(wp);
++            ggml_tensor * w = ggml_new_tensor_3d(wctx, GGML_TYPE_MXFP4, s.n_in, s.n_out, n_as);
++            ggml_backend_buffer_t wbuf = ggml_backend_alloc_ctx_tensors_from_buft(wctx, buft);
++            CHECK(wbuf);
++            ggml_context * pctx = ggml_init(wp);
++            ggml_tensor * wp_plain = ggml_new_tensor_3d(pctx, GGML_TYPE_MXFP4, s.n_in, s.n_out, n_as);
++            ggml_backend_buffer_t pbuf = ggml_backend_alloc_ctx_tensors_from_buft(pctx, ggml_backend_cpu_buffer_type());
++            CHECK(pbuf);
++            std::mt19937 rng(42);
++            std::normal_distribution<float> d(0.0f, 0.02f);
++            std::vector<float> f(ggml_nelements(w));
++            for (float & v : f) {
++                v = d(rng);
++            }
++            std::vector<uint8_t> q(ggml_nbytes(w));
++            ggml_quantize_chunk(GGML_TYPE_MXFP4, f.data(), q.data(), 0, ggml_nrows(w), s.n_in, nullptr);
++            // the repack buffer takes a tensor whole
++            ggml_backend_tensor_set(w, q.data(), 0, q.size());
++            ggml_backend_tensor_set(wp_plain, q.data(), 0, q.size());
++
++            for (int n_tok : { 2, 3, 4, 5, 8, 17 }) {
++                for (int n_pool : { s.n_used, 2*s.n_used, n_as }) {
++                    for (int n_threads : { 1, 4, 13 }) {
++                        ggml_backend_cpu_set_n_threads(be, n_threads);
++                        std::mt19937 r2(1000*n_tok + 10*n_pool + n_threads);
++                        std::normal_distribution<float> nd(0.0f, 1.0f);
++                        std::vector<float> x(size_t(s.n_in)*n_tok);
++                        for (float & v : x) {
++                            v = nd(r2);
++                        }
++                        // distinct experts per token, drawn from a pool of n_pool so that tokens share experts
++                        std::vector<int32_t> ids(size_t(s.n_used)*n_tok), perm(n_pool);
++                        for (int t = 0; t < n_tok; t++) {
++                            for (int a = 0; a < n_pool; a++) {
++                                perm[a] = a*(n_as/n_pool);
++                            }
++                            std::shuffle(perm.begin(), perm.end(), r2);
++                            std::copy(perm.begin(), perm.begin() + s.n_used, ids.begin() + size_t(t)*s.n_used);
++                        }
++                        const std::vector<float> all   = mmid(be, w, x, ids, s.n_used, n_tok);
++                        const std::vector<float> plain = mmid(be, wp_plain, x, ids, s.n_used, n_tok);
++                        double err = 0, ref = 0;
++                        for (size_t i = 0; i < all.size(); i++) {
++                            err += (all[i] - plain[i])*(all[i] - plain[i]);
++                            ref += plain[i]*plain[i];
++                        }
++                        if (!(err <= 1e-10*ref)) {
++                            fprintf(stderr, "%s%s: %d tokens, pool %d, %d threads: NMSE %g against the plain buffer\n",
++                                    s.name, numa ? " (numa)" : "", n_tok, n_pool, n_threads, err/ref);
++                            n_fail++;
++                        }
++                        int64_t n_bad = 0;
++                        for (int t = 0; t < n_tok; t++) {
++                            const std::vector<float> xt(x.begin() + size_t(t)*s.n_in, x.begin() + size_t(t + 1)*s.n_in);
++                            const std::vector<int32_t> it(ids.begin() + size_t(t)*s.n_used, ids.begin() + size_t(t + 1)*s.n_used);
++                            const std::vector<float> one = mmid(be, w, xt, it, s.n_used, 1);
++                            n_bad += memcmp(one.data(), all.data() + one.size()*t, one.size()*sizeof(float)) != 0;
++                        }
++                        if (n_bad) {
++                            fprintf(stderr, "%s%s: %d tokens, pool %d, %d threads: %lld tokens differ from the token alone\n",
++                                    s.name, numa ? " (numa)" : "", n_tok, n_pool, n_threads, (long long) n_bad);
++                            n_fail++;
++                        }
++                    }
++                }
++            }
++            ggml_backend_buffer_free(wbuf);
++            ggml_backend_buffer_free(pbuf);
++            ggml_free(wctx);
++            ggml_free(pctx);
++        }
++        ggml_backend_free(be);
++    }
++    if (n_fail) {
++        return 1;
++    }
++    printf("test-repack-mmid-mxfp4: OK\n");
++    return 0;
++}
