@@ -112,10 +112,9 @@ def extends(before, body):
 def prepared(recorded, max_new, seed, slot, as_router):
     """The body to send for one recorded turn. Sampling and streaming stay as
     recorded. The slot, the cache, the seed and the cap are added."""
-    raw = json.dumps(recorded).encode()
+    body = dict(recorded)
     if as_router:
-        raw, _, _ = with_template_effort(hoist_system(raw), "/v1/messages")
-    body = json.loads(raw)
+        body, _, _ = with_template_effort(hoist_system(body), "/v1/messages")
     cap = body.get("max_tokens")
     if max_new is not None:
         cap = max_new if cap is None else min(cap, max_new)

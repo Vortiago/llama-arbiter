@@ -12,8 +12,10 @@ import tempfile
 import threading
 import time
 import unittest
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "bin"))
 
@@ -345,6 +347,99 @@ class ATurnHoistsALateSystemMessage(unittest.TestCase):
         self.assertIs(client.sent, body)
 
 
+class ACardInUse:
+    """A card another model's turn holds, so each turn has to wait for it."""
+
+    def enter(self, want=None, alive=None, wait=True):
+        return want if wait else None
+
+    def leave(self):
+        pass
+
+
+@contextmanager
+def json_calls(least):
+    """What passes through json while this is open, as ("loads" or "dumps",
+    characters). A text shorter than `least` is not counted: a turn reads
+    and writes plenty of small json."""
+    loads, dumps, calls = json.loads, json.dumps, []
+
+    def note(what, text):
+        if len(text) >= least:
+            calls.append((what, len(text)))
+
+    def watched_loads(text, *args, **kw):
+        note("loads", text)
+        return loads(text, *args, **kw)
+
+    def watched_dumps(*args, **kw):
+        text = dumps(*args, **kw)
+        note("dumps", text)
+        return text
+
+    with mock.patch.object(json, "loads", watched_loads), \
+            mock.patch.object(json, "dumps", watched_dumps):
+        yield calls
+
+
+class ATurnParsesItsBodyOnce(unittest.TestCase):
+    """A body is megabytes, and each parse of one is milliseconds before the
+    read. So a turn parses it once, from the choice of the model to the read
+    pass, and writes it again only when it changed it."""
+
+    def body(self, **extra):
+        """A streamed request that names no conversation, so the turn has to
+        read everything it knows out of the body. No message is half of it."""
+        messages = [{"role": ("user", "assistant")[i % 2],
+                     "content": f"{i} " + "word " * 100} for i in range(15)]
+        return json.dumps({"model": "beta", "stream": True,
+                           "messages": messages + extra.pop("late", []),
+                           **extra}).encode()
+
+    def turn(self, path, body):
+        """Run it on the second of two models that take turns on a card.
+        Returns the client, and what of the body went through json."""
+        models = router.Models({"alpha": one_backend(), "beta": one_backend()},
+                               "alpha")
+        models.card = ACardInUse()
+        client = FakeClient()
+        with json_calls(least=len(body) // 2) as calls:
+            models.turn(router.Ask(path, body), client)
+        self.assertEqual(client.failed, [])
+        self.assertEqual(client.did.count("relay"), 1)
+        return client, [what for what, _ in calls]
+
+    def test_a_body_nothing_changes_is_parsed_once_and_relayed_as_it_came(self):
+        for path in ("/v1/messages", "/v1/chat/completions"):
+            with self.subTest(path=path):
+                body = self.body()
+                client, calls = self.turn(path, body)
+                self.assertEqual(calls, ["loads"])
+                self.assertIs(client.sent, body)
+
+    def test_a_body_changed_twice_is_written_once(self):
+        """A late system message and an effort each change it."""
+        late = [{"role": "system", "content": "tokens: 12"}]
+        for path, effort in (
+                ("/v1/messages", {"output_config": {"effort": "low"}}),
+                ("/v1/chat/completions", {"reasoning_effort": "low"})):
+            with self.subTest(path=path):
+                client, calls = self.turn(path, self.body(late=late, **effort))
+                self.assertEqual(calls, ["loads", "dumps"])
+                sent = json.loads(client.sent)
+                self.assertEqual(sent["messages"][-1]["role"], "user")
+                self.assertEqual(sent["chat_template_kwargs"],
+                                 {"reasoning_effort": "low"})
+
+    def test_a_path_that_is_no_turn_parses_nothing_on_one_model(self):
+        """/tokenize and the like take the same choice of a model."""
+        models = router.Models.of(one_backend())
+        ask = router.Ask("/tokenize", prompt(10))
+        with json_calls(least=1) as calls:
+            models.select_for(ask)
+        self.assertEqual(calls, [])
+
+
 class ACopyBeatsAnOpening(unittest.TestCase):
     """A conversation's own copy holds its whole prompt; an opening holds
     only the start of it. Loading an opening over a recalled cache would
@@ -353,7 +448,7 @@ class ACopyBeatsAnOpening(unittest.TestCase):
     def test_a_recalled_copy_stops_an_opening_loading_over_it(self):
         pool = one_backend()
         body = with_system("rules " * 500)
-        cuts = router.prompt_cuts(body)[0]
+        cuts = router.prompt_cuts(router.fields_of(body))[0]
         self.assertTrue(cuts, "the fixture needs a cut to share")
         pool.openings[cuts[0][1]] = "base-x.park"
         pool.pins["c1"] = parked_copy()
@@ -366,7 +461,7 @@ class ACopyBeatsAnOpening(unittest.TestCase):
     def test_a_turn_with_no_copy_loads_the_opening_it_shares(self):
         pool = one_backend()
         body = with_system("rules " * 500)
-        cuts = router.prompt_cuts(body)[0]
+        cuts = router.prompt_cuts(router.fields_of(body))[0]
         pool.openings[cuts[0][1]] = "base-x.park"
 
         pool.turn(router.Ask("/v1/chat/completions", body, "c1"), FakeClient())
@@ -385,7 +480,7 @@ class AWaitForAnOpeningWatchesTheClient(unittest.TestCase):
         pool = one_backend(tuning=replace(SANDBOX.tuning,
                                           build_patience=patience))
         body = with_system("You follow these rules. " * 400)
-        base = router.prompt_cuts(body, pool.tuning)[0][0]
+        base = router.prompt_cuts(router.fields_of(body), pool.tuning)[0][0]
         pool.building[base[1]] = time.time()   # another turn is reading it
 
         began = time.monotonic()

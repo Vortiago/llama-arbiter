@@ -204,7 +204,7 @@ class AnOpeningRendersWithTheRequestsTemplateOptions(unittest.TestCase):
             body = dict(extra, messages=[
                 {"role": "system", "content": "rules " * 1000},
                 {"role": "user", "content": "hi"}])
-            cuts, _, _, _ = router.prompt_cuts(json.dumps(body))
+            cuts, _, _, _ = router.prompt_cuts(body)
             return [key for _, key in cuts]
 
         self.assertTrue(keys())
@@ -259,8 +259,8 @@ class TheSystemPromptIsAlwaysWorthACut(unittest.TestCase):
     then nothing can ever be shared between two sessions."""
 
     def cuts(self, system, messages):
-        body = json.dumps({"system": system, "messages": messages}).encode()
-        return router.prompt_cuts(body)[0]
+        return router.prompt_cuts({"system": system,
+                                   "messages": messages})[0]
 
     def test_a_real_system_prompt_gets_its_own_cut(self):
         """Claude Code sends about 6,100 characters. At 30 tokens a second
@@ -350,9 +350,8 @@ class OneSessionReadsTheOpeningForAll(unittest.TestCase):
                                               for i in range(4)])
 
     def body(self, opening, first):
-        return json.dumps({"system": opening,
-                           "messages": [{"role": "user", "content": first}]}
-                          ).encode()
+        return {"system": opening,
+                "messages": [{"role": "user", "content": first}]}
 
     def warm(self, conv, opening, first, link, slot=0):
         self.pool.link = link
@@ -620,9 +619,9 @@ class ToolsBelongToTheOpening(unittest.TestCase):
               "input_schema": {"type": "object"}}]
 
     def cuts(self, system, tools):
-        body = json.dumps({"system": system, "tools": tools,
-                           "messages": [{"role": "user", "content": "hi"}]})
-        return router.prompt_cuts(body.encode())[0]
+        return router.prompt_cuts({
+            "system": system, "tools": tools,
+            "messages": [{"role": "user", "content": "hi"}]})[0]
 
     def test_the_same_tools_give_the_same_opening(self):
         a = self.cuts("R" * 3000, self.TOOLS)
@@ -644,10 +643,10 @@ class ToolsBelongToTheOpening(unittest.TestCase):
         """The same request as an openai client sends it.
 
         There is no system field: the system prompt is the first message."""
-        body = json.dumps({"tools": tools,
-                           "messages": [{"role": "system", "content": system},
-                                        {"role": "user", "content": "hi"}]})
-        return router.prompt_cuts(body.encode())[0]
+        return router.prompt_cuts({
+            "tools": tools,
+            "messages": [{"role": "system", "content": system},
+                         {"role": "user", "content": "hi"}]})[0]
 
     def test_an_openai_opening_is_its_first_message(self):
         """Nothing can be rendered before that message.
@@ -698,7 +697,7 @@ class ACutHasToBeSomewhereATemplateCanStop(unittest.TestCase):
     LONG = "T" * SANDBOX.tuning.prefix_min_chars
 
     def cuts(self, messages):
-        return router.prompt_cuts(json.dumps({"messages": messages}).encode())[0]
+        return router.prompt_cuts({"messages": messages})[0]
 
     def test_an_openai_tool_call_is_not_a_cut(self):
         cuts = self.cuts([
@@ -788,6 +787,9 @@ class WhatAnImageCosts(unittest.TestCase):
         align = router.VISION["patch_size"] * router.VISION["n_merge"]
         return router.VISION["image_max_pixels"] // (align * align)
 
+    def estimate(self, body):
+        return router.token_estimate(body, router.fields_of(body))
+
     def test_a_picture_costs_what_the_backend_charged_for_it(self):
         """A 240x120 png measured n_tokens_batch = 32 on cpu0_0."""
         self.assertEqual(router.image_tokens(
@@ -826,15 +828,15 @@ class WhatAnImageCosts(unittest.TestCase):
         refused a screenshot that fits with room to spare."""
         body = openai_body(png(1280, 800, weigh=500000))
         self.assertGreater(len(body) / SANDBOX.tuning.chars_per_tok, 150016)
-        self.assertLess(router.token_estimate(body), 150016)
+        self.assertLess(self.estimate(body), 150016)
 
     def test_each_picture_is_counted_once(self):
         """The url sits inside an image_url that the walk also descends into,
         so a careless walk charges twice for one picture."""
         body = openai_body(png(1280, 800), png(1280, 800))
-        self.assertEqual(len(router.images_in(body)), 2)
+        self.assertEqual(len(router.images_in(router.fields_of(body))), 2)
         self.assertEqual(sum(router.image_tokens(p)
-                             for p in router.images_in(body)), 2000)
+                             for p in router.images_in(router.fields_of(body))), 2000)
 
     def test_it_reads_the_shape_claude_code_sends(self):
         body = json.dumps({"messages": [{"role": "user", "content": [
@@ -842,13 +844,13 @@ class WhatAnImageCosts(unittest.TestCase):
                                          "media_type": "image/png",
                                          "data": base64.b64encode(
                                              png(240, 120)).decode()}}]}]}).encode()
-        self.assertEqual(router.token_estimate(body) - SANDBOX.tuning.reply_tokens - 32,
+        self.assertEqual(self.estimate(body) - SANDBOX.tuning.reply_tokens - 32,
                          int((len(body) - len(base64.b64encode(png(240, 120))))
                              / SANDBOX.tuning.chars_per_tok))
 
     def test_a_request_with_no_picture_is_still_its_length(self):
         body = json.dumps({"messages": [{"role": "user", "content": "hi"}]}).encode()
-        self.assertEqual(router.token_estimate(body),
+        self.assertEqual(self.estimate(body),
                          int(len(body) / SANDBOX.tuning.chars_per_tok) + SANDBOX.tuning.reply_tokens)
 
     def test_a_mixed_fleet_charges_the_dearest_geometry(self):
@@ -860,13 +862,15 @@ class WhatAnImageCosts(unittest.TestCase):
         dense = dict(router.VISION, patch_size=8)
         self.assertEqual(router.image_tokens(picture, fine), 32)
         self.assertEqual(router.image_tokens(picture, dense), 15 * 8)
-        self.assertEqual(router.request_cost(body, [fine, dense])[2], 15 * 8,
+        fields = router.fields_of(body)
+        self.assertEqual(router.request_cost(body, fields, [fine, dense])[2],
+                         15 * 8,
                          "the fleet's dearest encoder, not the first one read")
-        self.assertEqual(router.request_cost(body, fine)[2], 32,
+        self.assertEqual(router.request_cost(body, fields, fine)[2], 32,
                          "a lone geometry is still a geometry")
 
     def test_a_body_that_is_not_json_is_still_its_length(self):
-        self.assertEqual(router.token_estimate(b"<not json>"),
+        self.assertEqual(self.estimate(b"<not json>"),
                          int(10 / SANDBOX.tuning.chars_per_tok) + SANDBOX.tuning.reply_tokens)
 
 
@@ -1332,8 +1336,7 @@ class HoistSystem(unittest.TestCase):
     Left where it is, everything before it still matches."""
 
     def hoist(self, messages):
-        out = router.hoist_system(json.dumps({"messages": messages}).encode())
-        return json.loads(out)["messages"]
+        return router.hoist_system({"messages": messages})["messages"]
 
     def test_a_late_system_message_stays_where_it_was(self):
         got = self.hoist([{"role": "user", "content": "a"},
@@ -1374,17 +1377,20 @@ class HoistSystem(unittest.TestCase):
         self.assertNotIn("developer", [m["role"] for m in got])
         self.assertEqual([m["content"] for m in got], ["a", "rules"])
 
-    def test_leaves_a_correct_body_byte_for_byte(self):
-        body = json.dumps({"messages": [{"role": "system", "content": "s"},
-                                        {"role": "user", "content": "u"}]}).encode()
-        self.assertEqual(router.hoist_system(body), body)
+    def test_gives_back_the_fields_of_a_correct_body(self):
+        """The same object, which is how a turn knows to send the client's
+        own bytes on."""
+        fields = {"messages": [{"role": "system", "content": "s"},
+                               {"role": "user", "content": "u"}]}
+        self.assertIs(router.hoist_system(fields), fields)
 
-    def test_leaves_a_body_with_no_system_message_alone(self):
-        body = json.dumps({"messages": [{"role": "user", "content": "u"}]}).encode()
-        self.assertEqual(router.hoist_system(body), body)
+    def test_gives_back_the_fields_of_a_body_with_no_system_message(self):
+        fields = {"messages": [{"role": "user", "content": "u"}]}
+        self.assertIs(router.hoist_system(fields), fields)
 
-    def test_leaves_a_body_it_cannot_parse_alone(self):
-        self.assertEqual(router.hoist_system(b"not json"), b"not json")
+    def test_leaves_a_body_that_is_not_a_request_alone(self):
+        for fields in (None, [1, 2], {"messages": "hi"}):
+            self.assertIs(router.hoist_system(fields), fields)
 
 
 class WhatAClientSaysAboutItself(unittest.TestCase):
@@ -1433,14 +1439,13 @@ class TheAnthropicEffortSetsTheTemplate(unittest.TestCase):
     PATH = "/v1/messages"
 
     def effort(self, fields):
-        body = json.dumps(fields).encode()
-        sent, effort, _ = router.with_template_effort(body, self.PATH)
-        return body, sent, effort
+        sent, effort, _ = router.with_template_effort(fields, self.PATH)
+        return fields, sent, effort
 
     def test_low_and_medium_reach_the_template(self):
         for level in ("low", "medium"):
             _, sent, effort = self.effort({"output_config": {"effort": level}})
-            self.assertEqual(json.loads(sent)["chat_template_kwargs"],
+            self.assertEqual(sent["chat_template_kwargs"],
                              {"reasoning_effort": level})
             self.assertEqual(effort, level)
 
@@ -1473,9 +1478,8 @@ class TheOpenaiEffortAgreesWithTheServer(unittest.TestCase):
     PATH = "/v1/chat/completions"
 
     def effort(self, fields):
-        sent, effort, _ = router.with_template_effort(
-            json.dumps(fields).encode(), self.PATH)
-        return json.loads(sent), effort
+        sent, effort, _ = router.with_template_effort(fields, self.PATH)
+        return sent, effort
 
     def test_low_moves_into_the_template_setting(self):
         fields, effort = self.effort({"reasoning_effort": "low"})
@@ -1504,11 +1508,10 @@ class TheOpenaiEffortAgreesWithTheServer(unittest.TestCase):
     def test_the_two_forms_name_the_same_cuts(self):
         system = [{"role": "system", "content": "r" * 3000},
                   {"role": "user", "content": "hi"}]
-        top = router.with_template_effort(json.dumps(
-            {"messages": system, "reasoning_effort": "medium"}).encode(),
-            self.PATH)[0]
-        kwarg = json.dumps({"messages": system, "chat_template_kwargs": {
-            "reasoning_effort": "medium"}}).encode()
+        top = router.with_template_effort(
+            {"messages": system, "reasoning_effort": "medium"}, self.PATH)[0]
+        kwarg = {"messages": system, "chat_template_kwargs": {
+            "reasoning_effort": "medium"}}
         self.assertEqual(router.prompt_cuts(top)[0],
                          router.prompt_cuts(kwarg)[0])
 
@@ -1524,18 +1527,16 @@ class AnEffortMapGivesTheTemplateALevelItKnows(unittest.TestCase):
     MAP = (("medium", "high"), ("high", "xhigh"))
 
     def effort(self, path, fields, effort_map=MAP):
-        body = json.dumps(fields).encode()
-        sent, effort, asked = router.with_template_effort(body, path,
+        sent, effort, asked = router.with_template_effort(fields, path,
                                                           effort_map)
-        return body, sent, effort, asked
+        return fields, sent, effort, asked
 
     def test_a_mapped_level_reaches_the_template_once(self):
         _, sent, effort, asked = self.effort(
             "/v1/messages", {"output_config": {"effort": "medium"}})
-        fields = json.loads(sent)
-        self.assertEqual(fields["chat_template_kwargs"],
+        self.assertEqual(sent["chat_template_kwargs"],
                          {"reasoning_effort": "high"})
-        self.assertEqual(fields["output_config"], {"effort": "high"})
+        self.assertEqual(sent["output_config"], {"effort": "high"})
         self.assertEqual((effort, asked), ("high", "medium"))
 
     def test_the_templates_default_level_is_mapped_too(self):
@@ -1543,10 +1544,9 @@ class AnEffortMapGivesTheTemplateALevelItKnows(unittest.TestCase):
         setting. A map that names it sets both fields the server reads."""
         _, sent, effort, asked = self.effort(
             "/v1/messages", {"output_config": {"effort": "high"}})
-        fields = json.loads(sent)
-        self.assertEqual(fields["chat_template_kwargs"],
+        self.assertEqual(sent["chat_template_kwargs"],
                          {"reasoning_effort": "xhigh"})
-        self.assertEqual(fields["output_config"], {"effort": "xhigh"})
+        self.assertEqual(sent["output_config"], {"effort": "xhigh"})
         self.assertEqual((effort, asked), ("xhigh", "high"))
 
     def test_a_mapped_level_replaces_the_level_the_server_reads(self):
@@ -1555,16 +1555,15 @@ class AnEffortMapGivesTheTemplateALevelItKnows(unittest.TestCase):
         _, sent, _, _ = self.effort(
             "/v1/messages", {"output_config": {"effort": "medium",
                                                "format": "text"}})
-        self.assertEqual(json.loads(sent)["output_config"],
+        self.assertEqual(sent["output_config"],
                          {"effort": "high", "format": "text"})
 
     def test_the_openai_route_maps_each_level_once(self):
         for asked_level, given in (("medium", "high"), ("high", "xhigh")):
             _, sent, effort, asked = self.effort(
                 "/v1/chat/completions", {"reasoning_effort": asked_level})
-            fields = json.loads(sent)
-            self.assertNotIn("reasoning_effort", fields)
-            self.assertEqual(fields["chat_template_kwargs"],
+            self.assertNotIn("reasoning_effort", sent)
+            self.assertEqual(sent["chat_template_kwargs"],
                              {"reasoning_effort": given})
             self.assertEqual((effort, asked), (given, asked_level))
 
@@ -1572,14 +1571,14 @@ class AnEffortMapGivesTheTemplateALevelItKnows(unittest.TestCase):
         _, sent, effort, asked = self.effort(
             "/v1/messages", {"output_config": {"effort": "high"}},
             (("high", "high"),))
-        self.assertEqual(json.loads(sent)["chat_template_kwargs"],
+        self.assertEqual(sent["chat_template_kwargs"],
                          {"reasoning_effort": "high"})
         self.assertEqual((effort, asked), ("high", None))
 
     def test_a_level_the_map_does_not_name_is_unchanged(self):
         _, sent, effort, asked = self.effort(
             "/v1/messages", {"output_config": {"effort": "low"}})
-        self.assertEqual(json.loads(sent)["chat_template_kwargs"],
+        self.assertEqual(sent["chat_template_kwargs"],
                          {"reasoning_effort": "low"})
         self.assertEqual((effort, asked), ("low", None))
 
@@ -1726,22 +1725,22 @@ class PromptKey(unittest.TestCase):
     own in a header. Both beat guessing from the text of the prompt."""
 
     def test_reads_the_prompt_cache_key(self):
-        body = json.dumps({"prompt_cache_key": "oc-123", "messages": []}).encode()
-        self.assertEqual(router.prompt_key(body), "oc-123")
+        fields = {"prompt_cache_key": "oc-123", "messages": []}
+        self.assertEqual(router.prompt_key(fields), "oc-123")
 
     def test_no_key_in_the_body_means_none(self):
-        self.assertIsNone(router.prompt_key(json.dumps({"messages": []}).encode()))
+        self.assertIsNone(router.prompt_key({"messages": []}))
 
     def test_an_empty_key_is_not_a_key(self):
-        body = json.dumps({"prompt_cache_key": "  ", "messages": []}).encode()
-        self.assertIsNone(router.prompt_key(body))
+        self.assertIsNone(router.prompt_key(
+            {"prompt_cache_key": "  ", "messages": []}))
 
     def test_a_body_it_cannot_parse_has_no_key(self):
-        self.assertIsNone(router.prompt_key(b"not json"))
+        self.assertIsNone(router.prompt_key(router.fields_of(b"not json")))
 
     def test_a_key_that_is_not_text_is_ignored(self):
-        body = json.dumps({"prompt_cache_key": 17, "messages": []}).encode()
-        self.assertIsNone(router.prompt_key(body))
+        self.assertIsNone(router.prompt_key(
+            {"prompt_cache_key": 17, "messages": []}))
 
 
 class WantsPing(unittest.TestCase):
@@ -2608,7 +2607,7 @@ class TheSharedStartOfAMessage(PrefixCase, unittest.TestCase):
         self.pool.pins[conv] = pin("cpu", slot=None, inflight=True)
         self.pool.link = link
         cuts, messages, system, tools = router.prompt_cuts(
-            json.dumps({"messages": self.messages(case)}))
+            {"messages": self.messages(case)})
         loaded = self.pool.warm_prefix(conv, cuts, messages, system, tools,
                                        self.cpu, 1, "/v1/chat/completions")
         return loaded, link
@@ -2616,7 +2615,7 @@ class TheSharedStartOfAMessage(PrefixCase, unittest.TestCase):
     def setUp(self):
         super().setUp()
         cuts, _, _, _ = router.prompt_cuts(
-            json.dumps({"messages": self.messages("x")}))
+            {"messages": self.messages("x")})
         self.base = cuts[0][1]
         self.pool.openings[self.base] = f"base-{self.base}.park"
 
@@ -2678,7 +2677,7 @@ class TheSharedStartAfterAShortSystemPrompt(TheSharedStartOfAMessage):
     def setUp(self):
         PrefixCase.setUp(self)
         cuts, _, _, _ = router.prompt_cuts(
-            json.dumps({"messages": self.messages("x")}))
+            {"messages": self.messages("x")})
         self.assertEqual(cuts, [], "the system prompt became a cut after all")
 
     def test_the_first_request_has_nothing_to_share_with(self):
@@ -2717,7 +2716,7 @@ class TheSharedStartAfterAShortSystemPrompt(TheSharedStartOfAMessage):
         self.pool.link = self.renders()
         self.pool.pins["five"] = pin("cpu", slot=None, inflight=True)
         cuts, messages, system, tools = router.prompt_cuts(
-            json.dumps({"messages": self.messages("case five")}))
+            {"messages": self.messages("case five")})
         self.pool.warm_prefix("five", cuts, messages, system, tools,
                               self.cpu, 1, "/v1/chat/completions",
                               template={"enable_thinking": False})
@@ -3078,7 +3077,7 @@ class PromptCuts(unittest.TestCase):
         payload = {"messages": list(messages)}
         if system is not None:
             payload["system"] = system
-        return json.dumps(payload).encode()
+        return payload
 
     def keys(self, *messages, **kw):
         cuts, _, _, _ = router.prompt_cuts(self.body(*messages, **kw))
@@ -3166,7 +3165,78 @@ class PromptCuts(unittest.TestCase):
         self.assertEqual(system, LONG)
 
     def test_ignores_a_body_that_is_not_a_request(self):
-        self.assertEqual(router.prompt_cuts(b"not json"), ([], [], "", []))
+        for fields in (None, [1, 2], {"prompt": "hi"}, {"messages": "hi"}):
+            self.assertEqual(router.prompt_cuts(fields), ([], [], "", []),
+                             fields)
+
+
+class TheKeysOfARequestNeverChange(unittest.TestCase):
+    """These keys name the parked copies and the openings on disk. Another
+    key for the same request orphans its files, and its prompt is read again.
+    The values are what the router gave before it parsed a body once."""
+
+    TOOLS = [{"name": "read", "description": "read a file",
+              "input_schema": {"type": "object"}}]
+
+    def keys(self, path, request):
+        """Named as a turn names them: the conversation from the request as
+        it came, the cuts from the request the backend gets."""
+        came = router.fields_of(json.dumps(request).encode())
+        sent = router.with_template_effort(router.hoist_system(came), path)[0]
+        return router.conversation_id(came), router.prompt_cuts(sent)[0]
+
+    def test_an_openai_request(self):
+        self.assertEqual(self.keys("/v1/chat/completions", {
+            "messages": [{"role": "system", "content": "rules " * 400},
+                         {"role": "user", "content": "caf\u00e9 " * 2000}],
+            "tools": self.TOOLS, "reasoning_effort": "low"}),
+            ("d23911474719c1b73d36073560b20773"
+             "caa566afa901668ce202abf1f318ccce",
+             [(0, "c372edfbdff0de93"), (1, "7853af6b4a6fa3f0")]))
+
+    def test_an_anthropic_request(self):
+        self.assertEqual(self.keys("/v1/messages", {
+            "system": [{"type": "text", "text": "rules " * 400,
+                        "cache_control": {"type": "ephemeral"}}],
+            "tools": self.TOOLS,
+            "messages": [{"role": "user", "content": [
+                             {"type": "text", "text": "word " * 2000}]},
+                         {"role": "system", "content": "tokens: 12"}],
+            "output_config": {"effort": "medium"}}),
+            ("1873afa5467828bd3ad0eb3803460ddf"
+             "8a7bc3076e382211286f23bcbfe6da3f",
+             [(-1, "e079e7d583906902"), (0, "89c582d2e9b55344"),
+              (1, "76dc0cf3b50f5748")]))
+
+
+class AStepLeavesTheFieldsAsTheyWere(unittest.TestCase):
+    """Every step of a turn reads the same parsed body, so one that changed
+    it would change what the next one reads."""
+
+    def request(self):
+        return {"model": "m", "stream": True, "max_tokens": 9,
+                "stream_options": {"include_usage": False},
+                "reasoning_effort": "medium",
+                "output_config": {"effort": "medium", "format": "text"},
+                "chat_template_kwargs": {"enable_thinking": True},
+                "messages": [{"role": "system", "content": LONG},
+                             {"role": "user", "content": "hi"},
+                             {"role": "system", "content": "tokens: 12"}]}
+
+    def test_no_step_changes_what_it_was_given(self):
+        efforts = (("medium", "high"),)
+        for name, step in (
+                ("hoist", router.hoist_system),
+                ("anthropic effort", lambda fields:
+                    router.with_template_effort(fields, "/v1/messages", efforts)),
+                ("openai effort", lambda fields:
+                    router.with_template_effort(fields, "/v1/completions", efforts)),
+                ("cuts", router.prompt_cuts),
+                ("read pass", router.read_only)):
+            with self.subTest(step=name):
+                fields = self.request()
+                step(fields)
+                self.assertEqual(fields, self.request())
 
 
 class DeepestShared(unittest.TestCase):
@@ -5158,7 +5228,7 @@ class ReadOnly(unittest.TestCase):
     def ask(self, **extra):
         body = {"model": "q", "max_tokens": 900, "stream": True,
                 "messages": [{"role": "user", "content": "hi"}], **extra}
-        return router.read_only(json.dumps(body).encode())
+        return router.read_only(body)
 
     def test_asks_for_no_tokens_at_all(self):
         """A generated token lands in the slot. The slot would then hold the
@@ -5169,8 +5239,8 @@ class ReadOnly(unittest.TestCase):
 
     def test_uses_the_field_the_request_already_has(self):
         """/completion counts tokens with n_predict, not max_tokens."""
-        asked = router.read_only(json.dumps(
-            {"prompt": "hello", "n_predict": 900, "stream": True}).encode())
+        asked = router.read_only(
+            {"prompt": "hello", "n_predict": 900, "stream": True})
         self.assertEqual(asked["n_predict"], 0)
         self.assertNotIn("max_tokens", asked)
 
@@ -5192,14 +5262,15 @@ class ReadOnly(unittest.TestCase):
                          [{"role": "user", "content": "hi"}])
 
     def test_ignores_a_body_that_is_not_a_request(self):
-        self.assertIsNone(router.read_only(b"not json"))
-        self.assertIsNone(router.read_only(b"[1,2]"))
+        self.assertIsNone(router.read_only(None))
+        self.assertIsNone(router.read_only([1, 2]))
 
     def test_naming_a_conversation_ignores_one_too(self):
         # A body that is not an object reached the public port and raised
         # before any status line went out.
         for body in (b"not json", b"[1,2]", b"null", b'"hi"', b"5", b"true"):
-            self.assertIsNone(router.conversation_id(body), body)
+            self.assertIsNone(
+                router.conversation_id(router.fields_of(body)), body)
 
 
 class RestoreHangs(FakeLink):
@@ -6474,8 +6545,7 @@ class WhichSlotReadIt(unittest.TestCase):
     def test_the_read_pass_names_no_slot_of_its_own(self):
         """Which slot to read into is the turn's to decide, and it adds the
         field itself. See TheReadNamesTheSlotTheTurnPicked."""
-        asked = router.read_only(json.dumps(
-            {"messages": [], "max_tokens": 900}).encode())
+        asked = router.read_only({"messages": [], "max_tokens": 900})
         self.assertNotIn("id_slot", asked)
 
 
@@ -6579,9 +6649,8 @@ class AnAnthropicStreamOpensWithAMessage(unittest.TestCase):
     opens with is all the client has to hold on to."""
 
     def opening(self, path="/v1/messages", **extra):
-        body = json.dumps({"model": "qwen3.8-flash-next-mtp", "stream": True,
-                           **extra}).encode()
-        return router.opening_event(path, body)
+        return router.opening_event(path, {
+            "model": "qwen3.8-flash-next-mtp", "stream": True, **extra})
 
     def test_the_anthropic_endpoint_opens_with_a_message_start(self):
         raw = self.opening()
@@ -6620,7 +6689,8 @@ class AnAnthropicStreamOpensWithAMessage(unittest.TestCase):
             self.assertEqual(self.opening(path), b"", path)
 
     def test_a_body_that_is_not_a_request_still_opens_a_stream(self):
-        self.assertTrue(router.opening_event("/v1/messages", b"not json"))
+        for fields in (None, [1, 2]):
+            self.assertTrue(router.opening_event("/v1/messages", fields))
 
 
 class TheBackendsMessageStartIsTakenOut(unittest.TestCase):

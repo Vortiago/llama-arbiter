@@ -1,7 +1,21 @@
-"""Reading a request body: its cuts, its system prompt, its shape."""
+"""Reading a request body: its cuts, its system prompt, its shape.
+
+A turn parses its body once, with fields_of, and every step reads the same
+fields. So a step takes any json at all, or None, and never changes what it
+was given: a step that changes the request returns new fields.
+"""
 
 import hashlib, json
 from ..settings import Tuning
+
+
+def fields_of(body):
+    """The json a request body holds, or None when it is not json."""
+    try:
+        return json.loads(body)
+    except Exception:
+        return None
+
 
 def text_of(value):
     """The words in a system prompt, whether it is a string or a list of
@@ -86,16 +100,12 @@ def closes(message):
                         for part in content))
 
 
-def prompt_cuts(body, tuning=None):
+def prompt_cuts(fields, tuning=None):
     """Every point in this request that another request could share. Each
     cut is at a message boundary, hashed onto the cut before it. Returns the
     cuts deepest last, the messages, the system prompt when the request
     keeps it apart, and the tools it declares."""
     tuning = tuning or Tuning()
-    try:
-        fields = json.loads(body)
-    except Exception:
-        return [], [], "", []
     if not isinstance(fields, dict):
         return [], [], "", []
     messages = fields.get("messages")
@@ -211,10 +221,7 @@ def common_prefix(first, second):
 
 def request_shape(body):
     """Describe a request's shape without keeping its text."""
-    try:
-        fields = json.loads(body)
-    except Exception:
-        return None
+    fields = fields_of(body)
     if not isinstance(fields, dict):
         return None
     messages = fields.get("messages")
@@ -237,41 +244,33 @@ def leading_system(messages):
     return lead
 
 
-def hoist_system(body):
-    """Turn a late system message into a user message, in place.
+def hoist_system(fields):
+    """Turn a late system message into a user message, where it stands.
+    Returns the fields it was given when there is none.
 
     The template refuses a system message that is not at the front. Claude
     Code ends every turn with a token counter as a system message. Moved to
     the front it would end the shared prefix a few thousand tokens in."""
-    try:
-        fields = json.loads(body)
-    except Exception:
-        return body
     if not isinstance(fields, dict):
-        return body
+        return fields
     messages = fields.get("messages")
     if not isinstance(messages, list):
-        return body
+        return fields
 
     lead = leading_system(messages)
     later = [m for m in messages[lead:]
              if isinstance(m, dict) and m.get("role") in SYSTEM_ROLES]
     if not later:
-        return body                     # already in order
+        return fields                   # already in order
 
-    fields["messages"] = messages[:lead] + [
+    return dict(fields, messages=messages[:lead] + [
         dict(m, role="user")
         if isinstance(m, dict) and m.get("role") in SYSTEM_ROLES else m
-        for m in messages[lead:]]
-    return json.dumps(fields).encode()
+        for m in messages[lead:]])
 
 
-def wants_stream(body):
+def wants_stream(fields):
     """True when the client asked for a streamed reply."""
-    try:
-        fields = json.loads(body)
-    except Exception:
-        return False
     return isinstance(fields, dict) and bool(fields.get("stream"))
 
 
@@ -286,10 +285,11 @@ def template_route(path):
 TEMPLATE_EFFORTS = ("low", "medium")
 
 
-def with_template_effort(body, path, effort_map=()):
-    """The body with the API's effort field set as the template's
+def with_template_effort(fields, path, effort_map=()):
+    """The fields with the API's effort field set as the template's
     reasoning_effort, the effort in effect, and the level the client asked
-    for when effort_map changed it, else None. The effort in effect is
+    for when effort_map changed it, else None. The fields are the ones it
+    was given when nothing has to be set. The effort in effect is
     "low", "medium", a level effort_map gives, None for the template's
     default, or "none" where a client turned thinking off.
 
@@ -305,32 +305,28 @@ def with_template_effort(body, path, effort_map=()):
     reads the prompt: prompt_cuts keys every cut on chat_template_kwargs.
 
     The other routes are openai_effort's."""
-    try:
-        fields = json.loads(body)
-    except ValueError:
-        return body, None, None
     if not isinstance(fields, dict):
-        return body, None, None
+        return fields, None, None
     template = fields.get("chat_template_kwargs")
     template = dict(template) if isinstance(template, dict) else {}
     if "/messages" not in (path or ""):
-        return openai_effort(body, fields, template, effort_map)
+        return openai_effort(fields, template, effort_map)
     if "reasoning_effort" in template:
-        return body, in_effect(template.get("reasoning_effort")), None
+        return fields, in_effect(template.get("reasoning_effort")), None
     output = fields.get("output_config")
     asked = output.get("effort") if isinstance(output, dict) else None
     mapped = mapped_level(asked, effort_map)
     level = mapped or in_effect(asked)
     if level is None:
-        return body, None, None
+        return fields, None, None
     template["reasoning_effort"] = level
-    fields["chat_template_kwargs"] = template
+    fields = dict(fields, chat_template_kwargs=template)
     if mapped:
         fields["output_config"] = {**output, "effort": mapped}
-    return json.dumps(fields).encode(), level, asked_if_mapped(asked, mapped)
+    return fields, level, asked_if_mapped(asked, mapped)
 
 
-def openai_effort(body, fields, template, effort_map):
+def openai_effort(fields, template, effort_map):
     """with_template_effort for the routes where the server reads a
     top-level reasoning_effort itself. It sets the template's from it, over
     any chat_template_kwargs, and "none" turns the thinking off
@@ -339,7 +335,8 @@ def openai_effort(body, fields, template, effort_map):
     cuts name the prompt the server renders."""
     asked = fields.get("reasoning_effort")
     if not isinstance(asked, str) or not asked:
-        return body, in_effect(template.get("reasoning_effort")), None
+        return fields, in_effect(template.get("reasoning_effort")), None
+    fields = dict(fields)
     del fields["reasoning_effort"]
     template.pop("reasoning_effort", None)
     mapped = mapped_level(asked, effort_map)
@@ -352,7 +349,7 @@ def openai_effort(body, fields, template, effort_map):
         fields["chat_template_kwargs"] = template
     else:
         fields.pop("chat_template_kwargs", None)
-    return json.dumps(fields).encode(), level, asked_if_mapped(asked, mapped)
+    return fields, level, asked_if_mapped(asked, mapped)
 
 
 def mapped_level(asked, effort_map):
@@ -399,13 +396,9 @@ TOKEN_LIMITS = ("n_predict", "max_completion_tokens", "max_tokens",
                 "max_output_tokens")
 
 
-def read_only(body):
+def read_only(fields):
     """The same request, asking for zero tokens. The read happens on a
     prefiller. The router chooses where to generate after the read."""
-    try:
-        fields = json.loads(body)
-    except Exception:
-        return None
     if not isinstance(fields, dict):
         return None
     fields = dict(fields)

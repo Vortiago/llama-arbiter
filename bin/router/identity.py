@@ -1,20 +1,16 @@
 """What names a conversation, and what its files are called."""
 
-import hashlib, json, re, uuid
+import hashlib, re, uuid
 from .protocol.body import text_of
 
-def conversation_id(body):
+def conversation_id(fields):
     """Identify a conversation by its opening: the system messages and the
     first user message. Anything later grows every turn."""
-    try:
-        req = json.loads(body)
-    except Exception:
-        return None
     # A body that is not an object raised before any status line went out.
-    if not isinstance(req, dict):
+    if not isinstance(fields, dict):
         return None
 
-    messages = req.get("messages")
+    messages = fields.get("messages")
     if isinstance(messages, list):
         opening = []
         for message in messages:
@@ -37,8 +33,8 @@ def conversation_id(body):
             if role == "user":
                 break                      # the first user message
         start = "\n".join(opening)
-    elif isinstance(req.get("prompt"), str):
-        start = req["prompt"]
+    elif isinstance(fields.get("prompt"), str):
+        start = fields["prompt"]
     else:
         return None
     if not start:
@@ -175,13 +171,9 @@ def _count(text, most):
     return int(number) if 0 <= number <= most else None
 
 
-def prompt_key(body):
+def prompt_key(fields):
     """Name the conversation from prompt_cache_key, or None. OpenCode sends
     it when setCacheKey is on."""
-    try:
-        fields = json.loads(body)
-    except Exception:
-        return None
     if not isinstance(fields, dict):
         return None
     key = fields.get("prompt_cache_key")

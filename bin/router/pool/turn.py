@@ -24,12 +24,14 @@ whole turn run with no socket.
                            that opened one may only be able to send `message`
 """
 
+import json
 import time
 from dataclasses import dataclass
+from functools import cached_property
 
 from ..identity import conversation_id, once_key, prompt_key, short_key
 from ..protocol.systemone import SYSTEMONE_UP, answers, systemone_largest
-from ..protocol.body import (hoist_system, prompt_cuts, read_only,
+from ..protocol.body import (fields_of, hoist_system, prompt_cuts, read_only,
                              tool_errors, wants_stream, with_template_effort)
 from ..protocol.sse import opening_event
 from ..sizing import request_cost
@@ -127,15 +129,14 @@ def name_conversation(ask):
     """Which conversation this turn belongs to, and how the router knew it.
 
     The conversation the client named beats a guess from the prompt, and
-    covers /v1/messages, where the system prompt is a separate field. Decided
-    once: a re-parse of a ctx 150000 turn is megabytes.
+    covers /v1/messages, where the system prompt is a separate field.
     """
     if ask.conv:
         return ask.conv, "header"
-    named = prompt_key(ask.body)
+    named = prompt_key(ask.fields)
     if named:
         return named, "cache_key"
-    named = conversation_id(ask.body)
+    named = conversation_id(ask.fields)
     return named, ("hash" if named else "none")
 
 
@@ -158,6 +159,13 @@ class Ask:
     # is rebuilt from the plan, and what came in is not: a capture of the
     # rebuilt one says nothing about the client. None means `body` is it.
     sent: bytes | None = None
+
+    @cached_property
+    def fields(self):
+        """The body as json, or None when it is not json. Parsed at the first
+        look and never again: a body is megabytes. Every step of the turn
+        reads this one, so nothing may change it."""
+        return fields_of(self.body)
 
 
 class Turn:
@@ -189,8 +197,9 @@ class Turn:
         # A typed plan asks every question against one slot, so size it by
         # its longest question, not by the first one the read pass carries.
         sized = systemone_largest(ask.plan) if ask.plan else ask.body
-        tokens, images, image_charge = request_cost(sized, pool.vision(),
-                                                    pool.tuning)
+        tokens, images, image_charge = request_cost(
+            sized, fields_of(sized) if ask.plan else ask.fields,
+            pool.vision(), pool.tuning)
         # `tokens` carries reply_tokens of room the client never sent.
         prompt_tokens = max(0, tokens - pool.tuning.reply_tokens)
         largest = pool.largest(ask.path)
@@ -214,27 +223,26 @@ class Turn:
         if once:
             conv, conv_source = once_key(), "once"
         short = short_key(conv) if conv else None
-        # Some templates refuse a late system message. A typed body is
-        # built by the handler, and always in order, so asking would parse the
-        # whole state again to learn nothing.
-        body = ask.body if ask.plan else hoist_system(ask.body)
-        if body is not ask.body:
+        # Some templates refuse a late system message.
+        fields = hoist_system(ask.fields)
+        if fields is not ask.fields:
             print(f"[router] a late system message became a user message "
                   f"for {ask.path}", flush=True)
             pool.events.write("start_over", conv=short, reason="late_system",
                               client=client.kind, path=ask.path)
         # Before anything reads the prompt: the effort changes its first
         # line, so the cuts and the read pass must see it.
-        body, effort, asked_effort = (
-            (body, None, None) if ask.plan
-            else with_template_effort(body, ask.path, pool.tuning.effort_map))
-        cuts, messages, system, tools = prompt_cuts(body, pool.tuning)
-        # Read here, from the parse prompt_cuts already made.
+        fields, effort, asked_effort = with_template_effort(
+            fields, ask.path, pool.tuning.effort_map)
+        # A body nothing changed goes on as the bytes the client sent.
+        body = (ask.body if fields is ask.fields
+                else json.dumps(fields).encode())
+        cuts, messages, system, tools = prompt_cuts(fields, pool.tuning)
         errors = tool_errors(messages)
         start = time.time()
-        asked = read_only(body)
-        if asked is not None and wants_stream(body):
-            client.open(opening_event(ask.path, body))
+        asked = read_only(fields)
+        if asked is not None and wants_stream(fields):
+            client.open(opening_event(ask.path, fields))
 
         ticket = pool.begin_wait(conv, tokens, images, image_charge)
         mine = False
@@ -299,11 +307,10 @@ class Turn:
                                            alive=client.alive,
                                            template=(asked or {}).get(
                                                "chat_template_kwargs")))
-            # warm_prefix was their last reader, and each holds a parsed
-            # copy of the prompt. The read below runs for tens of minutes.
-            messages = system = tools = None
+            # A second copy of the system prompt when it came in parts. The
+            # read below runs for tens of minutes.
+            system = None
             if asked is not None:
-                # `asked` is reused: a second parse of this body is megabytes.
                 answer = pool.link.work(be, up_path,
                                         dict(asked, id_slot=slot),
                                         client.alive, pool.tuning.read_timeout)

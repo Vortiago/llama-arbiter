@@ -1,6 +1,6 @@
 """What a request costs in tokens, images included."""
 
-import base64, json, math, struct
+import base64, math, struct
 from .settings import Tuning
 
 # Printed under "vision hparams" at load. Pool.vision() reads the real value.
@@ -79,7 +79,7 @@ def image_tokens(payload, vision=None):
     return (w_bar // align) * (h_bar // align)
 
 
-def images_in(body):
+def images_in(fields):
     """Every base64 image in a request body, whichever api sent it."""
     def walk(node):
         if isinstance(node, list):
@@ -103,22 +103,23 @@ def images_in(body):
                 yield from walk(value)
 
     try:
-        return list(walk(json.loads(body)))
+        return list(walk(fields))
     except Exception:
         return []
 
 
-def request_cost(body, vision=None, tuning=None):
+def request_cost(body, fields, vision=None, tuning=None):
     """(tokens this request needs, pictures it carries, what they cost).
+    The body is measured as it came, and the pictures are found in its fields.
 
     `vision` is one geometry, or every geometry the fleet printed. A picture
     is charged the dearest of them: any backend may serve it, so counting the
     first mmproj underweighted a mixed fleet. Base64 is hundreds of times
     longer than what the vision encoder charges. One walk for all three: it
-    parses megabytes and decodes every picture."""
+    decodes every picture."""
     geoms = [vision] if isinstance(vision, dict) else (vision or [VISION])
     text, charged, count = len(body), 0, 0
-    for payload in images_in(body):
+    for payload in images_in(fields):
         text -= len(payload)
         charged += max(image_tokens(payload, g) for g in geoms)
         count += 1
@@ -127,6 +128,6 @@ def request_cost(body, vision=None, tuning=None):
             + tuning.reply_tokens, count, charged)
 
 
-def token_estimate(body, vision=None, tuning=None):
+def token_estimate(body, fields, vision=None, tuning=None):
     """Tokens this request needs. The first of request_cost's three."""
-    return request_cost(body, vision, tuning)[0]
+    return request_cost(body, fields, vision, tuning)[0]

@@ -485,7 +485,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self._send(200, json.dumps(self._model_list(models)).encode())
             # The tokenizer paths differ between models, so a body that
             # names a model reaches one of its backends.
-            pool = models.select_for(body)
+            pool = models.select_for(Ask(path, body))
             be = next((b for b in pool.backends if b["up"]), None)
             if not be:
                 return self._error(503, "no backend is up"
