@@ -1,4 +1,4 @@
-From 6a98dacf49f459976cfae53ed1fda75764169704 Mon Sep 17 00:00:00 2001
+From 46d3d954baaa19c001b12d5db2012c60a640e7fe Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Wed, 7 Oct 2026 19:38:57 +0200
 Subject: [PATCH] sampling: Gumbel-max dist pick, and MTP drafts picked with a
@@ -153,7 +153,7 @@ index 9e788e89b..03c8e1f83 100644
  // forbids a logit of -INFINITY. The rest of the sampling chain is left out on
  // purpose: this reads which tokens may be written, without temperature, top-k
 diff --git a/common/speculative.cpp b/common/speculative.cpp
-index 6d66bb143..3cb1a3c32 100644
+index 79ca8d56b..9a2ee3a3c 100644
 --- a/common/speculative.cpp
 +++ b/common/speculative.cpp
 @@ -2015,6 +2015,9 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
@@ -223,10 +223,10 @@ index 949114f35..03659f3c0 100644
  
  common_speculative_draft_params & common_speculative_get_draft_params(common_speculative * spec, llama_seq_id seq_id);
 diff --git a/src/llama-context.cpp b/src/llama-context.cpp
-index f074ae53a..25fab9fd5 100644
+index fbbf6f591..9d2352b95 100644
 --- a/src/llama-context.cpp
 +++ b/src/llama-context.cpp
-@@ -2570,11 +2570,6 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
+@@ -2616,11 +2616,6 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
          return -2;
      };
  
@@ -729,10 +729,10 @@ index 353a5a1a1..be1392734 100644
      test_temp({0.1f, 0.2f, 0.3f, 0.4f}, {0.1f, 0.2f, 0.3f, 0.4f}, 1.0f);
      test_temp({0.1f, 0.2f, 0.3f, 0.4f}, {0.0f, 0.0f, 0.0f, 1.0f}, 0.0f);
 diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
-index 6a5e954b6..81a6d5ff4 100644
+index f6a5884ec..6c15faff1 100644
 --- a/tools/server/server-context.cpp
 +++ b/tools/server/server-context.cpp
-@@ -4074,6 +4074,7 @@ private:
+@@ -4272,6 +4272,7 @@ private:
                              /* .result_q = */ spec_reject ? &slot.spec_draft_q : nullptr,
                              /* .temp     = */ slot.task->params.sampling.temp,
                              /* .seed     = */ slot.task->params.sampling.seed,

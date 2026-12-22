@@ -1,4 +1,4 @@
-From f943e718a573b8fd2af7d005f3ea681b65671d1b Mon Sep 17 00:00:00 2001
+From ddc19e342c2a651d77f84f4f298aa6c5f27e501d Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Tue, 6 Oct 2026 08:39:12 +0200
 Subject: [PATCH] fix(ggml-cpu): list live KV tiles in sparse prefill to match
@@ -93,10 +93,10 @@ index 918c0a6b4..fc4a83a04 100644
  
  // The sparse kernel packs K and V both as F16 or both as F32. The tiled path also takes quantized and mixed K/V;
 diff --git a/ggml/src/ggml-cpu/ggml-cpu.c b/ggml/src/ggml-cpu/ggml-cpu.c
-index 0270738e5..703d09b3a 100644
+index bc8e0ee0c..f18e243fc 100644
 --- a/ggml/src/ggml-cpu/ggml-cpu.c
 +++ b/ggml/src/ggml-cpu/ggml-cpu.c
-@@ -3565,7 +3565,7 @@ struct ggml_cplan ggml_graph_plan(
+@@ -3570,7 +3570,7 @@ struct ggml_cplan ggml_graph_plan(
                          // Sparse prefill (n_kv_max hint): the kernel takes this path only if the work buffer holds it.
                          const int32_t n_kv_max = ggml_get_op_params_i32(node, 4);
                          if (n_kv_max > 0 && node->src[3] != NULL && ggml_fa_sparse_kv_types_ok(node->src[1], node->src[2])) {
@@ -106,7 +106,7 @@ index 0270738e5..703d09b3a 100644
                          }
  
 diff --git a/ggml/src/ggml-cpu/ops.cpp b/ggml/src/ggml-cpu/ops.cpp
-index 3fb7ec814..4d8b53890 100644
+index f9c327e97..7cfeafbbe 100644
 --- a/ggml/src/ggml-cpu/ops.cpp
 +++ b/ggml/src/ggml-cpu/ops.cpp
 @@ -9702,7 +9702,7 @@ static void ggml_compute_forward_flash_attn_ext_tiled(
@@ -406,7 +406,7 @@ index 3fb7ec814..4d8b53890 100644
              return;
          }
 diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
-index c2713d936..0e68f8d45 100644
+index 96a5c641a..e3cc7823c 100644
 --- a/tests/test-backend-ops.cpp
 +++ b/tests/test-backend-ops.cpp
 @@ -308,6 +308,61 @@ static void init_tensor_kq_mask_sparse_pools(ggml_tensor * tensor, int64_t n_kv_
@@ -471,7 +471,7 @@ index c2713d936..0e68f8d45 100644
  // generate a lower triangular matrix
  static void init_tensor_tril(ggml_tensor * tensor, float min = -1.0f, float max = 1.0f) {
      GGML_ASSERT(tensor->type == GGML_TYPE_F32);
-@@ -12175,6 +12230,65 @@ struct test_flash_attn_ext_sparse_pools : public test_flash_attn_ext {
+@@ -12187,6 +12242,65 @@ struct test_flash_attn_ext_sparse_pools : public test_flash_attn_ext {
      }
  };
  
@@ -537,7 +537,7 @@ index c2713d936..0e68f8d45 100644
  // GGML_OP_CROSS_ENTROPY_LOSS
  struct test_cross_entropy_loss : public test_case {
      const ggml_type type;
-@@ -17397,6 +17511,13 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+@@ -17441,6 +17555,13 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
      test_cases.emplace_back(new test_flash_attn_ext( 64,  64, 1, {13, 1}, 4096,  64, true, false, 0, 0, GGML_PREC_F32, GGML_TYPE_F16, GGML_TYPE_F16, {0, 1, 2, 3}, true, false,  512));
      test_cases.emplace_back(new test_flash_attn_ext_large_logits(256, 256, 2, {12, 1}, 4096, 64, true, false, 0, 0, GGML_PREC_F32, GGML_TYPE_F16, GGML_TYPE_F16, {0, 1, 2, 3}, true, false, 512));
      test_cases.emplace_back(new test_flash_attn_ext_sparse_pools(256, 256, 2, {12, 1}, 8192, 100, true, true, 0, 0, GGML_PREC_F32, GGML_TYPE_F16, GGML_TYPE_F16, {0, 1, 2, 3}, true, false, 2051));

@@ -1,11 +1,12 @@
 # Patches to llama.cpp
 
 Two sets of patches change llama.cpp for this router. Both are made against
-ggml-org master `e14727229` (16 Dec 2026, `b13400`), the commit that
-`llama-ref` names. "Moved to e14727229" below says what the move changed.
-The series on `94c8dd337` is in git history at `e2136b9`, the series on
-`dd3417bdc` at `22d206c`, the series on `ee4671584` at `eb04539`, and the
-series on `8e1642198` at `44ed6ca`.
+ggml-org master `28c8a81a9` (18 Dec 2026, `b13464`), the commit that
+`llama-ref` names. "Moved to 28c8a81a9" below says what the move changed.
+The series on `e14727229` is in git history at `a9904da`, the series on
+`94c8dd337` at `e2136b9`, the series on `dd3417bdc` at `22d206c`, the
+series on `ee4671584` at `eb04539`, and the series on `8e1642198` at
+`44ed6ca`.
 
 - The server patches in this directory change `llama-server`. One of them
   is required.
@@ -22,7 +23,7 @@ top of the one before it, and an optional set applies only on top of core.
 ## The server patches
 
 Each server patch is a separate change, so that each one can be read on its
-own and offered upstream on its own. Each applies to `e14727229` on its own.
+own and offered upstream on its own. Each applies to `28c8a81a9` on its own.
 
 One of them is required: the router does not work without
 `slots-report-the-prompt-size`. It also needs two features that were patches
@@ -212,7 +213,7 @@ The patches come in two tiers. On `94c8dd337` they were branch `rel/9.1` in
 changes. The measurements in the table are from the base each patch was made
 on, not from rel8; `docs/GPU-FOLLOWUPS.md` has rel8's own A/B.
 
-- **Core**, in `cpu/core/`, is 51 patches. It applies by default. Every
+- **Core**, in `cpu/core/`, is 52 patches. It applies by default. Every
   change in it gives the same bits as the base, except U4.
   U4 changes the order in which batch-1 decode attention sums, so its output
   is numerically close, not the same. core/0049 changes only which tokens the
@@ -277,13 +278,13 @@ To build with both optional sets, run:
 
     CPU_OPTIONAL="I1 Q1" tools/get-llama.sh
 
-On `e14727229` the server patches and core give tree
-`a3d2c8b01814e0d9d12f68740ca9b045bd3ec2e2`; with I1 and Q1,
-`dd03742ba596b59b1fce8cb832cc552737cfecca` (both before `core/0052`).
-koishi's one build, core with `core/0052` and I1, P1 0001-0024 and Q1,
-gives `3f1fcc5abeea6bd3abcf6c9c90522b0a06d846ea` (without `core/0052`
-`be180989`; with P1 0001-0019 it was `5f68f9cb`). To get the branch back for
-`tools/export-cpu-patches.sh`, check out `e14727229`, `git apply` the server
+On `28c8a81a9` the server patches and core give tree
+`8d473d96b0a539be4a70c177dce9947e72258f66`; with I1 and Q1,
+`696a993ccf458520f0d1331bda2d4e79c1ae573b`; with I1, P1 and Q1,
+`ff41f608d47320487be867773f941faf9a196f1e`. On `e14727229`, koishi's one
+build (core, I1, P1 0001-0024 and Q1) gave
+`3f1fcc5abeea6bd3abcf6c9c90522b0a06d846ea`. To get the branch back for
+`tools/export-cpu-patches.sh`, check out `28c8a81a9`, `git apply` the server
 patches and commit them as one base commit (`export-cpu-patches.sh` takes
 that commit as its base; the server patches are plain diffs, so `git am`
 rejects them), then `git am` `cpu/core/` and the optional sets in name
@@ -335,6 +336,37 @@ it, not with its own logic:
 `core/0050` (DFlash fills the draft cache up to the target's position) was
 `core/0051` on `ee4671584`. Upstream has no change to `common/speculative.cpp`
 between the two pins, so it applies as it is.
+
+### Moved to 28c8a81a9
+
+The move from `e14727229` to `28c8a81a9` (64 upstream commits) picks up
+upstream #35028 (Mistral NemoChonk Nano and Flash), #34462 (the NextN hidden
+state width apart from `n_embd_out`), #35001 (merged `qkv_gate` and
+`ssm_beta_alpha` for qwen35moe) and #34318 (`--moe-cache-fit`).
+
+- The five server patches apply as they are, each on its own.
+- No patch is dropped. Upstream merged neither #29676 (`optional/P1/0001`)
+  nor #34808 (`optional/P1/0015` to `0017`).
+- Every other patch has the same `git patch-id --stable` as on
+  `e14727229`. Only line numbers and index lines changed. Two patches
+  changed:
+  - `optional/P1/0001`: new code. Upstream #33019 reads the gate of a
+    small-K MMVQ in a loop of its own after the main loop. The gate dot of
+    the PTQ1_0 branch now runs only for `has_fusion && !small_k`, as
+    upstream's generic loop does. Without that guard the gate is added
+    twice.
+  - `optional/P1/0017`: context only. Upstream #34896 added
+    `[[maybe_unused]]` to a context line in `norm.cu`.
+- #35001 changes the graph of qwen35moe only, and only for a GGUF that
+  holds the merged tensors. No model on koishi is qwen35moe: Qwen3.8 and
+  Qwen4 are qwen4exp, Bonsai is qwen35. Upstream changed no graph op of
+  qwen4exp or qwen35 between the two pins, so the P1 fusions see the
+  same graph.
+- `tools/export-cpu-patches.sh` wrote `cpu/` with
+  `-o 'I1=sigmoid|dsv4_hc_pre' -o 'P1=PTQ1_0|Bonsai|d2t|MMVF|Hadamard|gated norm|MUL_MAT_CHAIN|GET_ROWS of one index vector'
+  -o 'Q1=top-k|argsort'` and checked every combination of the optional
+  sets. P1/0001 and P1/0017 have their upstream authors in their `From:`
+  lines, set by hand.
 
 ### Moved to e14727229
 

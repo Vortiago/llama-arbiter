@@ -1,4 +1,4 @@
-From fecfd566bf8636e42e385241c479e10779f5e8d6 Mon Sep 17 00:00:00 2001
+From efff37a0ceafb2ece1960ef86782bd428f88edf0 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Thu, 17 Dec 2026 00:17:01 +0100
 Subject: [PATCH] cuda: PTQ1_0 mat-vec fuses bias and gate + GLU at 2-4 columns
@@ -163,10 +163,10 @@ index 6c66df4e4..0956d6f1c 100644
  #undef PTQ1_0_PT_LAUNCH
  }
 diff --git a/ggml/src/ggml-cuda/mmvq.cu b/ggml/src/ggml-cuda/mmvq.cu
-index 33becf3c5..ef027712d 100644
+index f33e88f16..9faa7450e 100644
 --- a/ggml/src/ggml-cuda/mmvq.cu
 +++ b/ggml/src/ggml-cuda/mmvq.cu
-@@ -1841,6 +1841,24 @@ static void mul_mat_vec_q_switch_type(
+@@ -1859,6 +1859,24 @@ static void mul_mat_vec_q_switch_type(
      }
  }
  
@@ -191,7 +191,7 @@ index 33becf3c5..ef027712d 100644
  void ggml_cuda_mul_mat_vec_q(
          ggml_backend_cuda_context & ctx, const ggml_tensor * src0, const ggml_tensor * src1, const ggml_tensor * ids, ggml_tensor * dst,
          const ggml_cuda_mm_fusion_args_host * fusion) {
-@@ -1887,7 +1905,10 @@ void ggml_cuda_mul_mat_vec_q(
+@@ -1905,7 +1923,10 @@ void ggml_cuda_mul_mat_vec_q(
      } else if (fusion) {
          const int cc = ggml_cuda_info().devices[ggml_cuda_get_device()].cc;
          GGML_ASSERT( !ids || dst->ne[2] <= get_mmvq_mmid_max_batch(src0->type, cc));
@@ -203,7 +203,7 @@ index 33becf3c5..ef027712d 100644
          // Scale fusion is only allowed for NVFP4 currently as the cost of checking this at run-time in the prologue is
          // non-negligible for some models such as gpt-oss-20b
          GGML_ASSERT((fusion->x_scale == nullptr && fusion->gate_scale == nullptr) || src0->type == GGML_TYPE_NVFP4);
-@@ -1956,42 +1977,43 @@ void ggml_cuda_mul_mat_vec_q(
+@@ -1974,42 +1995,43 @@ void ggml_cuda_mul_mat_vec_q(
      }
  
      const int64_t ne10_padded = GGML_PAD(ne10, MATRIX_ROW_PADDING);
@@ -289,10 +289,10 @@ index 0fbe23d3d..77e754013 100644
 +
 +bool ggml_cuda_mmvq_ptq1_0_can_fuse_mc(const ggml_tensor * src0, const ggml_tensor * dst);
 diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
-index a8616c288..f5fca846c 100644
+index 9481f79f5..0411a4691 100644
 --- a/tests/test-backend-ops.cpp
 +++ b/tests/test-backend-ops.cpp
-@@ -18054,9 +18054,9 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+@@ -18108,9 +18108,9 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
          }
      }
  

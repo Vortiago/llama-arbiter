@@ -1,4 +1,4 @@
-From 45281ba65991b58c134c8b15e67c0011d927877a Mon Sep 17 00:00:00 2001
+From 50745e0e81cc8b95b68ba4b7e3684fa8e87b81aa Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Wed, 7 Oct 2026 20:28:45 +0200
 Subject: [PATCH] perf(ggml-cpu): spin at ggml_barrier with OpenMP too
@@ -27,7 +27,7 @@ Claude-Session: https://claude.ai/code/session_01C6MCJC4HTKxvuGjKjqDuqQ
  1 file changed, 4 insertions(+), 4 deletions(-)
 
 diff --git a/ggml/src/ggml-cpu/ggml-cpu.c b/ggml/src/ggml-cpu/ggml-cpu.c
-index cba162fc7..332bf9fca 100644
+index 85d3ca826..bf14bb600 100644
 --- a/ggml/src/ggml-cpu/ggml-cpu.c
 +++ b/ggml/src/ggml-cpu/ggml-cpu.c
 @@ -595,9 +595,10 @@ void ggml_barrier(struct ggml_threadpool * tp) {

@@ -1,8 +1,8 @@
-From c61de09877d56084a9d0511d85b6a331057d3ced Mon Sep 17 00:00:00 2001
+From 0a1fcdfed30fd2cf9623dba520000270fe2d5e4a Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Thu, 17 Dec 2026 14:57:11 +0100
-Subject: [PATCH 22/24] cuda: RMS_NORM -> MUL -> the signed Hadamard transform
- in one launch
+Subject: [PATCH] cuda: RMS_NORM -> MUL -> the signed Hadamard transform in one
+ launch
 
 The block FWHT kernel computes the row norm as the vectorized rms_norm_f32
 kernel does (1024 threads, 4 float4 each), so the norm output has the
@@ -342,10 +342,10 @@ index 2b6006493..33dc2f60d 100644
 +void ggml_cuda_op_fwht_norm(ggml_backend_cuda_context & ctx, const ggml_tensor * x, const ggml_tensor * norm_w, float eps,
 +        ggml_tensor * norm_out, const ggml_tensor * signs, int n, ggml_tensor * dst, void * q8 = nullptr, int64_t K = 0);
 diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
-index 167530c64..8f8dcc7d6 100644
+index f8e0bf0d7..6fe4e10b3 100644
 --- a/tests/test-backend-ops.cpp
 +++ b/tests/test-backend-ops.cpp
-@@ -7707,6 +7707,65 @@ struct test_hadamard_ptq1_matvec : public test_mul_mat_hadamard_signed {
+@@ -7719,6 +7719,65 @@ struct test_hadamard_ptq1_matvec : public test_mul_mat_hadamard_signed {
      }
  };
  
@@ -411,7 +411,7 @@ index 167530c64..8f8dcc7d6 100644
  // two mat-vecs of one activation with same-shape float weights (the GDN alpha and beta projections), which the CUDA
  // backend runs as one launch. Both products are checked.
  struct test_mul_mat_vec_pair : public test_case {
-@@ -8335,6 +8394,7 @@ struct test_mul_mat_multi : public test_case {
+@@ -8347,6 +8406,7 @@ struct test_mul_mat_multi : public test_case {
      std::string vars() override { return VARS_TO_STR5(type, k, n, rows, reshape); }
      std::string op_desc(ggml_tensor *) override { return "MUL_MAT_MULTI"; }
      bool run_whole_graph() override { return true; }
@@ -419,7 +419,7 @@ index 167530c64..8f8dcc7d6 100644
      double max_nmse_err() override { return 5e-4; }
  
      uint64_t op_flops(ggml_tensor *) override {
-@@ -15972,6 +16032,15 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+@@ -16008,6 +16068,15 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
      }
      test_cases.emplace_back(new test_hadamard_ptq1_matvec(8192, 4096, 2, 128, false));
      test_cases.emplace_back(new test_hadamard_ptq1_matvec(768, 256, 1, 128, false));
@@ -435,7 +435,7 @@ index 167530c64..8f8dcc7d6 100644
  
      // the GDN alpha and beta projections of Ternary-Bonsai-2.5-27B ([5120, 48] F32), and other shapes and types
      for (int n : {1, 2, 3, 4, 8}) {
-@@ -19228,6 +19297,13 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
+@@ -19282,6 +19351,13 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
          test_cases.emplace_back(new test_ffn_chain(GGML_TYPE_PTQ1_0, 17408, n, 5120, 4));
      }
  
@@ -449,6 +449,3 @@ index 167530c64..8f8dcc7d6 100644
      // Ternary-Bonsai-2.5-27B: GDN qkv + z and attention q + k + v on one input; with the reshape as the model reads them
      for (int64_t n : { 1, 2, 3, 4 }) {
          for (bool reshape : { false, true }) {
--- 
-2.47.3
-

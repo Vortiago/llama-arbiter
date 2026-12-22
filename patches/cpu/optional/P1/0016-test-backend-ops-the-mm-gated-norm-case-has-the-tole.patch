@@ -1,4 +1,4 @@
-From 9943f42e99a5ff8d0f6b1571eaa84e4be45b4f4b Mon Sep 17 00:00:00 2001
+From 64eb0c614ab2198ed1897ced07e10e40813d5b31 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Thu, 17 Dec 2026 08:01:53 +0100
 Subject: [PATCH] test-backend-ops: the "mm" gated norm case has the tolerance
@@ -14,10 +14,10 @@ Claude-Session: https://claude.ai/code/session_01NqzAHJXsGE4PcbK3NPrPXL
  1 file changed, 2 insertions(+), 2 deletions(-)
 
 diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
-index da4ac536e..ae5938c9b 100644
+index 14df06d65..1cfb76805 100644
 --- a/tests/test-backend-ops.cpp
 +++ b/tests/test-backend-ops.cpp
-@@ -4600,8 +4600,8 @@ struct test_rms_norm_gate : public test_case {
+@@ -4612,8 +4612,8 @@ struct test_rms_norm_gate : public test_case {
      }
  
      double max_nmse_err() override {

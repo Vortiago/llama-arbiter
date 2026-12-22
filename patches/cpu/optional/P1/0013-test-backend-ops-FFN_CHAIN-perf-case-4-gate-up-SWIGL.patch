@@ -1,4 +1,4 @@
-From 855bbeededc94829075a16eef5b8e80aed812a38 Mon Sep 17 00:00:00 2001
+From 3fc01c9922d3b497ccd7d7af66e92d7fae7fa954 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Thu, 17 Dec 2026 00:22:06 +0100
 Subject: [PATCH] test-backend-ops: FFN_CHAIN perf case, 4 gate/up/SWIGLU/down
@@ -17,10 +17,10 @@ Claude-Session: https://claude.ai/code/session_01NqzAHJXsGE4PcbK3NPrPXL
  1 file changed, 46 insertions(+), 2 deletions(-)
 
 diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
-index e9e1a0cb6..9669884c2 100644
+index 2a17c6e60..a16cdb8c0 100644
 --- a/tests/test-backend-ops.cpp
 +++ b/tests/test-backend-ops.cpp
-@@ -11189,6 +11189,51 @@ struct test_mul_mat_fusion : public test_case {
+@@ -11201,6 +11201,51 @@ struct test_mul_mat_fusion : public test_case {
      }
  };
  
@@ -72,7 +72,7 @@ index e9e1a0cb6..9669884c2 100644
  // Fused gate/up/GLU with GGML_PREC_Q8 on src1, e.g. a W4A16 NVFP4 checkpoint (W4A8, see test_mul_mat_w4a8)
  struct test_mul_mat_fusion_w4a8 : public test_mul_mat_fusion {
      using test_mul_mat_fusion::test_mul_mat_fusion;
-@@ -18944,8 +18989,7 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
+@@ -18998,8 +19043,7 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
          for (const auto & [m, k] : std::vector<std::pair<int, int>>{{17408, 5120}, {5120, 17408}, {10240, 5120}, {6144, 5120}, {5120, 6144}, {248320, 5120}}) {
              test_cases.emplace_back(new test_mul_mat(GGML_TYPE_PTQ1_0, GGML_TYPE_F32, m, n, k, {1, 1}, {1, 1}));
          }

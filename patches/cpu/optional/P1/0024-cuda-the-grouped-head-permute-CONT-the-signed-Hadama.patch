@@ -1,8 +1,8 @@
-From 75354b64cfc21b6597a38cb24b591ab18299660e Mon Sep 17 00:00:00 2001
+From 442059affcfa6b14b722164fdc37ef3aeaacd482 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Thu, 17 Dec 2026 15:05:33 +0100
-Subject: [PATCH 24/24] cuda: the grouped-head permute (CONT) -> the signed
- Hadamard transform in one launch
+Subject: [PATCH] cuda: the grouped-head permute (CONT) -> the signed Hadamard
+ transform in one launch
 
 The block FWHT kernel reads the permuted view in place, so the CONT of
 the GDN ssm_out input (prism gdn_v_grouped) is not run. The FWHT fusion
@@ -347,10 +347,10 @@ index 33dc2f60d..600c563e1 100644
 +bool ggml_cuda_op_fwht_perm(ggml_backend_cuda_context & ctx, const ggml_tensor * xv, const ggml_tensor * cont, const ggml_tensor * signs,
 +        int n, ggml_tensor * dst, void * q8 = nullptr, int64_t K = 0);
 diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
-index 602f5ad2f..8794a2bc5 100644
+index ebedc19da..f12aa5472 100644
 --- a/tests/test-backend-ops.cpp
 +++ b/tests/test-backend-ops.cpp
-@@ -7763,6 +7763,57 @@ struct test_hadamard_ptq1_matvec : public test_mul_mat_hadamard_signed {
+@@ -7775,6 +7775,57 @@ struct test_hadamard_ptq1_matvec : public test_mul_mat_hadamard_signed {
      }
  };
  
@@ -408,7 +408,7 @@ index 602f5ad2f..8794a2bc5 100644
  // RMS_NORM -> MUL(weight) -> the signed Hadamard input of two PTQ1_0 mat-vecs, as Bonsai's attn_norm and ffn_norm.
  // With f32_reader an F32 mat-vec also reads the norm output (the GDN alpha and beta projections). Both outputs are checked.
  struct test_rms_norm_hadamard : public test_hadamard_ptq1_matvec {
-@@ -16096,6 +16147,12 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+@@ -16132,6 +16183,12 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
      }
      test_cases.emplace_back(new test_hadamard_ptq1_matvec(8192, 4096, 2, 128, false));
      test_cases.emplace_back(new test_hadamard_ptq1_matvec(768, 256, 1, 128, false));
@@ -421,7 +421,7 @@ index 602f5ad2f..8794a2bc5 100644
      // RMS_NORM -> MUL -> the same, at Bonsai's attn_norm and ffn_norm, also read in F32, and at other widths
      for (int n_tok : {1, 2, 3, 4, 8}) {
          for (bool f32_reader : {false, true}) {
-@@ -19361,6 +19418,11 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
+@@ -19415,6 +19472,11 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
          test_cases.emplace_back(new test_ffn_chain(GGML_TYPE_PTQ1_0, 17408, n, 5120, 4));
      }
  
@@ -433,6 +433,3 @@ index 602f5ad2f..8794a2bc5 100644
      // Ternary-Bonsai-2.5-27B: the gathers of the pending GDN inputs
      test_cases.emplace_back(new test_get_rows_multi({6144, 18432, 288}, 4, 1));
  
--- 
-2.47.3
-

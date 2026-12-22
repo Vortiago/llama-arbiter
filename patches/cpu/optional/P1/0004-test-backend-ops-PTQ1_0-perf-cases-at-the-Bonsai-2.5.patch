@@ -1,4 +1,4 @@
-From 6ac341b1c2b2253d37bb5f6a2fd928e3439f0dc2 Mon Sep 17 00:00:00 2001
+From 287b4d23374e9e0162f22ab678efffcc4d6a6f3b Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Wed, 16 Dec 2026 22:49:52 +0100
 Subject: [PATCH] test-backend-ops: PTQ1_0 perf cases at the Bonsai 2.5 27B
@@ -15,10 +15,10 @@ Claude-Session: https://claude.ai/code/session_01NqzAHJXsGE4PcbK3NPrPXL
  1 file changed, 7 insertions(+)
 
 diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
-index f65e1e993..6f9c189f0 100644
+index 7e5fd91b4..c15389f3e 100644
 --- a/tests/test-backend-ops.cpp
 +++ b/tests/test-backend-ops.cpp
-@@ -18728,6 +18728,13 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
+@@ -18782,6 +18782,13 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
          }
      }
  

@@ -1,4 +1,4 @@
-From 82e886d05bfc7384adfb197bac886d4e47093c4a Mon Sep 17 00:00:00 2001
+From c1817562d5208a81e59c63b25bc3af3a0e871646 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Mon, 5 Oct 2026 13:41:14 +0200
 Subject: [PATCH] perf(ggml-cpu): vectorise the f32 sigmoid
@@ -87,10 +87,10 @@ index f5d57d6f9..2b3a6a94b 100644
  }
  
 diff --git a/ggml/src/ggml-cpu/vec.cpp b/ggml/src/ggml-cpu/vec.cpp
-index 2d771b76d..1491e7085 100644
+index 8bd70673b..317b3d754 100644
 --- a/ggml/src/ggml-cpu/vec.cpp
 +++ b/ggml/src/ggml-cpu/vec.cpp
-@@ -506,6 +506,43 @@ void ggml_vec_silu_f32(const int n, float * y, const float * x) {
+@@ -533,6 +533,43 @@ void ggml_vec_silu_f32(const int n, float * y, const float * x) {
      }
  }
  

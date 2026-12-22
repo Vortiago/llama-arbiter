@@ -1,4 +1,4 @@
-From 5b2b0b0f29f53845c75b3040cee6ec4a1f6d91fc Mon Sep 17 00:00:00 2001
+From 71495bbc1665ca9735f76fbf5d76426844f60c00 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Mon, 5 Oct 2026 13:40:57 +0200
 Subject: [PATCH] perf(ggml-cpu): split wide rows across threads in get_rows
@@ -52,7 +52,7 @@ Claude-Session: https://claude.ai/code/session_01PSPFwkoM7cKXVVQWfzQpjs
  3 files changed, 90 insertions(+), 27 deletions(-)
 
 diff --git a/ggml/src/ggml-cpu/ggml-cpu.c b/ggml/src/ggml-cpu/ggml-cpu.c
-index 24a87fba7..799e34f2c 100644
+index 4d35f15f0..f7f02b28f 100644
 --- a/ggml/src/ggml-cpu/ggml-cpu.c
 +++ b/ggml/src/ggml-cpu/ggml-cpu.c
 @@ -2898,6 +2898,11 @@ static int ggml_get_n_tasks(struct ggml_tensor * node, int n_threads) {
@@ -68,7 +68,7 @@ index 24a87fba7..799e34f2c 100644
          case GGML_OP_SCALE:
          case GGML_OP_SET:
 diff --git a/ggml/src/ggml-cpu/ops.cpp b/ggml/src/ggml-cpu/ops.cpp
-index 44135fa2b..011e3a36b 100644
+index eccb836ab..504b0816d 100644
 --- a/ggml/src/ggml-cpu/ops.cpp
 +++ b/ggml/src/ggml-cpu/ops.cpp
 @@ -322,6 +322,51 @@ static void ggml_compute_forward_dup_to_q(
@@ -219,10 +219,10 @@ index 44135fa2b..011e3a36b 100644
  }
  
 diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
-index ca8653fe7..3671d0713 100644
+index 73d55ec61..e6da2cbe4 100644
 --- a/tests/test-backend-ops.cpp
 +++ b/tests/test-backend-ops.cpp
-@@ -13983,6 +13983,10 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+@@ -14011,6 +14011,10 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
          test_cases.emplace_back(new test_get_rows(GGML_TYPE_F16, n, 8, 5, 3, 2, false, false));
          test_cases.emplace_back(new test_get_rows(GGML_TYPE_F16, n, 8, 5, 3, 2, false, true, 4));
      }
@@ -233,7 +233,7 @@ index ca8653fe7..3671d0713 100644
  
      test_cases.emplace_back(new test_get_rows_back(GGML_TYPE_F32, 1, 8, 2, 1, false));
      test_cases.emplace_back(new test_get_rows_back(GGML_TYPE_F32, 1, 70000, 4, 1, false)); // row count > CUDA grid-y limit (65535)
-@@ -14671,6 +14675,11 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+@@ -14707,6 +14711,11 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
      test_cases.emplace_back(new test_cpy(GGML_TYPE_F32, GGML_TYPE_F32, {64, 16, 1, 1}, {1, 64, 16, 1}, {1, 2, 0, 3}, {0, 0, 0, 0}, false, {32, 64, 16, 1})); // permuted src, strided dst
      test_cases.emplace_back(new test_cpy(GGML_TYPE_F16, GGML_TYPE_F16, {64, 16, 1, 1}, {1, 64, 16, 1}, {1, 2, 0, 3}, {0, 0, 0, 0}, false, {32, 64, 16, 1})); // permuted src, strided dst
      test_cases.emplace_back(new test_cpy(GGML_TYPE_F32, GGML_TYPE_F32, {2, 2, 524281, 1}, {-1,-1,-1,-1}, {1, 0, 2, 3}));

@@ -1,7 +1,7 @@
-From 3bc4abb890dd1f715e129bc2a12eec928da7fe4e Mon Sep 17 00:00:00 2001
+From 409b9fa833fdf823213d2599be03456d6146587b Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Thu, 17 Dec 2026 14:59:00 +0100
-Subject: [PATCH 23/24] cuda: GET_ROWS of one index vector run as one launch
+Subject: [PATCH] cuda: GET_ROWS of one index vector run as one launch
 
 Consecutive F32 gathers that share their I32 index vector, with only
 empty or view nodes between them, copy in one launch (up to 4). Used for
@@ -173,7 +173,7 @@ index 1011b1cda..26122a8bc 100644
 +bool ggml_cuda_get_rows_multi_supported(const ggml_tensor * a, const ggml_tensor * b);
 +void ggml_cuda_op_get_rows_multi(ggml_backend_cuda_context & ctx, ggml_tensor * const * dsts, int n);
 diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
-index 8f8dcc7d6..602f5ad2f 100644
+index 6fe4e10b3..ebedc19da 100644
 --- a/tests/test-backend-ops.cpp
 +++ b/tests/test-backend-ops.cpp
 @@ -2659,6 +2659,62 @@ struct test_swiglu_clamp : public test_case {
@@ -239,7 +239,7 @@ index 8f8dcc7d6..602f5ad2f 100644
  struct test_get_rows : public test_case {
      const ggml_type type;
      const int n; // cols
-@@ -14665,6 +14721,14 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+@@ -14693,6 +14749,14 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
          }
      }
  
@@ -254,7 +254,7 @@ index 8f8dcc7d6..602f5ad2f 100644
      for (ggml_type type : {GGML_TYPE_F32, GGML_TYPE_Q4_0}) {
          test_cases.emplace_back(new test_get_rows(type, 300*256,   5,         4,   1,   2, false));
          test_cases.emplace_back(new test_get_rows(type,     256,   80000, 70000,   2,   1, false));
-@@ -19297,6 +19361,9 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
+@@ -19351,6 +19415,9 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
          test_cases.emplace_back(new test_ffn_chain(GGML_TYPE_PTQ1_0, 17408, n, 5120, 4));
      }
  
@@ -264,6 +264,3 @@ index 8f8dcc7d6..602f5ad2f 100644
      // Ternary-Bonsai-2.5-27B: attn_norm (also read by alpha/beta) and ffn_norm, then the signed Hadamard input of PTQ1_0 mat-vecs
      for (int n_tok : {1, 2, 3, 4}) {
          for (bool f32_reader : {false, true}) {
--- 
-2.47.3
-

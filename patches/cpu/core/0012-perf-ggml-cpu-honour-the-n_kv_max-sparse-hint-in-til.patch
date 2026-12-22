@@ -1,4 +1,4 @@
-From 0ca998f817e58cde9ba366de2a2c48f73d88829c Mon Sep 17 00:00:00 2001
+From 5e7e62285d62b149186d0f3532c504e9b7cd5e51 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Mon, 5 Oct 2026 16:40:29 +0200
 Subject: [PATCH] perf(ggml-cpu): honour the n_kv_max sparse hint in tiled
@@ -125,10 +125,10 @@ index ae3658f93..918c0a6b4 100644
  
  #include <utility>
 diff --git a/ggml/src/ggml-cpu/ggml-cpu.c b/ggml/src/ggml-cpu/ggml-cpu.c
-index e21456dd6..0270738e5 100644
+index b9da0c49c..bc8e0ee0c 100644
 --- a/ggml/src/ggml-cpu/ggml-cpu.c
 +++ b/ggml/src/ggml-cpu/ggml-cpu.c
-@@ -3560,7 +3560,16 @@ struct ggml_cplan ggml_graph_plan(
+@@ -3565,7 +3565,16 @@ struct ggml_cplan ggml_graph_plan(
                          size_t n_chunks = n_tasks;
                          size_t decode   = sizeof(float)*(neq2*n_chunks*(2+DV) + n_tasks*(DK + 2*DV + GGML_FA_KQ_BLK));
  
@@ -147,7 +147,7 @@ index e21456dd6..0270738e5 100644
                  case GGML_OP_FLASH_ATTN_BACK:
                      {
 diff --git a/ggml/src/ggml-cpu/ops.cpp b/ggml/src/ggml-cpu/ops.cpp
-index 91465235f..2b456050a 100644
+index 06a79460f..04540859b 100644
 --- a/ggml/src/ggml-cpu/ops.cpp
 +++ b/ggml/src/ggml-cpu/ops.cpp
 @@ -9701,6 +9701,387 @@ static void ggml_compute_forward_flash_attn_ext_tiled(
@@ -599,7 +599,7 @@ index 91465235f..2b456050a 100644
  
          while (current_chunk < nchunk) {
 diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
-index 833eb91a9..c2713d936 100644
+index 25c5cb4e3..96a5c641a 100644
 --- a/tests/test-backend-ops.cpp
 +++ b/tests/test-backend-ops.cpp
 @@ -244,6 +244,70 @@ static void init_tensor_kq_mask_sparse(ggml_tensor * tensor, int64_t n_kv_max) {
@@ -673,7 +673,7 @@ index 833eb91a9..c2713d936 100644
  // generate a lower triangular matrix
  static void init_tensor_tril(ggml_tensor * tensor, float min = -1.0f, float max = 1.0f) {
      GGML_ASSERT(tensor->type == GGML_TYPE_F32);
-@@ -12097,6 +12161,20 @@ struct test_flash_attn_ext_bias_indexed : public test_case {
+@@ -12109,6 +12173,20 @@ struct test_flash_attn_ext_bias_indexed : public test_case {
      }
  };
  
@@ -694,7 +694,7 @@ index 833eb91a9..c2713d936 100644
  // GGML_OP_CROSS_ENTROPY_LOSS
  struct test_cross_entropy_loss : public test_case {
      const ggml_type type;
-@@ -17305,6 +17383,24 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+@@ -17349,6 +17427,24 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
      test_cases.emplace_back(new test_flash_attn_ext(256, 256, 2, {12, 1}, 8192, 64, true, false, 0, 0, GGML_PREC_F32, GGML_TYPE_F16, GGML_TYPE_F16, {0, 1, 2, 3}, true, false,  512));
      test_cases.emplace_back(new test_flash_attn_ext(256, 256, 1, {12, 2}, 8192, 67, true, false, 0, 0, GGML_PREC_F32, GGML_TYPE_F16, GGML_TYPE_F16, {0, 1, 2, 3}, true, false,  512));
  
@@ -719,7 +719,7 @@ index 833eb91a9..c2713d936 100644
      // sparse mask + quantized cache
      test_cases.emplace_back(new test_flash_attn_ext(128, 128, 1, { 8, 1}, 4096,  1, true, false, 0, 0, GGML_PREC_F32, GGML_TYPE_Q8_0, GGML_TYPE_Q8_0, {0, 1, 2, 3}, true, false, 512));
      test_cases.emplace_back(new test_flash_attn_ext(128, 128, 1, { 8, 1}, 4096, 64, true, false, 0, 0, GGML_PREC_F32, GGML_TYPE_Q8_0, GGML_TYPE_Q8_0, {0, 1, 2, 3}, true, false, 512));
-@@ -18497,6 +18593,18 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
+@@ -18551,6 +18647,18 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
          }
      }
  

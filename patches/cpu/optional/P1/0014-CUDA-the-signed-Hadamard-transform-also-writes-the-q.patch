@@ -1,4 +1,4 @@
-From fdef5f8c9aa27d648928babb99bc33e820e621bb Mon Sep 17 00:00:00 2001
+From 170a3d59fadecfaf22976aca58e1a760396aad37 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Thu, 17 Dec 2026 01:19:23 +0100
 Subject: [PATCH] CUDA: the signed Hadamard transform also writes the q8_1 src1
@@ -323,7 +323,7 @@ index 04cc43b3a..2b6006493 100644
 +// Whether the transform in blocks of n can write that q8_1 output for columns of K values.
 +bool ggml_cuda_fwht_q8_supported(int n, int64_t K);
 diff --git a/ggml/src/ggml-cuda/ggml-cuda.cu b/ggml/src/ggml-cuda/ggml-cuda.cu
-index 19ac173b0..3fdd809cd 100644
+index 2b829b2ce..983e60d4c 100644
 --- a/ggml/src/ggml-cuda/ggml-cuda.cu
 +++ b/ggml/src/ggml-cuda/ggml-cuda.cu
 @@ -2780,6 +2780,8 @@ static void ggml_cuda_graph_evaluate_and_capture(ggml_backend_cuda_context * cud
@@ -336,10 +336,10 @@ index 19ac173b0..3fdd809cd 100644
                  ggml_tensor * node = cgraph->nodes[i];
  #ifdef USE_CUDA_GRAPH
 diff --git a/ggml/src/ggml-cuda/mmvq.cu b/ggml/src/ggml-cuda/mmvq.cu
-index ef027712d..719aca449 100644
+index 9faa7450e..659287112 100644
 --- a/ggml/src/ggml-cuda/mmvq.cu
 +++ b/ggml/src/ggml-cuda/mmvq.cu
-@@ -1992,14 +1992,22 @@ void ggml_cuda_mul_mat_vec_q(
+@@ -2010,14 +2010,22 @@ void ggml_cuda_mul_mat_vec_q(
          const int64_t s11 = src1->nb[1] / ts_src1;
          const int64_t s12 = src1->nb[2] / ts_src1;
          const int64_t s13 = src1->nb[3] / ts_src1;
@@ -366,10 +366,10 @@ index ef027712d..719aca449 100644
                  multi ? (int) fusion_local.multi_nrows[k] : ne01, ne11, src0->nb[1] / ts_src0, ne10_padded / QK8_1,
                  multi ? (int) fusion_local.multi_nrows[k] : dst->nb[1] / ts_dst, 1, 1, stream);
 diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
-index 9669884c2..d3fd412fa 100644
+index a16cdb8c0..238c0c186 100644
 --- a/tests/test-backend-ops.cpp
 +++ b/tests/test-backend-ops.cpp
-@@ -7532,6 +7532,54 @@ struct test_mul_mat_hadamard_signed : public test_case {
+@@ -7544,6 +7544,54 @@ struct test_mul_mat_hadamard_signed : public test_case {
      }
  };
  
@@ -424,7 +424,7 @@ index 9669884c2..d3fd412fa 100644
  // two mat-vecs of one activation with same-shape float weights (the GDN alpha and beta projections), which the CUDA
  // backend runs as one launch. Both products are checked.
  struct test_mul_mat_vec_pair : public test_case {
-@@ -15758,6 +15806,15 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+@@ -15794,6 +15842,15 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
      }
      test_cases.emplace_back(new test_mul_mat_hadamard_signed(768, 256, 3));
      test_cases.emplace_back(new test_mul_mat_hadamard_signed(8192, 4096, 2));

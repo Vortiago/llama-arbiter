@@ -1,4 +1,4 @@
-From 8712c684ffe3a77fb03127393be27b157310675c Mon Sep 17 00:00:00 2001
+From 05e72720ea783d27600ad6cc2ba173f875f25b3d Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Thu, 17 Dec 2026 00:53:17 +0100
 Subject: [PATCH] CUDA: run two MMVF products of one activation as one launch
@@ -81,7 +81,7 @@ index 91f8e1de4..c38b22a6f 100644
      if (ggml_cuda_mul_mat_is_mmvq_on_weight(node) && cuda_ctx->stream_context().concurrent_events.empty()) {
          ggml_tensor * multi[GGML_CUDA_MMVQ_MULTI_MAX - 1];
 diff --git a/ggml/src/ggml-cuda/mmvf.cu b/ggml/src/ggml-cuda/mmvf.cu
-index 3a0a311a4..96760cb74 100644
+index 224c5a97b..64d95e8ab 100644
 --- a/ggml/src/ggml-cuda/mmvf.cu
 +++ b/ggml/src/ggml-cuda/mmvf.cu
 @@ -959,6 +959,59 @@ void ggml_cuda_mul_mat_vec_f(ggml_backend_cuda_context & ctx, const ggml_tensor
@@ -158,10 +158,10 @@ index 9bb394b78..0ed5283be 100644
      ggml_backend_cuda_context & ctx,
      const ggml_tensor * src0, const ggml_tensor * src1, ggml_tensor * dst, const char * src0_dd_i, const float * src1_ddf_i,
 diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
-index 4573c4998..247ed2fd5 100644
+index 8d9985816..634182384 100644
 --- a/tests/test-backend-ops.cpp
 +++ b/tests/test-backend-ops.cpp
-@@ -7483,6 +7483,63 @@ struct test_mul_mat_hadamard_signed : public test_case {
+@@ -7495,6 +7495,63 @@ struct test_mul_mat_hadamard_signed : public test_case {
      }
  };
  
@@ -225,7 +225,7 @@ index 4573c4998..247ed2fd5 100644
  // FP4 W4A8 path (GGML_PREC_Q8 on src1 disallows 4-bit activations), or with prec = GGML_PREC_Q4 the W4A4 path requested by the graph
  struct test_mul_mat_w4a8 : public test_mul_mat {
      const ggml_prec prec;
-@@ -15607,6 +15664,15 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+@@ -15643,6 +15700,15 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
      }
      test_cases.emplace_back(new test_mul_mat_hadamard_signed(768, 256, 3));
      test_cases.emplace_back(new test_mul_mat_hadamard_signed(8192, 4096, 2));

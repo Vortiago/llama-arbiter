@@ -1,4 +1,4 @@
-From 0f74e9631020f8a0ee99407e1a28c544aa4041e2 Mon Sep 17 00:00:00 2001
+From 3e011974a1d82f13c959f45f1e01f73c06edfb8a Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Thu, 3 Dec 2026 18:06:33 +0100
 Subject: [PATCH] speculative: DFlash2 drafts picked with a copy of the
@@ -27,7 +27,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  create mode 100644 tests/test-spec-pick.cpp
 
 diff --git a/common/speculative.cpp b/common/speculative.cpp
-index 3cb1a3c32..bc8fb873e 100644
+index 9a2ee3a3c..123d0625f 100644
 --- a/common/speculative.cpp
 +++ b/common/speculative.cpp
 @@ -1684,6 +1684,26 @@ public:

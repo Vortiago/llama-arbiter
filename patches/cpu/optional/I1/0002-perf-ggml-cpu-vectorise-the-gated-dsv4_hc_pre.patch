@@ -1,4 +1,4 @@
-From 8dd0537eb3407cc10888063dd3c44769cb21afcf Mon Sep 17 00:00:00 2001
+From 47217ea4af52b0ab54e5a816519a38f40f04f3d6 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Mon, 5 Oct 2026 13:41:22 +0200
 Subject: [PATCH] perf(ggml-cpu): vectorise the gated dsv4_hc_pre
@@ -36,7 +36,7 @@ Claude-Session: https://claude.ai/code/session_01PSPFwkoM7cKXVVQWfzQpjs
  3 files changed, 88 insertions(+)
 
 diff --git a/ggml/src/ggml-cpu/ops.cpp b/ggml/src/ggml-cpu/ops.cpp
-index 3f219d5b9..20634c34b 100644
+index 72735f05d..38f242d5b 100644
 --- a/ggml/src/ggml-cpu/ops.cpp
 +++ b/ggml/src/ggml-cpu/ops.cpp
 @@ -12342,6 +12342,37 @@ void ggml_compute_forward_dsv4_hc_comb(
@@ -95,10 +95,10 @@ index 3f219d5b9..20634c34b 100644
          const int64_t i0 = ir % n_embd;
          const int64_t it = ir / n_embd;
 diff --git a/ggml/src/ggml-cpu/vec.cpp b/ggml/src/ggml-cpu/vec.cpp
-index 1491e7085..63db1f2eb 100644
+index 317b3d754..b903037af 100644
 --- a/ggml/src/ggml-cpu/vec.cpp
 +++ b/ggml/src/ggml-cpu/vec.cpp
-@@ -543,6 +543,50 @@ void ggml_vec_sigmoid_f32(const int n, float * y, const float * x) {
+@@ -570,6 +570,50 @@ void ggml_vec_sigmoid_f32(const int n, float * y, const float * x) {
      }
  }
  

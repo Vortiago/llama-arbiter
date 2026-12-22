@@ -1,4 +1,4 @@
-From e998167d10dfce5911f11c7ae7f169c3b868c030 Mon Sep 17 00:00:00 2001
+From 4ee3f3cd8cd86f86dd99313dc2e2bcc621bb19ab Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Wed, 16 Dec 2026 23:50:44 +0100
 Subject: [PATCH] test-backend-ops: PTQ1_0 gate fusion cases at the Bonsai FFN
@@ -15,10 +15,10 @@ Claude-Session: https://claude.ai/code/session_01NqzAHJXsGE4PcbK3NPrPXL
  1 file changed, 8 insertions(+), 1 deletion(-)
 
 diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
-index 247ed2fd5..a8616c288 100644
+index 634182384..9481f79f5 100644
 --- a/tests/test-backend-ops.cpp
 +++ b/tests/test-backend-ops.cpp
-@@ -18058,7 +18058,7 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+@@ -18112,7 +18112,7 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
      // without biases, single and multi-token, plus the expert path.
      for (ggml_glu_op glu_op : {GGML_GLU_OP_SWIGLU, GGML_GLU_OP_GEGLU, GGML_GLU_OP_SWIGLU_CLAMP}) {
          for (bool with_bias : {false, true}) {
@@ -27,7 +27,7 @@ index 247ed2fd5..a8616c288 100644
                  test_cases.emplace_back(new test_mul_mat_fusion(GGML_TYPE_PTQ1_0, glu_op, m_batch, 300, 640,
                      false, 1, 1, false, with_bias, true, false, {1, 1}));
              }
-@@ -18068,6 +18068,11 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+@@ -18122,6 +18122,11 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
      }
      test_cases.emplace_back(new test_mul_mat_fusion(GGML_TYPE_PTQ1_0, GGML_GLU_OP_SWIGLU, 1, 300, 640,
          false, 1, 1, false, true, false, false, {1, 1}));
@@ -39,7 +39,7 @@ index 247ed2fd5..a8616c288 100644
  
      for (bool b : {false, true}) {
          test_cases.emplace_back(new test_mul_mat_fusion(GGML_TYPE_IQ2_S, GGML_GLU_OP_SWIGLU_CLAMP, 1, 32, 256,
-@@ -18885,6 +18890,8 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
+@@ -18939,6 +18944,8 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
          for (const auto & [m, k] : std::vector<std::pair<int, int>>{{17408, 5120}, {5120, 17408}, {10240, 5120}, {6144, 5120}, {5120, 6144}, {248320, 5120}}) {
              test_cases.emplace_back(new test_mul_mat(GGML_TYPE_PTQ1_0, GGML_TYPE_F32, m, n, k, {1, 1}, {1, 1}));
          }

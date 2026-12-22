@@ -1,8 +1,8 @@
-From 552e1cb0d36a5716600467f2cb8f6e562718f008 Mon Sep 17 00:00:00 2001
+From 469079a578778a540186ae8baaa4b777a08ad923 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Thu, 17 Dec 2026 14:48:06 +0100
-Subject: [PATCH 21/24] cuda: PTQ1_0 mat-vecs on one src1 run as one launch,
- and a reshape does not stop the grouping
+Subject: [PATCH] cuda: PTQ1_0 mat-vecs on one src1 run as one launch, and a
+ reshape does not stop the grouping
 
 The graph pass groups MMVQ products of one src1, but left out a product
 that any node right after it reads, a reshape included, as an op the
@@ -150,10 +150,10 @@ index 8976d637e..f984875ba 100644
  
      const size_t smem = ptq1_0_pt_smem_bytes(bpr, ncols, nrows_x, has_gate);
 diff --git a/ggml/src/ggml-cuda/mmvq.cu b/ggml/src/ggml-cuda/mmvq.cu
-index 719aca449..cd96f56cc 100644
+index 659287112..fb5ae05ed 100644
 --- a/ggml/src/ggml-cuda/mmvq.cu
 +++ b/ggml/src/ggml-cuda/mmvq.cu
-@@ -2003,16 +2003,11 @@ void ggml_cuda_mul_mat_vec_q(
+@@ -2021,16 +2021,11 @@ void ggml_cuda_mul_mat_vec_q(
              y_q8 = src1_q8_1.get();
          }
  
@@ -175,6 +175,3 @@ index 719aca449..cd96f56cc 100644
          return;
      }
  #endif // !defined(GGML_USE_HIP)
--- 
-2.47.3
-

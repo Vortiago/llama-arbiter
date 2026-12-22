@@ -1,4 +1,4 @@
-From 806977bb3a9bf23fbc26c02a98926b2c5a459661 Mon Sep 17 00:00:00 2001
+From 358efb4c1c0248fcdc5525da791b19bc25a22fbf Mon Sep 17 00:00:00 2001
 From: bri-prism <288398250+bri-prism@users.noreply.github.com>
 Date: Mon, 14 Dec 2026 14:54:12 -0800
 Subject: [PATCH] ggml-cuda: add PTQ1_0 (upstream PR #29676)
@@ -9,6 +9,11 @@ and the CPU side (#29672) are upstream now, so this is the CUDA half only.
 One change for our pin: upstream #32159 added nrows_dst to
 mul_mat_vec_q_switch_ncols_dst after the PR's base, and the PTQ1_0 case
 passes it. Drop this patch when #29676 is merged.
+
+On 28c8a81a9, upstream #33019 reads the gate of a small-K mat-vec in a
+loop of its own after the main loop. The gate dot of the PTQ1_0 branch
+therefore runs only for has_fusion && !small_k, as upstream's generic
+loop does. Without that guard the gate is added twice.
 ---
  ggml/src/ggml-cuda/convert.cu                 | 105 ++++
  ggml/src/ggml-cuda/dequantize.cuh             |  10 +
@@ -38,7 +43,7 @@ passes it. Drop this patch when #29676 is merged.
  create mode 100644 tests/test-ptq1_0-element-map.cpp
 
 diff --git a/ggml/src/ggml-cuda/convert.cu b/ggml/src/ggml-cuda/convert.cu
-index 1c047d03e..d94ea57aa 100644
+index 713a9b7be..b9d6d783e 100644
 --- a/ggml/src/ggml-cuda/convert.cu
 +++ b/ggml/src/ggml-cuda/convert.cu
 @@ -152,6 +152,87 @@ static __global__ void dequantize_block_q4_1(const void * __restrict__ vx, dst_t
@@ -239,7 +244,7 @@ index 519b7f478..51e539394 100644
              get_rows_cuda_q<QK2_0, QR2_0, dequantize_q2_0>(src0_d, src1_d, dst_d,
                  ne00, nb01, nb02, nb03, ne10, ne11, ne12, nb10, nb11, nb12, nb1, nb2, nb3, stream);
 diff --git a/ggml/src/ggml-cuda/ggml-cuda.cu b/ggml/src/ggml-cuda/ggml-cuda.cu
-index 83b0602cf..19ac173b0 100644
+index 555fa41fc..2b829b2ce 100644
 --- a/ggml/src/ggml-cuda/ggml-cuda.cu
 +++ b/ggml/src/ggml-cuda/ggml-cuda.cu
 @@ -3780,6 +3780,7 @@ static bool ggml_backend_cuda_device_supports_op(ggml_backend_dev_t dev, const g
@@ -978,7 +983,7 @@ index 000000000..6c66df4e4
 +    return true;
 +}
 diff --git a/ggml/src/ggml-cuda/mmvq.cu b/ggml/src/ggml-cuda/mmvq.cu
-index 4cbe645d9..bdc678c78 100644
+index f896690f1..c6335892f 100644
 --- a/ggml/src/ggml-cuda/mmvq.cu
 +++ b/ggml/src/ggml-cuda/mmvq.cu
 @@ -8,6 +8,9 @@
@@ -1040,7 +1045,7 @@ index 4cbe645d9..bdc678c78 100644
 +                for (int j = 0; j < ncols_dst; ++j) {
 +                    tmp[j][i] += dots[j];
 +                }
-                 if constexpr (has_fusion) {
+                 if constexpr (has_fusion && !small_k) {
                      if (use_gate) {
 -                        tmp_gate[j][i] += vec_dot_q_cuda(
 -                            vgate, &y[j*stride_col_y + kby], kbx_offset + i*stride_row_x + kbx, kqs);
@@ -1062,7 +1067,7 @@ index 4cbe645d9..bdc678c78 100644
 +                for (int i = 0; i < rows_per_cuda_block; ++i) {
 +                    tmp[j][i] += vec_dot_q_cuda(
 +                        vx, &y[j*stride_col_y + kby], kbx_offset + i*stride_row_x + kbx, kqs);
-+                    if constexpr (has_fusion) {
++                    if constexpr (has_fusion && !small_k) {
 +                        if (use_gate) {
 +                            tmp_gate[j][i] += vec_dot_q_cuda(
 +                                vgate, &y[j*stride_col_y + kby], kbx_offset + i*stride_row_x + kbx, kqs);
@@ -1070,7 +1075,7 @@ index 4cbe645d9..bdc678c78 100644
                      }
                  }
              }
-@@ -1660,6 +1698,12 @@ static void mul_mat_vec_q_switch_type(
+@@ -1678,6 +1716,12 @@ static void mul_mat_vec_q_switch_type(
                   nchannels_x, nchannels_y, nchannels_dst, stride_channel_x, stride_channel_y, stride_channel_dst,
                   nsamples_x, nsamples_dst, stride_sample_x, stride_sample_y, stride_sample_dst, ids_stride, stream);
              break;
@@ -1083,7 +1088,7 @@ index 4cbe645d9..bdc678c78 100644
          case GGML_TYPE_Q2_0:
              mul_mat_vec_q_switch_ncols_dst<GGML_TYPE_Q2_0>
                  (vx, vy, ids, fusion, dst, type_dst, ncols_x, nrows_x, ncols_dst, nrows_dst, stride_row_x, stride_col_y, stride_col_dst,
-@@ -1917,6 +1961,31 @@ void ggml_cuda_mul_mat_vec_q(
+@@ -1935,6 +1979,31 @@ void ggml_cuda_mul_mat_vec_q(
      ggml_cuda_pool_alloc<char> src1_q8_1(ctx.pool());
      if (src1_q8_1_d == nullptr) {
          src1_q8_1.alloc(ne13*ne12 * ne11*ne10_padded * sizeof(block_q8_1)/QK8_1);
@@ -1309,7 +1314,7 @@ index c273ad8e0..bfe20d4b0 100644
          const void * x, ggml_type type_src1, const int32_t * ids, void * vy,
          ggml_type type_src0, int64_t ne00, int64_t s01, int64_t s02, int64_t s03,
 diff --git a/ggml/src/ggml-cuda/template-instances/generate_cu_files.py b/ggml/src/ggml-cuda/template-instances/generate_cu_files.py
-index c7423a57d..eff543ccd 100755
+index dfba0f5c2..be87e7a93 100755
 --- a/ggml/src/ggml-cuda/template-instances/generate_cu_files.py
 +++ b/ggml/src/ggml-cuda/template-instances/generate_cu_files.py
 @@ -42,6 +42,7 @@ SOURCE_FATTN_MMA_CASE = "DECL_FATTN_MMA_F16_CASE({head_size_kq}, {head_size_v},
@@ -1572,10 +1577,10 @@ index 0d4c70aa3..9438760cb 100644
      llama_build_and_test(test-rope.cpp  LABEL "main behavior backend"  LINK ggml)
      llama_build_and_test(test-col2im-1d.cpp  LABEL "main behavior backend"  LINK ggml)
 diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
-index 479f5ca77..31ed4d30e 100644
+index 8777a69ef..fae138d08 100644
 --- a/tests/test-backend-ops.cpp
 +++ b/tests/test-backend-ops.cpp
-@@ -15842,6 +15842,19 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+@@ -15878,6 +15878,19 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
          test_cases.emplace_back(new test_mul_mat_id(type_a, GGML_TYPE_F32, 16, 4, true,   72, 13, 2048));
          test_cases.emplace_back(new test_mul_mat_id(type_a, GGML_TYPE_F32,  4, 2, false, 202, 24,  512));
      }
@@ -1595,7 +1600,7 @@ index 479f5ca77..31ed4d30e 100644
      // permuted and broadcast src0/src1 for the 2 byte aligned types
      test_cases.emplace_back(new test_mul_mat(GGML_TYPE_Q6_K,  GGML_TYPE_F32, 64, 13, 2304, {2, 3}, {1, 1}, {0, 2, 1, 3}));
      test_cases.emplace_back(new test_mul_mat(GGML_TYPE_Q6_K,  GGML_TYPE_F32, 63,  5, 2304, {3, 2}, {2, 2}));
-@@ -17896,6 +17909,21 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+@@ -17950,6 +17963,21 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
          }
      }
  

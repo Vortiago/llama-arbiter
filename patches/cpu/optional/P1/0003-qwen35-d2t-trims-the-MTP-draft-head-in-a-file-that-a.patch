@@ -1,4 +1,4 @@
-From c52028ada704a57f05efa38bf13c98a41dbc15eb Mon Sep 17 00:00:00 2001
+From d144c8e2e49da81a9f88b278c7d921353be554a8 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Wed, 16 Dec 2026 22:49:52 +0100
 Subject: [PATCH] qwen35: d2t trims the MTP draft head in a file that also
@@ -20,10 +20,10 @@ Claude-Session: https://claude.ai/code/session_01NqzAHJXsGE4PcbK3NPrPXL
  3 files changed, 5 insertions(+), 4 deletions(-)
 
 diff --git a/src/llama-model.cpp b/src/llama-model.cpp
-index 876f45e95..7055f8fda 100644
+index 2e1804d33..da7f01f7d 100644
 --- a/src/llama-model.cpp
 +++ b/src/llama-model.cpp
-@@ -2325,6 +2325,7 @@ void llama_model_base::load_hparams_hadamard(llama_model_loader & ml) {
+@@ -2336,6 +2336,7 @@ void llama_model_base::load_hparams_hadamard(llama_model_loader & ml) {
                  "ffn_gate_shexp", "ffn_up_shexp", "ffn_down_shexp",
                  "ssm_out",
                  "shortconv.in_proj", "shortconv.out_proj",
@@ -54,7 +54,7 @@ index 2746b4310..c62ecdd2a 100644
          // if output is NULL, init from the input tok embed
          if (output == NULL) {
 diff --git a/src/models/qwen35moe.cpp b/src/models/qwen35moe.cpp
-index 42c863821..26f4fbc5b 100644
+index 74f9459ed..6cea63ba0 100644
 --- a/src/models/qwen35moe.cpp
 +++ b/src/models/qwen35moe.cpp
 @@ -42,7 +42,7 @@ void llama_model_qwen35moe::load_arch_tensors(llama_model_loader & ml) {

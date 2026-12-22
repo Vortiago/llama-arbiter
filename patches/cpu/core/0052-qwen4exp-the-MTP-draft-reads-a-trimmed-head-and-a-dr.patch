@@ -1,4 +1,4 @@
-From 40a5439ec633c0fc4249b69b29b197b31c3b00d7 Mon Sep 17 00:00:00 2001
+From e83f97c574cf50adf3162a23edd7d57fd19f4a8b Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Thu, 17 Dec 2026 14:52:35 +0100
 Subject: [PATCH] qwen4exp: the MTP draft reads a trimmed head and a
@@ -18,10 +18,10 @@ Claude-Session: https://claude.ai/code/session_01NqzAHJXsGE4PcbK3NPrPXL
  1 file changed, 31 insertions(+), 1 deletion(-)
 
 diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
-index f817c0dc7..c35481474 100644
+index 5c26cb43a..cf17faabe 100644
 --- a/src/models/qwen4exp.cpp
 +++ b/src/models/qwen4exp.cpp
-@@ -193,6 +193,17 @@ void llama_model_qwen4exp::load_arch_tensors(llama_model_loader & ml) {
+@@ -207,6 +207,17 @@ void llama_model_qwen4exp::load_arch_tensors(llama_model_loader & ml) {
      hc_head_down = create_tensor(tn(LLM_TENSOR_HC_HEAD_DOWN, "weight"), { hc_dim, hc_lr }, trunk_flags);
      hc_head_up   = create_tensor(tn(LLM_TENSOR_HC_HEAD_UP,   "weight"), { hc_lr, hc_dim }, trunk_flags);
  
@@ -39,7 +39,7 @@ index f817c0dc7..c35481474 100644
      if (has_lm_head()) {
          output = create_tensor(tn(LLM_TENSOR_OUTPUT, "weight"), { n_embd, n_vocab }, TENSOR_NOT_REQUIRED);
          if (output == NULL) {
-@@ -335,6 +346,8 @@ void llama_model_qwen4exp::load_arch_tensors(llama_model_loader & ml) {
+@@ -349,6 +360,8 @@ void llama_model_qwen4exp::load_arch_tensors(llama_model_loader & ml) {
          nextn.hc_head_norm = create_tensor(tn(LLM_TENSOR_NEXTN_HC_HEAD_NORM, "weight", il), { n_embd, hc }, mtp_flags | TENSOR_ALLOW_RESHAPE);
          nextn.hc_head_down = create_tensor(tn(LLM_TENSOR_NEXTN_HC_HEAD_DOWN, "weight", il), { hc_dim, hc_lr }, mtp_flags);
          nextn.hc_head_up   = create_tensor(tn(LLM_TENSOR_NEXTN_HC_HEAD_UP,   "weight", il), { hc_lr, hc_dim }, mtp_flags);
@@ -48,7 +48,7 @@ index f817c0dc7..c35481474 100644
      }
  }
  
-@@ -694,8 +707,25 @@ llama_model_qwen4exp::graph_mtp::graph_mtp(const llm_graph_params & params) :
+@@ -708,8 +721,25 @@ llama_model_qwen4exp::graph_mtp::graph_mtp(const llm_graph_params & params) :
      cb(cur, "result_norm", -1);
      res->t_embd = cur;
  
@@ -75,6 +75,3 @@ index f817c0dc7..c35481474 100644
      res->t_logits = cur;
  }
  
--- 
-2.47.3
-
