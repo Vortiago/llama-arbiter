@@ -1,6 +1,6 @@
 // @ts-check
 // What the Stats view draws, out of what the router counted. No DOM.
-import { big, count, median, rate, share } from "../../lib/units.js";
+import { big, count, median, rate, share, span } from "../../lib/units.js";
 
 /** @typedef {import("../../lib/stats.js").Stats} Stats */
 /** @typedef {import("../../lib/stats.js").ModelStats} ModelStats */
@@ -32,6 +32,16 @@ export function laneOf({ buckets, totals }, measure, { step, start, end }) {
   return { values: buckets.tokens_out, total: big(totals.tokens_out), at: buckets.tokens_out.map(big) };
 }
 
+/** What a model's card says of the range. @param {ModelStats} model @param {Stats} stats */
+export function cardOf(model, stats) {
+  const t = model.totals, prompt = t.tokens_cached + t.tokens_read;
+  const clients = Object.entries(t.clients).sort((a, b) => b[1] - a[1]);
+  return { turns: count(t.requests), written: big(t.tokens_out),
+    share: laneOf(model, "card", stats).total, time: span(t.card_s), read: big(t.tokens_read),
+    cached: [big(t.tokens_cached), ...(prompt ? [share(t.tokens_cached, prompt)] : [])].join(", "),
+    clients: clients.map(([name, n]) => `${name} ${count(n)}`).join(", ") || "–" };
+}
+
 /** The top of every lane. @param {number[][]} lanes @param {Measure} measure */
 export const scaleOf = (lanes, measure) => (measure === "card" ? 100 : Math.max(1, ...lanes.flat()));
 
@@ -44,7 +54,7 @@ export const bars = (values, top) => values.map((v, i) => (v
 export function speedOf(spread, top) {
   if (!spread) return null;
   const [low, middle, high] = spread.map((v) => (100 * v) / top);
-  return { low, high, middle, says: rate(spread[1]) };
+  return { low, high, middle, says: rate(spread[1]), between: `${rate(spread[0])} to ${rate(spread[2])}` };
 }
 
 /** @param {ModelStats[]} models @param {"gen_tps" | "pre_tps"} key */

@@ -63,6 +63,14 @@ export function modelsOf({ models, backends, card }) {
   });
 }
 
+/** What a model does with the card, and the mode that gives the word its colour.
+ * @param {Model} m @param {Now} now */
+export function modelState(m, now) {
+  const down = m.on && !m.reserved && !m.backends.some((be) => be.up);
+  const word = m.coming ? "Loading" : m.reserved ? "Reserved" : !m.on ? "Off" : down ? "Down" : now.card ? "On card" : "On";
+  return { word, mode: down ? "down" : m.on || m.coming ? "reserve" : "idle" };
+}
+
 /** @typedef {{ key: string, conv: string, model: string | null, writing: boolean, total: number,
  *              cached: number, read: number, left: number, written: number, limit: number | null,
  *              rate: number | null, accept: number | null }} Turn */

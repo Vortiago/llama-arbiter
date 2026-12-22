@@ -11,12 +11,18 @@
   [data-measure="written"] { --bar: var(--reply); }
   input[type="range"] { height: 44px; padding: 0; border: 0; background: none; accent-color: var(--gate); }
 
-  table { min-width: 940px; }
-  .speed { width: 21%; }
-  .speed + .speed, .end + .speed { padding-inline-start: 24px; }
-  .spread { display: flex; align-items: center; gap: 12px; }
-  .spread .num { min-width: 44px; }
-  .track { position: relative; flex: 1; height: 20px; }
+  .cards { display: grid; gap: 22px; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
+  .card { display: flex; flex-direction: column; gap: 14px; }
+  .card h3 { font-size: 17px; line-height: 1.3; }
+  .tone { color: var(--tone); font-weight: 500; }
+  .figures { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 22px; }
+  .figures > div { display: flex; flex-direction: column; min-width: 0; }
+  .figures strong { font-size: 30px; line-height: 1.15; }
+  dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 16px; margin: 0; padding-block-start: 14px; border-block-start: 1px solid var(--line); }
+  dt { color: var(--dim); }
+  dd { margin: 0; text-align: end; }
+
+  .track { position: relative; height: 20px; margin-block: 4px 2px; }
   .track::before { content: ""; position: absolute; inset: 9px 0; background: var(--line); }
   .track i { position: absolute; }
   .most { inset-block: 6px; inset-inline: var(--low) calc(100% - var(--high)); }
@@ -29,4 +35,8 @@
   .dots .middle { inset-block: 0; inset-inline-start: calc(var(--at) - 2px); width: 4px; height: auto; border-radius: 0; background: var(--ink); opacity: 1; }
   .failed { gap: 4px; }
   .failed:empty { display: none; }
+
+  @container page (width <= 1240px) {
+    .cards { grid-template-columns: repeat(auto-fit, minmax(max(280px, 40%), 1fr)); }
+  }
 }

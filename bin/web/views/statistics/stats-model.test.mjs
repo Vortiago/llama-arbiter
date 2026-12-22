@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { setLocale } from "../../lib/format.js";
-import { bars, laneOf, scaleOf, speedOf, summaryOf, swapsOf } from "./stats-model.js";
+import { bars, cardOf, laneOf, scaleOf, speedOf, summaryOf, swapsOf } from "./stats-model.js";
 
 setLocale("en");
 const model = (/** @type {string} */ name, over = {}) => ({ name, last_used: null,
@@ -22,6 +22,18 @@ test("a lane is the share of each bucket the model had the card, or its turns, o
   assert.deepEqual(laneOf(s.models[0], "written", s), { values: [20000, 500], total: "21K", at: ["20K", "500"] });
 });
 
+test("a model's card: its turns, its time on the card, its tokens and who used it", () => {
+  const used = model("a");
+  used.totals.clients = /** @type {any} */ ({ curl: 2, opencode: 1186, "python-urllib": 102 });
+  assert.deepEqual(cardOf(used, stats()), { turns: "4", written: "21K", share: "63%", time: "1 min 15 s",
+    read: "100", cached: "900, 90%", clients: "opencode 1,186, python-urllib 102, curl 2" });
+});
+
+test("a model that nobody used has a card too", () => {
+  const idle = model("a", { totals: { requests: 0, tokens_read: 0, tokens_cached: 0, tokens_out: 0, card_s: 0, gen_tps: null, pre_tps: null, clients: {} } });
+  assert.deepEqual(cardOf(idle, stats()), { turns: "0", written: "0", share: "0%", time: "0 s", read: "0", cached: "0", clients: "–" });
+});
+
 test("every lane has one scale, and the card's is a whole bucket", () => {
   assert.equal(scaleOf([[1, 5], [9]], "turns"), 9);
   assert.equal(scaleOf([[10]], "card"), 100);
@@ -34,7 +46,7 @@ test("a bucket with anything in it is seen, and an empty one is not drawn", () =
 });
 
 test("a speed is its middle and where eight of ten turns lie", () => {
-  assert.deepEqual(speedOf([20, 30, 40], 80), { low: 25, high: 50, middle: 37.5, says: "30.0" });
+  assert.deepEqual(speedOf([20, 30, 40], 80), { low: 25, high: 50, middle: 37.5, says: "30.0", between: "20.0 to 40.0" });
   assert.equal(speedOf(null, 80), null);
 });
 

@@ -1,7 +1,7 @@
 // @ts-check
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { modelsOf, startName, stateOf, swapOf, turnsOf, waitingOf } from "./status.js";
+import { modelState, modelsOf, startName, stateOf, swapOf, turnsOf, waitingOf } from "./status.js";
 
 const slot = (over = {}) => ({ id: 0, busy: false, phase: "idle", prompt: 0, done: 0, cached: 0,
   decoded: 0, whole: null, limit: null, pp_rate: null, tg_rate: null, ...over });
@@ -117,4 +117,17 @@ test("which model is on the card", () => {
 
 test("a turn that began from an opening says so, whatever the router calls it", () => {
   assert.deepEqual(["saved prompt", "recalled", "cold"].map(startName), ["opening", "recalled", "cold"]);
+});
+
+test("what a model does with the card, in a word", () => {
+  const states = (/** @type {any} */ over, /** @type {any} */ backends = undefined) => {
+    const at = now({ card: card(over), ...(backends && { backends }) });
+    return modelsOf(at).map((m) => modelState(m, at));
+  };
+  assert.deepEqual(states({}), [{ word: "On card", mode: "reserve" }, { word: "Off", mode: "idle" }]);
+  assert.deepEqual(states({ swap_to: "b" }), [{ word: "Off", mode: "idle" }, { word: "Loading", mode: "reserve" }]);
+  assert.deepEqual(states({ held: "a" })[0], { word: "Reserved", mode: "reserve" });
+  assert.deepEqual(states({}, [backend({ up: false })])[0], { word: "Down", mode: "down" });
+  const alone = now({ card: null });
+  assert.deepEqual(modelState(modelsOf(alone)[0], alone), { word: "On", mode: "reserve" });
 });

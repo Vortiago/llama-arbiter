@@ -1,45 +1,14 @@
 // @ts-check
-// The models' numbers and speeds, and how long the swaps to each one took.
+// How long the swaps to each model took.
 import { pick, tpl } from "../../lib/templates.js";
 import { renderRegion } from "../../lib/render.js";
 import { time } from "../../lib/format.js";
-import { big, count, secs, share, span } from "../../lib/units.js";
-import { fastest, speedOf, swapsOf } from "./stats-model.js";
+import { count, secs } from "../../lib/units.js";
+import { swapsOf } from "./stats-model.js";
 
 /** @typedef {import("../../lib/stats.js").Stats} Stats */
 
 const MINUTE = 60, DOT_ROWS = 3;
-
-/** @param {ReturnType<typeof speedOf>} speed @returns {Node | string} */
-function buildSpeed(speed) {
-  if (!speed) return "–";
-  const el = /** @type {HTMLElement} */ (tpl("tpl-stats-speed").firstElementChild);
-  el.style.setProperty("--low", `${speed.low}%`);
-  el.style.setProperty("--high", `${speed.high}%`);
-  el.style.setProperty("--middle", `${speed.middle}%`);
-  pick(el, "says").textContent = speed.says;
-  return el;
-}
-
-/** @param {HTMLElement} host @param {Stats} stats */
-export function drawModels(host, { models }) {
-  const top = { gen: fastest(models, "gen_tps"), pre: fastest(models, "pre_tps") };
-  renderRegion(host, () => {
-    const rows = new DocumentFragment();
-    for (const { name, totals } of models) {
-      const row = tpl("tpl-stats-model");
-      pick(row, "name").textContent = name;
-      pick(row, "turns").textContent = count(totals.requests);
-      pick(row, "written").textContent = big(totals.tokens_out);
-      pick(row, "cached").textContent = share(totals.tokens_cached, totals.tokens_cached + totals.tokens_read);
-      pick(row, "card").textContent = span(totals.card_s);
-      pick(row, "gen").append(buildSpeed(speedOf(totals.gen_tps, top.gen)));
-      pick(row, "pre").append(buildSpeed(speedOf(totals.pre_tps, top.pre)));
-      rows.append(row);
-    }
-    return rows;
-  }, { sig: JSON.stringify(models.map((m) => [m.name, m.totals])) });
-}
 
 /** @param {string} klass @param {number} at percent @param {number} row */
 function dot(klass, at, row) {

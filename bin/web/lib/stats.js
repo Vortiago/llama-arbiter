@@ -5,8 +5,9 @@
 /** @typedef {{ t: number[], requests: number[], tokens_read: number[], tokens_cached: number[],
  *              tokens_out: number[], card_s: number[], gen_tps: Spread[], pre_tps: Spread[] }} Buckets */
 /** @typedef {{ requests: number, tokens_read: number, tokens_cached: number, tokens_out: number,
- *              card_s: number, gen_tps: Spread, pre_tps: Spread, starts?: Record<string, number> }} Totals */
-/** @typedef {{ name: string, buckets: Buckets, totals: Totals }} ModelStats */
+ *              card_s: number, gen_tps: Spread, pre_tps: Spread, clients: Record<string, number>, starts?: Record<string, number> }} Totals */
+/** `last_used` is a unix time in the last month.
+ * @typedef {{ name: string, last_used: number | null, buckets: Buckets, totals: Totals }} ModelStats */
 /** @typedef {import("./usual.js").SwapRow} SwapRow */
 /** @typedef {{ range: string, step: number, start: number, end: number, now: number,
  *              models: ModelStats[], swaps: SwapRow[] }} Stats */

@@ -8,6 +8,10 @@
     <div data-slot="ranges"></div>
   </div>
   <p class="bad wrap" data-slot="error" role="alert" hidden></p>
+  <section class="stack">
+    <div class="ends"><h2>Models</h2><span class="dim small">p10 to p90, median marked</span></div>
+    <div class="cards" data-slot="models"></div>
+  </section>
   <section class="cut stack" data-slot="timeline">
     <div class="top">
       <div class="ends"><h2>Timeline</h2><output class="dim" data-slot="readout"></output></div>
@@ -20,15 +24,6 @@
         <input id="stats-scrub" type="range" min="0" data-slot="scrub">
         <div class="ends dim axis"><span data-slot="from"></span><span data-slot="middle"></span><span data-slot="to"></span></div>
       </div>
-    </div>
-  </section>
-  <section class="cut stack">
-    <div class="ends"><h2>Models</h2><span class="dim small">p10 to p90, median marked</span></div>
-    <div class="scroll">
-      <table>
-        <thead><tr><th scope="col">Model</th><th scope="col" class="end">Turns</th><th scope="col" class="end">Written</th><th scope="col" class="end">Cached</th><th scope="col" class="end">Card time</th><th scope="col" class="speed">Write tok/s</th><th scope="col" class="speed">Read tok/s</th></tr></thead>
-        <tbody data-slot="models"></tbody>
-      </table>
     </div>
   </section>
   <section class="cut stack" data-slot="swapPanel">
@@ -48,11 +43,22 @@
 </template>
 
 <template id="tpl-stats-model">
-<tr><th scope="row" class="wrap" data-slot="name"></th><td class="end" data-slot="turns"></td><td class="end" data-slot="written"></td><td class="end" data-slot="cached"></td><td class="end" data-slot="card"></td><td class="speed write" data-slot="gen"></td><td class="speed read" data-slot="pre"></td></tr>
-</template>
-
-<template id="tpl-stats-speed">
-<div class="spread"><div class="track" aria-hidden="true"><i class="most"></i><i class="middle"></i></div><span class="num" data-slot="says"></span></div>
+<article class="cut card">
+  <div class="ends"><h3 class="wrap" data-slot="name"></h3><span class="tone" data-slot="state"></span></div>
+  <span class="tone" data-slot="address"></span>
+  <div class="figures">
+    <div class="write" data-slot="gen"><strong class="num" data-slot="says"></strong><span>Write tok/s</span><div class="track" aria-hidden="true" data-slot="spread"><i class="most"></i><i class="middle"></i></div><span class="dim small" data-slot="between"></span></div>
+    <div class="read" data-slot="pre"><strong class="num" data-slot="says"></strong><span>Read tok/s</span><div class="track" aria-hidden="true" data-slot="spread"><i class="most"></i><i class="middle"></i></div><span class="dim small" data-slot="between"></span></div>
+    <div><strong class="num" data-slot="turns"></strong><span>Turns</span><span class="dim small" data-slot="written"></span></div>
+    <div><strong class="num" data-slot="share"></strong><span>Card time</span><span class="dim small" data-slot="time"></span></div>
+  </div>
+  <dl class="small">
+    <dt>Cached</dt><dd data-slot="cached"></dd>
+    <dt>Read</dt><dd data-slot="read"></dd>
+    <dt>Last used</dt><dd data-slot="used"></dd>
+    <dt>Clients</dt><dd class="wrap" data-slot="clients"></dd>
+  </dl>
+</article>
 </template>
 
 <template id="tpl-stats-swaps">

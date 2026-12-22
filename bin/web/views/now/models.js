@@ -3,7 +3,7 @@
 import { pick, tpl } from "../../lib/templates.js";
 import { reconcileList } from "../../lib/render.js";
 import { listen } from "../../lib/feed.js";
-import { modelsOf } from "../../lib/status.js";
+import { modelState, modelsOf } from "../../lib/status.js";
 import { drawAddress } from "../../lib/address.js";
 import { count, secs, span } from "../../lib/units.js";
 import { routerNow, usualSwap } from "../../lib/usual.js";
@@ -12,22 +12,12 @@ import { control } from "../../lib/control.js";
 /** @typedef {import("../../lib/status.js").Model} Model */
 /** @typedef {import("../../lib/status.js").Now} Now */
 
-/** @param {Model} m @param {Now} now */
-function stateWord(m, now) {
-  if (m.coming) return "Loading";
-  if (m.reserved) return "Reserved";
-  if (!m.on) return "Off";
-  if (!m.backends.some((be) => be.up)) return "Down";
-  return now.card ? "On card" : "On";
-}
-
 /** @param {Element} row @param {Model} m @param {Now} now */
 function fillModel(row, m, now) {
   const { card } = now;
-  const word = stateWord(m, now);
+  const { word, mode } = modelState(m, now);
   const until = m.reserved && card?.hold_until ? card.hold_until - routerNow() : null;
-  /** @type {HTMLElement} */ (row).dataset.mode =
-    word === "Down" ? "down" : m.on || m.coming ? "reserve" : "idle";
+  /** @type {HTMLElement} */ (row).dataset.mode = mode;
   pick(row, "state").textContent = word;
   pick(row, "queue").textContent = until != null ? `${span(Math.max(0, until))} left`
     : m.waiting ? `${m.waiting} waiting` : "";
