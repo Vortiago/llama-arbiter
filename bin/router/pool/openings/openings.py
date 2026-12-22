@@ -3,11 +3,11 @@ the load or the read that puts one in a slot."""
 
 import time
 from collections import OrderedDict, deque
-from ..identity import short_key
-from ..protocol.body import (common_prefix, deepest_shared, head_of,
+from ...identity import short_key
+from ...protocol.body import (common_prefix, deepest_shared, head_of,
                              lead_key, shared_start, start_key, template_route)
-from ..store.files import opening_key, shelf_of, trim_openings
-from ..transport import Overloaded, Rejected
+from ...store.files import opening_key, shelf_of, trim_openings
+from ...transport import Overloaded, Rejected
 
 
 class Openings:

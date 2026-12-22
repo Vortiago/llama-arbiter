@@ -2,10 +2,10 @@
 service, and what the polls add up to."""
 
 import threading, time
-from ..backend.poll import accepted_positions, counters, slot_state, stats
-from ..sizing import VISION
-from ..store.backendlog import CacheWatch, read_config, read_vision
-from .machine import History, Machine
+from ...backend.poll import accepted_positions, counters, slot_state, stats
+from ...sizing import VISION
+from ...store.backendlog import CacheWatch, read_config, read_vision
+from ..machine import History, Machine
 
 
 class Watch:

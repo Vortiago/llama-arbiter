@@ -4,10 +4,10 @@ queue for every generator of the pool."""
 import math, time
 from collections import Counter
 from dataclasses import dataclass, field
-from ..backend.link import LOOK_TIMEOUT
-from ..backends import generates
-from ..identity import copy_is_current, short_key
-from ..transport import Gone, Overloaded, Rejected, reader_released
+from ...backend.link import LOOK_TIMEOUT
+from ...backends import generates
+from ...identity import copy_is_current, short_key
+from ...transport import Gone, Overloaded, Rejected, reader_released
 
 # Polls a refused restore ranks a generator last for: see _refusal_lapse.
 REFUSAL_POLLS = 3
