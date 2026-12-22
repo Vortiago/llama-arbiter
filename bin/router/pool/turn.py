@@ -10,15 +10,19 @@ whole turn run with no socket.
                            timeout, retry and version, for the event log
     reply_facts            what the reply did, once relayed: its tool calls
                            and why it stopped, or None
+    timings, usage         what the reply says it read and wrote, once
+                           relayed, or None
     went                   why the client stopped waiting, once alive() is False
     alive()                False once the client has gone
     open(opening)          start the stream, with its protocol's opening event
     settle()               stop the keep-alive. Twice is safe
-    relay(be, fields, conv, body, prefilled)
+    relay(be, fields, conv, body, prefilled, begun)
                            ask this backend for the reply and send it to the
                            client, with what the read pass prefilled reported
                            as a cache write. `body` is the bytes the client
-                           sent, or None when `fields` is not what they say
+                           sent, or None when `fields` is not what they say.
+                           `begun` is called when the reply begins. Raises
+                           Gone when the client has left
     answer(payload)        send one whole reply the router composed. Raises
                            Gone when the client has left
     fail(code, message)    say the turn cannot be served. Once a stream has
@@ -115,6 +119,15 @@ def read_timings(answer):
         return {}
     return {"prompt_n": usage.get("input_tokens"),
             "cache_n": usage.get("cache_read_input_tokens")}
+
+
+def read_fields(answer):
+    """What the reply to a read says it read, for the request event. The
+    whole object too, so the record can decompose it with the reply's."""
+    timing = read_timings(answer)
+    return {"read_prompt_n": timing.get("prompt_n"),
+            "read_cache_n": timing.get("cache_n"),
+            "read_timings": timing}
 
 
 def model_fields(served, asked):
@@ -280,11 +293,29 @@ class Turn:
                                else "the client left while waiting for a backend")
         be, slot = got
         serving = be
-        answered = False                       # a body reached a generator
-        left = False                           # the client gave up mid-read
+        answered = False                       # a generator began the reply
+        left = False                           # the client gave up
         read_stats = {}
+        # With nowhere else to generate, the call that generates reads too: a
+        # second call would render and tokenize the whole prompt again.
+        one_call = (asked is not None and not ask.plan
+                    and pool.generate_queue.stays(be, ask.path))
         recalled = loaded = warm = False
         recall_s = handoff_s = readers = None
+
+        def begun():
+            """The prompt is read, and the reply begins."""
+            nonlocal answered, readers
+            answered = True
+            if one_call:
+                pool.note_slot(conv, slot)
+            if serving is be:
+                # Nothing was carried. hand_off already noted a carried turn.
+                pool.note_stage(conv, "generate", be["name"], slot, work)
+            # Counted where the reply will be generated: a read landing there
+            # while it runs is what makes the first tokens late.
+            readers = pool.readers_on_node(serving.get("node"))
+
         # Held from here. Every way out runs the same ending: claim_turn
         # has no deadline, so a claim left behind stops the conversation.
         try:
@@ -292,7 +323,7 @@ class Turn:
             # A typed turn answers where it is read: hand_off is not asked to
             # move it, so nothing waits for a generator on its behalf.
             pool.note_stage(conv, "prefill", be["name"], slot, work,
-                            stays=bool(ask.plan))
+                            stays=bool(ask.plan) or one_call)
             pool.copies.ensure_parked(be, conv)
             pool.take_slot(be, slot, conv)
             if pool.copies.forget_stale_park(conv, cuts):
@@ -309,16 +340,13 @@ class Turn:
             # A second copy of the system prompt when it came in parts. The
             # read below runs for tens of minutes.
             system = None
-            if asked is not None:
+            if one_call:
+                fields, body = dict(fields, id_slot=slot), None
+            elif asked is not None:
                 answer = pool.link.work(be, up_path,
                                         dict(asked, id_slot=slot),
                                         client.alive, pool.tuning.read_timeout)
-                timing = read_timings(answer)
-                read_stats = {"read_prompt_n": timing.get("prompt_n"),
-                              "read_cache_n": timing.get("cache_n"),
-                              # The whole object, so the request record can
-                              # decompose it with the reply's.
-                              "read_timings": timing}
+                read_stats = read_fields(answer)
                 pool.note_slot(conv, slot)
                 started_handoff = time.time()
                 serving = pool.generate_queue.hand_off(
@@ -327,25 +355,21 @@ class Turn:
                 handoff_s = time.time() - started_handoff
                 if serving is None:
                     raise Gone("after its prompt was parked")
-            if serving is be:
-                # Nothing was carried. hand_off already noted a carried turn.
-                pool.note_stage(conv, "generate", be["name"], slot, work)
-            # Counted where the reply will be generated: a read landing there
-            # while it runs is what makes the first tokens late.
-            readers = pool.readers_on_node(serving.get("node"))
-            client.settle()
-            answered = True
+            if not one_call:
+                begun()
             if ask.plan:
+                client.settle()
                 self.say_answers(ask.plan, serving,
                                  slot if serving is be else None,
                                  client, start, read_stats)
             else:
                 client.relay(serving, fields, conv, body,
-                             read_stats.get("read_prompt_n"))
+                             read_stats.get("read_prompt_n"),
+                             begun if one_call else None)
         except Gone as gone:
             # Nobody to answer. What the read got through is parked below.
             print(f"[router] {short} left {gone}, {time.time() - start:.0f}s "
-                  f"into {be['name']} ({client.went})", flush=True)
+                  f"into {(serving or be)['name']} ({client.went})", flush=True)
             left = True
         except Overloaded as err:
             if not holds_reader(err):
@@ -371,8 +395,9 @@ class Turn:
                     pool.release(serving, conv)
                 # After the release: these write the copy that is not behind.
                 # None: hand_off parked the read and gave the slot back, so
-                # what is in it now may be another turn's.
-                if left and serving is not None:
+                # what is in it now may be another turn's. A read that ended
+                # is whole in its slot.
+                if left and not answered and serving is not None:
                     pool.copies.park_partial(conv, be, slot)
                 if serving is not None:
                     parking = pool.copies.park_later(serving, conv, ticket,
@@ -382,6 +407,10 @@ class Turn:
                 print(f"[router] {short} could not be put away: {err}",
                       flush=True)
             took = time.time() - start
+            if one_call:
+                read_stats = read_fields(
+                    {"timings": getattr(client, "timings", None),
+                     "usage": getattr(client, "usage", None)})
             started = how_started(warm, recalled, loaded)
             pool.note_stage(conv, "done")
             if not parking:

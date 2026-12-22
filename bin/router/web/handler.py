@@ -461,7 +461,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.sending = threading.Lock()        # one writer at a time
         self.streaming = False
         self.stop_ping = None
+        self.line = None
         self.timings = None
+        self.usage = None
         self.reply_facts = None
         self.system_fingerprint = None
         self.went = "closed its end"
@@ -544,14 +546,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     sending = None                             # set per request in _route
     streaming = False                          # a stream has already begun
-    stop_ping = None                           # how to stop the keep-alive
+    stop_ping = None                           # how to stop watching the client
+    line = None                                # the call to a backend, if any
+    wrote = 0.0                                # when a chunk was last written
     timings = None                             # the reply's own timings, if any
+    usage = None                               # an anthropic reply's usage
     reply_facts = None                         # its tool calls and stop reason
     system_fingerprint = None                  # what the backend says it is
     kind = None                                # which client program asked
     facts = {}                                 # what it says about itself
     went = "closed its end"                    # why the client stopped waiting
-    gone = False                               # a write to it has failed
+    gone = False                               # nothing more can reach it
 
     def lost(self, err):
         """A write to the client failed, so it is gone and so is its
@@ -590,22 +595,20 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return
         self._open_stream(opening)
         self.streaming = True
-        self.stop_ping = self._ping_until()
+        self.stop_ping = self._attend(ping_for(self.path.split("?")[0]))
 
     def settle(self):
-        """Stop the keep-alive, waiting for a ping in flight. A turn calls
-        this on every way out, so it has to bear being called twice."""
+        """Stop watching the client, waiting for a ping in flight. A turn
+        calls this on every way out, so it has to bear being called twice."""
         if self.stop_ping:
             self.stop_ping()
             self.stop_ping = None
 
-    def relay(self, be, fields, conv, body=None, prefilled=None):
-        try:
-            self._forward(be, body, conv, opened=self.streaming,
-                          prefilled=prefilled, fields=fields)
-        except ClientLeft as gone:
-            print(f"[router] {short_key(conv) if conv else 'a client'} left "
-                  f"{gone} ({self.went})", flush=True)
+    def relay(self, be, fields, conv, body=None, prefilled=None, begun=None):
+        if not self.streaming:
+            self.stop_ping = self._attend()
+        self._forward(be, body, conv, opened=self.streaming,
+                      prefilled=prefilled, fields=fields, begun=begun)
 
     def fail(self, code, message):
         """Say the turn cannot be served. Once a stream has begun there is no
@@ -637,29 +640,35 @@ class Handler(http.server.BaseHTTPRequestHandler):
         """One frame of a chunked reply. The caller holds `sending`."""
         self.wfile.write(b"%x\r\n%s\r\n" % (len(data), data))
         self.wfile.flush()
+        self.wrote = time.monotonic()
 
-    def _ping_until(self):
-        """Fill the silence with keep-alives. Returns the way to stop, which
-        joins the thread: a chunk frame carries its own length, so half a
-        frame makes the rest of the stream unreadable. Both writers take the
-        same lock."""
+    def _attend(self, beat=None):
+        """Watch the client while the router waits for a backend, and hang up
+        on the backend when the client leaves. `beat` is the keep-alive that
+        fills a stream while it is quiet. Returns the way to stop, which joins
+        the thread: a chunk frame carries its own length, so half a frame
+        makes the rest of the stream unreadable. Both writers take the same
+        lock."""
         stop = threading.Event()
-        began = time.time()
-        beat = ping_for(self.path.split("?")[0])
+        every = self.server.pool.tuning.ping_every
+        began = self.wrote = time.monotonic()
 
         def run():
-            while not stop.wait(self.server.pool.tuning.ping_every):
+            while not stop.wait(min(1.0, every)):
                 with self.sending:
                     if stop.is_set():
                         return
-                    try:
-                        self._chunk(beat)
-                    except ClientLeft:
-                        # Without this the keep-alive stops silently.
-                        print(f"[router] keep-alive stopped after "
-                              f"{time.time() - began:.0f}s: the client "
-                              f"{self.went}", flush=True)
-                        return
+                    if beat and time.monotonic() - self.wrote >= every:
+                        try:
+                            self._chunk(beat)
+                        except ClientLeft:
+                            # Without this the keep-alive stops silently.
+                            print(f"[router] keep-alive stopped after "
+                                  f"{time.monotonic() - began:.0f}s: the "
+                                  f"client {self.went}", flush=True)
+                            return self._hang_up()
+                if not self.alive():
+                    return self._hang_up()
 
         thread = threading.Thread(target=run, daemon=True)
         thread.start()
@@ -668,6 +677,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
             stop.set()
             thread.join(5)
         return done
+
+    def _hang_up(self):
+        """End the call to the backend: nobody waits for its reply. Shut down,
+        not closed: the thread that reads the reply holds the socket open."""
+        self.gone = True
+        self.close_connection = True
+        if self.line:
+            try:
+                self.line.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass                           # the reply is over
 
     def _say_and_end(self, message, kind="api_error"):
         """Put an error into a stream that has already started, and close it.
@@ -726,13 +746,44 @@ class Handler(http.server.BaseHTTPRequestHandler):
             path=self.path.split("?")[0],
             **{short: usage[full] for full, short in names.items()
                if isinstance(usage.get(full), int)})
+        self.usage = usage
 
     def _forward(self, be, body, conv=None, opened=False, prefilled=None,
-                 fields=None):
+                 fields=None, begun=None):
         """Send the backend's answer on to the client. `prefilled` is what a
         read pass wrote, which an anthropic reply reports as a cache write.
         `fields` is the request a turn parsed, and `body` the bytes that say
-        it, or None when the router changed it."""
+        it, or None when the router changed it. `begun` is called once, when
+        the prompt is read and the reply begins. Raises Gone when the client
+        has left."""
+        try:
+            self._pass_on(be, body, conv, opened, prefilled, fields, begun)
+        finally:
+            self.settle()
+            if self.line:
+                self.line.close()
+                self.line = None
+
+    def _pass_on(self, be, body, conv, opened, prefilled, fields, begun):
+        """_forward, with the client watched and the line to the backend
+        open."""
+        def begins():
+            nonlocal begun
+            if begun:
+                begun, call = None, begun
+                call()
+
+        def left():
+            return (Gone("while its prompt was being read") if begun
+                    else ClientLeft())
+
+        def connected(sock):
+            # A descriptor of its own. The reply's own is closed when the
+            # reply ends, and its number may then be another connection's.
+            self.line = socket.socket(fileno=os.dup(sock.fileno()))
+            if self.gone:
+                raise ClientLeft()
+
         headers = {k: v for k, v in self.headers.items()
                    if k.lower() not in DROP_HEADERS}
         # llama-server 404s on a trailing slash, which a base url ending in
@@ -753,8 +804,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         try:
             upstream = self.server.pool.link.open(
                 be, target, body or None, headers, self.command,
-                self.server.pool.tuning.forward_timeout)
+                self.server.pool.tuning.forward_timeout, connected)
         except Exception as e:
+            if self.gone:
+                raise left() from e
             # With `opened` the status line went out long ago. A second HTTP
             # response inside the chunked body poisons the connection.
             if opened:
@@ -770,6 +823,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 with upstream:
                     reason = said_in(upstream.read()) or upstream.reason
                 return self._say_and_end(f"{be['name']}: {reason}")
+        elif not opened:
+            begins()                           # a whole reply comes at once
 
         if (not opened and path in INFERENCE and anthropic(path)
                 and (upstream.headers.get("Content-Type")
@@ -793,11 +848,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             # read1 returns what arrived. read waits for a full buffer.
             read = getattr(upstream, "read1", upstream.read)
 
-            # The backend sends nothing while it reads, which can be an hour.
-            # A client drops a stream quiet for five minutes.
             sending = self.sending or threading.Lock()
-            done = threading.Event()
-            last = [time.monotonic()]
 
             def put(data):
                 if length:
@@ -805,33 +856,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     self.wfile.flush()
                 else:
                     self._chunk(data)      # one place frames a chunk
-                last[0] = time.monotonic()
 
-            def keep_alive():
-                while not done.wait(1.0):
-                    if time.monotonic() - last[0] < self.server.pool.tuning.ping_every:
-                        continue
-                    with sending:
-                        if done.is_set():
-                            return
-                        try:
-                            put(ping_for(self.path.split("?")[0]))
-                        except ClientLeft:
-                            # The turn is waiting for the backend. End that.
-                            try:
-                                line.shutdown(socket.SHUT_RDWR)
-                            except OSError:
-                                pass           # the reply is over
-                            return
-
-            pinger = None
             streamed = wants_ping(upstream.headers.get("Content-Type"), length)
-            if streamed:
-                # A descriptor of its own. The reply's own is closed when the
-                # reply ends, and its number may then be another connection's.
-                line = socket.socket(fileno=os.dup(upstream.fileno()))
-                pinger = threading.Thread(target=keep_alive, daemon=True)
-                pinger.start()
+            if streamed and not opened:
+                # The backend can be quiet for an hour, and a client drops a
+                # stream quiet for five minutes.
+                self.settle()
+                self.stop_ping = self._attend(ping_for(path))
 
             # The stream began with the router's own message_start.
             splice = (AnthropicSplice(prefilled)
@@ -850,6 +881,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     chunk = read(8192)
                     if not chunk:
                         break
+                    if b"data:" in chunk:      # not the backend's keep-alive
+                        begins()
                     if splice:
                         chunk = splice.feed(chunk)
                         if not chunk:
@@ -862,11 +895,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         captured += chunk
                     with sending:
                         put(chunk)
-                left = (splice.tail() if splice
+                last = (splice.tail() if splice
                         else oai_tee.tail() if oai_tee else b"")
-                if left:
+                if last:
                     with sending:
-                        put(left)
+                        put(last)
                 if oai_tee:
                     # The reply's own per-request numbers, for the turn record.
                     self.timings = oai_tee.timings or None
@@ -888,28 +921,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
                                  input=oai_tee.usage.get("prompt_tokens"),
                                  output=oai_tee.usage.get("completion_tokens"),
                                  cached=details.get("cached_tokens"))
-                done.set()
-                if pinger:
-                    pinger.join(2)
+                self.settle()
                 with sending:
                     if not length:
                         self.wfile.write(b"0\r\n\r\n")
                         self.wfile.flush()
             except (OSError, http.client.HTTPException) as err:
                 if self.gone:
-                    raise ClientLeft() from err
+                    raise left() from err
                 # The backend went away mid-reply. The status line is on the
                 # wire, so there is no second reply: reaching _route's handler
                 # wrote a whole HTTP response inside the one in flight.
                 print(f"[router] {be['name']} stopped mid-reply: {err}", flush=True)
-                done.set()
-                if pinger:
-                    pinger.join(2)
                 if not length:
                     self._say_and_end(f"{be['name']}: {err}")
                 else:
                     self.close_connection = True   # body short of its count
-            finally:
-                done.set()
-                if pinger:
-                    line.close()

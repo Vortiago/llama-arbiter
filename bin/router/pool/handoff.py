@@ -372,18 +372,29 @@ class GenerateQueue:
             return self._stay(source, why, path)
         raise Overloaded(why)
 
-    def _eligible_generators(self, tokens, source, path=None):
-        """Every backend a turn read on `source` may move to, up or not, in
-        pref order: it generates this path and is big enough. pref is the
-        operator's order of where to generate, so a turn only moves forward
-        in it, and a peer of the same pref is no better place. A source
-        that may not generate this path takes any generator. Whether the
-        target also reads does not matter. Held under the lock."""
-        stays = generates(source, path)
+    def stays(self, source, path=None):
+        """True when a turn read on `source` generates there, whatever comes
+        up or goes down during the read. The turn's size is not asked: a
+        generator not seen yet has `n_ctx` 0, and may be seen by then."""
+        return generates(source, path) and not (
+            self.pool.tuning.handoff and self._ahead(source, path))
+
+    def _ahead(self, source, path=None):
+        """Every backend that is a better place than `source` to generate
+        this path, up or not, in pref order. pref is the operator's order of
+        where to generate, so a turn only moves forward in it, and a peer of
+        the same pref is no better place. A source that may not generate this
+        path takes any generator. Whether the target also reads does not
+        matter."""
+        may_stay = generates(source, path)
         return [be for be in sorted(self.pool.backends, key=lambda b: b["pref"])
                 if be is not source and generates(be, path)
-                and tokens <= be["n_ctx"]
-                and not (stays and be["pref"] >= source["pref"])]
+                and not (may_stay and be["pref"] >= source["pref"])]
+
+    def _eligible_generators(self, tokens, source, path=None):
+        """Every backend a turn read on `source` may move to, up or not, in
+        pref order: a better place, and big enough. Held under the lock."""
+        return [be for be in self._ahead(source, path) if tokens <= be["n_ctx"]]
 
     def generators(self, tokens, source, path=None):
         """The generators a turn may take a slot on now: the eligible ones

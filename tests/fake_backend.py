@@ -758,22 +758,27 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(payload)))
             self.end_headers()
             return self.wfile.write(payload)
-        cached, read = self._turn(be, slot, body)
-        self.send_response(200)
-        self.send_header("Content-Type", "text/event-stream")
-        self.send_header("Cache-Control", "no-cache")
-        self.send_header("Transfer-Encoding", "chunked")
-        self.end_headers()
+        self._begin_stream()
         try:
+            cached, read = self._turn(be, slot, body)
             for name, data in anthropic_stream(be.model, cached, read):
                 frame = f"event: {name}\ndata: {json.dumps(data)}\n\n".encode()
                 self.wfile.write(b"%x\r\n%s\r\n" % (len(frame), frame))
                 self.wfile.flush()
             self.wfile.write(b"0\r\n\r\n")
             self.wfile.flush()
-        except (BrokenPipeError, ConnectionResetError):
+        except (Cancelled, BrokenPipeError, ConnectionResetError):
             self.close_connection = True   # the router hung up, as it does when
                                            # its own client did
+
+    def _begin_stream(self):
+        """A stream's headers. llama-server sends them when it starts to read
+        the prompt, not when it has read it."""
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Transfer-Encoding", "chunked")
+        self.end_headers()
 
     def _chat_stream(self, be, body):
         """The openai endpoint, streamed.
@@ -790,19 +795,19 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             return self.wfile.write(payload)
         prompt = render(body.get("messages") or [])
-        cached, read = be.run_turn(slot, prompt, want_tokens(body),
-                                   self._client_gone)
+        self._begin_stream()
+        try:
+            cached, read = be.run_turn(slot, prompt, want_tokens(body),
+                                       self._client_gone)
+        except Cancelled:
+            self.close_connection = True
+            return
         with be.lock:
             be.chats.append({"slot": slot.id, "cached": cached, "read": read,
                              "key": body.get("prompt_cache_key"),
                              "named": body.get("id_slot") is not None,
                              "probe": is_probe(body)})
         include = bool((body.get("stream_options") or {}).get("include_usage"))
-        self.send_response(200)
-        self.send_header("Content-Type", "text/event-stream")
-        self.send_header("Cache-Control", "no-cache")
-        self.send_header("Transfer-Encoding", "chunked")
-        self.end_headers()
         frames = (be.says() if be.says else
                   (b"data: " + json.dumps(chunk).encode() + b"\n\n"
                    for chunk in oai_stream(be.model, cached, read, include)))
