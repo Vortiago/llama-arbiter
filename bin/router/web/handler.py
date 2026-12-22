@@ -108,7 +108,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
         pass                                   # the router prints its own line
 
     def do_GET(self):
-        self.wait = None                       # one handler serves a keep-alive connection
+        # Per request, not per connection: one handler serves a whole
+        # keep-alive connection.
+        self.sending = threading.Lock()        # one writer at a time
+        self.streaming = False
+        self.stop_ping = None
+        self.timings = None
+        self.reply_facts = None
+        self.system_fingerprint = None
+        self.went = "closed its end"
+        self.kind = client_kind(self.headers)
+        self.facts = client_facts(self.headers)
+        self.wait = None                       # a Wait once _route has read the body
         if self.path.rstrip("/") == "/router/json":
             return self._send(200, json.dumps(self._models().status(), indent=2).encode())
         if self.command == "GET" and self.path.split("?")[0] in ("", "/", "/router"):
@@ -435,17 +446,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if body is None:
             return
         path = self.path.split("?")[0].rstrip("/") or "/"
-        # Per request, not per connection: one handler serves a whole
-        # keep-alive connection.
-        self.sending = threading.Lock()        # one writer at a time
-        self.streaming = False
-        self.stop_ping = None
-        self.timings = None
-        self.reply_facts = None
-        self.system_fingerprint = None
-        self.went = "closed its end"
-        self.kind = client_kind(self.headers)
-        self.facts = client_facts(self.headers)
         self.wait = Wait()
 
         if self.command == "GET" and path in ("/props", "/slots"):
@@ -522,7 +522,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         gathers its answers rather than forwarding a stream."""
         self._send(200, json.dumps(payload).encode())
 
-    sending = None                             # set per request in _route
+    sending = None                             # set per request in do_GET
     streaming = False                          # a stream has already begun
     stop_ping = None                           # how to stop the keep-alive
     timings = None                             # the reply's own timings, if any
