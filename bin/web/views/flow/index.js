@@ -1,6 +1,7 @@
 // @ts-check
 // Turns on their way through the gate.
-import { loadTemplates, mount, pick, tpl } from "../../lib/templates.js";
+import { loadParts } from "../../lib/load.js";
+import { mount, pick, tpl } from "../../lib/templates.js";
 import { reconcileList } from "../../lib/render.js";
 import { listen } from "../../lib/feed.js";
 import { loadGate } from "../../components/gate/gate.js";
@@ -13,10 +14,9 @@ export default {
   id: "flow",
   /** @param {HTMLElement} container @param {unknown} _data
    * @param {import("../../shell.js").Helpers} helpers */
-  async mount(container, _data, { loadCSS, every, signal }) {
-    loadCSS(import.meta.url, "./style.css", signal);
+  async mount(container, _data, { every, signal }) {
     const [waiting] = await Promise.all([createWaitingList(signal), loadGate(signal),
-      loadTemplates(new URL("./flow.html", import.meta.url).href)]);
+      loadParts(import.meta.url, "./flow.html", "./style.css", signal)]);
     const root = /** @type {HTMLElement} */ (tpl("tpl-flow").firstElementChild);
     const host = pick(root, "stages");
     /** @type {Map<string, { stage: ReturnType<typeof createStage>, life: AbortController }>} */ const stages = new Map();

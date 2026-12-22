@@ -1,7 +1,8 @@
 // @ts-check
 // One typed question, and the odds behind its answer. The state stays in its
 // box: a second question about it does not read it again.
-import { loadTemplates, mount, pick, tpl } from "../../lib/templates.js";
+import { loadParts } from "../../lib/load.js";
+import { mount, pick, tpl } from "../../lib/templates.js";
 import { renderRegion } from "../../lib/render.js";
 import { share } from "../../lib/units.js";
 import { createCardWait } from "../../components/card-wait/card-wait.js";
@@ -48,9 +49,8 @@ export default {
   id: "ask",
   /** @param {HTMLElement} container @param {unknown} _data
    * @param {import("../../shell.js").Helpers} helpers */
-  async mount(container, _data, { loadCSS, signal }) {
-    loadCSS(import.meta.url, "./style.css", signal);
-    await loadTemplates(new URL("./ask.html", import.meta.url).href);
+  async mount(container, _data, { signal }) {
+    await loadParts(import.meta.url, "./ask.html", "./style.css", signal);
     const root = /** @type {HTMLElement} */ (tpl("tpl-ask").firstElementChild);
     const [none, phase, error, answer, word, odds, cost, listPart, listName] =
       ["none", "phase", "error", "said", "word", "odds", "cost", "listPart", "listName"].map((s) => pick(root, s));

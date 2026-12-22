@@ -1,6 +1,7 @@
 // @ts-check
 // Each model over an hour, a day, a week or a month.
-import { loadTemplates, mount, pick, tpl, withPending } from "../../lib/templates.js";
+import { loadParts } from "../../lib/load.js";
+import { mount, pick, tpl, withPending } from "../../lib/templates.js";
 import { getStats } from "../../lib/stats.js";
 import { count } from "../../lib/units.js";
 import { createSegmented } from "../../components/segmented/segmented.js";
@@ -17,9 +18,8 @@ export default {
   id: "statistics",
   /** @param {HTMLElement} container @param {unknown} _data
    * @param {import("../../shell.js").Helpers} helpers */
-  async mount(container, _data, { loadCSS, every, signal }) {
-    loadCSS(import.meta.url, "./style.css", signal);
-    await loadTemplates(new URL("./statistics.html", import.meta.url).href);
+  async mount(container, _data, { every, signal }) {
+    await loadParts(import.meta.url, "./statistics.html", "./style.css", signal);
     const root = /** @type {HTMLElement} */ (tpl("tpl-stats").firstElementChild);
     const drawTimeline = await createTimeline(root, signal), drawCards = createCards(pick(root, "models"), signal);
     const error = pick(root, "error");

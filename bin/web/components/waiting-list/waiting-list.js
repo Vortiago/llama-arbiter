@@ -1,6 +1,7 @@
 // @ts-check
 // The turns with no slot yet, and the models with turns that wait for the card.
-import { loadCSS, loadTemplates, pick, tpl } from "../../lib/templates.js";
+import { loadParts } from "../../lib/load.js";
+import { pick, tpl } from "../../lib/templates.js";
 import { reconcileList } from "../../lib/render.js";
 import { listen } from "../../lib/feed.js";
 import { waitingOf } from "../../lib/status.js";
@@ -25,8 +26,7 @@ function build(w) {
 
 /** @param {AbortSignal} signal */
 export async function createWaitingList(signal) {
-  loadCSS(import.meta.url, "./waiting-list.css", signal);
-  await loadTemplates(new URL("./waiting-list.html", import.meta.url).href);
+  await loadParts(import.meta.url, "./waiting-list.html", "./waiting-list.css", signal);
   const el = /** @type {HTMLElement} */ (tpl("tpl-waiting-list").firstElementChild);
   const rows = pick(el, "rows");
   listen(["now"], ({ now }) => reconcileList(rows, waitingOf(now), (w) => w.key, build, fill), signal);

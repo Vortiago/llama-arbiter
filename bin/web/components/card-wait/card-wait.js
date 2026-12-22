@@ -1,22 +1,17 @@
 // @ts-check
 // A request on its way to a model that is not on the card: how long it has
 // waited, then how far the swap is. The model's address lights up with it.
-import { every, loadCSS, loadTemplates, pick, tpl } from "../../lib/templates.js";
+import { loadParts } from "../../lib/load.js";
+import { every, pick, tpl } from "../../lib/templates.js";
 import { addressPath } from "../../lib/address.js";
 import { listen } from "../../lib/feed.js";
 import { routerNow, usualSwap } from "../../lib/usual.js";
 import { waitOf } from "./wait.js";
 
-/** @type {Promise<unknown> | undefined} */ let ready;
-const ensure = () => (ready ??= Promise.all([
-  loadTemplates(new URL("./card-wait.html", import.meta.url).href),
-  loadCSS(import.meta.url, "./card-wait.css"),
-]));
-
 /** @param {{ onChange: (waiting: boolean) => void }} props called when a wait begins or ends
  * @param {AbortSignal} signal */
 export async function createCardWait({ onChange }, signal) {
-  await ensure();
+  await loadParts(import.meta.url, "./card-wait.html", "./card-wait.css", signal);
   const el = /** @type {HTMLElement} */ (tpl("tpl-card-wait").firstElementChild);
   const [word, says, why, lit, unlit] = ["word", "says", "why", "lit", "unlit"].map((s) => pick(el, s));
   /** @type {{ model: string, since: number } | null} */ let request = null;

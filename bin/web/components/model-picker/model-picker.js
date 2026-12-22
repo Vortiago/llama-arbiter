@@ -1,6 +1,7 @@
 // @ts-check
 // Which model gets a request, and what asking for it costs: nothing, or a swap.
-import { loadTemplates, pick, tpl } from "../../lib/templates.js";
+import { loadParts } from "../../lib/load.js";
+import { pick, tpl } from "../../lib/templates.js";
 import { reconcileList } from "../../lib/render.js";
 import { listen } from "../../lib/feed.js";
 import { modelsOf } from "../../lib/status.js";
@@ -8,9 +9,6 @@ import { secs } from "../../lib/units.js";
 import { usualSwap } from "../../lib/usual.js";
 
 /** @typedef {import("../../lib/status.js").Model} Model */
-
-/** @type {Promise<void> | undefined} */ let ready;
-const ensure = () => (ready ??= loadTemplates(new URL("./model-picker.html", import.meta.url).href));
 
 /** @param {Model} m */
 function labelOf(m) {
@@ -23,7 +21,7 @@ function labelOf(m) {
 /** Until the reader picks one, it is the model on the card.
  * @param {AbortSignal} signal */
 export async function createModelPicker(signal) {
-  await ensure();
+  await loadParts(import.meta.url, "./model-picker.html", null, signal);
   const el = /** @type {HTMLElement} */ (tpl("tpl-model-picker").firstElementChild);
   const select = /** @type {HTMLSelectElement} */ (pick(el, "select"));
   let picked = false;

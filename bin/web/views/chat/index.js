@@ -1,6 +1,7 @@
 // @ts-check
 // A plain chat with one of the models.
-import { loadTemplates, mount, pick, tpl } from "../../lib/templates.js";
+import { loadParts } from "../../lib/load.js";
+import { mount, pick, tpl } from "../../lib/templates.js";
 import { reconcileList } from "../../lib/render.js";
 import { count, rate } from "../../lib/units.js";
 import { createCardWait } from "../../components/card-wait/card-wait.js";
@@ -24,9 +25,8 @@ export default {
   id: "chat",
   /** @param {HTMLElement} container @param {unknown} _data
    * @param {import("../../shell.js").Helpers} helpers */
-  async mount(container, _data, { loadCSS, signal }) {
-    loadCSS(import.meta.url, "./style.css", signal);
-    await loadTemplates(new URL("./chat.html", import.meta.url).href);
+  async mount(container, _data, { signal }) {
+    await loadParts(import.meta.url, "./chat.html", "./style.css", signal);
     const root = /** @type {HTMLElement} */ (tpl("tpl-chat").firstElementChild);
     const [messages, phase, error, fresh, send, stop] =
       ["messages", "phase", "error", "fresh", "send", "stop"].map((s) => pick(root, s));

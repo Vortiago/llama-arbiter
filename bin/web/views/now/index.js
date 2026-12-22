@@ -1,6 +1,7 @@
 // @ts-check
 // What the router does at this moment.
-import { loadTemplates, mount, pick, tpl } from "../../lib/templates.js";
+import { loadParts } from "../../lib/load.js";
+import { mount, pick, tpl } from "../../lib/templates.js";
 import { listen } from "../../lib/feed.js";
 import { createGate, loadGate } from "../../components/gate/gate.js";
 import { gateView } from "../../components/gate/view.js";
@@ -16,9 +17,8 @@ export default {
   id: "now",
   /** @param {HTMLElement} container @param {unknown} _data
    * @param {import("../../shell.js").Helpers} helpers */
-  async mount(container, _data, { loadCSS, every, signal }) {
-    loadCSS(import.meta.url, "./style.css", signal);
-    await loadTemplates(new URL("./now.html", import.meta.url).href);
+  async mount(container, _data, { every, signal }) {
+    await loadParts(import.meta.url, "./now.html", "./style.css", signal);
     await loadGate(signal);
     const gate = createGate(signal), waiting = await createWaitingList(signal);
     const page = tpl("tpl-now");

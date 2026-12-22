@@ -1,6 +1,7 @@
 // @ts-check
 // What the models, the router and its clients are set to, and each backend's switch.
-import { loadTemplates, mount, pick, tpl } from "../../lib/templates.js";
+import { loadParts } from "../../lib/load.js";
+import { mount, pick, tpl } from "../../lib/templates.js";
 import { reconcileList, renderRegion } from "../../lib/render.js";
 import { listen } from "../../lib/feed.js";
 import { modelsOf } from "../../lib/status.js";
@@ -106,9 +107,8 @@ export default {
   id: "settings",
   /** @param {HTMLElement} container @param {unknown} _data
    * @param {import("../../shell.js").Helpers} helpers */
-  async mount(container, _data, { loadCSS, signal }) {
-    loadCSS(import.meta.url, "./style.css", signal);
-    await loadTemplates(new URL("./settings.html", import.meta.url).href);
+  async mount(container, _data, { signal }) {
+    await loadParts(import.meta.url, "./settings.html", "./style.css", signal);
     const root = clone("tpl-settings");
     const base = location.origin;
     drawFacts(pick(root, "endpoints"), [["OpenAI", `${base}/v1`], ["Anthropic", `${base}/v1/messages`], ["Typed questions", `${base}/v1/systemone`]], "mono");

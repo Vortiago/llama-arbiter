@@ -1,6 +1,7 @@
 // @ts-check
 // The gate is the graphics card: one model can be on it at a time.
-import { loadCSS, loadTemplates, pick, tpl } from "../../lib/templates.js";
+import { loadParts } from "../../lib/load.js";
+import { pick, tpl } from "../../lib/templates.js";
 import { addressOf } from "../../lib/address.js";
 import { rate, secs } from "../../lib/units.js";
 import { chevrons, dial, ringAngle, ringPath } from "./geometry.js";
@@ -25,8 +26,7 @@ function figure(state, swap) {
 
 /** Before the first createGate. @param {AbortSignal} signal */
 export async function loadGate(signal) {
-  loadCSS(import.meta.url, "./gate.css", signal);
-  await loadTemplates(new URL("./gate.html", import.meta.url).href);
+  await loadParts(import.meta.url, "./gate.html", "./gate.css", signal);
 }
 
 /** A tilted gate stands at an angle, with no figures and no rain in it.
