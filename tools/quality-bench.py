@@ -166,11 +166,20 @@ def gguf_header(path):
         def value(t):
             if t == 8:
                 return string()
-            if t == 9:
-                et, n = take("IQ")
-                vals = [value(et) for _ in range(n)]
-                return vals if n <= 16 else None
-            return take(_SCALAR[t])[0]
+            if t != 9:
+                return take(_SCALAR[t])[0]
+            et, n = take("IQ")
+            if n <= 16:
+                return [value(et) for _ in range(n)]
+            if et == 8:
+                for _ in range(n):
+                    f.seek(take("Q")[0], 1)
+            elif et in _SCALAR:
+                f.seek(n * struct.calcsize("<" + _SCALAR[et]), 1)
+            else:
+                for _ in range(n):
+                    value(et)
+            return None
         if f.read(4) != b"GGUF":
             raise SystemExit(f"{path}: not a GGUF file")
         _, n_tensors, n_kv = take("IQQ")
