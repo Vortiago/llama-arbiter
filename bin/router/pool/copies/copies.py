@@ -21,6 +21,8 @@ class Saved:
     # A short save means the slot holds somebody else. A failed save says
     # nothing about the slot: the cache is still there.
     lost: bool = False
+    last: str | None = None   # the copy this one took the place of
+    unnamed: bool = False     # no pin names the file it wrote
 
 
 class Copies:
@@ -118,15 +120,17 @@ class Copies:
         began = time.time()
         saved = self._write(conv, be, slot, timeout)
         with pool.cv:
-            spent = self._note_saved(conv, be, slot, saved)
-            spent += self.kept.trim(keep=conv)
+            self._note_saved(conv, be, slot, saved)
+            spent = self.kept.trim(keep=conv)
             pool.cv.notify_all()
         # The map vouches for these files on the next run. Written from the
         # signal handler only, a crash or an OOM kill threw away every copy
-        # this run made. A park is rare: 952 in three days. Before the
-        # deletes, so the map never names a file that is gone.
-        if saved.kept or spent:
-            self.kept.save_pins()
+        # this run made. A park is rare: 952 in three days.
+        mapped = bool(saved.kept or spent) and self.kept.save_pins() is not None
+        if saved.last and mapped:
+            spent.append(saved.last)       # the map names the new copy now
+        if saved.unnamed:
+            spent.append(saved.name)
         for gone in spent:
             remove(gone)
         if saved.kept and settle:
@@ -180,24 +184,23 @@ class Copies:
         return saved
 
     def _note_saved(self, conv, be, slot, saved):
-        """Write down in the pin what a save did. Returns the file names to
-        delete: the copy this one replaces, or the file of a save that is not
-        kept. Held under the lock."""
+        """Write down in the pin what a save did. Held under the lock."""
         record = self.pool.pins.get(conv)
-        if not saved.kept or not record:
-            # The copy from an earlier turn stays: it is in the other file,
-            # and it is still a prefix. The slot goes only if no later turn
-            # started while the save ran, which owns the record now.
-            if record and saved.lost and record.get("turns") == saved.turn:
-                record["slot"] = None                # it holds someone else
-            return [saved.name]
-        last = record.get("parked")
-        record["parked"] = saved.name
-        record["bytes"] = saved.written
-        record["parked_at"] = time.time()
-        record["parked_turn"] = saved.turn           # for copy_is_current
-        self.pool.dashboard.note_file("parked", conv, be, slot, saved.written)
-        return [last] if last and last != saved.name else []
+        if saved.kept and record:
+            if record.get("parked") != saved.name:
+                saved.last = record.get("parked")
+            record["parked"] = saved.name
+            record["bytes"] = saved.written
+            record["parked_at"] = time.time()
+            record["parked_turn"] = saved.turn       # for copy_is_current
+            self.pool.dashboard.note_file("parked", conv, be, slot, saved.written)
+            return
+        # The copy from an earlier turn stays: it is in the other file, and it
+        # is still a prefix. The slot goes only if no later turn started while
+        # the save ran: a later turn owns the record now.
+        saved.unnamed = not record or record.get("parked") != saved.name
+        if record and saved.lost and record.get("turns") == saved.turn:
+            record["slot"] = None                    # it holds someone else
 
     def recall(self, conv, be, slot, remove=None):
         """Put a parked cache back on the backend about to serve it. Returns

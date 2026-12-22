@@ -1,4 +1,5 @@
 """A turn that generated away from its reader leaves a copy."""
+import threading
 import unittest
 
 from router.testing import FakeLink, linked, make_pool, pin, with_link
@@ -79,11 +80,26 @@ class ParkAfterGenerating(unittest.TestCase):
         self.assertTrue(self.pool.copies.worker.drain(10.0))
         self.assertEqual(self.pool.pins["a"]["parked"], "a.park")
 
-    def test_the_turn_is_not_over_until_the_copy_has_landed(self):
-        """The copy overwrites the file the next turn restores from.
+    def test_a_stop_waits_for_a_copy_that_a_turn_is_writing(self):
+        """A turn copies the caches in its way itself, not on the worker. The
+        map the stop writes names the copy only once it has landed."""
+        self.pool.pins["a"] = pin("cpu", slot=0)
+        slow = linked(self.pool, FakeLink(written=200_000_000, block=True))
+        turn = threading.Thread(
+            target=self.pool.copies.parks.ensure_parked, args=(self.cpu, "b"))
+        turn.start()
+        self.assertTrue(slow.started.wait(5.0))
+        self.assertFalse(self.pool.copies.worker.drain(0.2))
+        slow.release()
+        self.assertTrue(self.pool.copies.worker.drain(10.0))
+        self.assertEqual(self.pool.pins["a"]["parked"], "a.park")
+        turn.join(5.0)
 
-        Same name, in place - so a turn let go early would restore a half
-        written file. The ticket travels with the job for that reason."""
+    def test_the_turn_is_not_over_until_the_copy_has_landed(self):
+        """The copy replaces the file the next turn restores from.
+
+        A turn let go early would restore the copy of the turn before. The
+        ticket travels with the job for that reason."""
         self.pool.pins["a"] = pin("gpu", slot=0)
         self.pool.waiting.claim_turn("a", "t")
         slow = FakeLink(written=200_000_000, block=True)

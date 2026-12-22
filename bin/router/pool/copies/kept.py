@@ -1,6 +1,7 @@
 """Which copies are kept: what park_budget has room for, and the list the next
 run reads."""
 
+import threading
 from ...identity import last_used, short_key
 
 
@@ -10,10 +11,12 @@ class Kept:
     A save asks for trim and save_pins. At startup Pool.adopt calls
     read_last_run and adopt. The dashboard reads report.
 
-    There is no lock here: see Pool."""
+    The pool's lock guards the pins: see Pool. `_map` puts the writes of the
+    map in the order of the rows they hold."""
 
     def __init__(self, pool):
         self.pool = pool
+        self._map = threading.Lock()     # taken before the pool's lock
 
     def _sweep_order(self, keep=None):
         """The pinned copies in the order park_budget spends them: used most
@@ -122,7 +125,12 @@ class Kept:
         return self.trim()
 
     def save_pins(self):
-        """Write down whose cache each copy holds, for the next run."""
+        """Write down whose cache each copy holds, for the next run. Returns
+        how many, or None when the map could not be written."""
+        with self._map:
+            return self._save_pins()
+
+    def _save_pins(self):
         pool = self.pool
         with pool.cv:
             kept = [{"conv": conv, "file": record["parked"],
@@ -137,5 +145,4 @@ class Kept:
                      # For adopt, which dates a file the last run vouched for.
                      "parked_at": record.get("parked_at")}
                     for conv, record in pool.pins.items() if record.get("parked")]
-        pool.store.write_pins(kept)
-        return len(kept)
+        return len(kept) if pool.store.write_pins(kept) else None

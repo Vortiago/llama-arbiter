@@ -96,11 +96,18 @@ class ParkWorker:
                 self.pool.waiting.finish_turn(conv, ticket)
                 self.jobs.task_done()
 
+    def _idle(self):
+        """No copy is queued, and none is being written: a turn writes the
+        ones in its way itself."""
+        with self.pool.cv:
+            return (self.jobs.unfinished_tasks == 0
+                    and not any(be["saving"] for be in self.pool.backends))
+
     def drain(self, timeout=30.0):
-        """Wait for the queued copies to land. For tests and for shutdown."""
+        """Wait for the copies to land. For tests and for shutdown."""
         end = time.time() + timeout
         while time.time() < end:
-            if self.jobs.unfinished_tasks == 0:
+            if self._idle():
                 return True
             time.sleep(0.01)
-        return self.jobs.unfinished_tasks == 0
+        return self._idle()

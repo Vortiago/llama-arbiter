@@ -1,6 +1,7 @@
 """What a copy costs on disk, and which ones are kept."""
 import shutil
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -138,11 +139,8 @@ class ARefusedParkKeepsTheCopyItHad(unittest.TestCase):
         self.assertNotIn("a.park", self.removed)
 
 
-class ASaveGoesToANewFile(unittest.TestCase):
-    """ext4 writes a file down before close returns when the file was
-    truncated and written again. A save over the last copy waited for that:
-    2 GiB took 6.3 s, and 1.2 s into a new file. A failed save also left no
-    copy at all."""
+class SavesToDisk(unittest.TestCase):
+    """One conversation, saved by a backend that writes real files."""
 
     def setUp(self):
         root = Path(tempfile.mkdtemp())
@@ -183,6 +181,13 @@ class ASaveGoesToANewFile(unittest.TestCase):
 
     def copies(self):
         return sorted(path.name for path in self.store.slots.glob("*.park"))
+
+
+class ASaveGoesToANewFile(SavesToDisk):
+    """ext4 writes a file down before close returns when the file was
+    truncated and written again. A save over the last copy waited for that:
+    2 GiB took 6.3 s, and 1.2 s into a new file. A failed save also left no
+    copy at all."""
 
     def test_no_save_writes_over_a_copy(self):
         for _ in range(4):
@@ -265,3 +270,42 @@ class ACopyIsMeasuredOnTheDisk(unittest.TestCase):
         with_link(self.pool,
                   FakeLink(written=200_000_000)).copies.save_park("a", self.cpu, 0)
         self.assertEqual(self.pool.pins["a"]["bytes"], 200_000_000)
+
+
+class TheMapOnDiskNamesFilesThatExist(SavesToDisk):
+    """The next start deletes a copy that the map does not name."""
+
+    def on_the_next_start(self):
+        """The copy a fresh router finds for the conversation, or None."""
+        fresh = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0}],
+                          store=router.Store(self.store.run), watch=False)
+        fresh.adopt()
+        return fresh.pins["a"]["parked"] if "a" in fresh.pins else None
+
+    def test_the_last_copy_stays_when_the_map_cannot_be_written(self):
+        self.park()
+        self.store.write_pins = lambda rows: False      # a full disk
+        self.assertTrue(self.park())
+        self.assertEqual(self.copies(), ["a.park", "a~2.park"])
+        self.assertEqual(self.on_the_next_start(), "a.park")
+
+    def test_the_newest_map_is_the_one_that_stays(self):
+        """Two saves end together: the first takes its rows, and the second
+        writes before it."""
+        self.park()
+        real, first, go = self.store.write_pins, threading.Event(), threading.Event()
+
+        def write_pins(rows):
+            if not first.is_set():
+                first.set()
+                go.wait(0.5)
+            return real(rows)
+
+        self.store.write_pins = write_pins
+        slow = threading.Thread(target=self.pool.copies.kept.save_pins)
+        slow.start()
+        self.assertTrue(first.wait(5.0))
+        self.park()
+        go.set()
+        slow.join(5.0)
+        self.assertEqual(self.on_the_next_start(), self.pool.pins["a"]["parked"])
