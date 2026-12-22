@@ -1203,13 +1203,13 @@ class TheFirstPoll(EndToEnd):
         spec = self.stub("gpu", 0)
         made = make_pool([spec], watch=True)
         self.pools.append(made)
-        self.assertTrue(made.wait_first_poll(PATIENCE))
+        self.assertTrue(made.watch.wait_first_poll(PATIENCE))
         self.assertTrue(self.backend(made, "gpu")["up"])
 
     def test_without_a_watch_there_is_nothing_to_wait_for(self):
         made = make_pool([self.stub("gpu", 0)], watch=False)
         self.pools.append(made)
-        self.assertTrue(made.wait_first_poll(0.1))
+        self.assertTrue(made.watch.wait_first_poll(0.1))
 
 
 class ADrainedBackendThatRestarts(EndToEnd):
@@ -1244,13 +1244,13 @@ class ADrainedBackendThatRestarts(EndToEnd):
         always comes before the next one."""
         pool = self.pool([self.stub("gpu", 0)], watch=False)
         be = self.backend(pool, "gpu")
-        pool._poll(be)
+        pool.watch.poll(be)
         self.assertTrue(be["up"])
         url = self.serve(pool)
         pool.drain("gpu", deadline=PATIENCE)
         self.gpu.down = True
-        pool._poll(be)
-        pool._poll(be)                    # two misses before down
+        pool.watch.poll(be)
+        pool.watch.poll(be)                    # two misses before down
         self.assertFalse(be["up"])
 
         box = self.start_turn(url, "waiter")

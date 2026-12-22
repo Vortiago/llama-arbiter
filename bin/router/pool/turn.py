@@ -204,7 +204,7 @@ class Turn:
         # its longest question, not by the first one the read pass carries.
         sized = Ask(ask.path, systemone_largest(ask.plan)) if ask.plan else ask
         tokens, images, image_charge = request_cost(
-            sized.body, sized.fields, pool.vision(), pool.tuning)
+            sized.body, sized.fields, pool.watch.vision(), pool.tuning)
         # `tokens` carries reply_tokens of room the client never sent.
         prompt_tokens = max(0, tokens - pool.tuning.reply_tokens)
         largest = pool.largest(ask.path)
@@ -412,9 +412,9 @@ class Turn:
                 serving=settled["name"],
                 slot=(slot if serving is be else pool.pin_slot(conv)),
                 node=be.get("node"),
-                build=pool.read_settings(be).get("build"),
+                build=pool.watch.read_settings(be).get("build"),
                 serving_node=settled.get("node"),
-                serving_build=pool.read_settings(settled).get("build"),
+                serving_build=pool.watch.read_settings(settled).get("build"),
                 fingerprint=client.system_fingerprint,
                 recall_s=round(recall_s, 2) if recall_s is not None else None,
                 handoff_s=round(handoff_s, 2) if handoff_s is not None else None,

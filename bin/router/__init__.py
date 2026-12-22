@@ -24,6 +24,7 @@ The modules, in the order a turn meets them:
     pool.copies     the park, the recall, and which copies are kept
     pool.openings   the opening a new conversation starts from
     pool.handoff    the generate queue, and the move to a generator
+    pool.watch      the poll that says which backend is up, and what it adds up to
     store.files     what that leaves on disk
     backend.link    the one way to a backend
     transport       how any of it reaches a backend

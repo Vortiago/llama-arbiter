@@ -915,12 +915,12 @@ class TheVisionGeometryComesFromTheBackend(unittest.TestCase):
         coarse = dict(router.VISION, patch_size=32)
         pool.backends[0]["vision"] = dict(router.VISION)
         pool.backends[1]["vision"] = coarse
-        self.assertEqual(pool.vision(), [dict(router.VISION), coarse])
+        self.assertEqual(pool.watch.vision(), [dict(router.VISION), coarse])
 
     def test_a_fleet_with_no_mmproj_falls_back_to_the_shipped_one(self):
         pool = make_pool([{"name": "mixnone", "url": "http://mixnone", "pref": 0}],
                          watch=False)
-        self.assertEqual(pool.vision(), [router.VISION])
+        self.assertEqual(pool.watch.vision(), [router.VISION])
 
 
 class FakeLink:
@@ -3720,32 +3720,32 @@ class ASlotRateIsNullUntilOneIsMeasured(unittest.TestCase):
                  "prompt_n": 0}]
 
     def test_the_first_reading_reports_no_rate_at_all(self):
-        self.pool._read_slots(self.be, self.slots(10))
+        self.pool.watch._read_slots(self.be, self.slots(10))
         detail = self.be["slots_detail"][0]
         self.assertIsNone(detail["tg_rate"])
         self.assertIsNone(detail["pp_rate"])
 
     def test_a_rate_appears_once_the_window_has_resolved(self):
-        self.pool._read_slots(self.be, self.slots(10))
+        self.pool.watch._read_slots(self.be, self.slots(10))
         self.be["slot_prev"][0]["since"] -= SANDBOX.tuning.rate_window + 1
-        self.pool._read_slots(self.be, self.slots(30))
+        self.pool.watch._read_slots(self.be, self.slots(30))
         self.assertIsNotNone(self.be["slots_detail"][0]["tg_rate"])
 
     def test_a_backend_total_reads_an_unmeasured_slot_as_nothing(self):
         """tg_live sums the slots, and None does not add."""
-        self.pool._read_slots(self.be, self.slots(10))
+        self.pool.watch._read_slots(self.be, self.slots(10))
         self.assertEqual(self.be["stats"]["tg_live"], 0.0)
 
     def test_a_backend_total_counts_only_the_slots_doing_that_work(self):
         """A slot keeps its last rate once it stops. The live total is what
         runs now: an idle backend reads 0, not the rate of its last turn."""
-        self.pool._read_slots(self.be, self.slots(10))
+        self.pool.watch._read_slots(self.be, self.slots(10))
         self.be["slot_prev"][0]["since"] -= SANDBOX.tuning.rate_window + 1
-        self.pool._read_slots(self.be, self.slots(30))
+        self.pool.watch._read_slots(self.be, self.slots(30))
         self.assertGreater(self.be["stats"]["tg_live"], 0.0)
         idle = self.slots(30)
         idle[0]["is_processing"] = False
-        self.pool._read_slots(self.be, idle)
+        self.pool.watch._read_slots(self.be, idle)
         self.assertGreater(self.be["slots_detail"][0]["tg_rate"], 0.0)
         self.assertEqual(self.be["stats"]["tg_live"], 0.0)
         self.assertEqual(self.be["stats"]["pp_live"], 0.0)
@@ -4236,7 +4236,7 @@ class TheSampleEventKeepsTheLongSeries(unittest.TestCase):
                   cache={"evictions": 2, "checkpoints": 5})
         for i in range(3):
             be["counters"]["tokens_predicted_total"] += 5
-            pool._sample(100.0 + i)
+            pool.watch._sample(100.0 + i)
         got = self.samples()
         self.assertEqual(len(got), 1)
         self.assertEqual(got[0]["counters"]["cpu"]["tokens_predicted_total"], 10.0)
@@ -4252,7 +4252,7 @@ class TheSampleEventKeepsTheLongSeries(unittest.TestCase):
         pool = make_pool([backend("a0", 0), backend("a1", 1)], events=self.log,
                          tuning=tuning, watch=False, model="alpha")
         pool.backends[0].update(up=True)
-        pool._sample(100.0)
+        pool.watch._sample(100.0)
         got = self.samples()[-1]
         self.assertEqual((got["model"], got["up"]), ("alpha", 1))
 
@@ -4262,7 +4262,7 @@ class TheSampleEventKeepsTheLongSeries(unittest.TestCase):
                          watch=False)
         pool.backends[0].update(up=True)
         for i in range(5):
-            pool._sample(100.0 + i)
+            pool.watch._sample(100.0 + i)
         self.assertEqual(self.samples(), [])
 
     def test_a_counter_that_went_backwards_is_a_restart_taken_as_it_stands(self):
@@ -4273,11 +4273,11 @@ class TheSampleEventKeepsTheLongSeries(unittest.TestCase):
                          watch=False)
         be = pool.backends[0]
         be.update(up=True, counters={"tokens_predicted_total": 100.0})
-        pool._sample(100.0)
+        pool.watch._sample(100.0)
         be["counters"]["tokens_predicted_total"] = 200.0
-        pool._sample(101.0)
+        pool.watch._sample(101.0)
         be["counters"]["tokens_predicted_total"] = 5.0     # it restarted
-        pool._sample(102.0)
+        pool.watch._sample(102.0)
         got = self.samples()
         self.assertEqual(got[-1]["counters"]["cpu"]["tokens_predicted_total"],
                          105.0)                            # 100 + 5
@@ -4290,13 +4290,13 @@ class TheSampleEventKeepsTheLongSeries(unittest.TestCase):
         pool = make_pool([backend("cpu", 0)], events=self.log, watch=False)
         be = pool.backends[0]
         be.update(up=True, slots_detail=[{"phase": "reading", "tg_rate": None}])
-        pool._sample(100.0)
-        pool.history.push(pool.backends, 100.0)
+        pool.watch._sample(100.0)
+        pool.watch.history.push(pool.backends, 100.0)
         be["slots_detail"] = [{"phase": "generating", "tg_rate": 10.0}]
-        pool._sample(105.0)
-        pool.history.push(pool.backends, 105.0)
-        charge = pool.sample_charge["cpu"]
-        hist = pool.history.rows["cpu"]["cur"]
+        pool.watch._sample(105.0)
+        pool.watch.history.push(pool.backends, 105.0)
+        charge = pool.watch.sample_charge["cpu"]
+        hist = pool.watch.history.rows["cpu"]["cur"]
         self.assertEqual((charge["read"], charge["gen"]), (5.0, 0.0))
         self.assertEqual((hist["read"], hist["gen"]), (5.0, 0.0))
 
@@ -4331,7 +4331,7 @@ class TheUpTransitionNamesTheBuild(unittest.TestCase):
                          events=self.log, watch=False)
         be = pool.backends[0]
         be.update(n_ctx=150000, node=1)
-        pool._note_up(be)
+        pool.watch._note_up(be)
         up = [r for r in self.rows() if r["event"] == "up"][0]
         self.assertEqual(up["backend"], "cpu")
         self.assertEqual(up["build"], "11465 (971a0d3d1)")
@@ -4344,7 +4344,7 @@ class TheUpTransitionNamesTheBuild(unittest.TestCase):
                          store=self.store, events=self.log, watch=False)
         be = pool.backends[0]
         be["cache"] = {"last_error": "CUDA error: out of memory"}
-        pool._note_down(be)
+        pool.watch._note_down(be)
         self.assertEqual(be["down_reason"], "CUDA error: out of memory")
         row = next(r for r in pool.status()["backends"] if r["name"] == "cpu")
         self.assertEqual(row["down_reason"], "CUDA error: out of memory")
@@ -4354,7 +4354,7 @@ class TheUpTransitionNamesTheBuild(unittest.TestCase):
                          store=self.store, events=self.log, watch=False)
         be = pool.backends[0]
         be.update(node=1, cache={"last_error": "CUDA error: out of memory"})
-        pool._note_down(be)
+        pool.watch._note_down(be)
         down = [r for r in self.rows() if r["event"] == "down"][0]
         self.assertEqual(down["backend"], "cpu")
         self.assertEqual(down["node"], 1)
@@ -4367,9 +4367,9 @@ class TheUpTransitionNamesTheBuild(unittest.TestCase):
                          store=self.store, events=self.log, watch=False)
         be = pool.backends[0]
         be["cache"] = {"last_error": "CUDA error: out of memory"}
-        pool._note_down(be)
+        pool.watch._note_down(be)
         be["cache"] = {"last_error": "failed to allocate a buffer"}
-        pool._note_down_reason(be)
+        pool.watch._note_down_reason(be)
         self.assertEqual(be["down_reason"], "failed to allocate a buffer")
         self.assertEqual([r for r in self.rows() if r["event"] == "down"][0]
                          ["reason"], "CUDA error: out of memory")
@@ -4392,7 +4392,7 @@ class TheCheckpointLineIsCountedNotLogged(unittest.TestCase):
         events = router.EventLog(directory=logdir, on=True)
         pool = make_pool([backend("cpu", 0)], store=store, events=events,
                          watch=False)
-        pool._read_cache(pool.backends[0])
+        pool.watch._read_cache(pool.backends[0])
         events.flush()
         self.assertEqual(pool.backends[0]["cache"]["checkpoints"], 1)
         rows = [json.loads(line)
@@ -4722,7 +4722,7 @@ class WhatIsLeftToRead(unittest.TestCase):
 
     def detail(self, **over):
         pool = self.pool()
-        pool._read_slots(pool.backends[0], [self.raw(**over)])
+        pool.watch._read_slots(pool.backends[0], [self.raw(**over)])
         return pool.backends[0]["slots_detail"][0]
 
     def test_the_three_parts_add_up_to_the_prompt(self):
@@ -4749,7 +4749,7 @@ class WhatIsLeftToRead(unittest.TestCase):
         slot = self.raw()
         del slot["n_prompt_tokens_total"]
         pool = self.pool()
-        pool._read_slots(pool.backends[0], [slot])
+        pool.watch._read_slots(pool.backends[0], [slot])
         row = pool.backends[0]["slots_detail"][0]
         self.assertEqual(row["cached"], 88824)
         self.assertGreaterEqual(row["prompt"], 0)
@@ -7093,14 +7093,14 @@ class WhatEachBackendWasStartedWith(unittest.TestCase):
                 pool = make_pool([{"name": "cpu", "url": "http://cpu",
                                      "pref": 0}], watch=False)
                 be = pool.backends[0]
-                self.assertEqual(pool.read_settings(be)["n_batch"], 2048)
+                self.assertEqual(pool.watch.read_settings(be)["n_batch"], 2048)
 
                 log.rename(run / "cpu.log.prev")
                 fresh = self.HEAD.replace("n_batch               = 2048",
                                           "n_batch               = 512")
                 log.write_text(fresh + "filler\n" * 200)   # larger than before
                 self.assertGreater(log.stat().st_size, len(self.HEAD))
-                self.assertEqual(pool.read_settings(be)["n_batch"], 512)
+                self.assertEqual(pool.watch.read_settings(be)["n_batch"], 512)
             finally:
                 SANDBOX.store = was
 
@@ -7119,26 +7119,26 @@ class RatesCanBeReset(unittest.TestCase):
 
     def test_nothing_is_subtracted_before_a_reset(self):
         counters = {"prompt_tokens_total": 900.0, "prompt_seconds_total": 30.0}
-        self.assertEqual(self.pool.since_reset(self.cpu, counters), counters)
+        self.assertEqual(self.pool.watch.since_reset(self.cpu, counters), counters)
 
     def test_a_reset_makes_the_counters_start_from_now(self):
-        self.pool.reset_rates({"prompt_tokens_total": 900.0,
+        self.pool.watch.reset_rates({"prompt_tokens_total": 900.0,
                                "prompt_seconds_total": 30.0})
         later = {"prompt_tokens_total": 1500.0, "prompt_seconds_total": 50.0}
-        seen = self.pool.since_reset(self.cpu, later)
+        seen = self.pool.watch.since_reset(self.cpu, later)
         self.assertEqual(seen["prompt_tokens_total"], 600.0)
         self.assertEqual(seen["prompt_seconds_total"], 20.0)
 
     def test_a_counter_that_went_backwards_starts_again(self):
         """The backend restarted, so its counters did too."""
-        self.pool.reset_rates({"prompt_tokens_total": 900.0})
-        seen = self.pool.since_reset(self.cpu, {"prompt_tokens_total": 10.0})
+        self.pool.watch.reset_rates({"prompt_tokens_total": 900.0})
+        seen = self.pool.watch.since_reset(self.cpu, {"prompt_tokens_total": 10.0})
         self.assertEqual(seen["prompt_tokens_total"], 10.0)
 
     def test_it_says_when_the_count_started(self):
-        self.assertIsNone(self.pool.rates_since)
-        self.pool.reset_rates({})
-        self.assertIsNotNone(self.pool.rates_since)
+        self.assertIsNone(self.pool.watch.rates_since)
+        self.pool.watch.reset_rates({})
+        self.assertIsNotNone(self.pool.watch.rates_since)
 
 
 class ARateNeedsEnoughToDivideBy(unittest.TestCase):

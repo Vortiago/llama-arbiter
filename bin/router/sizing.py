@@ -3,7 +3,7 @@
 import base64, math, struct
 from .settings import Tuning
 
-# Printed under "vision hparams" at load. Pool.vision() reads the real value.
+# Printed under "vision hparams" at load. Watch.vision() reads the real value.
 VISION = {"patch_size": 16, "n_merge": 2,
           "image_min_pixels": 8192, "image_max_pixels": 4194304}
 

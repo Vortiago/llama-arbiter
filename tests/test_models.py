@@ -206,7 +206,7 @@ class ABackendOfAnotherModelIsOutOfService(unittest.TestCase):
                            store=router.Store(Room.make(self)),
                            link=ReportingLink({"b0": alias}), watch=False,
                            model=model)
-        made._poll(made.backends[0])
+        made.watch.poll(made.backends[0])
         return made, made.backends[0]
 
     def test_the_model_the_table_names_comes_up(self):
@@ -224,7 +224,7 @@ class ABackendOfAnotherModelIsOutOfService(unittest.TestCase):
     def test_a_backend_that_was_up_goes_down_at_once(self):
         pool, be = self.pool("alpha", "alpha")
         pool.link.aliases["b0"] = "beta"
-        pool._poll(be)
+        pool.watch.poll(be)
         self.assertFalse(be["up"])
 
     def test_one_unnamed_model_takes_whatever_the_backend_reports(self):

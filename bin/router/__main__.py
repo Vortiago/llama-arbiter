@@ -121,7 +121,7 @@ if __name__ == "__main__":
     # Before the first poll every backend looks down, and a turn got 503.
     # A backend that does not answer costs its /props deadline here.
     for pool in MODELS.pools.values():
-        pool.wait_first_poll(60)
+        pool.watch.wait_first_poll(60)
     print(f"[router] listening on {args.host}:{args.port}", flush=True)
     server = Server((args.host, args.port), Handler)
     server.pool = POOL
