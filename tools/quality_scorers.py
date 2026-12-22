@@ -96,9 +96,10 @@ def sandbox_works():
 
 
 def answer_line(text):
-    """The text after the last `ANSWER:`, or None."""
-    m = re.findall(r"ANSWER:\s*(.+)", text)
-    return m[-1].strip() if m else None
+    """The text after the last `ANSWER:`, or None. Case and markup around
+    the tag (`**ANSWER**:`, `**Answer:**`) do not count."""
+    m = re.findall(r"ANSWER[*_`]*\s*[:：]\s*(.+)", text, re.I)
+    return m[-1].strip().lstrip("* ") if m else None
 
 
 def _norm_answer(s):
@@ -134,7 +135,7 @@ def tagged(text, tags):
     alt = "|".join(re.escape(t) for t in tags)
     out = []
     for line in text.splitlines():
-        m = re.match(rf"^[*_`\-\s]*(?:{alt})\s*[:：]\s*(.+)$", line.strip(), re.I)
+        m = re.match(rf"^[*_`\-\s]*(?:{alt})[*_`\s]*[:：]\s*(.+)$", line.strip(), re.I)
         if m:
             out.append(m.group(1).strip().strip("*`_ ."))
     return out
