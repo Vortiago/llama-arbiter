@@ -6,6 +6,7 @@ docs/QUALITY.md says what the judge rates and how.
 import json
 import random
 import re
+import statistics
 from pathlib import Path
 
 RUBRIC_DIR = Path(__file__).resolve().parent / "quality-tasks" / "rubrics"
@@ -215,30 +216,14 @@ def bradley_terry(games, iterations=10000):
     return p
 
 
-def _ranks(xs):
-    order = sorted(range(len(xs)), key=lambda i: xs[i])
-    r = [0.0] * len(xs)
-    i = 0
-    while i < len(order):
-        j = i
-        while j + 1 < len(order) and xs[order[j + 1]] == xs[order[i]]:
-            j += 1
-        for k in range(i, j + 1):
-            r[order[k]] = (i + j) / 2
-        i = j + 1
-    return r
-
-
 def spearman(xs, ys):
     """Rank correlation with average ranks for ties; None if it is not defined."""
     if len(xs) < 3:
         return None
-    rx, ry = _ranks(xs), _ranks(ys)
-    mx, my = sum(rx) / len(rx), sum(ry) / len(ry)
-    sxy = sum((a - mx) * (b - my) for a, b in zip(rx, ry))
-    sxx = sum((a - mx) ** 2 for a in rx)
-    syy = sum((b - my) ** 2 for b in ry)
-    return sxy / (sxx * syy) ** 0.5 if sxx and syy else None
+    try:
+        return statistics.correlation(xs, ys, method="ranked")
+    except statistics.StatisticsError:
+        return None
 
 
 def _read_verdicts(path):
