@@ -98,10 +98,11 @@ class Card:
             raise ValueError(f"no model {want!r}")
         with self.cv:
             queue = want or self.loaded
-            arrived = time.monotonic()
+            came = arrived = time.monotonic()
             # A retry of a request whose client left within a turn keeps the
-            # first try's place.
-            self.left = {k: v for k, v in self.left.items() if arrived - v[1] < self.turn}
+            # first try's place. A swap that failed before it came is still
+            # no answer to it.
+            self.left = {k: v for k, v in self.left.items() if came - v[1] < self.turn}
             if key is not None and key in self.left:
                 arrived = self.left.pop(key)[0]
             bisect.insort(self.waiting[queue], arrived)
@@ -112,7 +113,7 @@ class Card:
                             self.left[key] = (arrived, time.monotonic())
                         raise ClientGone()
                     fail = self.failed.get(want)
-                    if fail and arrived <= fail[0]:
+                    if fail and came <= fail[0]:
                         raise SwapFailed(fail[1])
                     now = time.monotonic()
                     deadline = self._deadline()
