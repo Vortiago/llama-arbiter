@@ -10,6 +10,7 @@ import json
 import os
 import re
 import resource
+import secrets
 import signal
 import subprocess
 import sys
@@ -47,8 +48,14 @@ def _limits(timeout):
 def run_sandboxed(runner, files, timeout=30):
     """Run the Python source `runner` with each of `files` (strings) written
     to a file and passed as an argument, in a fresh directory with no network
-    and nothing else writable. Return the JSON value of the last line it
-    prints, or None if it fails, prints none, or runs past `timeout` s."""
+    and nothing else writable. The runner hands back its result with
+    `_result(value)`. Return the last such value, or None if it fails, gives
+    none, or runs past `timeout` s. What the code prints itself is never the
+    result: each run marks its result lines with a new random tag."""
+    mark = f"@@result-{secrets.token_hex(8)}@@ "
+    runner = ("def _result(v):\n    import json, sys\n"
+              f"    sys.stdout.write({mark!r} + json.dumps(v) + '\\n')\n"
+              "    sys.stdout.flush()\n" + runner)
     with tempfile.TemporaryDirectory(prefix="quality-") as d:
         paths = []
         for i, content in enumerate([runner, *files]):
@@ -74,10 +81,10 @@ def run_sandboxed(runner, files, timeout=30):
                     os.killpg(p.pid, signal.SIGKILL)
                 except ProcessLookupError:
                     pass
+        with open(out_path, errors="replace") as f:
+            found = [ln[len(mark):] for ln in f.read().splitlines() if ln.startswith(mark)]
         try:
-            with open(out_path, errors="replace") as f:
-                lines = f.read().strip().splitlines()
-            return json.loads(lines[-1])
+            return json.loads(found[-1])
         except (ValueError, IndexError):
             return None
 
@@ -85,7 +92,7 @@ def run_sandboxed(runner, files, timeout=30):
 def sandbox_works():
     """Whether run_sandboxed can run code here. A bench run checks this
     first: a broken sandbox would score every code task 0."""
-    return run_sandboxed("import json\nprint(json.dumps('ok'))", []) == "ok"
+    return run_sandboxed("_result('ok')", []) == "ok"
 
 
 def answer_line(text):
@@ -201,14 +208,16 @@ exec(open(sys.argv[2]).read())
 _SRC = open(sys.argv[3]).read()
 _orig = types.ModuleType("_orig")
 exec(open(sys.argv[4]).read(), _orig.__dict__)
-exec(_SRC)
+# The reply is imported, not run as a script: its `__main__` block stays out.
+_ns = dict(globals(), __name__="solution")
+exec(_SRC, _ns)
 res = []
 for chk in json.load(open(sys.argv[5])):
     try:
-        res.append(bool(eval(chk)))
+        res.append(bool(eval(chk, _ns)))
     except Exception:
         res.append(False)
-print(json.dumps(res))
+_result(res)
 '''
 
 
@@ -218,13 +227,16 @@ def score_checks(sc, text):
         return 0.0
     res = run_sandboxed(CHECK_RUNNER, [PRELUDE, sc.get("setup", ""), src, sc.get("source", ""),
                                        json.dumps(sc["checks"])], sc.get("timeout", 30))
-    return sum(res) / len(res) if res else 0.0
+    if not (isinstance(res, list) and len(res) == len(sc["checks"])
+            and all(isinstance(r, bool) for r in res)):
+        return 0.0
+    return sum(res) / len(res)
 
 
 # argv: module under test, the reply's tests. Prints [tests, failures].
 MUTANT_RUNNER = r'''
 import sys, json
-ns = {}
+ns = {"__name__": "solution"}
 exec(open(sys.argv[1]).read(), ns)
 exec(open(sys.argv[2]).read(), ns)
 fails = 0
@@ -236,7 +248,7 @@ for k, v in list(ns.items()):
             v()
         except Exception:
             fails += 1
-print(json.dumps([n, fails]))
+_result([n, fails])
 '''
 
 
