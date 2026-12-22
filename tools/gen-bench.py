@@ -194,8 +194,12 @@ def head_tokens(url, text, target):
 
 
 def build_prompts(url, long_file, long_tokens, edit_file):
-    long_text = head_tokens(url, pathlib.Path(long_file).read_text(errors="replace"), long_tokens)
-    edit_text = head_tokens(url, pathlib.Path(edit_file).read_text(errors="replace"), 1200)
+    def code(path, tokens):
+        # A cut mid-line still closes its fence on a line of its own.
+        text = head_tokens(url, pathlib.Path(path).read_text(errors="replace"), tokens)
+        return text if text.endswith("\n") else text + "\n"
+    long_text = code(long_file, long_tokens)
+    edit_text = code(edit_file, 1200)
     asks = {
         "code": "Write a Python module that parses an nginx access log from stdin and prints the ten "
                 "slowest request paths with their p50 and p99 latency. Use only the standard library, "
