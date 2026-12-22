@@ -278,6 +278,14 @@ class Run(unittest.TestCase):
         stub.close()
         self.assertEqual([b["model"] for b in stub.bodies], ["m", "m", "n", "n"])
 
+    def test_rows_of_another_effort_in_the_file_do_not_skip_a_run(self):
+        stub = Stub(good)
+        self.run_bench(stub, effort={"reasoning_effort": "high"})
+        self.run_bench(stub, effort={"reasoning_effort": "low"})
+        self.run_bench(stub, effort={"reasoning_effort": "low"})
+        stub.close()
+        self.assertEqual([b["reasoning_effort"] for b in stub.bodies], ["high", "high", "low", "low"])
+
     def test_a_length_cut_off_is_recorded(self):
         stub = Stub(lambda body: ("ANSWER: 4", "length"))
         self.run_bench(stub)
@@ -371,6 +379,11 @@ class Report(unittest.TestCase):
         rs = [row("m", "a", 0, 0.0, error="boom"), row("m", "a", 0, 1.0)]
         [line] = bench.summarize(rs, by="category")
         self.assertEqual((line["mean"], line["n"], line["errors"]), (1.0, 1, 0))
+
+    def test_a_row_of_another_effort_is_another_task_run(self):
+        rs = [row("m", "a", 0, 1.0, effort={"reasoning_effort": "high"}), row("m", "a", 0, 0.0, effort={})]
+        [line] = bench.summarize(rs, by="category")
+        self.assertEqual((line["n"], line["mean"]), (2, 0.5))
 
     def test_groups_per_model_set_and_category(self):
         rs = [row("m", "a", 0, 1.0), row("m", "p", 0, 0.5, category="pm"), row("n", "a", 0, 0.0)]
