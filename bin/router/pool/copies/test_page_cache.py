@@ -92,6 +92,31 @@ class ASlotFileLeavesThePageCache(unittest.TestCase):
         self.assertIs(self.pool.generate_queue.hand_off("c", self.cpu, 1000), self.gpu)
         self.assertEqual(self.store.settled, [("c.park", ["save", "restore"])])
 
+    def test_every_restore_holds_the_write_downs_back(self):
+        """A recall, an opening and a hand-off each read the disk that the
+        write down of the last save would use."""
+        held = []
+        restore = self.post.restore
+
+        def watched(*args, **kwargs):
+            held.append(self.store.loads)
+            return restore(*args, **kwargs)
+
+        self.post.restore = watched
+        self.pool.pins["c"] = pin("gpu", slot=0, parked="c.park")
+        self.assertTrue(self.pool.copies.recall("c", self.cpu, 1))
+        self.assertTrue(self.pool.openings.shelf.load("k" * 16, "base-k.park",
+                                                      self.cpu, 0))
+        self.pool.tuning = replace(self.pool.tuning, handoff=True)
+        self.cpu.update(prefill=True, generate=False)
+        self.gpu.update(prefill=False, generate=True)
+        self.pool.pins["d"] = pin("cpu", slot=0, inflight=True)
+        self.cpu["busy"] = 1
+        self.assertIs(self.pool.generate_queue.hand_off("d", self.cpu, 1000),
+                      self.gpu)
+        self.assertEqual(held, [1, 1, 1])
+        self.assertEqual(self.store.loads, 0)
+
     def test_a_failed_save_settles_nothing(self):
         self.post.fail_on = "save"
         self.pool.pins["c"] = pin("cpu", slot=0)

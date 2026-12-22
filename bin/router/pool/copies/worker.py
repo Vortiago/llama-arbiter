@@ -24,7 +24,7 @@ class ParkWorker:
         """Copy a cache out of a backend that cannot read it, on a worker: the
         copy runs to gigabytes and the client already has its reply.
         `parking` reserves the record before this returns. The turn ticket
-        goes with the job, because the copy overwrites the file the next turn
+        goes with the job, because the copy replaces the file the next turn
         restores from. Returns False, with the ticket still the caller's,
         when there is nothing to copy."""
         pool = self.pool
@@ -96,11 +96,18 @@ class ParkWorker:
                 self.pool.waiting.finish_turn(conv, ticket)
                 self.jobs.task_done()
 
+    def _idle(self):
+        """No copy is queued, and none is being written: a turn writes the
+        ones in its way itself."""
+        with self.pool.cv:
+            return (self.jobs.unfinished_tasks == 0
+                    and not any(be["saving"] for be in self.pool.backends))
+
     def drain(self, timeout=30.0):
-        """Wait for the queued copies to land. For tests and for shutdown."""
+        """Wait for the copies to land. For tests and for shutdown."""
         end = time.time() + timeout
         while time.time() < end:
-            if self.jobs.unfinished_tasks == 0:
+            if self._idle():
                 return True
             time.sleep(0.01)
-        return self.jobs.unfinished_tasks == 0
+        return self._idle()

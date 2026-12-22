@@ -54,6 +54,7 @@ class SettlingAFile(unittest.TestCase):
         for target, name, value in ((os, "fdatasync", fdatasync),
                                     (os, "posix_fadvise", fadvise),
                                     (os, "POSIX_FADV_DONTNEED", DONTNEED),
+                                    (router.store.files, "SETTLE_AFTER", 0.05),
                                     (router.store.files, "CAN_DROP_PAGES", True)):
             patcher = mock.patch.object(target, name, value, create=True)
             patcher.start()
@@ -98,6 +99,32 @@ class SettlingAFile(unittest.TestCase):
         self.assertTrue(self.done.wait(10.0))
         self.assertEqual([call[0] for call in self.calls],
                          ["fdatasync", "fadvise"])
+
+    def test_a_write_down_waits_for_a_load(self):
+        """Both use one disk. A 2 GiB load took 4.0 s, and 6.6 s beside the
+        write down of the copy saved just before it."""
+        (self.store.slots / "c.park").write_bytes(b"x" * 4096)
+        with self.store.loading():
+            self.store.settle("c.park")
+            self.assertFalse(self.done.wait(0.3))
+            self.assertEqual(self.calls, [])
+        self.assertTrue(self.done.wait(10.0))
+
+    def test_a_write_down_waits_for_the_load_that_follows_the_save(self):
+        """The load starts just after the save has returned."""
+        (self.store.slots / "c.park").write_bytes(b"x" * 4096)
+        self.store.settle("c.park")
+        with self.store.loading():
+            self.assertFalse(self.done.wait(0.3))
+            self.assertEqual(self.calls, [])
+        self.assertTrue(self.done.wait(10.0))
+
+    def test_a_load_that_fails_lets_the_write_down_go(self):
+        (self.store.slots / "c.park").write_bytes(b"x" * 4096)
+        with self.assertRaises(OSError), self.store.loading():
+            raise OSError("backend said no")
+        self.store.settle("c.park")
+        self.assertTrue(self.done.wait(10.0))
 
     def test_where_the_os_cannot_drop_pages_it_does_nothing(self):
         """macOS has no posix_fadvise. A settle that tried printed an error

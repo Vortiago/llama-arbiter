@@ -353,6 +353,8 @@ class Turn:
             # move it, so nothing waits for a generator on its behalf.
             pool.dashboard.note_stage(conv, "prefill", be["name"], slot, work,
                             stays=bool(ask.plan) or one_call)
+            if not pool.copies.parks.wait_for_copy(conv, client.alive):
+                raise Gone("while its copy was written")
             pool.copies.parks.ensure_parked(be, conv)
             pool.slots.take_slot(be, slot, conv)
             if pool.copies.forget_stale_park(conv, cuts):

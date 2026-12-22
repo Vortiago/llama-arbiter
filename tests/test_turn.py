@@ -1414,6 +1414,61 @@ class ACpuGeneratesOnlyTypedTurns(unittest.TestCase):
                          "the wait outlived the handoff")
 
 
+class ATurnWaitsForTheCopyOfItsOwnConversation(unittest.TestCase):
+    """Another turn took this conversation's slot and is writing its cache to
+    a new file. The recall wants that file: the one before it is a turn older,
+    and it is deleted when the save ends."""
+
+    def setUp(self):
+        self.pool = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0}])
+        self.pool.backends[0].update(up=True, n_ctx=150000, slots=2)
+        self.pool.pins["c1"] = dict(parked_copy("c1.park"), backend="cpu",
+                                    slot=0, turns=2, parked_turn=1,
+                                    tokens=90000)
+        self.go, self.saving = threading.Event(), threading.Event()
+        save = self.pool.link.save
+
+        def slow(*args, **kwargs):
+            self.saving.set()
+            self.go.wait(10.0)
+            return save(*args, **kwargs)
+
+        self.pool.link.save = slow
+        other = threading.Thread(target=self.pool.copies.parks.ensure_parked,
+                                 args=(self.pool.backends[0], "c2"))
+        other.start()
+        self.addCleanup(other.join, 10.0)
+        self.addCleanup(self.go.set)
+        self.assertTrue(self.saving.wait(5.0))
+
+    def start(self, client):
+        turn = threading.Thread(target=self.pool.turn, daemon=True, args=(
+            router.Ask("/v1/chat/completions", prompt(10), "c1"), client))
+        turn.start()
+        return turn
+
+    def test_it_recalls_the_copy_that_was_being_written(self):
+        turn = self.start(FakeClient())
+        turn.join(0.3)
+        self.assertNotIn("restore", self.pool.link.ops())
+        self.go.set()
+        turn.join(10.0)
+        self.assertFalse(turn.is_alive())
+        self.assertEqual([call for call in self.pool.link.calls
+                          if call[0] == "restore"],
+                         [("restore", "cpu", "c1~2.park")])
+
+    def test_a_client_that_leaves_ends_the_wait(self):
+        client = FakeClient()
+        turn = self.start(client)
+        turn.join(0.3)
+        self.assertTrue(turn.is_alive(), "it did not wait")
+        client._alive = False
+        turn.join(5.0)
+        self.assertFalse(turn.is_alive())
+        self.assertNotIn("restore", self.pool.link.ops())
+
+
 class ASecondConversationIsReadWhileTheFirstWaitsToGenerate(unittest.TestCase):
     """The gpu is busy with another reply, and a chat turn read on the one
     cpu slot waits for it. The next conversation's prompt is read on that

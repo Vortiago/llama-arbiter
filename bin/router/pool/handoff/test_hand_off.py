@@ -241,7 +241,7 @@ class HandOff(unittest.TestCase):
         """And leaves the reader holding it. A save the backend refused says
         nothing about the slot: the cache is still sitting in it."""
         self.assertIs(self.go(self.mover(fail_on="save")), self.cpu)
-        self.assertEqual(self.removed, [])
+        self.assertEqual(self.removed, ["a.park"], "the half-written file")
         self.assertIsNone(self.pool.pins["a"]["parked"])
         self.assertEqual(self.pool.pins["a"]["slot"], 0,
                          "it forgot a cache that never moved")

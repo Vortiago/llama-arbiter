@@ -28,6 +28,19 @@ class Parks:
                 and not copy_is_current(p)
                 and worth_keeping(p, self.pool.tuning)]
 
+    def wait_for_copy(self, conv, alive=None):
+        """Wait while another turn's save of this conversation runs: a recall
+        wants the file it writes, and the save deletes the one before it.
+        Called with the turn open, so no other save starts after this.
+        Returns False when the client left first."""
+        pool = self.pool
+        with pool.cv:
+            while (pool.pins.get(conv) or {}).get("parking"):
+                if alive and not alive():
+                    return False
+                pool.cv.wait(1.0)
+        return True
+
     def ensure_parked(self, be, skip_conv, remove=None):
         """Copy every cache on this backend to disk before a request lands. A
         save reads a slot, so it only works while the cache is still in one.

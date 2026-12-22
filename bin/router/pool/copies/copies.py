@@ -21,7 +21,8 @@ class Saved:
     # A short save means the slot holds somebody else. A failed save says
     # nothing about the slot: the cache is still there.
     lost: bool = False
-    refused: bool = False
+    last: str | None = None   # the copy this one took the place of
+    unnamed: bool = False     # no pin names the file it wrote
 
 
 class Copies:
@@ -117,18 +118,21 @@ class Copies:
         """The save itself. save_park owns the claim on the slot."""
         pool = self.pool
         began = time.time()
-        saved = self._write(conv, be, slot, remove, timeout)
+        saved = self._write(conv, be, slot, timeout)
         with pool.cv:
             self._note_saved(conv, be, slot, saved)
             spent = self.kept.trim(keep=conv)
             pool.cv.notify_all()
-        for gone in spent:
-            remove(gone)
         # The map vouches for these files on the next run. Written from the
         # signal handler only, a crash or an OOM kill threw away every copy
         # this run made. A park is rare: 952 in three days.
-        if saved.kept or spent:
-            self.kept.save_pins()
+        mapped = bool(saved.kept or spent) and self.kept.save_pins() is not None
+        if saved.last and mapped:
+            spent.append(saved.last)       # the map names the new copy now
+        if saved.unnamed:
+            spent.append(saved.name)
+        for gone in spent:
+            remove(gone)
         if saved.kept and settle:
             pool.store.settle(saved.name)
         pool.events.write("park", conv=short_key(conv), backend=be["name"],
@@ -140,7 +144,17 @@ class Copies:
                   f"slot {slot}", flush=True)
         return saved.kept
 
-    def _write(self, conv, be, slot, remove, timeout):
+    @staticmethod
+    def _new_name(conv, record):
+        """The one of a conversation's two file names that its copy does not
+        have. ext4 writes a file down before close returns when the file was
+        truncated and written again, so a save over the last copy waited for
+        the disk. file_safe makes no "~", so no key can be the second name."""
+        name = conv + ".park"
+        taken = record and record.get("parked") == name
+        return conv + "~2.park" if taken else name
+
+    def _write(self, conv, be, slot, timeout):
         """Have the backend write the slot to disk, and look at what it
         wrote. Returns a Saved."""
         pool = self.pool
@@ -148,7 +162,8 @@ class Copies:
         # the conversation's next turn can start inside that window.
         with pool.cv:
             record = pool.pins.get(conv)
-            saved = Saved(conv + ".park", record.get("turns") if record else None)
+            saved = Saved(self._new_name(conv, record),
+                          record.get("turns") if record else None)
         try:
             answer = pool.link.save(be, slot, saved.name, timeout) or {}
             # Ask the disk. Without
@@ -163,9 +178,7 @@ class Copies:
                 saved.lost = True
                 print(f"[router] {short_key(conv)} was gone from {be['name']} "
                       f"slot {slot}, nothing to park", flush=True)
-                remove(saved.name)
         except Exception as err:
-            saved.refused = True
             print(f"[router] {short_key(conv)} park failed on {be['name']}: "
                   f"{err}", flush=True)
         return saved
@@ -173,24 +186,20 @@ class Copies:
     def _note_saved(self, conv, be, slot, saved):
         """Write down in the pin what a save did. Held under the lock."""
         record = self.pool.pins.get(conv)
-        if not record:
-            return
-        # Only if no later turn started while the save ran. A later turn owns
-        # the record and its slot now.
-        mine = record.get("turns") == saved.turn
-        if saved.kept:
+        if saved.kept and record:
+            if record.get("parked") != saved.name:
+                saved.last = record.get("parked")
             record["parked"] = saved.name
             record["bytes"] = saved.written
             record["parked_at"] = time.time()
             record["parked_turn"] = saved.turn       # for copy_is_current
             self.pool.dashboard.note_file("parked", conv, be, slot, saved.written)
-        elif not saved.refused and mine:
-            record["parked"] = None
-            record["bytes"] = 0
-        # A refused call keeps the copy it had: the file is still on disk and
-        # still a prefix. Clearing it orphaned the file, off the budget sweep
-        # and off the max_pins eviction.
-        if saved.lost and mine:
+            return
+        # The copy from an earlier turn stays: it is in the other file, and it
+        # is still a prefix. The slot goes only if no later turn started while
+        # the save ran: a later turn owns the record now.
+        saved.unnamed = not record or record.get("parked") != saved.name
+        if record and saved.lost and record.get("turns") == saved.turn:
             record["slot"] = None                    # it holds someone else
 
     def recall(self, conv, be, slot, remove=None):
@@ -217,7 +226,8 @@ class Copies:
 
         began = time.time()
         try:
-            pool.link.restore(be, target_slot, name)
+            with pool.store.loading():
+                pool.link.restore(be, target_slot, name)
         except Exception as err:
             print(f"[router] {short_key(conv)} recall failed on {be['name']}: {err}",
                   flush=True)

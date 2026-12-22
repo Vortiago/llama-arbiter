@@ -40,7 +40,8 @@ class Shelf:
         pool = self.pool
         began = time.time()
         try:
-            pool.link.restore(be, slot, name)
+            with pool.store.loading():
+                pool.link.restore(be, slot, name)
         except Exception as err:
             print(f"[router] opening {key[:8]} failed to load on "
                   f"{be['name']}: {err}", flush=True)

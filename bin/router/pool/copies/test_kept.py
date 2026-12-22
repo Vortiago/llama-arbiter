@@ -1,6 +1,7 @@
 """What a copy costs on disk, and which ones are kept."""
 import shutil
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -90,9 +91,9 @@ class TheStripShowsTheRoutersSweep(unittest.TestCase):
 class ARefusedParkKeepsTheCopyItHad(unittest.TestCase):
     """Three outcomes, not two.
 
-    A save that comes back short means the slot holds somebody else, so the
-    copy is gone. A save the backend refuses says nothing about the slot and
-    nothing about the file, which is still on disk and is still a prefix of
+    A save that comes back short means the slot holds somebody else. A save
+    the backend refuses says nothing about the slot. Neither touches the copy
+    from an earlier turn, which is still on disk and is still a prefix of
     this conversation. Forgetting it there left the file orphaned - off the
     PARK_BUDGET sweep and off MAX_PINS eviction, eating the cap uncounted
     until a restart - while the conversation re-read its whole prompt. One
@@ -121,7 +122,7 @@ class ARefusedParkKeepsTheCopyItHad(unittest.TestCase):
         self.assertEqual(record["bytes"], 5_000_000,
                          "a copy the budget can no longer see is disk the "
                          "router thinks it still has")
-        self.assertEqual(self.removed, [], "the file was not deleted either")
+        self.assertNotIn("a.park", self.removed, "the file was deleted")
 
     def test_a_refused_save_leaves_the_slot_alone(self):
         """The backend said nothing about the slot, so the cache is still in
@@ -129,12 +130,106 @@ class ARefusedParkKeepsTheCopyItHad(unittest.TestCase):
         self.park(FakeLink(fail_on="save"))
         self.assertEqual(self.pool.pins["a"]["slot"], 0)
 
-    def test_a_short_save_does_forget_the_copy(self):
-        """That one really is gone: the slot holds somebody else."""
+    def test_a_short_save_forgets_the_slot_and_keeps_the_copy(self):
+        """The slot holds somebody else. The copy is in a file of its own."""
         self.assertFalse(self.park(FakeLink(written=1)))
-        self.assertIsNone(self.pool.pins["a"]["parked"])
+        self.assertEqual(self.pool.pins["a"]["parked"], "a.park")
+        self.assertEqual(self.pool.pins["a"]["bytes"], 5_000_000)
         self.assertIsNone(self.pool.pins["a"]["slot"])
-        self.assertEqual(self.removed, ["a.park"])
+        self.assertNotIn("a.park", self.removed)
+
+
+class SavesToDisk(unittest.TestCase):
+    """One conversation, saved by a backend that writes real files."""
+
+    def setUp(self):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root)
+        self.store = router.Store(root)
+        self.store.slots.mkdir()
+        self.pool = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0}],
+                              store=self.store, watch=False)
+        self.cpu = self.pool.backends[0]
+        self.cpu.update(up=True, slots=1, n_ctx=150000)
+        self.pool.pins["a"] = pin("cpu", slot=0)
+        self.over = []          # the files a save found already there
+
+    def link(self, during=None, size=None, fail=False):
+        """A backend that writes the file it is asked for."""
+        link = FakeLink()
+        size = size or self.pool.tuning.park_floor
+
+        def save(be, slot, name, timeout=None):
+            path = self.store.slots / name
+            if path.exists():
+                self.over.append(name)
+            with open(path, "wb") as handle:
+                handle.truncate(size)
+            if during:
+                during()
+            if fail:
+                raise OSError("no space left on device")
+            return {"n_written": size}
+
+        link.save = save
+        return link
+
+    def park(self, **how):
+        remove = how.pop("remove", None)
+        return with_link(self.pool, self.link(**how)).copies.save_park(
+            "a", self.cpu, 0, remove=remove)
+
+    def copies(self):
+        return sorted(path.name for path in self.store.slots.glob("*.park"))
+
+
+class ASaveGoesToANewFile(SavesToDisk):
+    """ext4 writes a file down before close returns when the file was
+    truncated and written again. A save over the last copy waited for that:
+    2 GiB took 6.3 s, and 1.2 s into a new file. A failed save also left no
+    copy at all."""
+
+    def test_no_save_writes_over_a_copy(self):
+        for _ in range(4):
+            self.assertTrue(self.park())
+            self.assertEqual(self.copies(), [self.pool.pins["a"]["parked"]],
+                             "one copy a conversation, the one its pin names")
+        self.assertEqual(self.over, [])
+
+    def test_the_last_copy_is_there_while_the_next_is_written(self):
+        self.park()
+        kept = self.pool.pins["a"]["parked"]
+        seen = []
+        self.park(during=lambda: seen.append((self.store.size(kept),
+                                              self.pool.pins["a"]["parked"])))
+        self.assertEqual(seen, [(self.pool.tuning.park_floor, kept)])
+
+    def test_the_map_names_the_new_copy_before_the_old_one_goes(self):
+        """A crash between the two starts with a map of files that exist."""
+        self.park()
+        vouched = []
+        self.park(remove=lambda name: vouched.append(
+            (name, [row["file"] for row in self.store.read_pins()])))
+        self.assertEqual(vouched,
+                         [("a.park", [self.pool.pins["a"]["parked"]])])
+
+    def test_a_save_that_fails_leaves_only_the_last_copy(self):
+        self.park()
+        self.assertFalse(self.park(fail=True))
+        self.assertEqual(self.copies(), ["a.park"])
+        self.assertEqual(self.pool.pins["a"]["parked"], "a.park")
+
+    def test_a_save_for_a_conversation_dropped_meanwhile_leaves_no_file(self):
+        """No pin names the file, so no sweep would ever count it."""
+        self.park()
+        self.park(during=lambda: self.pool.slots.forget("a"))
+        self.assertEqual(self.copies(), [])
+
+    def test_no_other_conversation_can_have_the_second_name(self):
+        self.park()
+        self.park()
+        second = self.pool.pins["a"]["parked"].removesuffix(".park")
+        self.assertNotEqual(router.file_safe(second), second)
 
 
 class ACopyIsMeasuredOnTheDisk(unittest.TestCase):
@@ -175,3 +270,42 @@ class ACopyIsMeasuredOnTheDisk(unittest.TestCase):
         with_link(self.pool,
                   FakeLink(written=200_000_000)).copies.save_park("a", self.cpu, 0)
         self.assertEqual(self.pool.pins["a"]["bytes"], 200_000_000)
+
+
+class TheMapOnDiskNamesFilesThatExist(SavesToDisk):
+    """The next start deletes a copy that the map does not name."""
+
+    def on_the_next_start(self):
+        """The copy a fresh router finds for the conversation, or None."""
+        fresh = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0}],
+                          store=router.Store(self.store.run), watch=False)
+        fresh.adopt()
+        return fresh.pins["a"]["parked"] if "a" in fresh.pins else None
+
+    def test_the_last_copy_stays_when_the_map_cannot_be_written(self):
+        self.park()
+        self.store.write_pins = lambda rows: False      # a full disk
+        self.assertTrue(self.park())
+        self.assertEqual(self.copies(), ["a.park", "a~2.park"])
+        self.assertEqual(self.on_the_next_start(), "a.park")
+
+    def test_the_newest_map_is_the_one_that_stays(self):
+        """Two saves end together: the first takes its rows, and the second
+        writes before it."""
+        self.park()
+        real, first, go = self.store.write_pins, threading.Event(), threading.Event()
+
+        def write_pins(rows):
+            if not first.is_set():
+                first.set()
+                go.wait(0.5)
+            return real(rows)
+
+        self.store.write_pins = write_pins
+        slow = threading.Thread(target=self.pool.copies.kept.save_pins)
+        slow.start()
+        self.assertTrue(first.wait(5.0))
+        self.park()
+        go.set()
+        slow.join(5.0)
+        self.assertEqual(self.on_the_next_start(), self.pool.pins["a"]["parked"])

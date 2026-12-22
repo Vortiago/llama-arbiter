@@ -154,8 +154,7 @@ class Slots:
 
     def release(self, be, conv=None):
         """Give the backend back. The copy on disk stays: it is behind the
-        slot but still a prefix, and the next save overwrites it under the
-        same name."""
+        slot but still a prefix, and the next save replaces it."""
         pool = self.pool
         with pool.cv:
             be["busy"] -= 1

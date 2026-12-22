@@ -1322,14 +1322,18 @@ class TheNextTurnComesBack(EndToEnd):
         self.turn(url, "talker")
         # Wait for the gpu's own copy, not just for the pin to say parked: the
         # handoff parks it on the cpu on the way over, so the pin says parked
-        # from the moment the turn leaves the reader.
-        self.assertTrue(wait_for(lambda: self.gpu.saves == ["talker.park"]),
+        # from the moment the turn leaves the reader. That copy has the first
+        # name, so the gpu's has the second.
+        self.assertTrue(wait_for(lambda: self.gpu.saves == ["talker~2.park"]),
                         f"the gpu kept the only copy of the cache: {self.gpu.saves}")
         self.assertTrue(pool.pins["talker"].get("parked"))
-        self.assertTrue((SANDBOX.store.slots / "talker.park").exists())
+        self.assertTrue((SANDBOX.store.slots / "talker~2.park").exists())
+        self.assertTrue(wait_for(
+            lambda: not (SANDBOX.store.slots / "talker.park").exists()),
+            "the copy of the read outlived the copy of the reply")
 
         self.turn(url, "talker")
-        self.assertEqual(self.cpu.restores, ["talker.park"])
+        self.assertEqual(self.cpu.restores, ["talker~2.park"])
         self.assertEqual([c["key"] for c in self.cpu.probes],
                          ["talker", "talker"])
         self.assertEqual(self.gpu.probes, [], "the second turn read on the gpu")

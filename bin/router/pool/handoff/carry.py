@@ -230,7 +230,8 @@ class Carry:
         must still go back, or the generator keeps a slot no turn holds."""
         try:
             self.pool.copies.parks.ensure_parked(target, self.conv, self.remove)
-            self.pool.link.restore(target, slot, self.copy)
+            with self.pool.store.loading():
+                self.pool.link.restore(target, slot, self.copy)
         except Exception as err:
             print(f"[router] {short_key(self.conv)} could not be carried to "
                   f"{target['name']}: {err}", flush=True)
