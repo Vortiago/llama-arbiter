@@ -6,7 +6,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from ..backend.link import LOOK_TIMEOUT
 from ..backends import generates
-from ..identity import copy_is_current, short_key, worth_keeping
+from ..identity import copy_is_current, short_key
 from ..transport import Gone, Overloaded, Rejected, reader_released
 
 # Polls a refused restore ranks a generator last for: see _refusal_lapse.
@@ -548,11 +548,8 @@ class GenerateQueue:
         lately first, then one that needs no save, then the table order.
         Held under the lock."""
         pool = self.pool
-        needs_save = slot is not None and any(
-            p.get("backend") == be["name"] and p.get("slot") == slot
-            and not p.get("inflight") and not p.get("parking")
-            and not copy_is_current(p) and worth_keeping(p, pool.tuning)
-            for p in pool.pins.values())
+        needs_save = any(p["slot"] == slot
+                         for _, p in pool.copies.unparked(be))
         order = next(i for i, other in enumerate(pool.backends)
                      if other is be)
         return self._refused_lately(be), needs_save, order

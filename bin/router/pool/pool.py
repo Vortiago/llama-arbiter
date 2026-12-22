@@ -3,7 +3,7 @@
 import math, threading, time
 from collections import Counter, OrderedDict, deque
 from ..backends import by_place, generates, prefills
-from ..identity import copy_is_current, short_key, worth_keeping
+from ..identity import short_key
 from ..protocol.body import deepest_shared
 from ..settings import Tuning
 from ..sizing import VISION
@@ -768,11 +768,7 @@ class Pool:
         # The caller must know, or restart-backend.sh kills it anyway. One
         # park_all skips as not worth a copy is not left: nobody kept it.
         with self.cv:
-            left = sum(1 for p in self.pins.values()
-                       if p["backend"] == name and p["slot"] is not None
-                       and not p["inflight"] and not p.get("parking")
-                       and not copy_is_current(p)
-                       and worth_keeping(p, self.tuning))
+            left = len(self.copies.unparked(be))
         print(f"[router] {name} is drained: "
               f"{'quiet' if quiet else 'still busy'}, {parked} cache(s) parked"
               + (f", {left} still only in a slot" if left else ""), flush=True)

@@ -30,6 +30,16 @@ class Copies:
         self.parker = None
         self.stopping = False         # set by stop_parks, and never unset
 
+    def unparked(self, be):
+        """The conversations whose cache is only in a slot on this backend
+        and is worth a copy, each with its pin. One mid-turn or being copied
+        is left out. Held under the lock."""
+        return [(conv, p) for conv, p in self.pool.pins.items()
+                if p["backend"] == be["name"] and p["slot"] is not None
+                and not p["inflight"] and not p.get("parking")
+                and not copy_is_current(p)
+                and worth_keeping(p, self.pool.tuning)]
+
     def ensure_parked(self, be, skip_conv, remove=None):
         """Copy every cache on this backend to disk before a request lands. A
         save reads a slot, so it only works while the cache is still in one.
@@ -40,15 +50,8 @@ class Copies:
         tried = set()
         while True:
             with pool.cv:
-                at_risk = [(conv, p) for conv, p in pool.pins.items()
-                           if p["backend"] == be["name"]
-                           and conv != skip_conv
-                           and conv not in tried
-                           and not p["inflight"]
-                           and not p.get("parking")
-                           and p["slot"] is not None
-                           and not copy_is_current(p)
-                           and worth_keeping(p, pool.tuning)]
+                at_risk = [(conv, p) for conv, p in self.unparked(be)
+                           if conv != skip_conv and conv not in tried]
                 if not at_risk:
                     return
                 conv, record = min(at_risk, key=lambda item: item[1]["last"])
@@ -415,15 +418,8 @@ class Copies:
             tried = set()
             while True:
                 with pool.cv:
-                    live = [(conv, record["slot"])
-                            for conv, record in pool.pins.items()
-                            if record["backend"] == be["name"]
-                            and conv not in tried
-                            and record["slot"] is not None
-                            and not record["inflight"]
-                            and not record.get("parking")
-                            and not copy_is_current(record)
-                            and worth_keeping(record, pool.tuning)]
+                    live = [(conv, p["slot"]) for conv, p in self.unparked(be)
+                            if conv not in tried]
                     if not live:
                         break
                     # The per-save timeout is capped by what is left of the
