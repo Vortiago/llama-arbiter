@@ -828,6 +828,24 @@ class TheReplyTimingsReachTheTurnRecord(EndToEnd):
         self.assertIsNotNone(request["ctx"])
 
 
+class TheReadPassGeneratesNothing(EndToEnd):
+    """Whatever name the client puts its token limit under, the pass that
+    reads the prompt asks for no tokens, and only the reply generates."""
+
+    def test_one_pass_reads_and_one_generates(self):
+        url = self.serve(self.pool([self.stub("gpu", 0)]))
+        for limit in ("max_tokens", "max_completion_tokens"):
+            before = len(self.gpu.chats)
+            body = dict(json.loads(self.body(f"conv-{limit}")), **{limit: 900})
+            request = urllib.request.Request(
+                url + "/v1/chat/completions", data=json.dumps(body).encode(),
+                headers={"Content-Type": "application/json"}, method="POST")
+            with urllib.request.urlopen(request, timeout=30) as reply:
+                reply.read()
+            self.assertEqual([c["probe"] for c in self.gpu.chats[before:]],
+                             [True, False], limit)
+
+
 class TheStreamedReplyTimingsReachTheTurnRecord(EndToEnd):
     """A streamed openai reply carries its usage, timings and fingerprint in
     the final chunk. The router asks for that chunk on the client's behalf,
