@@ -336,6 +336,11 @@
 # reverse order against rel10-one: same temp-0 replies, depth -0.5 to -1.7%
 # ms/step, gen-bench -3.1/-1.6%, real-task step ms and prefill equal, same
 # VRAM (run/exp/rel11-gate/e2e/bonsai).
+# Since 22 Dec 2026 20:16 gpu_bonsai's SERVER_MTP is llama.cpp-rel12-one
+# (core 0001-0064, tree d8ecfc61), the build gpu_nano runs. Two runs in
+# reverse order against rel11-one: same temp-0 replies, same real-task
+# tokens, real-task step ms -0.06 to -0.14%, same VRAM
+# (run/exp/rel11-gate/e2e/bonsai-r12, bonsai-r12b).
 # Measured, not moved: gpu_q38 and gpu_q4 stay on rel10-one. Against it,
 # rel11-one has the same temp-0 replies and VRAM, but is slower:
 #   q38: depth +0.5 to +1.1%, gen-bench +1.1/+0.4%, real tasks +0.2%
