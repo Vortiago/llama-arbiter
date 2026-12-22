@@ -6,6 +6,7 @@ Both stub backends stay up: the swap here only records its call. What a real
 swap does to the backends is bin/swap-model.sh's (test_launch_scripts.py).
 """
 import http.client
+import io
 import json
 import re
 import sys
@@ -369,6 +370,20 @@ class CardWiring(TwoModels):
         self.cmd.write_text("#!/bin/sh\nexit 3\n")
         with self.assertRaises(RuntimeError):
             self.card().swap("alpha", "beta")
+
+
+class AStreamThatDidNotWaitSaysNothingOfIt(unittest.TestCase):
+    """A stream's headers go out before its wait ends, so an SSE comment
+    says what it waited for. One that did not wait has nothing to say."""
+
+    def test_no_wait_comment_without_a_wait(self):
+        handler = router.Handler.__new__(router.Handler)
+        handler.wfile = io.BytesIO()
+        handler.streaming, handler.sending = True, threading.Lock()
+        handler.wait = router.Wait()
+        handler._forward = lambda *args, **kwargs: None
+        handler.relay({"name": "b0"}, b"{}", "c1")
+        self.assertEqual(handler.wfile.getvalue(), b"")
 
 
 if __name__ == "__main__":
