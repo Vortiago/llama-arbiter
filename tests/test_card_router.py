@@ -226,13 +226,9 @@ class CardInFrontOfTwoModels(TwoModels):
             def settle(self):
                 pass
 
-        class Ask:
-            body = json.dumps({"model": "beta"}).encode()
-            plan = None
-            conv = None
-
+        ask = router.Ask("/v1/chat/completions", json.dumps({"model": "beta"}).encode())
         client = Client()
-        self.assertEqual(self.models.turn(Ask(), client)[0], 503)
+        self.assertEqual(self.models.turn(ask, client)[0], 503)
         self.assertEqual(seen["alive"], client.alive)
 
     def test_a_turn_waits_on_the_card_under_its_conversation(self):
@@ -260,12 +256,8 @@ class CardInFrontOfTwoModels(TwoModels):
             def settle(self):
                 pass
 
-        class Ask:
-            body = json.dumps({"model": "beta"}).encode()
-            plan = None
-            conv = "c1"
-
-        self.models.turn(Ask(), Client())
+        ask = router.Ask("/v1/chat/completions", json.dumps({"model": "beta"}).encode(), conv="c1")
+        self.models.turn(ask, Client())
         self.assertEqual(seen["key"], "c1")
 
     def test_a_hold_time_that_is_no_positive_finite_number_is_400(self):

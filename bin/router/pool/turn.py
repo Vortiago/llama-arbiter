@@ -27,6 +27,7 @@ whole turn run with no socket.
 
 import time
 from dataclasses import dataclass
+from functools import cached_property
 
 from ..identity import conversation_id, once_key, prompt_key, short_key
 from ..protocol.systemone import SYSTEMONE_UP, answers, systemone_largest
@@ -129,8 +130,13 @@ def name_conversation(ask):
 
     The conversation the client named beats a guess from the prompt, and
     covers /v1/messages, where the system prompt is a separate field. Decided
-    once: a re-parse of a ctx 150000 turn is megabytes.
+    once per request (Ask.naming): a re-parse of a ctx 150000 turn is
+    megabytes, and a request that waits for the card is named twice.
     """
+    return ask.naming
+
+
+def _name(ask):
     if ask.conv:
         return ask.conv, "header"
     named = prompt_key(ask.body)
@@ -177,6 +183,11 @@ class Ask:
     # is rebuilt from the plan, and what came in is not: a capture of the
     # rebuilt one says nothing about the client. None means `body` is it.
     sent: bytes | None = None
+
+    @cached_property
+    def naming(self):
+        """(conversation, how the router knew it): see name_conversation."""
+        return _name(self)
 
 
 class Turn:
