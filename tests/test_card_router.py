@@ -23,9 +23,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import router
 import test_end_to_end
-from router.card import Card
+from router.card import Card, ClientGone
 from test_end_to_end import EndToEnd, wait_for
 from test_card import Recorder
+from test_turn import FakeClient
 
 
 class TwoModels(EndToEnd):
@@ -202,64 +203,23 @@ class CardInFrontOfTwoModels(TwoModels):
         self.assertEqual((code, answer["released"]), (200, True))
         self.assertIsNone(self.get("/router/json")["card"]["held"])
 
-    def test_a_turn_waits_on_the_card_with_its_clients_alive(self):
-        """The card's wait ends when the client leaves, as the slot wait does."""
-        from router.card import ClientGone
+    def test_a_turn_waits_on_the_card_with_its_client_and_conversation(self):
+        """The card's wait ends when the client leaves, as the slot wait
+        does, and the card knows a retry by its conversation."""
         seen = {}
 
         def enter(want=None, alive=None, wait=True, key=None):
             if not wait:
                 return None
-            seen["alive"] = alive
+            seen.update(alive=alive, key=key)
             raise ClientGone()
 
         self.models.card.enter = enter
-
-        class Client:
-            wait = router.Wait()
-
-            def alive(self):
-                return False
-
-            def fail(self, code, message):
-                return (code, message)
-
-            def settle(self):
-                pass
-
-        ask = router.Ask("/v1/chat/completions", json.dumps({"model": "beta"}).encode())
-        client = Client()
-        self.assertEqual(self.models.turn(ask, client)[0], 503)
-        self.assertEqual(seen["alive"], client.alive)
-
-    def test_a_turn_waits_on_the_card_under_its_conversation(self):
-        """The card knows a retry by its conversation."""
-        from router.card import ClientGone
-        seen = {}
-
-        def enter(want=None, alive=None, wait=True, key=None):
-            if not wait:
-                return None
-            seen["key"] = key
-            raise ClientGone()
-
-        self.models.card.enter = enter
-
-        class Client:
-            wait = router.Wait()
-
-            def alive(self):
-                return False
-
-            def fail(self, code, message):
-                return (code, message)
-
-            def settle(self):
-                pass
-
         ask = router.Ask("/v1/chat/completions", json.dumps({"model": "beta"}).encode(), conv="c1")
-        self.models.turn(ask, Client())
-        self.assertEqual(seen["key"], "c1")
+        client = FakeClient(alive=False)
+        self.models.turn(ask, client)
+        self.assertEqual(client.failed[0][0], 503)
+        self.assertEqual(seen, {"alive": client.alive, "key": "c1"})
 
     def test_a_hold_time_that_is_no_positive_finite_number_is_400(self):
         for seconds in ("0", "-5", "inf", "nan"):
