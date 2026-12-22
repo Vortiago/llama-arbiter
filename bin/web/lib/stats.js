@@ -17,5 +17,7 @@ export async function getStats(range, signal) {
   const reply = await fetch(`/router/stats?range=${encodeURIComponent(range)}`, { signal });
   const said = await reply.json().catch(() => null);
   if (!reply.ok || !said) throw new Error(said?.error?.message ?? `HTTP ${reply.status}`);
+  // A router with one model may have no name for it.
+  for (const model of said.models) model.name ??= "model";
   return said;
 }
