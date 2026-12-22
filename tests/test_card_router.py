@@ -29,6 +29,14 @@ from test_card import Recorder
 from test_turn import FakeClient
 
 
+def chat(model, **more):
+    """A chat body that asks `model` for two tokens. None names no model."""
+    body = {"messages": [{"role": "user", "content": "hello"}], "max_tokens": 2, **more}
+    if model:
+        body["model"] = model
+    return body
+
+
 class TwoModels(EndToEnd):
     """Two models, each on its own stub backend, and a Card with alpha
     loaded. The tests are in the subclasses."""
@@ -69,18 +77,20 @@ class TwoModels(EndToEnd):
         with urllib.request.urlopen(self.url + path, timeout=10) as reply:
             return json.load(reply)
 
-    def ask(self, model):
-        body = {"messages": [{"role": "user", "content": "hello"}], "max_tokens": 2}
-        if model:
-            body["model"] = model
+    def _post(self, path, body):
+        """POST a JSON body and read the reply. (status, headers)."""
         request = urllib.request.Request(
-            self.url + "/v1/chat/completions", data=json.dumps(body).encode(),
+            self.url + path, data=json.dumps(body).encode(),
             headers={"Content-Type": "application/json"}, method="POST")
         try:
             with urllib.request.urlopen(request, timeout=30) as reply:
-                return reply.status
+                reply.read()
+                return reply.status, reply.headers
         except urllib.error.HTTPError as err:
-            return err.code
+            return err.code, err.headers
+
+    def ask(self, model):
+        return self._post("/v1/chat/completions", chat(model))[0]
 
 
 class CardInFrontOfTwoModels(TwoModels):
@@ -119,31 +129,19 @@ class CardInFrontOfTwoModels(TwoModels):
 
     def headers(self, path, body):
         """The router's wait headers on the reply to one POST, as ints."""
-        request = urllib.request.Request(
-            self.url + path, data=json.dumps(body).encode(),
-            headers={"Content-Type": "application/json"}, method="POST")
-        try:
-            with urllib.request.urlopen(request, timeout=30) as reply:
-                reply.read()
-                said = reply.headers
-        except urllib.error.HTTPError as err:
-            said = err.headers
+        said = self._post(path, body)[1]
         return {name: int(said[f"X-Router-{name}-Ms"]) if said[f"X-Router-{name}-Ms"]
                 else None for name in ("Queue", "Swap", "Wait")}
 
     def test_the_reply_headers_carry_the_swap_it_waited_for(self):
         self.swap_takes = 0.3
-        chat = {"model": "beta", "max_tokens": 2,
-                "messages": [{"role": "user", "content": "hello"}]}
-        got = self.headers("/v1/chat/completions", chat)
+        got = self.headers("/v1/chat/completions", chat("beta"))
         self.assertGreaterEqual(got["Swap"], 300)
         self.assertEqual(got["Wait"], got["Queue"] + got["Swap"])
 
     def test_every_reply_carries_the_wait_headers(self):
-        chat = {"model": "alpha", "max_tokens": 2,
-                "messages": [{"role": "user", "content": "hello"}]}
         for path in ("/v1/chat/completions", "/v1/messages", "/apply-template"):
-            got = self.headers(path, chat)
+            got = self.headers(path, chat("alpha"))
             self.assertEqual(got["Swap"], 0, path)
             self.assertEqual(got["Wait"], got["Queue"], path)
 
@@ -151,10 +149,8 @@ class CardInFrontOfTwoModels(TwoModels):
         port = int(self.url.rsplit(":", 1)[1])
         conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
         self.addCleanup(conn.close)
-        conn.request("POST", "/v1/chat/completions", json.dumps(
-            {"model": "alpha", "max_tokens": 2,
-             "messages": [{"role": "user", "content": "hello"}]}),
-            {"content-type": "application/json"})
+        conn.request("POST", "/v1/chat/completions", json.dumps(chat("alpha")),
+                     {"content-type": "application/json"})
         reply = conn.getresponse()
         reply.read()
         self.assertIsNotNone(reply.getheader("X-Router-Wait-Ms"))
@@ -363,8 +359,7 @@ class AStreamWaitingForItsModelIsKeptAlive(TwoModels):
         self.addCleanup(self.models.card.release)
 
     def stream(self, model, path="/v1/chat/completions"):
-        body = json.dumps({"model": model, "stream": True, "max_tokens": 2,
-                           "messages": [{"role": "user", "content": "hello"}]})
+        body = json.dumps(chat(model, stream=True))
         port = int(self.url.rsplit(":", 1)[1])
         conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
         self.addCleanup(conn.close)
