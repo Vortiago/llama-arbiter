@@ -352,7 +352,7 @@
 # main weights appended as shards, and no --model-draft. Since 19 Dec 2026
 # the row is Qwen4's knobs plus the build exp-nano-rsr (nano-one plus RS
 # rollback for nemochonk and a CPU sampling fill without -inf logits):
-#   gpu_nano 8083 qwen-mtp.sh SERVER_MTP=.../exp-nano-mxfp4/build/bin/llama-server
+#   gpu_nano 8083 qwen-mtp.sh SERVER_MTP=.../llama.cpp-rel12-one/build/bin/llama-server
 #     MODEL=/mnt/nvme/nano/mtp-noheads-NemoChonk-Nano-95B-A7B-Preview-BF16.gguf
 #     LLAMA_ARG_SHARD=<main 00001-of-00002>,<main 00002-of-00002>
 #     DRAFT_TYPE=mtp DRAFT=none DRAFT_N_MAX=2 CTX=262144 N_CPU_MOE=40
@@ -389,8 +389,19 @@
 #   + 4 tokens per read      55.91 / 57.07 / 56.65   164 / 262 / 256
 #   the same with AVX-512    56.88 / 57.79 / 57.29   157 / 288 / 277
 #   rsr again                58.25 / 59.34 / 58.71   123 / 200 / 200
-# The third row is live: gen 38.75/36.00/36.59 -> 40.23/37.57/38.23 tok/s.
+# The third row went live: gen 38.75/36.00/36.59 -> 40.23/37.57/38.23 tok/s.
 # AVX-512 lowers the clock: faster prefill, slower generation, not taken.
+# Since 22 Dec 2026 19:39 the build is the one build llama.cpp-rel12-one
+# (28c8a81a9 + core 0001-0064 + I1 P1 Q1, tree d8ecfc61): the same gemv
+# (core 0059-0062), plus the Ministral 3 turn names (core 0063-0064). The
+# server now also takes a checkpoint at the last user turn of a prompt.
+# That costs about 0.1 s per prompt for the checkpoint at the user turn,
+# and a lost end checkpoint no longer means a full re-read. Two runs in
+# reverse order against exp-nano-mxfp4: same temp-0 replies, same VRAM,
+# 8k prefill equal, gen-bench 65.42 -> 65.53 ms/step at temp 0 and
+# 61.52 -> 61.09 at temp 1 (same tokens), real-task step parts equal within
+# the spread between starts. At temp 1 the real tasks give other tokens:
+# the prompt is read in two batches (run/exp/rel11-gate/e2e/nano-r12).
 # Its template knows low, high (default) and max, and raises on any other
 # level, so its table entry maps the rest:
 #   "mistral5-nano-mtp": {"effort_map": "medium=high,xhigh=max,max=max"}
