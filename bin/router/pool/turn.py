@@ -293,13 +293,13 @@ class Turn:
             # move it, so nothing waits for a generator on its behalf.
             pool.note_stage(conv, "prefill", be["name"], slot, work,
                             stays=bool(ask.plan))
-            pool.ensure_parked(be, conv)
+            pool.copies.ensure_parked(be, conv)
             pool.take_slot(be, slot, conv)
-            if pool.forget_stale_park(conv, cuts):
+            if pool.copies.forget_stale_park(conv, cuts):
                 pool.events.write("start_over", conv=short, reason="stale_copy",
                                   client=client.kind, path=ask.path)
             started_recall = time.time()
-            recalled = pool.recall(conv, be, slot)
+            recalled = pool.copies.recall(conv, be, slot)
             recall_s = time.time() - started_recall
             loaded = (not recalled
                       and pool.openings.warm_prefix(
@@ -374,10 +374,10 @@ class Turn:
                 # None: hand_off parked the read and gave the slot back, so
                 # what is in it now may be another turn's.
                 if left and serving is not None:
-                    pool.park_partial(conv, be, slot)
+                    pool.copies.park_partial(conv, be, slot)
                 if serving is not None:
-                    parking = pool.park_later(serving, conv, ticket,
-                                              path=ask.path)
+                    parking = pool.copies.park_later(serving, conv, ticket,
+                                                     path=ask.path)
             except Exception as err:
                 # claim_turn has no deadline, so the lines below must run.
                 print(f"[router] {short} could not be put away: {err}",

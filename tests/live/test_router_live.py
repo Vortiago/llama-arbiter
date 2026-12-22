@@ -231,7 +231,7 @@ class LiveRouter(LiveCase):
             # so the bomb below never reaches it. Ended here, past the turns
             # that could start it again and past the backends it would write
             # to, so what is left on its queue is dropped rather than saved.
-            pool.stop_parks()
+            pool.copies.stop_parks()
             # The pool took its tuning when it was built, so shortening the
             # sandbox's reaches no running loop. Shorten each pool's own, and
             # do it before the bombs go in.

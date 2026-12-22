@@ -447,7 +447,7 @@ class MidCopy:
         self.pool._take(self.be, conv, tokens=10)
         self.pool.pick_slot(self.be, conv)
         self.pool.release(self.be, conv)       # the client has its reply
-        self.saver = threading.Thread(target=self.pool.park_partial,
+        self.saver = threading.Thread(target=self.pool.copies.park_partial,
                                       args=(conv, self.be, 0), daemon=True)
         self.saver.start()
         self.addCleanup(self.saver.join, 10)
@@ -1964,7 +1964,7 @@ class ParkIsReal(SlotDirCase):
 
     def park(self, written):
         return with_link(self.pool,
-                         FakeLink(written=written))._save_park("b", self.cpu, 0)
+                         FakeLink(written=written)).copies.save_park("b", self.cpu, 0)
 
     def test_keeps_a_copy_that_holds_real_state(self):
         self.assertTrue(self.park(120_000_000))
@@ -1994,20 +1994,20 @@ class ParkBeforeAdmitting(SlotDirCase):
     def test_copies_the_resident_before_letting_a_newcomer_in(self):
         self.pool.pins["old"] = pin("cpu", slot=0, last=1.0)
         post = linked(self.pool, self.saver())
-        self.pool.ensure_parked(self.cpu, "new")
+        self.pool.copies.ensure_parked(self.cpu, "new")
         self.assertEqual(self.pool.pins["old"]["parked"], "old.park")
         self.assertEqual(post.ops()[0], "save")
 
     def test_does_not_copy_the_conversation_being_admitted(self):
         self.pool.pins["new"] = pin("cpu", slot=0, last=1.0)
         post = linked(self.pool, self.saver())
-        self.pool.ensure_parked(self.cpu, "new")
+        self.pool.copies.ensure_parked(self.cpu, "new")
         self.assertEqual(post.calls, [])
 
     def test_does_not_copy_again_what_is_already_on_disk(self):
         self.pool.pins["old"] = pin("cpu", slot=0, last=1.0, parked="old.park")
         post = linked(self.pool, self.saver())
-        self.pool.ensure_parked(self.cpu, "new")
+        self.pool.copies.ensure_parked(self.cpu, "new")
         self.assertEqual(post.calls, [])
 
     def test_copies_again_a_slot_that_has_run_past_its_copy(self):
@@ -2020,21 +2020,21 @@ class ParkBeforeAdmitting(SlotDirCase):
         self.pool.pins["old"] = pin("cpu", slot=0, last=1.0, turns=4,
                                     parked="old.park", parked_turn=1)
         post = linked(self.pool, self.saver())
-        self.pool.ensure_parked(self.cpu, "new")
+        self.pool.copies.ensure_parked(self.cpu, "new")
         self.assertEqual(post.ops()[0], "save")
         self.assertEqual(self.pool.pins["old"]["parked_turn"], 4)
 
     def test_skips_a_conversation_that_is_working(self):
         self.pool.pins["busy"] = pin("cpu", slot=0, last=1.0, inflight=True)
         post = linked(self.pool, self.saver())
-        self.pool.ensure_parked(self.cpu, "new")
+        self.pool.copies.ensure_parked(self.cpu, "new")
         self.assertEqual(post.calls, [])
 
     def test_stops_asking_when_the_cache_is_gone(self):
         """A slot that changed hands has nothing to give. Do not ask twice."""
         self.pool.pins["old"] = pin("cpu", slot=0, last=1.0)
         post = linked(self.pool, self.saver(written=900))
-        self.pool.ensure_parked(self.cpu, "new")
+        self.pool.copies.ensure_parked(self.cpu, "new")
         self.assertEqual(len(post.calls), 1)
         self.assertIsNone(self.pool.pins["old"]["slot"])
 
@@ -2060,7 +2060,7 @@ class ParkBeforeAdmitting(SlotDirCase):
         self.pool.pins["old"]["slot"] = 0
         self.pool.release(self.cpu, "old")
         self.assertFalse(
-            with_link(self.pool, self.saver()).recall("old", self.cpu, 0))
+            with_link(self.pool, self.saver()).copies.recall("old", self.cpu, 0))
 
     def test_a_turn_with_no_copy_deletes_nothing(self):
         stranger = self.slot_dir() / "someone-else.park"
@@ -2078,7 +2078,7 @@ class ParkBeforeAdmitting(SlotDirCase):
     def test_records_how_much_disk_a_copy_uses(self):
         self.pool.pins["old"] = pin("cpu", slot=0, last=1.0)
         with_link(self.pool,
-                  self.saver(written=200_000_000)).ensure_parked(self.cpu, "new")
+                  self.saver(written=200_000_000)).copies.ensure_parked(self.cpu, "new")
         self.assertEqual(self.pool.pins["old"]["bytes"], 200_000_000)
 
     def test_the_copy_just_written_is_the_one_that_stays(self):
@@ -2091,7 +2091,7 @@ class ParkBeforeAdmitting(SlotDirCase):
         half = SANDBOX.tuning.park_budget // 2
         self.pool.pins["early"] = pin("cpu", slot=0, last=1.0, inflight=True)
         self.hold("later", half, last=2.0)
-        with_link(self.pool, self.saver(written=half + 1))._save_park(
+        with_link(self.pool, self.saver(written=half + 1)).copies.save_park(
             "early", self.cpu, 0, remove=removed.append)
         self.assertEqual(self.pool.pins["early"]["parked"], "early.park")
         self.assertEqual(removed, ["later.park"])
@@ -2104,7 +2104,7 @@ class ParkBeforeAdmitting(SlotDirCase):
         self.pool.pins["stuck"] = pin("cpu", slot=0, last=1.0)
         self.hold("big", SANDBOX.tuning.park_budget, last=2.0)
         post = linked(self.pool, self.saver(written=200_000_000))
-        self.pool.ensure_parked(self.cpu, "new")
+        self.pool.copies.ensure_parked(self.cpu, "new")
         written = post.files("save")
         self.assertEqual(len(written), len(set(written)))
         self.assertEqual(written.count("stuck.park"), 1)
@@ -2117,7 +2117,7 @@ class ParkBeforeAdmitting(SlotDirCase):
         self.hold("old", half, last=1.0)
         self.hold("mid", half, last=2.0)
         self.pool.pins["new"] = pin("cpu", slot=0, last=99.0, inflight=True)
-        with_link(self.pool, self.saver(written=half))._save_park(
+        with_link(self.pool, self.saver(written=half)).copies.save_park(
             "new", self.cpu, 0, remove=removed.append)
         self.assertEqual(removed, ["old.park"])
         self.assertIsNone(self.pool.pins["old"]["parked"])
@@ -2127,7 +2127,7 @@ class ParkBeforeAdmitting(SlotDirCase):
         removed = []
         self.pool.pins["new"] = pin("cpu", slot=0, last=99.0, inflight=True)
         with_link(self.pool,
-                  self.saver(written=SANDBOX.tuning.park_budget * 2))._save_park(
+                  self.saver(written=SANDBOX.tuning.park_budget * 2)).copies.save_park(
             "new", self.cpu, 0, remove=removed.append)
         self.assertEqual(removed, [])
         self.assertEqual(self.pool.pins["new"]["parked"], "new.park")
@@ -2149,7 +2149,7 @@ class ParkBeforeAdmitting(SlotDirCase):
         self.hold("big_and_fresh", half, last=now - 60)
         self.pool.pins["new"] = pin("cpu", slot=0, last=now, inflight=True)
         linked(self.pool, self.saver(written=half))
-        self.pool._save_park("new", self.cpu, 0, remove=removed.append)
+        self.pool.copies.save_park("new", self.cpu, 0, remove=removed.append)
         self.assertEqual(removed, ["small_and_stale.park"])
         self.assertEqual(self.pool.pins["big_and_fresh"]["parked"],
                          "big_and_fresh.park")
@@ -2174,7 +2174,7 @@ class ParkBeforeAdmitting(SlotDirCase):
                     + SANDBOX.tuning.reply_tokens)
         self.pool.pins["short"] = short
         post = linked(self.pool, self.saver())
-        self.pool.ensure_parked(self.cpu, "new")
+        self.pool.copies.ensure_parked(self.cpu, "new")
         self.assertEqual(post.calls, [], "a short prompt was copied to disk")
         self.assertFalse(short["inflight"], "the turn was left reserved")
 
@@ -2184,7 +2184,7 @@ class ParkBeforeAdmitting(SlotDirCase):
             tokens=SANDBOX.tuning.park_min_tokens
             + SANDBOX.tuning.reply_tokens)
         post = linked(self.pool, self.saver())
-        self.pool.ensure_parked(self.cpu, "new")
+        self.pool.copies.ensure_parked(self.cpu, "new")
         self.assertEqual(post.ops()[0], "save")
 
     def test_the_floor_is_read_in_prompt_tokens_not_the_estimate(self):
@@ -2219,13 +2219,13 @@ class Recall(unittest.TestCase):
 
     def test_restores_the_parked_cache_on_the_new_backend(self):
         post = linked(self.pool, FakeLink())
-        self.assertTrue(self.pool.recall("conv1", self.cpu, 1))
+        self.assertTrue(self.pool.copies.recall("conv1", self.cpu, 1))
         op, name, slot, filename = post.calls[0]
         self.assertEqual((op, name, slot), ("restore", "cpu", 1))
         self.assertEqual(filename, "conv1.park")
 
     def test_repins_the_conversation_where_it_landed(self):
-        with_link(self.pool, FakeLink()).recall("conv1", self.cpu, 1)
+        with_link(self.pool, FakeLink()).copies.recall("conv1", self.cpu, 1)
         record = self.pool.pins["conv1"]
         self.assertEqual(record["backend"], "cpu")
         self.assertEqual(record["slot"], 1)
@@ -2234,13 +2234,13 @@ class Recall(unittest.TestCase):
         # The record still claims slot 0, and 0 is what is asked for, so the
         # cache is already here. A different slot is a case of its own, below.
         post = linked(self.pool, FakeLink())
-        self.assertFalse(self.pool.recall("conv1", self.gpu, 0))
+        self.assertFalse(self.pool.copies.recall("conv1", self.gpu, 0))
         self.assertEqual(post.calls, [])
 
     def test_does_nothing_without_a_parked_copy(self):
         self.pool.pins["conv1"]["parked"] = None
         post = linked(self.pool, FakeLink())
-        self.assertFalse(self.pool.recall("conv1", self.cpu, 1))
+        self.assertFalse(self.pool.copies.recall("conv1", self.cpu, 1))
         self.assertEqual(post.calls, [])
 
     def test_a_stale_slot_claim_restores_into_the_requested_slot(self):
@@ -2251,13 +2251,13 @@ class Recall(unittest.TestCase):
         slot, not the claim, decides."""
         self.gpu["handed"] = {0}      # a carry holds the record's own slot
         post = linked(self.pool, FakeLink())
-        self.assertTrue(self.pool.recall("conv1", self.gpu, 1))
+        self.assertTrue(self.pool.copies.recall("conv1", self.gpu, 1))
         self.assertEqual(post.ops(), ["restore"])
         self.assertEqual(self.pool.pins["conv1"]["slot"], 1)
 
     def test_a_failed_restore_leaves_the_pin_alone(self):
         with_link(self.pool,
-                  FakeLink(fail_on="restore")).recall("conv1", self.cpu, 1)
+                  FakeLink(fail_on="restore")).copies.recall("conv1", self.cpu, 1)
         self.assertEqual(self.pool.pins["conv1"]["backend"], "gpu")
 
     def test_a_copy_the_backend_refuses_is_forgotten(self):
@@ -2272,7 +2272,7 @@ class Recall(unittest.TestCase):
 
         post.restore = restore
         self.pool.link = post
-        self.assertFalse(self.pool.recall("conv1", self.cpu, 1,
+        self.assertFalse(self.pool.copies.recall("conv1", self.cpu, 1,
                                           remove=removed.append))
         self.assertIsNone(self.pool.pins["conv1"]["parked"])
         self.assertEqual(removed, ["conv1.park"])
@@ -2285,7 +2285,7 @@ class Recall(unittest.TestCase):
 
         post.restore = restore
         self.pool.link = post
-        self.assertFalse(self.pool.recall("conv1", self.cpu, 1))
+        self.assertFalse(self.pool.copies.recall("conv1", self.cpu, 1))
         self.assertEqual(self.pool.pins["conv1"]["parked"], "conv1.park")
 
 
@@ -2328,12 +2328,12 @@ class ASlotFileLeavesThePageCache(unittest.TestCase):
 
     def test_a_park_settles_its_copy_after_the_save(self):
         self.pool.pins["c"] = pin("cpu", slot=0)
-        self.assertTrue(self.pool._save_park("c", self.cpu, 0))
+        self.assertTrue(self.pool.copies.save_park("c", self.cpu, 0))
         self.assertEqual(self.store.settled, [("c.park", ["save"])])
 
     def test_a_recall_settles_the_copy_it_read(self):
         self.pool.pins["c"] = pin("gpu", slot=0, parked="c.park")
-        self.assertTrue(self.pool.recall("c", self.cpu, 1))
+        self.assertTrue(self.pool.copies.recall("c", self.cpu, 1))
         self.assertEqual(self.store.settled, [("c.park", ["restore"])])
 
     def test_an_opening_load_settles_its_file(self):
@@ -2372,7 +2372,7 @@ class ASlotFileLeavesThePageCache(unittest.TestCase):
     def test_a_failed_save_settles_nothing(self):
         self.post.fail_on = "save"
         self.pool.pins["c"] = pin("cpu", slot=0)
-        self.assertFalse(self.pool._save_park("c", self.cpu, 0))
+        self.assertFalse(self.pool.copies.save_park("c", self.cpu, 0))
         self.assertEqual(self.store.settled, [])
 
 
@@ -3285,28 +3285,28 @@ class ShutDownCleanly(unittest.TestCase):
         self.pool.pins["a"] = pin("gpu", slot=0)
         self.pool.pins["b"] = pin("cpu", slot=2)
         post = linked(self.pool, self.saver())
-        self.assertEqual(self.pool.park_all(), 2)
+        self.assertEqual(self.pool.copies.park_all(), 2)
         self.assertEqual(self.pool.pins["a"]["parked"], "a.park")
         self.assertEqual(self.pool.pins["b"]["parked"], "b.park")
 
     def test_leaves_a_conversation_whose_slot_is_unknown(self):
         self.pool.pins["a"] = pin("gpu", slot=None)
         post = linked(self.pool, self.saver())
-        self.assertEqual(self.pool.park_all(), 0)
+        self.assertEqual(self.pool.copies.park_all(), 0)
         self.assertEqual(post.calls, [])
 
     def test_leaves_a_conversation_that_is_still_working(self):
         """Its slot is busy, so the save would wait for a turn we are ending."""
         self.pool.pins["a"] = pin("gpu", slot=0, inflight=True)
         post = linked(self.pool, self.saver())
-        self.assertEqual(self.pool.park_all(), 0)
+        self.assertEqual(self.pool.copies.park_all(), 0)
         self.assertEqual(post.calls, [])
 
     def test_writes_the_pins_beside_the_copies(self):
         self.pool.pins["a"] = pin("cpu", slot=1, tokens=4321)
         self.pool.holds[("cpu", 1)] = {"k1"}
-        with_link(self.pool, self.saver()).park_all()
-        self.pool.save_pins()
+        with_link(self.pool, self.saver()).copies.park_all()
+        self.pool.copies.save_pins()
         kept = SANDBOX.store.read_pins()
         self.assertEqual(len(kept), 1)
         self.assertEqual(kept[0]["conv"], "a")
@@ -3367,8 +3367,8 @@ class ShutDownCleanly(unittest.TestCase):
         then = time.time() - 5 * 86400
         self.pool.pins["a"] = pin("cpu", slot=1, tokens=4321, last=then)
         linked(self.pool, self.saver())
-        self.pool.park_all()
-        self.pool.save_pins()
+        self.pool.copies.park_all()
+        self.pool.copies.save_pins()
         self.assertAlmostEqual(SANDBOX.store.read_pins()[0]["last"], then,
                                places=3)
 
@@ -3379,7 +3379,7 @@ class ShutDownCleanly(unittest.TestCase):
 
     def test_writes_nothing_for_a_conversation_with_no_copy(self):
         self.pool.pins["a"] = pin("cpu", slot=1, parked=None)
-        self.pool.save_pins()
+        self.pool.copies.save_pins()
         self.assertEqual(SANDBOX.store.read_pins(), [])
 
     def test_reads_nothing_when_there_is_no_pin_file(self):
@@ -3864,7 +3864,7 @@ class TheStripShowsTheRoutersSweep(unittest.TestCase):
         self.pool.pins["writing"] = pin("cpu", slot=0, parked="writing.park",
                                         last=1.0, parking=True)
         self.pool.pins["writing"]["bytes"] = budget * 2
-        self.assertEqual(self.pool._trim_copies(), [],
+        self.assertEqual(self.pool.copies._trim_copies(), [],
                          "a copy being written was swept")
         self.assertEqual(self.pool.pins["writing"]["parked"], "writing.park")
 
@@ -3881,7 +3881,7 @@ class TheStripShowsTheRoutersSweep(unittest.TestCase):
             self.pool.pins[conv]["bytes"] = size
         marked = {conv for conv, doomed in self.marks().items() if doomed}
         by_file = {p["parked"]: conv for conv, p in self.pool.pins.items()}
-        dropped = {by_file[name] for name in self.pool._trim_copies()}
+        dropped = {by_file[name] for name in self.pool.copies._trim_copies()}
         self.assertEqual(marked, dropped)
         self.assertNotIn("c", marked, "a copy being written was marked to go")
 
@@ -4430,7 +4430,7 @@ class ACopyIsNoUseWhenTheOpeningChanges(unittest.TestCase):
         self.pool.note_holds("a", self.pool.backends[0], self.cuts(opening))
 
     def drop(self, opening):
-        return self.pool.forget_stale_park("a", self.cuts(opening),
+        return self.pool.copies.forget_stale_park("a", self.cuts(opening),
                                            remove=self.removed.append)
 
     def test_the_copy_goes_when_the_opening_changed(self):
@@ -4508,7 +4508,7 @@ class ThePinRecordSurvivesTheNextTurn(unittest.TestCase):
         self.pool._take(self.cpu, "a", tokens=1000)     # the next turn starts
         removed = []
         self.assertTrue(
-            self.pool.forget_stale_park("a", self.cuts("tools-v2"),
+            self.pool.copies.forget_stale_park("a", self.cuts("tools-v2"),
                                         remove=removed.append),
             "the opening this conversation started from did not survive "
             "_take, so a changed one could never be noticed")
@@ -4519,7 +4519,7 @@ class ThePinRecordSurvivesTheNextTurn(unittest.TestCase):
         self.pool.pins["a"]["parked"] = "a.park"
         self.pool._take(self.cpu, "a", tokens=1000)
         removed = []
-        self.assertFalse(self.pool.forget_stale_park("a", self.cuts("tools-v1"),
+        self.assertFalse(self.pool.copies.forget_stale_park("a", self.cuts("tools-v1"),
                                                      remove=removed.append))
         self.assertEqual(self.pool.pins["a"]["parked"], "a.park")
 
@@ -4624,7 +4624,7 @@ class ARefusedParkKeepsTheCopyItHad(unittest.TestCase):
         self.removed = []
 
     def park(self, post):
-        return with_link(self.pool, post)._save_park(
+        return with_link(self.pool, post).copies.save_park(
             "a", self.cpu, 0, remove=self.removed.append)
 
     def test_a_refused_save_leaves_the_copy_named(self):
@@ -4680,7 +4680,7 @@ class ACopyIsMeasuredOnTheDisk(unittest.TestCase):
         (SANDBOX.store.slots / "a.park").write_bytes(b"\0" * real)
         # The backend undercounts by more than half, as an unpatched one does.
         with_link(self.pool,
-                  FakeLink(written=real // 3))._save_park("a", self.cpu, 0)
+                  FakeLink(written=real // 3)).copies.save_park("a", self.cpu, 0)
         self.assertEqual(self.pool.pins["a"]["bytes"], real,
                          "the budget was spent against the backend's figure")
 
@@ -4688,7 +4688,7 @@ class ACopyIsMeasuredOnTheDisk(unittest.TestCase):
         """A stub writes no file, and so does a backend whose save landed
         somewhere this router cannot stat."""
         with_link(self.pool,
-                  FakeLink(written=200_000_000))._save_park("a", self.cpu, 0)
+                  FakeLink(written=200_000_000)).copies.save_park("a", self.cpu, 0)
         self.assertEqual(self.pool.pins["a"]["bytes"], 200_000_000)
 
 
@@ -4937,8 +4937,8 @@ class ParkAfterGenerating(unittest.TestCase):
     def park(self, be, conv, link, ticket="t"):
         """Queue the copy and wait for the worker, as one call."""
         self.pool.link = link
-        took = self.pool.park_later(be, conv, ticket)
-        self.assertTrue(self.pool.drain_parks(10.0), "the copy never landed")
+        took = self.pool.copies.park_later(be, conv, ticket)
+        self.assertTrue(self.pool.copies.drain_parks(10.0), "the copy never landed")
         return took
 
     def test_parks_a_turn_that_generated_where_nothing_reads(self):
@@ -4968,7 +4968,7 @@ class ParkAfterGenerating(unittest.TestCase):
         be, _ = self.pool.acquire("a", 1000)
         self.assertEqual(be["name"], "cpu")
         post = linked(self.pool, FakeLink())
-        self.assertTrue(self.pool.recall("a", be, 1))
+        self.assertTrue(self.pool.copies.recall("a", be, 1))
         self.assertEqual(post.ops()[0], "restore")
 
     def test_a_copy_already_on_the_worker_is_not_started_again(self):
@@ -4981,14 +4981,14 @@ class ParkAfterGenerating(unittest.TestCase):
         self.pool.pins["a"] = pin("gpu", slot=0)
         slow = FakeLink(written=200_000_000, block=True)
         self.assertTrue(
-            with_link(self.pool, slow).park_later(self.gpu, "a", "t"))
+            with_link(self.pool, slow).copies.park_later(self.gpu, "a", "t"))
         self.assertTrue(self.pool.pins["a"]["parking"],
                         "nothing says the worker has this record")
         self.assertEqual(
-            with_link(self.pool, self.saver()).park_all(only="gpu"), 0,
+            with_link(self.pool, self.saver()).copies.park_all(only="gpu"), 0,
                          "a copy already being written was started again")
         slow.release()
-        self.assertTrue(self.pool.drain_parks(10.0))
+        self.assertTrue(self.pool.copies.drain_parks(10.0))
         self.assertEqual(self.pool.pins["a"]["parked"], "a.park")
 
     def test_the_turn_is_not_over_until_the_copy_has_landed(self):
@@ -5000,10 +5000,10 @@ class ParkAfterGenerating(unittest.TestCase):
         self.pool.claim_turn("a", "t")
         slow = FakeLink(written=200_000_000, block=True)
         self.assertTrue(
-            with_link(self.pool, slow).park_later(self.gpu, "a", "t"))
+            with_link(self.pool, slow).copies.park_later(self.gpu, "a", "t"))
         self.assertEqual(self.pool.turns.get("a"), "t")   # still held
         slow.release()
-        self.assertTrue(self.pool.drain_parks(10.0))
+        self.assertTrue(self.pool.copies.drain_parks(10.0))
         self.assertNotIn("a", self.pool.turns)            # and now given back
 
     def test_a_copy_that_throws_still_gives_the_turn_back(self):
@@ -5017,10 +5017,10 @@ class ParkAfterGenerating(unittest.TestCase):
         def explode(*args, **kwargs):
             raise RuntimeError("the disk is gone")
 
-        self.pool._save_park = explode      # past its own error handling
+        self.pool.copies.save_park = explode      # past its own error handling
         self.assertTrue(
-            with_link(self.pool, self.saver()).park_later(self.gpu, "a", "t"))
-        self.assertTrue(self.pool.drain_parks(10.0))
+            with_link(self.pool, self.saver()).copies.park_later(self.gpu, "a", "t"))
+        self.assertTrue(self.pool.copies.drain_parks(10.0))
         self.assertNotIn("a", self.pool.turns)
 
     def test_one_copy_at_a_time(self):
@@ -5029,12 +5029,12 @@ class ParkAfterGenerating(unittest.TestCase):
         self.pool.pins["b"] = pin("gpu", slot=0)
         slow = FakeLink(written=200_000_000, block=True)
         self.pool.link = slow
-        self.pool.park_later(self.gpu, "a", "ta")
-        self.pool.park_later(self.gpu, "b", "tb")
+        self.pool.copies.park_later(self.gpu, "a", "ta")
+        self.pool.copies.park_later(self.gpu, "b", "tb")
         slow.started.wait(5.0)
         self.assertEqual(len(slow.calls), 1, "both copies ran at once")
         slow.release()
-        self.assertTrue(self.pool.drain_parks(10.0))
+        self.assertTrue(self.pool.copies.drain_parks(10.0))
         self.assertEqual(len(slow.calls), 2)
 
     def test_a_slot_that_changed_hands_while_the_job_waited_is_not_saved(self):
@@ -5048,8 +5048,8 @@ class ParkAfterGenerating(unittest.TestCase):
         self.pool.pins["a"] = pin("gpu", slot=1)
         slow = FakeLink(written=200_000_000, block=True)
         self.pool.link = slow
-        self.assertTrue(self.pool.park_later(self.gpu, "other", "to"))
-        self.assertTrue(self.pool.park_later(self.gpu, "a", "ta"))
+        self.assertTrue(self.pool.copies.park_later(self.gpu, "other", "to"))
+        self.assertTrue(self.pool.copies.park_later(self.gpu, "a", "ta"))
         self.assertTrue(slow.started.wait(5.0), "the earlier copy never began")
 
         # B takes A's slot while A's job waits behind the earlier save.
@@ -5058,7 +5058,7 @@ class ParkAfterGenerating(unittest.TestCase):
         self.assertIsNone(self.pool.pins["a"]["slot"])
 
         slow.release()
-        self.assertTrue(self.pool.drain_parks(10.0))
+        self.assertTrue(self.pool.copies.drain_parks(10.0))
         self.assertNotIn("a.park", slow.files("save"))
         self.assertIsNone(self.pool.pins["a"]["parked"],
                           "a cache that changed hands was written under A's name")
@@ -5076,8 +5076,8 @@ class ParkAfterGenerating(unittest.TestCase):
         self.pool.pins["a"] = pin("gpu", slot=1)
         slow = FakeLink(written=200_000_000, block=True)
         self.pool.link = slow
-        self.assertTrue(self.pool.park_later(self.gpu, "other", "to"))
-        self.assertTrue(self.pool.park_later(self.gpu, "a", "ta"))
+        self.assertTrue(self.pool.copies.park_later(self.gpu, "other", "to"))
+        self.assertTrue(self.pool.copies.park_later(self.gpu, "a", "ta"))
         self.assertTrue(slow.started.wait(5.0), "the earlier copy never began")
 
         # B restarts while A's job waits behind the earlier save. Its
@@ -5085,7 +5085,7 @@ class ParkAfterGenerating(unittest.TestCase):
         with self.pool.cv:
             self.pool.forget_slots("gpu")
         slow.release()
-        self.assertTrue(self.pool.drain_parks(10.0))
+        self.assertTrue(self.pool.copies.drain_parks(10.0))
 
         self.assertNotIn("a.park", slow.files("save"))
         self.assertIsNone(self.pool.pins["a"]["parked"],
@@ -5105,15 +5105,15 @@ class ParkAfterGenerating(unittest.TestCase):
         self.pool.claim_turn("a", "ta")
         slow = FakeLink(written=200_000_000, block=True)
         self.pool.link = slow
-        self.assertTrue(self.pool.park_later(self.gpu, "other", "to"))
-        self.assertTrue(self.pool.park_later(self.gpu, "a", "ta"))
+        self.assertTrue(self.pool.copies.park_later(self.gpu, "other", "to"))
+        self.assertTrue(self.pool.copies.park_later(self.gpu, "a", "ta"))
         self.assertTrue(slow.started.wait(5.0), "the earlier copy never began")
 
         self.pool._take(self.gpu, "b", tokens=10)
         self.pool.take_slot(self.gpu, 1, "b")
 
         slow.release()
-        self.assertTrue(self.pool.drain_parks(10.0))
+        self.assertTrue(self.pool.copies.drain_parks(10.0))
         self.assertFalse(self.pool.pins["a"]["parking"],
                          "a refused job left the record reserved")
         self.assertNotIn("a", self.pool.turns,
@@ -5561,7 +5561,7 @@ class HandOff(unittest.TestCase):
         def explode(*args, **kwargs):
             raise RuntimeError("the disk is gone")
 
-        self.pool.ensure_parked = explode
+        self.pool.copies.ensure_parked = explode
         self.assertIs(self.go(self.mover()), self.cpu)
         self.assertEqual(self.gpu["busy"], 0)
         self.assertEqual(self.gpu["handed"], set())
@@ -5704,7 +5704,7 @@ class AReaderThatMayNotGenerateIsFreedForTheWait(unittest.TestCase):
         self.wait_for_the_line()
         self.pool.tuning = replace(self.pool.tuning, park_budget=1)
         self.pool.pins["b"] = pin("cpu", slot=0)
-        self.pool.park_partial("b", self.cpu, 0, remove=self.removed.append)
+        self.pool.copies.park_partial("b", self.cpu, 0, remove=self.removed.append)
         self.assertNotIn("a.park", self.removed)
         self.assertEqual(self.pool.pins["a"]["parked"], "a.park")
 

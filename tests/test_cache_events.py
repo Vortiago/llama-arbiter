@@ -242,10 +242,10 @@ class TheLogFollowsWhatThePoolDecided(unittest.TestCase):
         self.pool.pins["conv1"] = {"backend": "cpu", "slot": 0,
                                    "inflight": True, "parked": None}
         self.pool.link = QuietLink(SANDBOX.tuning.park_floor + 1)
-        self.assertTrue(self.pool._save_park("conv1", self.pool.backends[0],
+        self.assertTrue(self.pool.copies.save_park("conv1", self.pool.backends[0],
                                              0, remove=lambda n: None))
         self.pool.pins["conv1"]["slot"] = None
-        self.pool.recall("conv1", self.pool.backends[0], 1)
+        self.pool.copies.recall("conv1", self.pool.backends[0], 1)
         self.log.flush()
         park = [r for r in rows_of(self.dir) if r["event"] == "park"][-1]
         recall = [r for r in rows_of(self.dir) if r["event"] == "recall"][-1]

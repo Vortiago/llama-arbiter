@@ -212,7 +212,7 @@ class Openings:
                          error=str(err)[:120],
                          secs=round(time.time() - began, 1))
             return False
-        # From the disk, as _save_park: unpatched backends under-report.
+        # From the disk, as save_park: unpatched backends under-report.
         written = pool.store.size(name) or (answer.get("n_written") or 0)
         if written < pool.tuning.park_floor:
             pool.store.drop(name)  # the slot had already changed hands
