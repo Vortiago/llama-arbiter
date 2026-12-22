@@ -104,7 +104,7 @@ def system_named(tmp, name):
 
 class OnMacOS(unittest.TestCase):
     """A Mac has one memory and no numactl. There the NUMA work starts off:
-    NUMA_MODE=off, no PRIME, no PLACE_COPIES. Elsewhere nothing is set, and
+    NUMA_MODE=off, no PRIME. Elsewhere nothing is set, and
     every default is the one it was."""
 
     def setUp(self):
@@ -112,12 +112,12 @@ class OnMacOS(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
 
     def settings(self, system, config=""):
-        """NUMA_MODE, PRIME and PLACE_COPIES after common.sh has run."""
+        """NUMA_MODE and PRIME after common.sh has run."""
         config_file = Path(self.tmp) / "config.local.sh"
         config_file.write_text(config)
         done = subprocess.run(
             [shutil.which("bash"), "-c", f'source "{BIN}/common.sh"; '
-             'echo "$NUMA_MODE ${PRIME-unset} ${PLACE_COPIES-unset}"'],
+             'echo "$NUMA_MODE ${PRIME-unset}"'],
             env={"PATH": system_named(self.tmp, system), "HOME": self.tmp, "RUN": self.tmp,
                  "CONFIG_LOCAL": str(config_file)},
             capture_output=True, text=True, timeout=30)
@@ -125,14 +125,14 @@ class OnMacOS(unittest.TestCase):
         return done.stdout.split()
 
     def test_a_mac_starts_with_no_numa_work(self):
-        self.assertEqual(self.settings("Darwin"), ["off", "0", "0"])
+        self.assertEqual(self.settings("Darwin"), ["off", "0"])
 
     def test_linux_keeps_every_default(self):
-        self.assertEqual(self.settings("Linux"), ["numactl", "unset", "unset"])
+        self.assertEqual(self.settings("Linux"), ["numactl", "unset"])
 
     def test_the_config_sets_them_back_on_a_mac(self):
-        self.assertEqual(self.settings("Darwin", "NUMA_MODE=distribute\nPRIME=1\nPLACE_COPIES=1\n"),
-                         ["distribute", "1", "1"])
+        self.assertEqual(self.settings("Darwin", "NUMA_MODE=distribute\nPRIME=1\n"),
+                         ["distribute", "1"])
 
     def test_a_mac_starts_a_backend_without_numactl(self):
         # A numactl is on the PATH, on any system, and nothing asks it.

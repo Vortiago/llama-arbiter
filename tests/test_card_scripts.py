@@ -281,19 +281,17 @@ class WithoutProcAndSs(unittest.TestCase):
 
 class StartAll(unittest.TestCase):
     """start-all.sh in a root of its own: common.sh and run-lib.sh are stubs,
-    so nothing starts. drop_cache says when it ran."""
+    so nothing starts."""
 
     def start_all(self, lib="", code=0, **env):
         root = Path(tempfile.mkdtemp(prefix="start-all-"))
         self.addCleanup(subprocess.run, ["rm", "-rf", str(root)])
         (root / "bin").mkdir()
-        (root / "models" / "Q8_0").mkdir(parents=True)
-        (root / "models" / "Q8_0" / "m.gguf").write_text("weights")
         (root / "start-all.sh").write_text((BIN.parent / "start-all.sh").read_text())
         (root / "bin" / "common.sh").write_text(
-            f'RUN={root}/run; MODELS={root}/models; MODELS2={root}/models; ROUTER_PORT=1\n')
+            f'RUN={root}/run; ROUTER_PORT=1\n')
         (root / "bin" / "run-lib.sh").write_text(
-            'backend_names() { :; }; alive() { return 1; }; place_copies() { echo placed; }; '
+            'backend_names() { :; }; alive() { return 1; }; '
             'start_backends() { echo "started ${1-}"; }; start_router() { echo router; }; '
             'card_model() { echo alpha; }; drop_ram_copies() { echo dropped ram; }\n' + lib)
         done = subprocess.run(["bash", str(root / "start-all.sh")],
@@ -304,26 +302,11 @@ class StartAll(unittest.TestCase):
 
     def test_a_card_model_that_fails_starts_no_backend(self):
         # An empty model starts every row: every model on the one card.
-        out = self.start_all("card_model() { return 1; }\n", code=1,
-                             PLACE_COPIES="0", CARD_TURNS="1")
+        out = self.start_all("card_model() { return 1; }\n", code=1, CARD_TURNS="1")
         self.assertNotIn("started", out)
 
-    @unittest.skipUnless(hasattr(os, "posix_fadvise"), "dropping the page cache needs posix_fadvise")
-    def test_placing_copies_drops_the_stale_cache_first(self):
-        out = self.start_all(PLACE_COPIES="1")
-        self.assertIn("dropped cache for", out)
-        self.assertLess(out.index("dropped cache"), out.index("placed"))
-
-    def test_without_placing_copies_the_cache_stays(self):
-        # A swap and a quick restart start in the placement the pages have.
-        # Dropping it read Qwen3.8's 350 GiB from disk again: a 7 minute
-        # start on koishi (11 Dec 2026).
-        out = self.start_all(PLACE_COPIES="0", CARD_TURNS="1")
-        self.assertNotIn("dropped cache", out)
-        self.assertIn("started alpha", out)
-
     def test_start_all_drops_ram_copies_a_crash_left_before_it_starts(self):
-        out = self.start_all(PLACE_COPIES="0", CARD_TURNS="1")
+        out = self.start_all(CARD_TURNS="1")
         self.assertLess(out.index("dropped ram"), out.index("started alpha"))
 
 
@@ -396,7 +379,7 @@ def fake_root(test):
 def root_env(root, **env):
     return {"PATH": f"{root / 'fake'}:{os.environ['PATH']}", "HOME": str(root),
             "ROOT": str(root), "RUN": str(root / "run"), "CURL_LOG": str(root / "curl.log"),
-            "PLACE_COPIES": "0", **env}
+            **env}
 
 
 class Lifecycle(unittest.TestCase):
@@ -484,18 +467,16 @@ class Lifecycle(unittest.TestCase):
         numactl.write_text(f'#!/bin/bash\necho "$*" >> "{log}"\n')
         numactl.chmod(0o755)
         done = self.lib("restart_backend a0 1 lives.sh NODE=0",
-                        MODELS=str(self.root / "models"), PLACE_COPIES="1")
+                        MODELS=str(self.root / "models"))
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertNotIn("other.gguf", log.read_text() if log.exists() else "")
 
-    def test_a_restart_on_a_port_something_else_holds_places_nothing(self):
-        # Placing reads the whole model: minutes, for a start that is refused.
+    def test_a_restart_on_a_port_something_else_holds_starts_nothing(self):
         pid, port = StopBackend.listener(self, "not-a-backend")
-        done = self.lib(f"place_copies() {{ echo placed; }}; restart_backend a0 {port} lives.sh NODE=0",
-                        PLACE_COPIES="1")
+        done = self.lib(f"restart_backend a0 {port} lives.sh NODE=0")
         self.assertNotEqual(done.returncode, 0)
         self.assertIn("held", done.stderr)
-        self.assertNotIn("placed", done.stdout)
+        self.assertFalse((self.run_dir / "a0.pid").exists())
         self.assertTrue(alive(pid))
 
     def test_a_health_check_that_hangs_is_given_up(self):

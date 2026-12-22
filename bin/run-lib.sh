@@ -129,11 +129,12 @@ stop_backend() {
   drop_recorded_ram_copies "$1"
 }
 
-# restart_backend <name> <port> <script> [VAR=value ...]: stop one backend,
-# place its copies, start it again. The RAM copies stay: prime reuses a copy
-# that is there. The port is the row's, also when no start recorded one.
+# restart_backend <name> <port> <script> [VAR=value ...]: stop one backend
+# and start it again. Its prime places its own files. The RAM copies stay:
+# prime reuses a copy that is there. The port is the row's, also when no
+# start recorded one.
 restart_backend() {
-  local name=$1 port=$2 word dir nodes=()
+  local name=$1 port=$2 dir
   echo "$port" > "$RUN/$name.port"
   # 60 s: llama-server can take that long to release 124 GiB.
   stop_server "$name" 60
@@ -144,11 +145,6 @@ restart_backend() {
     while read -r dir; do drop_ram_dir "$dir"; done < <(
       comm -23 <(sort -u "$RUN/$name.ram") <(ram_dirs "${@:4}" | sort -u))
   fi
-  # The gpu backend's --preferred=0 puts a page it faults in the mirrored
-  # copy on node 0, so place the copies this backend reads first. A row with
-  # no NODE is no instruction to place anything. Set PLACE_COPIES=0 to skip.
-  for word in "${@:4}"; do [[ $word == NODE=* ]] && IFS=, read -ra nodes <<< "${word#NODE=}"; done
-  [[ ${PLACE_COPIES:-1} == 1 ]] && (( ${#nodes[@]} )) && place_copies "${nodes[@]}"
   start_backend "$@"
 }
 
@@ -297,43 +293,4 @@ warm_moe_split() { # warm_moe_split <port>
   # Leave the slot as the router expects to find a freshly started backend.
   curl -sf --max-time 30 -X POST "http://127.0.0.1:$port/slots/0?action=erase" >/dev/null 2>&1 || true
   echo "    took $((SECONDS - began))s"
-}
-
-# place_copies [node ...]: read each model copy once, bound to its own node, so
-# the kernel faults its pages there.
-#
-# A page lives on the node that faults it first, and the kernel never moves it.
-# The gpu backend maps the other node's copy (LLAMA_NUMA_MIRROR) so its node-1
-# threads read locally, but it runs with --preferred=0: a page it faults in that
-# copy lands on node 0, not node 1. Reading the copy here first puts the pages
-# where they belong; the backends' own prime then finds them. With no node
-# argument every node with a copy is read. Set PLACE_COPIES=0 to skip.
-place_copies() { # place_copies [node ...]
-  command -v numactl >/dev/null || return 0
-  local -a nodes=("$@")
-  (( ${#nodes[@]} )) || nodes=(0 1)
-  local node dir f pid
-  local -a pids=()
-  for node in "${nodes[@]}"; do
-    [[ -d /sys/devices/system/node/node$node ]] || continue
-    dir=$MODELS; [[ $node == 1 ]] && dir=$MODELS2
-    [[ -d $dir ]] || continue
-    [[ $node == 1 && $MODELS2 == $MODELS ]] && continue
-    local -a keep=()
-    shopt -s nullglob
-    for f in "$dir"/*/*.gguf; do
-      # shellcheck disable=SC2053  # PRIME_SKIP is a pattern, by design
-      [[ $f == ${PRIME_SKIP:-'*00003-of-00006.gguf'} ]] || keep+=("$f")
-    done
-    shopt -u nullglob
-    (( ${#keep[@]} )) || continue
-    echo "placing $dir on node $node (${#keep[@]} files)..."
-    # One reader per node, in parallel. The copies live in separate memory
-    # banks, so the placement is the same; they may share the disk, in which
-    # case the gain is only what a single reader leaves on the table.
-    numactl --cpunodebind="$node" --membind="$node" -- \
-      cat -- "${keep[@]}" >/dev/null &
-    pids+=($!)
-  done
-  for pid in "${pids[@]}"; do wait "$pid" || true; done
 }

@@ -135,14 +135,12 @@ THREADS=${THREADS:-$(cores_on_node "$NODE")}
 NUMACTL=(--cpunodebind="$NODE" --preferred="${NODE%%,*}")
 
 # macOS has one memory and no numactl, so it starts with no NUMA work: no
-# numactl, and no reading of the weights to place them (PRIME, PLACE_COPIES).
-# On unified memory that read only fills RAM the GPU needs, and the page
-# dropping that PLACE_COPIES starts with is a Linux call. The config sets any
-# of them back.
+# numactl, and no reading of the weights to place them (PRIME).
+# On unified memory that read only fills RAM the GPU needs. The config sets
+# either back.
 if [[ $(uname) == Darwin ]]; then
   NUMA_MODE=${NUMA_MODE:-off}
   PRIME=${PRIME:-0}
-  PLACE_COPIES=${PLACE_COPIES:-0}
 fi
 
 # NUMA_MODE=off on a single-node machine. There is no remote node to bind away
