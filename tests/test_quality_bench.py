@@ -319,12 +319,19 @@ def gguf_string(s):
     return struct.pack("<Q", len(b)) + b
 
 
+def gguf_value(v):
+    """A str, an int (uint32), or a list of either."""
+    if isinstance(v, list):
+        et = 8 if v and isinstance(v[0], str) else 4
+        return struct.pack("<IIQ", 9, et, len(v)) + b"".join(gguf_value(x)[4:] for x in v)
+    return struct.pack("<I", 8) + gguf_string(v) if isinstance(v, str) else struct.pack("<II", 4, v)
+
+
 def write_gguf(path, kv, tensors):
-    """A GGUF v3 header: kv of str/int values, tensors as (name, dims, type)."""
+    """A GGUF v3 header: kv of gguf_value values, tensors as (name, dims, type)."""
     out = b"GGUF" + struct.pack("<IQQ", 3, len(tensors), len(kv) + 1)
     for k, v in kv.items():
-        out += gguf_string(k)
-        out += struct.pack("<I", 8) + gguf_string(v) if isinstance(v, str) else struct.pack("<II", 4, v)
+        out += gguf_string(k) + gguf_value(v)
     out += gguf_string("tokenizer.ggml.tokens") + struct.pack("<IIQ", 9, 8, 2) + gguf_string("a") + gguf_string("b")
     for name, dims, typ in tensors:
         out += gguf_string(name) + struct.pack("<I", len(dims)) + struct.pack(f"<{len(dims)}Q", *dims)
@@ -357,6 +364,16 @@ class Quant(unittest.TestCase):
         self.assertEqual(g["shared_expert"], "Q8_0")
         self.assertEqual(g["mtp"], "PTQ1_0")
         self.assertEqual(g["output"], "F16")
+
+    def test_arrays_over_16_values_are_skipped_and_the_rest_still_read(self):
+        d = tmp()
+        write_gguf(d / "m.gguf", {"general.architecture": "x", "x.merges": [f"a b{i}" for i in range(40)],
+                                  "x.types": list(range(40)), "x.short": [1, 2, 3], "x.block_count": 1},
+                   [("blk.0.ffn_up_exps.weight", [8, 8, 2], 8)])
+        kv, tensors = bench.gguf_header(d / "m.gguf")
+        self.assertEqual((kv["x.merges"], kv["x.types"], kv["x.short"], kv["x.block_count"]), (None, None, [1, 2, 3], 1))
+        self.assertEqual(kv["tokenizer.ggml.tokens"], ["a", "b"])
+        self.assertEqual(tensors, [("blk.0.ffn_up_exps.weight", (8, 8, 2), 8)])
 
     def test_a_separate_draft_file_is_the_mtp_group(self):
         d = tmp()
