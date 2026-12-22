@@ -1,0 +1,6 @@
+@layer components;
+@scope (.waiting-list) {
+  :scope, .rows { display: grid; gap: 14px; }
+  .rows:empty, .rows:not(:empty) + .none { display: none; }
+  .row { padding: var(--row-pad, 0); background: var(--row-ground, transparent); }
+}

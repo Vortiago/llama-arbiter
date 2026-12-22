@@ -1,0 +1,31 @@
+<template id="tpl-ask">
+<div class="ask two">
+  <form class="cut stack" data-slot="form">
+    <h1>Ask</h1>
+    <div data-slot="picker"></div>
+    <label>State<textarea class="mono" rows="5" spellcheck="false" data-slot="state"></textarea></label>
+    <label>Question<input type="text" required data-slot="question"></label>
+    <div class="kind"><span>Type</span><div data-slot="kinds"></div></div>
+    <label data-slot="listPart"><span data-slot="listName"></span><textarea class="mono" rows="4" spellcheck="false" required data-slot="list"></textarea></label>
+    <button class="btn main" data-slot="send">Ask</button>
+  </form>
+  <section class="cut stack answer" aria-live="polite">
+    <div data-slot="wait"></div>
+    <p class="dim" data-slot="none">No answer</p>
+    <span class="num phase" data-slot="phase" hidden>Reading</span>
+    <p class="bad wrap" data-slot="error" hidden></p>
+    <div class="stack" data-slot="said" hidden>
+      <p class="word num"><span data-slot="word"></span><i class="cursor" aria-hidden="true"></i></p>
+      <div class="stack" data-slot="odds"></div>
+      <p class="dim mono" data-slot="cost"></p>
+    </div>
+  </section>
+</div>
+</template>
+
+<template id="tpl-ask-odds">
+<div class="odds">
+  <div class="ends mono"><span data-slot="name"></span><span data-slot="share"></span></div>
+  <div class="meter" aria-hidden="true"><i></i></div>
+</div>
+</template>

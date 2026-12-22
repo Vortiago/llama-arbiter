@@ -1,0 +1,20 @@
+// @ts-check
+// The router's event log in numbers (bin/router/store/stats.py).
+
+/** @typedef {[number, number, number] | null} Spread tenth, middle and ninetieth percentile */
+/** @typedef {{ t: number[], requests: number[], tokens_read: number[], tokens_cached: number[],
+ *              tokens_out: number[], card_s: number[], gen_tps: Spread[], pre_tps: Spread[] }} Buckets */
+/** @typedef {{ requests: number, tokens_read: number, tokens_cached: number, tokens_out: number,
+ *              card_s: number, gen_tps: Spread, pre_tps: Spread, starts?: Record<string, number> }} Totals */
+/** @typedef {{ name: string, buckets: Buckets, totals: Totals }} ModelStats */
+/** @typedef {import("./usual.js").SwapRow} SwapRow */
+/** @typedef {{ range: string, step: number, start: number, end: number, now: number,
+ *              models: ModelStats[], swaps: SwapRow[] }} Stats */
+
+/** @param {string} range hour, day, week or month @param {AbortSignal} signal @returns {Promise<Stats>} */
+export async function getStats(range, signal) {
+  const reply = await fetch(`/router/stats?range=${encodeURIComponent(range)}`, { signal });
+  const said = await reply.json().catch(() => null);
+  if (!reply.ok || !said) throw new Error(said?.error?.message ?? `HTTP ${reply.status}`);
+  return said;
+}

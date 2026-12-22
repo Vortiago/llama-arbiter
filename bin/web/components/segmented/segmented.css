@@ -1,0 +1,11 @@
+@layer components;
+@scope (.segmented) {
+  :scope { display: inline-flex; flex-wrap: wrap; align-self: start; min-width: 0; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 0 12px 0 12px; corner-shape: bevel; overflow: clip; }
+  label { position: relative; display: flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 16px; font: 600 15px/1.2 var(--head); color: var(--dim); cursor: pointer; }
+  label:first-of-type { border-end-start-radius: 11px; corner-shape: bevel; }
+  label:last-of-type { border-start-end-radius: 11px; corner-shape: bevel; }
+  label:hover { color: var(--ink); }
+  label:has(:checked) { background: var(--ink); color: var(--deep); }
+  label:has(:focus-visible) { outline: 2px solid var(--prompt); outline-offset: -3px; }
+  input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+}

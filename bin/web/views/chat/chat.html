@@ -1,0 +1,24 @@
+<template id="tpl-chat">
+<section class="chat cut">
+  <h1>Chat</h1>
+  <div class="setup">
+    <div class="pick" data-slot="picker"></div>
+    <button type="button" class="btn" data-slot="fresh">New</button>
+  </div>
+  <div class="thread">
+    <div class="messages" role="log" aria-label="Chat" data-slot="messages"></div>
+    <div data-slot="wait"></div>
+    <span class="phase num" role="status" data-slot="phase"></span>
+    <p class="bad wrap" role="alert" data-slot="error" hidden></p>
+  </div>
+  <form class="compose" data-slot="form">
+    <textarea rows="2" aria-label="Message" placeholder="Message" required data-slot="draft"></textarea>
+    <button class="btn main" data-slot="send">Send</button>
+    <button type="button" class="btn main" data-slot="stop" hidden>Stop</button>
+  </form>
+</section>
+</template>
+
+<template id="tpl-chat-message">
+<article><p><span data-slot="text"></span><span class="tail" aria-hidden="true" data-slot="tail"></span></p><span class="dim small" data-slot="stats"></span></article>
+</template>

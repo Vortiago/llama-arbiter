@@ -1,0 +1,45 @@
+<template id="tpl-settings">
+<div class="settings page">
+  <section class="cut stack">
+    <h1>Models</h1>
+    <div class="scroll">
+      <table class="models">
+        <thead><tr data-slot="names"></tr></thead>
+        <tbody data-slot="rows"></tbody>
+      </table>
+    </div>
+  </section>
+  <div class="two">
+    <section class="cut stack">
+      <h2>Router</h2>
+      <table><tbody data-slot="router"></tbody></table>
+    </section>
+    <section class="cut stack">
+      <h2>Clients</h2>
+      <div class="client"><div><div>OpenCode</div><span class="mono dim">~/.config/opencode/opencode.json</span></div><a class="btn" href="./config/opencode" download aria-label="Download opencode.json">Download</a></div>
+      <div class="client"><div><div>Claude Code</div><span class="mono dim">~/.claude/settings.json</span></div><a class="btn" href="./config/claude" download aria-label="Download settings.json">Download</a></div>
+      <table><tbody data-slot="endpoints"></tbody></table>
+    </section>
+  </div>
+  <section class="cut backends">
+    <h2>Backends</h2>
+    <div data-slot="backends"></div>
+  </section>
+</div>
+</template>
+
+<template id="tpl-settings-corner"><td></td></template>
+<template id="tpl-settings-model"><th scope="col"><div class="wrap" data-slot="name"></div><span class="amber" data-slot="address"></span></th></template>
+<template id="tpl-settings-row"><tr><th scope="row"></th></tr></template>
+<template id="tpl-settings-cell"><td></td></template>
+<template id="tpl-settings-fact"><tr><th scope="row" data-slot="name"></th><td class="end wrap" data-slot="says"></td></tr></template>
+
+<template id="tpl-settings-backend">
+<div class="backend">
+  <span class="name" data-slot="name"></span>
+  <span class="mono dim url" data-slot="url"></span>
+  <span class="tone" data-slot="state"></span>
+  <button type="button" class="btn" data-slot="action"></button>
+  <output class="bad wrap" data-slot="said"></output>
+</div>
+</template>

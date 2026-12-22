@@ -1,0 +1,59 @@
+// @ts-check
+// The settings each backend runs with, side by side. No DOM.
+import { count } from "../../lib/units.js";
+
+/** @typedef {import("../../lib/status.js").Backend} Backend */
+/** @typedef {import("../../lib/status.js").Card} Card */
+/** @typedef {import("../../lib/status.js").Config} Config */
+/** @typedef {{ name: string, cells: { says: string, odd: boolean }[] }} Row */
+
+/** llama-server names its threads only in this line.
+ * @param {Config} config @returns {number | null} */
+export function threadsOf({ system_info = "" }) {
+  const found = /n_threads = (\d+)/.exec(system_info);
+  return found ? Number(found[1]) : null;
+}
+
+/** A role is on, off, or on for some paths. @param {Backend} be */
+export const rolesOf = (be) => (/** @type {const} */ (["prefill", "generate"])).flatMap((role) => {
+  const on = be[role];
+  if (!on) return [];
+  return [Array.isArray(on) ? `${role} ${on.join(" ")}` : role];
+}).join(", ");
+
+/** One row per setting, one cell per backend. In `alike` rows a value stands out
+ * when more than half of the backends share another one.
+ * @param {Backend[]} backends @param {Record<string, Config>} settings @returns {Row[]} */
+export function settingsTable(backends, settings) {
+  const of = (/** @type {Backend} */ be) => settings[be.name] ?? {};
+  /** @type {[string, boolean, (be: Backend) => string][]} */
+  const rows = [
+    ["Backend", false, (be) => be.name],
+    ["Context", false, (be) => count(be.n_ctx || null)],
+    ["Batch", true, (be) => count(of(be).n_batch)],
+    ["Ubatch", true, (be) => count(of(be).n_ubatch)],
+    ["Threads", true, (be) => count(threadsOf(of(be)))],
+    ["Slots", true, (be) => count(be.slots)],
+    ["Roles", true, rolesOf],
+    ["Node", false, (be) => count(be.node)],
+    ["Build", true, (be) => of(be).build?.split(" ")[0] ?? count(null)],
+  ];
+  return rows.map(([name, alike, read]) => {
+    const said = backends.map(read);
+    const known = said.filter((v) => v !== count(null));
+    const usual = known.find((v) => known.filter((w) => w === v).length > known.length / 2);
+    return { name, cells: said.map((says) =>
+      ({ says, odd: alike && usual !== undefined && says !== usual && says !== count(null) })) };
+  });
+}
+
+/** @typedef {{ state: string, mode: import("../../lib/status.js").Mode, action: "drain" | "resume" }} BackendRow */
+
+/** @param {Backend} be @param {Card | undefined} card @returns {BackendRow} */
+export function backendRow(be, card) {
+  if (be.draining) return { state: be.active && be.up ? "Draining" : "Drained", mode: "reserve", action: "resume" };
+  if (be.up) return { state: "Serving", mode: "write", action: "drain" };
+  if (card?.swap_to && card.swap_to === be.model) return { state: "Loading", mode: "swap", action: "drain" };
+  if (card && card.loaded !== be.model) return { state: "Off", mode: "idle", action: "drain" };
+  return { state: "Down", mode: "down", action: "drain" };
+}

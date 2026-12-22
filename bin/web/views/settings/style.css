@@ -1,0 +1,17 @@
+@layer components;
+@scope (.settings) {
+  h1 { font-size: 19px; line-height: 1.3; }
+  .models { min-width: 760px; }
+  .models thead th { color: var(--ink); font-size: 15px; vertical-align: bottom; }
+  .models tbody th { width: 14%; color: var(--dim); }
+  .odd { color: var(--gate); font-weight: 600; }
+  .client { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px 16px; }
+  .backend { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 20px; padding: 10px 0; border-block-start: 1px solid var(--line); }
+  .backends h2 { padding-block-end: 10px; }
+  .name, .tone { flex: 1 1 120px; }
+  .url { flex: 1 1 190px; }
+  .tone { color: var(--tone); font-weight: 500; }
+  .backend .btn { min-width: 100px; text-transform: capitalize; }
+  .backend output { flex-basis: 100%; }
+  .backend output:empty { display: none; }
+}

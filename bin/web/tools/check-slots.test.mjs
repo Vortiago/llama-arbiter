@@ -16,7 +16,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -33,15 +33,8 @@ function run(html, js) {
   for (const f of ["check-slots.mjs", "js-scan.mjs"]) copyFileSync(join(HERE, f), join(dir, "tools", f));
   writeFileSync(join(dir, "c.html"), html);
   writeFileSync(join(dir, "c.js"), js);
-  try {
-    const r = spawnSync(process.execPath, [join(dir, "tools", "check-slots.mjs")], { cwd: dir, encoding: "utf8" });
-    return { code: r.status, out: `${r.stdout}${r.stderr}` };
-  } finally {
-    // The sibling js-scan.test.mjs cleans up; this one did not, and left one
-    // directory per call in /tmp - 1,298 of them, 36 MB, on the box this was
-    // found on. On a tmpfs /tmp that is a gate that eventually fails on ENOSPC.
-    rmSync(dir, { recursive: true, force: true });
-  }
+  const r = spawnSync(process.execPath, [join(dir, "tools", "check-slots.mjs")], { cwd: dir, encoding: "utf8" });
+  return { code: r.status, out: `${r.stdout}${r.stderr}` };
 }
 
 test("root-slot read through .firstElementChild is an error (pick — throws at runtime)", () => {
