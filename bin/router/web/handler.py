@@ -15,6 +15,7 @@ from ..protocol.sse import _say, anthropic, ping_for, sse_event, wants_ping
 from ..protocol.systemone import SYSTEMONE, Refused, systemone_body, systemone_plan
 from ..transport import Gone, said_in
 from .config import CONFIG_FILES, client_config, host_only
+from .live import NAMES, parts_of
 
 def passed_paths(env=None):
     """The paths a client may reach through the router, for this run.
@@ -146,6 +147,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             rest = self.path[len("/router/"):].split("?")[0]
             if rest == "events":
                 return self._events()
+            if rest == "live":
+                return self._live()
             if rest == "stats":
                 return self._stats()
             if rest.startswith("drain/") or rest.startswith("resume/"):
@@ -331,7 +334,26 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _events(self):
-        """Push the pool status when it changes. The client's EventSource
+        """Push the whole status when it changes, as unnamed events."""
+        self._push(lambda: {None: self._models().status()})
+
+    def _live(self):
+        """Push the status in named parts (web/live.py), each when it changes.
+        ?parts=now,turns asks for those alone."""
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+        asked = query.get("parts", [",".join(NAMES)])[0].split(",")
+        unknown = [name for name in asked if name not in NAMES]
+        if unknown:
+            return self._error(400, f"no part {unknown[0]!r}: one of {', '.join(NAMES)}")
+
+        def read():
+            parts = parts_of(self._models().status())
+            return {name: parts[name] for name in asked}
+        self._push(read)
+
+    def _push(self, read):
+        """Send read()'s {event name: value} as server-sent events, once a
+        second, each only when it changed. The client's EventSource
         reconnects by itself."""
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
@@ -339,14 +361,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_header("Connection", "close")
         self.end_headers()
         self.close_connection = True
-        previous = None
+        sent = {}
         try:
             while True:
-                payload = json.dumps(self._models().status())
-                if payload != previous:
-                    self.wfile.write(f"data: {payload}\n\n".encode())
-                    self.wfile.flush()
-                    previous = payload
+                for name, value in read().items():
+                    payload = json.dumps(value)
+                    if sent.get(name) != payload:
+                        event = f"event: {name}\n" if name else ""
+                        self.wfile.write(f"{event}data: {payload}\n\n".encode())
+                        sent[name] = payload
+                self.wfile.flush()
                 time.sleep(1.0)
         except (BrokenPipeError, ConnectionResetError, OSError):
             pass                                   # the viewer closed the tab

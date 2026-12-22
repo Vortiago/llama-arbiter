@@ -429,6 +429,10 @@ one pool per model, the default model's files in `RUN/slots`.
 - The dashboard header names the loaded model, the requests waiting for
   another model, and a swap in progress. The "models" view shows each model
   over time, from the event log (`GET /router/stats?range=hour|day|week|month`).
+- `GET /router/live` streams the status in parts, each as a named event when
+  it changes: `now`, `turns`, `machine`, `history`, `caches`, `settings`.
+  `?parts=now,turns` asks for those alone. `/router/events` streams the whole
+  status in one event.
 - The event log has a `swap` event per swap. A `sample` event names its
   model and how many of its backends were up.
 
