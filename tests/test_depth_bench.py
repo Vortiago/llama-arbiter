@@ -81,6 +81,21 @@ class SlotDir(unittest.TestCase):
         self.assertEqual(depth_bench.slot_name("b", 32768), "depth-bench-b-32768.bin")
 
 
+class Text(unittest.TestCase):
+    def default_text(self):
+        return [Path(p) for p in depth_bench.parser().parse_args(["u", "--slot-dir", "d"]).text]
+
+    def test_a_change_to_the_router_does_not_change_the_default_text(self):
+        for path in self.default_text():
+            self.assertNotIn(ROOT / "bin", path.resolve().parents)
+
+    def test_the_default_text_fills_the_deepest_default_depth(self):
+        """At least 4 characters for each token of the deepest default depth."""
+        depths = depth_bench.parser().parse_args(["u"]).depths
+        need = 4 * max(int(d) for d in depths.split(","))
+        self.assertGreaterEqual(sum(len(p.read_text()) for p in self.default_text()), need)
+
+
 class Sampling(unittest.TestCase):
     def test_a_rep_sends_the_sampling_it_is_given(self):
         sent = []
