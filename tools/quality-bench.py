@@ -101,13 +101,19 @@ def done_runs(out):
     return {J.run_key(r) for r in J.read_jsonl(out) if not r.get("error")}
 
 
+def need_sandbox():
+    """Stop unless the code sandbox works (Q.sandbox_works)."""
+    if not Q.sandbox_works():
+        raise SystemExit("the code sandbox does not work here (needs unshare with user namespaces)")
+
+
 def run(tasks, url, model, out, runs, max_tokens, sampling, timeout=7200, effort=None, quant=None):
     """Each task `runs` times, run by run. A row goes to `out` as soon as
     it is scored; task runs already there without an error are skipped.
     `effort` (reasoning_effort, chat_template_kwargs, ...) goes into every
     request as given. `quant` is only recorded."""
-    if any(t["scoring"]["method"] in ("checks", "mutants") for t in tasks) and not Q.sandbox_works():
-        raise SystemExit("the code sandbox does not work here (needs unshare with user namespaces)")
+    if any(t["scoring"]["method"] in ("checks", "mutants") for t in tasks):
+        need_sandbox()
     done = done_runs(out)
     prompts = {}
     for rep in range(runs):
@@ -450,8 +456,7 @@ def main(argv=None):
     elif a.cmd == "quant":
         print(json.dumps(gguf_quant(a.model, a.draft), indent=1))
     else:
-        if not Q.sandbox_works():
-            raise SystemExit("the code sandbox does not work here (needs unshare with user namespaces)")
+        need_sandbox()
         rows = read_rows(a.files)
         tasks = {t["id"]: t for t in load_tasks()}
         scored = rescore(rows, tasks)
