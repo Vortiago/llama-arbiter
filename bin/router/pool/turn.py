@@ -26,6 +26,7 @@ whole turn run with no socket.
 """
 
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import cached_property
 
@@ -153,6 +154,18 @@ class Wait:
     def add(self, queue, swap=0.0):
         self.queue += queue
         self.swap += swap
+
+    @contextmanager
+    def timed(self, swap_clock):
+        """Add the time spent inside. What swap_clock(), the seconds spent
+        swapping so far, grew by meanwhile is swap; the rest is queue."""
+        began, swapped = time.monotonic(), swap_clock()
+        try:
+            yield
+        finally:
+            waited = time.monotonic() - began
+            swap = min(waited, swap_clock() - swapped)
+            self.add(waited - swap, swap)
 
     def fields(self):
         """Milliseconds, as the request event and the reply headers give them."""
