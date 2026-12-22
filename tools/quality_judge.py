@@ -206,11 +206,14 @@ def bradley_terry(games, iterations=10000):
             wins[w] += 1
         n[(a, b)] = n.get((a, b), 0) + 1
         n[(b, a)] = n.get((b, a), 0) + 1
+    opp = {x: [] for x in wins}
+    for (x, y), c in n.items():
+        opp[x].append((y, c))
     p = {x: 1.0 for x in wins}
     for _ in range(iterations):
         new = {}
         for x in p:
-            d = sum(c / (p[x] + p[y]) for (a, y), c in n.items() if a == x and p[x] + p[y] > 0)
+            d = sum(c / (p[x] + p[y]) for y, c in opp[x] if p[x] + p[y] > 0)
             new[x] = wins[x] / d if d else 0.0
         mean = sum(new.values()) / len(new)
         new = {x: v / mean for x, v in new.items()}
