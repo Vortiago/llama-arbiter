@@ -568,11 +568,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.stop_ping = None
 
     def relay(self, be, body, conv, prefilled=None):
-        if self.streaming:
+        waited = self.wait.fields()
+        if self.streaming and waited["wait_ms"]:
             # The headers went out before the wait ended.
             try:
                 with self.sending:
-                    self._chunk(wait_comment(self.wait.fields()))
+                    self._chunk(wait_comment(waited))
             except OSError:
                 pass                           # the client left
         self._forward(be, body, conv, opened=self.streaming,
