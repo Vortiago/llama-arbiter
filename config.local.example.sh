@@ -465,6 +465,13 @@
 # ROUTER_PORT=8090
 # ROUTER_HOST=::
 
+# More names the dashboard may be opened by, comma separated. Its chat works
+# from an IP address, localhost and the host name; from any other name, such
+# as a Tailscale or DNS name, the router passes the page's Origin on and the
+# backend refuses the chat ("Cross-origin request not allowed"). Exported,
+# because the router reads it. koishi sets its Tailscale name (22 Dec 2026).
+# export ROUTER_NAMES=koishi.example.ts.net
+
 # Shared secret for the router's control endpoints. The router reads it to
 # gate /router/drain, /router/resume and /router/reset-rates, and
 # bin/restart-backend.sh sends it. Unset, those endpoints are open, for a box
