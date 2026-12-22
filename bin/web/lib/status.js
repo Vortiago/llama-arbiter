@@ -29,7 +29,7 @@
 /** @typedef {{ done: (number | null)[], cur: number | null }} Series */
 /** @typedef {{ load?: Record<string, Series> }} History */
 /** @typedef {{ path: string, total: number, free: number }} Mount */
-/** @typedef {{ id: number, cpu: number | null, total?: number | null, cache?: number | null,
+/** @typedef {{ id: number, cpu: number | null, total?: number | null, free?: number | null, cache?: number | null,
  *              resident_bytes: number }} Node */
 /** @typedef {{ nodes?: Node[], gpu?: { util: number, vram_used: number, vram_total: number } | null,
  *              mounts: Record<string, Mount[]> }} Machine */

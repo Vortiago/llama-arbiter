@@ -7,7 +7,7 @@
   .models { grid-area: models; align-self: center; min-width: 0; }
   .models h2 { padding: 0 14px 10px; }
   .turns { grid-area: turns; }
-  .machine { grid-area: machine; display: grid; gap: 22px; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); }
+  .machine { grid-area: machine; display: grid; gap: 22px; grid-auto-flow: column; grid-template-rows: repeat(2, auto); grid-auto-columns: minmax(0, 1fr); }
   .log { grid-area: log; gap: 8px; }
   .log table { min-width: 800px; }
   .log td { white-space: nowrap; }
@@ -48,6 +48,6 @@
   @container page (width <= 720px) {
     :scope { grid-template-columns: minmax(0, 1fr); grid-template-areas: "say" "gate" "models" "turns" "machine" "log"; }
     .turn { grid-template-columns: minmax(0, 1fr); }
-    .machine { gap: 14px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .machine { gap: 14px; grid-auto-flow: row; grid-template: none / repeat(2, minmax(0, 1fr)); }
   }
 }

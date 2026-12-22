@@ -1,5 +1,5 @@
 // @ts-check
-// The machine: the gpu, its memory and each processor over ten minutes.
+// The machine: the gpu, the processors and their memory over ten minutes.
 import { pick, tpl } from "../../lib/templates.js";
 import { reconcileList } from "../../lib/render.js";
 import { listen } from "../../lib/feed.js";
@@ -26,19 +26,24 @@ export function spark(values, full) {
 
 /** @param {Machine} machine @param {History} history @returns {Gauge[]} */
 export function gaugesOf({ gpu, nodes = [] }, { load = {} }) {
+  /** @param {string} key */
+  const values = (key) => [...(load[key]?.done ?? []), load[key]?.cur ?? null];
   /** @param {string} key @param {number} full */
-  const line = (key, full) => spark([...(load[key]?.done ?? []), load[key]?.cur ?? null], full);
+  const line = (key, full) => spark(values(key), full);
   const percent = (/** @type {number | null} */ v) => (v == null ? "–" : `${num(Math.round(v))}%`);
   /** @type {Gauge[]} */ const card = gpu ? [
     { name: "GPU", now: percent(gpu.util), note: "", bad: false, line: line("gpu.util", 100) },
     { name: "VRAM", now: gib(gpu.vram_used), note: `of ${gib(gpu.vram_total)}`, bad: false, line: line("gpu.vram", gpu.vram_total) },
   ] : [];
-  return [...card, ...nodes.map((node) => ({
-    name: `CPU ${node.id}`, now: percent(node.cpu),
-    note: node.cache == null ? "" : `cache ${gib(node.cache).replace(" GiB", "")} of ${gib(node.total)}`,
-    // The weights are read through the page cache: what does not fit comes from disk.
-    bad: node.cache != null && node.resident_bytes > 0 && node.cache < node.resident_bytes,
-    line: line(`node${node.id}.cpu`, 100) }))];
+  return [...card, ...nodes.flatMap(({ id, cpu, total, free, cache, resident_bytes }) => {
+    const work = { name: `CPU ${id}`, now: percent(cpu), note: "", bad: false, line: line(`node${id}.cpu`, 100) };
+    if (total == null || free == null) return [work];
+    return [work, { name: `Memory ${id}`, now: gib(total - free),
+      note: `of ${gib(total)}${cache == null ? "" : `, ${gib(cache).replace(" GiB", "")} cache`}`,
+      // The weights are read through the page cache: what does not fit comes from disk.
+      bad: cache != null && resident_bytes > 0 && cache < resident_bytes,
+      line: spark(values(`node${id}.free`).map((v) => (v == null ? null : total - v)), total) }];
+  })];
 }
 
 /** @param {Element} row @param {Gauge} gauge */
