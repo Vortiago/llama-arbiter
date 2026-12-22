@@ -9,6 +9,7 @@ import io
 import json
 import shutil
 import struct
+import sys
 import tempfile
 import threading
 import unittest
@@ -17,6 +18,9 @@ from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_draft_vocab import gguf_str  # noqa: E402
+
 SPEC = importlib.util.spec_from_file_location("quality_bench", ROOT / "tools" / "quality-bench.py")
 bench = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(bench)
@@ -307,27 +311,22 @@ def row(model, id_, rep, score, set_="x2", category="coding", **kw):
             "kind": "k", "finish": "stop", "content": "", **kw}
 
 
-def gguf_string(s):
-    b = s.encode()
-    return struct.pack("<Q", len(b)) + b
-
-
 def gguf_value(v):
     """A str, an int (uint32), or a list of either."""
     if isinstance(v, list):
         et = 8 if v and isinstance(v[0], str) else 4
         return struct.pack("<IIQ", 9, et, len(v)) + b"".join(gguf_value(x)[4:] for x in v)
-    return struct.pack("<I", 8) + gguf_string(v) if isinstance(v, str) else struct.pack("<II", 4, v)
+    return struct.pack("<I", 8) + gguf_str(v) if isinstance(v, str) else struct.pack("<II", 4, v)
 
 
 def write_gguf(path, kv, tensors):
     """A GGUF v3 header: kv of gguf_value values, tensors as (name, dims, type)."""
     out = b"GGUF" + struct.pack("<IQQ", 3, len(tensors), len(kv) + 1)
     for k, v in kv.items():
-        out += gguf_string(k) + gguf_value(v)
-    out += gguf_string("tokenizer.ggml.tokens") + struct.pack("<IIQ", 9, 8, 2) + gguf_string("a") + gguf_string("b")
+        out += gguf_str(k) + gguf_value(v)
+    out += gguf_str("tokenizer.ggml.tokens") + struct.pack("<IIQ", 9, 8, 2) + gguf_str("a") + gguf_str("b")
     for name, dims, typ in tensors:
-        out += gguf_string(name) + struct.pack("<I", len(dims)) + struct.pack(f"<{len(dims)}Q", *dims)
+        out += gguf_str(name) + struct.pack("<I", len(dims)) + struct.pack(f"<{len(dims)}Q", *dims)
         out += struct.pack("<IQ", typ, 0)
     Path(path).write_bytes(out + b"\0" * 1000)
 
