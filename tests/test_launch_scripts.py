@@ -467,6 +467,18 @@ class TheRowWinsOverTheConfigFile(unittest.TestCase):
         self.assertIn("not-a-name=2", err)
 
 
+def numactl_stub(tmp):
+    """The shell env of a numactl that logs its arguments to tmp/numactl.log,
+    then runs the command after `--` unbound."""
+    stubs = tmp / "stubs"
+    stubs.mkdir()
+    numactl = stubs / "numactl"
+    numactl.write_text('#!/bin/sh\necho "$@" >> "%s/numactl.log"\n'
+                       'while [ "$1" != "--" ]; do shift; done; shift; exec "$@"\n' % tmp)
+    numactl.chmod(0o755)
+    return {"PATH": f"{stubs}:{os.environ['PATH']}"}
+
+
 class Prime(unittest.TestCase):
     """prime reads the weights before the server maps them. A model that
     LLAMA_NUMA_MIRROR mirrors has a copy per node, and each node maps its
@@ -480,14 +492,8 @@ class Prime(unittest.TestCase):
                 (tmp / top / "Q8_0").mkdir(parents=True)
                 for n in (1, 2):
                     (tmp / top / "Q8_0" / f"m-0000{n}-of-00002.gguf").write_text("w")
-            stubs = tmp / "stubs"
-            stubs.mkdir()
-            numactl = stubs / "numactl"
-            numactl.write_text('#!/bin/sh\necho "$@" >> "%s/numactl.log"\n'
-                               'while [ "$1" != "--" ]; do shift; done; shift; exec "$@"\n' % tmp)
-            numactl.chmod(0o755)
             code, _, err = launch(
-                "qwen-mtp.sh", shell={"PATH": f"{stubs}:{os.environ['PATH']}"},
+                "qwen-mtp.sh", shell=numactl_stub(tmp),
                 PRIME="1", MODEL=str(tmp / "models/Q8_0/m-00001-of-00002.gguf"),
                 NODE="0,1", NUMA_MODE="distribute",
                 LLAMA_NUMA_MIRROR=f"1:{tmp}/models/={tmp}/models-node1/")
@@ -511,14 +517,8 @@ class Prime(unittest.TestCase):
             main = [tmp / "nano" / f"main-0000{n}-of-00002.gguf" for n in (1, 2)]
             for path in (head, *main):
                 path.write_text("w")
-            stubs = tmp / "stubs"
-            stubs.mkdir()
-            numactl = stubs / "numactl"
-            numactl.write_text('#!/bin/sh\necho "$@" >> "%s/numactl.log"\n'
-                               'while [ "$1" != "--" ]; do shift; done; shift; exec "$@"\n' % tmp)
-            numactl.chmod(0o755)
             code, _, err = launch(
-                "qwen-mtp.sh", shell={"PATH": f"{stubs}:{os.environ['PATH']}"},
+                "qwen-mtp.sh", shell=numactl_stub(tmp),
                 PRIME="1", MODEL=str(head), DRAFT_TYPE="mtp", DRAFT="none",
                 LLAMA_ARG_SHARD=f"{main[0]},{main[1]}",
                 NODE="0,1", NUMA_MODE="distribute")
@@ -597,12 +597,8 @@ class PrimeMakesMissingCopies(unittest.TestCase):
             (tmp / "models" / "Q8_0").mkdir(parents=True)
             for n in (1, 2):
                 (tmp / "models" / "Q8_0" / f"m-0000{n}-of-00002.gguf").write_text("w")
-            stubs = tmp / "stubs"
-            stubs.mkdir()
-            (stubs / "numactl").write_text('#!/bin/sh\necho "$@" >> "%s/numactl.log"\n' % tmp)
-            (stubs / "numactl").chmod(0o755)
             code, _, err = launch(
-                "qwen-mtp.sh", shell={"PATH": f"{stubs}:{os.environ['PATH']}"},
+                "qwen-mtp.sh", shell=numactl_stub(tmp),
                 PRIME="1", MODEL=str(tmp / "models/Q8_0/m-00001-of-00002.gguf"),
                 NODE="0,1", NUMA_MODE="distribute",
                 LLAMA_NUMA_MIRROR=f"1:{tmp}/models/={tmp}/ram/")
