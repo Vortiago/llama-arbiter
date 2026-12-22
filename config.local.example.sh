@@ -339,7 +339,7 @@
 # main weights appended as shards, and no --model-draft. Since 19 Dec 2026
 # the row is Qwen4's knobs plus the build exp-nano-rsr (nano-one plus RS
 # rollback for nemochonk and a CPU sampling fill without -inf logits):
-#   gpu_nano 8083 qwen-mtp.sh SERVER_MTP=.../exp-nano-rsr/build/bin/llama-server
+#   gpu_nano 8083 qwen-mtp.sh SERVER_MTP=.../exp-nano-mxfp4/build/bin/llama-server
 #     MODEL=/mnt/nvme/nano/mtp-noheads-NemoChonk-Nano-95B-A7B-Preview-BF16.gguf
 #     LLAMA_ARG_SHARD=<main 00001-of-00002>,<main 00002-of-00002>
 #     DRAFT_TYPE=mtp DRAFT=none DRAFT_N_MAX=2 CTX=262144 N_CPU_MOE=40
@@ -366,6 +366,18 @@
 # -> 36.0/33.7/34.3 tok/s, step 73 -> 63 ms, prefill +8%; a load takes
 # 65 s against 20 s. Generation speed wins over swap time (user, 19 Dec).
 # The repack kernel sums in another order, so replies differ.
+# Since 22 Dec 15:05 the build is exp-nano-mxfp4: rsr plus three changes to
+# the repacked MXFP4 gemv. They are a prefetch 4 KiB ahead, E8M0 scales by
+# vector, and one read of an expert's rows for up to 4 tokens. The outputs
+# are the same bits as rsr (the same tokens at seed 4242). Hold h9, the
+# same words otherwise, step ms c01 / r01 / q01, prefill tok/s:
+#   rsr (live before)        58.05 / 59.56 / 59.18   130 / 206 / 200
+#   prefetch + E8M0          56.04 / 57.19 / 56.84   146 / 218 / 211
+#   + 4 tokens per read      55.91 / 57.07 / 56.65   164 / 262 / 256
+#   the same with AVX-512    56.88 / 57.79 / 57.29   157 / 288 / 277
+#   rsr again                58.25 / 59.34 / 58.71   123 / 200 / 200
+# The third row is live: gen 38.75/36.00/36.59 -> 40.23/37.57/38.23 tok/s.
+# AVX-512 lowers the clock: faster prefill, slower generation, not taken.
 # Its template knows low, high (default) and max, and raises on any other
 # level, so its table entry maps the rest:
 #   "mistral5-nano-mtp": {"effort_map": "medium=high,xhigh=max,max=max"}
