@@ -176,6 +176,11 @@ class Run(unittest.TestCase):
         self.out = tmp() / "r.jsonl"
         self.tasks = bench.load_tasks(task_dir(ANSWER_TASK, CODE_TASK))
 
+    def stub(self, reply, **kw):
+        s = Stub(reply, **kw)
+        self.addCleanup(s.close)
+        return s
+
     def run_bench(self, stub, **kw):
         args = dict(url=stub.url, model="m", out=self.out, runs=1, max_tokens=99,
                     sampling={"temperature": 1.0, "top_p": 0.9})
@@ -184,9 +189,8 @@ class Run(unittest.TestCase):
             bench.run(self.tasks, **args)
 
     def test_one_row_per_task_run_with_score_and_finish(self):
-        stub = Stub(good)
+        stub = self.stub(good)
         self.run_bench(stub, runs=2)
-        stub.close()
         got = rows(self.out)
         self.assertEqual([(r["id"], r["rep"]) for r in got], [("a1", 0), ("c1", 0), ("a1", 1), ("c1", 1)])
         for r in got:
@@ -199,37 +203,33 @@ class Run(unittest.TestCase):
                                           "completion_tokens_details": {"reasoning_tokens": 2}})
 
     def test_the_routers_wait_and_the_servers_timings_go_into_the_row(self):
-        stub = Stub(good, headers={"X-Router-Queue-Ms": "1500", "X-Router-Swap-Ms": "40000",
-                                   "X-Router-Wait-Ms": "41500"},
-                    timings={"prompt_ms": 250.5, "predicted_ms": 9000.0})
+        stub = self.stub(good, headers={"X-Router-Queue-Ms": "1500", "X-Router-Swap-Ms": "40000",
+                                        "X-Router-Wait-Ms": "41500"},
+                         timings={"prompt_ms": 250.5, "predicted_ms": 9000.0})
         self.run_bench(stub)
-        stub.close()
         r = rows(self.out)[0]
         self.assertEqual((r["queue_ms"], r["swap_ms"], r["wait_ms"]), (1500, 40000, 41500))
         self.assertEqual(r["timings"], {"prompt_ms": 250.5, "predicted_ms": 9000.0})
         self.assertAlmostEqual(r["model_s"], r["wall_s"] - 41.5, delta=0.11)
 
     def test_without_the_routers_headers_there_is_no_model_time(self):
-        stub = Stub(good)
+        stub = self.stub(good)
         self.run_bench(stub)
-        stub.close()
         r = rows(self.out)[0]
         self.assertEqual((r["queue_ms"], r["swap_ms"], r["wait_ms"], r["model_s"]), (None,) * 4)
 
     def test_the_request_carries_model_sampling_and_max_tokens(self):
-        stub = Stub(good)
+        stub = self.stub(good)
         self.run_bench(stub)
-        stub.close()
         b = stub.bodies[0]
         self.assertEqual((b["model"], b["max_tokens"], b["temperature"], b["top_p"]), ("m", 99, 1.0, 0.9))
         self.assertEqual(b["messages"], [{"role": "user", "content": "What is 6 * 7?"}])
 
     def test_effort_and_quant_go_into_request_and_row(self):
-        stub = Stub(good)
+        stub = self.stub(good)
         effort = {"reasoning_effort": "high", "chat_template_kwargs": {"enable_thinking": True}}
         quant = {"file": "m.gguf", "size_gb": 1.0, "groups": {"experts": "Q8_0"}}
         self.run_bench(stub, effort=effort, quant=quant)
-        stub.close()
         b = stub.bodies[0]
         self.assertEqual((b["reasoning_effort"], b["chat_template_kwargs"]), ("high", {"enable_thinking": True}))
         r = rows(self.out)[0]
@@ -244,28 +244,26 @@ class Run(unittest.TestCase):
                 raise RuntimeError
             return good(body)
 
-        stub = Stub(flaky)
+        stub = self.stub(flaky)
         self.run_bench(stub)
         self.assertIn("error", rows(self.out)[0])
         self.run_bench(stub)
-        stub.close()
         got = rows(self.out)
         self.assertEqual([(r["id"], "error" in r) for r in got], [("a1", True), ("c1", False), ("a1", False)])
         self.assertEqual(len(stub.bodies), 3)
 
     def test_a_blank_line_in_the_file_is_skipped_on_resume(self):
-        stub = Stub(good)
+        stub = self.stub(good)
         self.run_bench(stub)
         with open(self.out, "a") as f:
             f.write("\n")
         self.run_bench(stub)
-        stub.close()
         self.assertEqual(len(stub.bodies), 2)
 
     def test_a_reply_whose_scoring_fails_keeps_its_content(self):
         """The reply cost the model minutes: keep it, so `report` can score
         it again once the scorer is fixed, and do not ask again."""
-        stub = Stub(good)
+        stub = self.stub(good)
         with mock.patch.object(bench.Q, "score", side_effect=TypeError("bad scorer")):
             self.run_bench(stub)
         got = rows(self.out)
@@ -274,37 +272,32 @@ class Run(unittest.TestCase):
         self.assertEqual({r.get("score_error") for r in got}, {"TypeError: bad scorer"})
         self.assertFalse(any("error" in r for r in got))
         self.run_bench(stub)
-        stub.close()
         self.assertEqual(len(stub.bodies), 2)
 
     def test_rows_of_another_model_in_the_file_do_not_skip_a_run(self):
-        stub = Stub(good)
+        stub = self.stub(good)
         self.run_bench(stub, model="m")
         self.run_bench(stub, model="n")
         self.run_bench(stub, model="n")
-        stub.close()
         self.assertEqual([b["model"] for b in stub.bodies], ["m", "m", "n", "n"])
 
     def test_rows_of_another_effort_in_the_file_do_not_skip_a_run(self):
-        stub = Stub(good)
+        stub = self.stub(good)
         self.run_bench(stub, effort={"reasoning_effort": "high"})
         self.run_bench(stub, effort={"reasoning_effort": "low"})
         self.run_bench(stub, effort={"reasoning_effort": "low"})
-        stub.close()
         self.assertEqual([b["reasoning_effort"] for b in stub.bodies], ["high", "high", "low", "low"])
 
     def test_a_length_cut_off_is_recorded(self):
-        stub = Stub(lambda body: ("ANSWER: 4", "length"))
+        stub = self.stub(lambda body: ("ANSWER: 4", "length"))
         self.run_bench(stub)
-        stub.close()
         self.assertEqual([r["finish"] for r in rows(self.out)], ["length", "length"])
 
     def test_without_sampling_none_is_sent_so_the_backend_row_sets_it(self):
-        stub = Stub(good)
+        stub = self.stub(good)
         with redirect_stdout(io.StringIO()):
             bench.main(["run", "--url", stub.url, "--model", "any-model", "--out", str(self.out),
                         "--sets", "s1", "--only", "m01", "--runs", "1"])
-        stub.close()
         self.assertFalse({"temperature", "top_p", "top_k", "min_p"} & set(stub.bodies[0]))
         self.assertIsNone(rows(self.out)[0]["sampling"])
 
