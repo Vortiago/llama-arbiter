@@ -1,4 +1,4 @@
-From 22c8fc2ea1b132f7091d139dc3ba78c38596d458 Mon Sep 17 00:00:00 2001
+From b0ed0e7524dd419eaa824996f4933c94ea0b770b Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Wed, 16 Dec 2026 23:23:23 +0100
 Subject: [PATCH] test-backend-ops: MUL_MAT_CHAIN perf case, 8 FFN up/down

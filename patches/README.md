@@ -213,12 +213,14 @@ The patches come in two tiers. On `94c8dd337` they were branch `rel/9.1` in
 changes. The measurements in the table are from the base each patch was made
 on, not from rel8; `docs/GPU-FOLLOWUPS.md` has rel8's own A/B.
 
-- **Core**, in `cpu/core/`, is 62 patches. It applies by default. Every
-  change in it gives the same bits as the base, except U4.
+- **Core**, in `cpu/core/`, is 64 patches. It applies by default. Every
+  change in it gives the same bits as the base, except U4 and core/0064.
   U4 changes the order in which batch-1 decode attention sums, so its output
-  is numerically close, not the same. core/0049 changes only which tokens the
-  draft proposes after an image; the target checks each one, so the output is
-  the same. The QSA row lists (#33007) were core/0049 on `94c8dd337`; upstream
+  is numerically close, not the same. core/0064 changes no op, but the
+  server now ends a prompt batch at some user turns of a Nano prompt, so
+  the batch bounds of such a prompt read change. core/0049 changes only
+  which tokens the draft proposes after an image; the target checks each
+  one, so the output is the same. The QSA row lists (#33007) were core/0049 on `94c8dd337`; upstream
   has them now.
 - **Optional**, in `cpu/optional/<name>/`, is one directory for each change
   that moves the model's output a little: I1 and Q1. Each set is made on top
@@ -279,12 +281,13 @@ To build with both optional sets, run:
     CPU_OPTIONAL="I1 Q1" tools/get-llama.sh
 
 On `28c8a81a9` the server patches and core give tree
-`92ae12812f9b6d6e121297d50ba0b019022e05a8`; with I1 and Q1,
-`0b5e6ea1bd65358b7a55bd8cc7e9dc2090392562`; with I1, P1 and Q1,
-`433f1aa0d34b04bb0b353c1a9cc904128cdd2a78`, the tree of branch
-`nano-core59` (`d373f3cf4`). Without `core/0059` to `0062`, I1 P1 Q1 gives
-`ad2993fa`, the tree of Nano's build `exp-nano-rsr` (branch `nano-rsr`,
-`220115f5a`). Without `core/0053` to `0062`, it gives `ff41f608`. On `e14727229`, koishi's one
+`39437596e378d2670ade35ae277d11b86caba584`; with I1 and Q1,
+`5c7315fd5a78c886d8b0523cf8ecc57bb84c5ce0`; with I1, P1 and Q1,
+`d8ecfc613a41e7609f9345590d50614235e41ca7`, the tree of branch
+`nano-delim` (`04e3778f1`). Without `core/0063` and `0064`, I1 P1 Q1 gives
+`433f1aa0`, the tree of `nano-core59` (`d373f3cf4`). Without `core/0059` to
+`0064`, it gives `ad2993fa`, the tree of Nano's build `exp-nano-rsr` (branch
+`nano-rsr`, `220115f5a`). Without `core/0053` to `0064`, it gives `ff41f608`. On `e14727229`, koishi's one
 build (core, I1, P1 0001-0024 and Q1) gave
 `3f1fcc5abeea6bd3abcf6c9c90522b0a06d846ea`. To get the branch back for
 `tools/export-cpu-patches.sh`, check out `28c8a81a9`, `git apply` the server
@@ -405,6 +408,29 @@ state width apart from `n_embd_out`), #35001 (merged `qkv_gate` and
   were set by hand again.
 - `get-llama.sh BUILD=0` with `CPU_OPTIONAL="I1 P1 Q1"` on a checkout of
   `28c8a81a9` gives `433f1aa0`, the tree of `nano-core59`.
+- `core/0063` and `0064` are new (22 Dec 2026). The Ministral 3 parser
+  (Ministral 3, NemoChonk) now sets message delimiters: `[INST]` for a user
+  turn, `[TOOL_RESULTS]` for a tool result and `[SYSTEM_PROMPT]` for the
+  system turn, as the other parsers name their turns. 0063 is the test.
+  - Without them the server found no user turn in a Nano prompt. A recurrent
+    model then had checkpoints only at the start of a prompt and near its
+    end. When a next prompt dropped more than n_batch tokens of the tail,
+    Nano read the whole prompt again from the start checkpoint. An agent
+    client that adds about 700 tokens to the last user turn for a side
+    request, and drops them on the next turn, did this each turn: one
+    conversation read 164k to 199k tokens again a turn.
+  - With them the server places checkpoints at user turns: the last one, and
+    others at least `--checkpoint-min-step` apart. It ends a prompt batch at
+    each such turn, so the batch bounds of a prompt read change. No op
+    changes.
+  - Upstream has no PR or issue for this (checked 22 Dec 2026). Drop the
+    pair when upstream's Ministral 3 parser sets the delimiters.
+- `tools/export-cpu-patches.sh` wrote `cpu/` again from `nano-delim`
+  (`nano-core59` plus these two commits) with the same `-o` patterns. In the
+  optional sets only the first line of each patch changed. The `From:` lines
+  of P1/0001 and P1/0017 and the note in P1/0001 were set by hand again.
+- `git am` of core, I1, P1 and Q1 on the base commit (`28c8a81a9` plus the
+  server patches) gives `d8ecfc61`, the tree of `nano-delim`.
 
 ### Moved to e14727229
 
@@ -657,6 +683,7 @@ and 12.2% on tg128, so a smaller single-run change is not a result.
 | `core/0055`, `0057` | | nemochonk rolls a rejected draft back by rs replay, not by a state checkpoint each step and a second decode. The replay knows the GDN steps of a token (`n_gdn_steps`: the Householder steps) and a value padded to the key size. 0055 is its test. | koishi gpu_nano with 0056 and 0058, through the router, real tasks c01/r01/q01: 19.7/19.6/19.6 to 29.6/31.5/33.3 tok/s. The step loses the checkpoint (about 14 ms) and the CPU sampling fill (about 13 ms) of about 95 ms | `test-llama-archs` draft rollback check: nmse at most 1e-4 |
 | `core/0056`, `0058` | | The CPU sampler leaves out a candidate with a -inf logit, a token the backend samplers dropped. With top-k 0 and min-p on the backend, the CPU dist got all 262144 tokens. 0056 is its test. | see 0055: about 13 ms a step on gpu_nano (4.4 ms a row) | the same pick: such a token has probability 0. `test-backend-sampler` |
 | `core/0059` to `0062` | | The repacked 8x8 gemv prefetches 4 KiB ahead (0060) and reads the MXFP4 E8M0 scales by vector (0061). MUL_MAT_ID reads a repacked MXFP4 expert's rows once for up to 4 tokens (0062). 0059 is their test. | koishi gpu_nano, hold h9, step ms c01/r01/q01: 58.05/59.56/59.18 to 55.91/57.07/56.65 (the base again after: 58.25/59.34/58.71), gen 38.75/36.00/36.59 to 40.23/37.57/38.23 tok/s, prefill +26-28%. 0060 and 0061 alone: 56.04/57.19/56.84. Measured on `exp-nano-mxfp4`, which also holds a plain-layout kernel that the repack buffer does not run | the same tokens at seed 4242. `test-repack-mmid-mxfp4`: each token's outputs equal those of the token alone, bit for bit, and those of the plain buffer within NMSE 1e-10 |
+| `core/0063`, `0064` | | The Ministral 3 parser (Ministral 3, NemoChonk) names its user, tool and system turns (`[INST]`, `[TOOL_RESULTS]`, `[SYSTEM_PROMPT]`), so the server places context checkpoints at the user turns of a Nano prompt. Before, a next prompt that dropped more than n_batch tokens of the tail was read again from the start. 0063 is its test. | not measured yet. Before it, one gpu_nano conversation read 164k to 199k tokens again each turn | no op changes; a prompt read ends a batch at those user turns. `test-chat`, `test-chat-peg-parser`, `test-chat-auto-parser` and `test-chat-template` pass |
 | `optional/I1/0001, 0002` | I1 | A SIMD sigmoid, which the gated `dsv4_hc_pre` now uses row by row. | *paired* on stack2: pp512 +2.4%, 8k prefill +1.7% | at most 1.2e-7 per op. KLD 0.020, same top token 96.0%, PPL ratio 0.9972 ± 0.0037 at 512 |
 | `optional/Q1/0001, 0002` | Q1 | `ggml_argsort_top_k` passes k as a hint, and the CPU kernel sorts only the top k of a row. The MoE router sorted 512 ids to read 10. | *paired* on stack2: generate +0.9 to +3.2%, tg128 +1.3% | bit-exact (1047 cases). KLD 0.002, same top token 99.5%, PPL ratio 0.9984 ± 0.0015 at 512 |
 

@@ -1,4 +1,4 @@
-From ab7f07784d99dd8f9d01468ced07f9c892e8f5a7 Mon Sep 17 00:00:00 2001
+From 2a2c4a975eba4c0436a590be724f8016c7e60783 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Thu, 17 Dec 2026 00:22:06 +0100
 Subject: [PATCH] test-backend-ops: FFN_CHAIN perf case, 4 gate/up/SWIGLU/down

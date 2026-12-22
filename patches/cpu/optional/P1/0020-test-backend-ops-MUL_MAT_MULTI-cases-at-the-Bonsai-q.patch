@@ -1,4 +1,4 @@
-From c9e41753607605df9388eae5e5cd79195a483713 Mon Sep 17 00:00:00 2001
+From d253bd790f967ff8b14d0023817cdc602d7e952b Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Thu, 17 Dec 2026 14:41:16 +0100
 Subject: [PATCH] test-backend-ops: MUL_MAT_MULTI cases at the Bonsai qkv + z

@@ -1,4 +1,4 @@
-From f24cd624efbf0137719f94e17f2282ee10ec7038 Mon Sep 17 00:00:00 2001
+From 1e1952e4e8f68b7a63829a5adef3709e9009503f Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Wed, 16 Dec 2026 23:50:44 +0100
 Subject: [PATCH] test-backend-ops: PTQ1_0 gate fusion cases at the Bonsai FFN

@@ -1,4 +1,4 @@
-From 3b09af82aeb8659ac472e20897216cee4c435af1 Mon Sep 17 00:00:00 2001
+From c4f413c94efe9d96d9cf34305fe9237fd530c423 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Thu, 17 Dec 2026 08:00:36 +0100
 Subject: [PATCH] test-backend-ops: RMS_NORM_GATE and CONT_UNARY_MUL cases,

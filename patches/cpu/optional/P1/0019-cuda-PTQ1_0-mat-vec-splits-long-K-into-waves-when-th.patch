@@ -1,4 +1,4 @@
-From 468d044e94963718116654fb2ddf69379313309c Mon Sep 17 00:00:00 2001
+From f0a48e02f3ecd69329a1a91d5c9ddebcbaaa7576 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Thu, 17 Dec 2026 09:04:33 +0100
 Subject: [PATCH] cuda: PTQ1_0 mat-vec splits long K into waves when that fills

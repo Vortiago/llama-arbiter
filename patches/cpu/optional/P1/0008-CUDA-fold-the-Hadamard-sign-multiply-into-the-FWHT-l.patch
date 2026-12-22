@@ -1,4 +1,4 @@
-From 98979095078addf90f88220a144ff31db37eb1a5 Mon Sep 17 00:00:00 2001
+From a74f2c9187e6d165d2806a11d557cf47b9573842 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Thu, 17 Dec 2026 00:45:18 +0100
 Subject: [PATCH] CUDA: fold the Hadamard sign multiply into the FWHT launch

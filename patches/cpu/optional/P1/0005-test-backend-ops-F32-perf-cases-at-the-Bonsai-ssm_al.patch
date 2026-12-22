@@ -1,4 +1,4 @@
-From 0caad35f15c4f5d86fea4e0daef060acaac0573d Mon Sep 17 00:00:00 2001
+From 368d8cfa11557bfdaa41fb94ecf283b88328130d Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Wed, 16 Dec 2026 23:01:55 +0100
 Subject: [PATCH] test-backend-ops: F32 perf cases at the Bonsai

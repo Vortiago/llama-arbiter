@@ -1,4 +1,4 @@
-From 53df47aad82acb1dc4627e07093eb278d8a08596 Mon Sep 17 00:00:00 2001
+From ed8264b0e979fa0df7d12966a4b0f71b444e735f Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Mon, 5 Oct 2026 13:41:22 +0200
 Subject: [PATCH] perf(ggml-cpu): vectorise the gated dsv4_hc_pre

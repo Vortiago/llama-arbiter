@@ -1,4 +1,4 @@
-From 0de6b08a933e8f6e2869a1327dddcd4313c69135 Mon Sep 17 00:00:00 2001
+From c19bbad4fc0e7322815a660700fd2f8b88722e49 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Thu, 17 Dec 2026 14:57:11 +0100
 Subject: [PATCH] cuda: RMS_NORM -> MUL -> the signed Hadamard transform in one
