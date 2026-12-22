@@ -33,28 +33,6 @@ import quality_scorers as Q  # noqa: E402
 
 TASK_DIR = Path(__file__).resolve().parent / "quality-tasks"
 
-# Production sampling per model: bin/common.sh for the Qwen rows, the model
-# card for Nano.
-# "nano" is the alias of the test servers, mistral5-nano-mtp the router's name.
-QWEN = {"temperature": 1.0, "top_p": 0.95, "top_k": 20, "min_p": 0.0}
-NANO = {"temperature": 1.0, "top_p": 1.0, "top_k": 0, "min_p": 0.005}
-SAMPLING = {
-    "qwen3.8-flash-next-mtp": QWEN,
-    "qwen4-35b-a3b-mtp": QWEN,
-    "bonsai-2.5-27b-mtp": QWEN,
-    "mistral5-nano-mtp": NANO,
-    "nano": NANO,
-}
-
-
-def sampling_for(model, given):
-    """The sampling to send: --sampling if given, else the model's row."""
-    if given is not None:
-        return json.loads(given)
-    if model not in SAMPLING:
-        raise SystemExit(f"no production sampling for {model!r}: give --sampling JSON")
-    return dict(SAMPLING[model])
-
 
 def load_tasks(task_dir=TASK_DIR, sets=None):
     tasks = []
@@ -91,7 +69,7 @@ def render(task, task_dir=TASK_DIR):
 
 def chat(url, model, prompt, sampling, max_tokens, timeout, effort=None):
     body = {"model": model, "messages": [{"role": "user", "content": prompt}],
-            "max_tokens": max_tokens, "stream": False, **sampling, **(effort or {})}
+            "max_tokens": max_tokens, "stream": False, **(sampling or {}), **(effort or {})}
     req = urllib.request.Request(url.rstrip("/") + "/v1/chat/completions", json.dumps(body).encode(),
                                  {"Content-Type": "application/json"})
     t = time.time()
@@ -435,7 +413,8 @@ def main(argv=None):
     r.add_argument("--sets", default="x2", help="comma separated: s1, h, x2, top")
     r.add_argument("--runs", type=int, default=3)
     r.add_argument("--max-tokens", type=int, default=32768)
-    r.add_argument("--sampling", help='JSON, e.g. {"temperature": 0.6}; default: the model\'s production row')
+    r.add_argument("--sampling", help='JSON added to every request, e.g. {"temperature": 0.6}; default: none '
+                   'sent, so the backend row\'s sampling applies')
     r.add_argument("--effort", help='JSON added to every request as given, e.g. {"reasoning_effort": "high"} '
                    'or {"chat_template_kwargs": {"enable_thinking": false}}')
     r.add_argument("--quant", help="the JSON file `quant` wrote for the model, recorded in every row")
@@ -466,8 +445,8 @@ def main(argv=None):
         if a.only:
             tasks = [t for t in tasks if t["id"] in set(a.only.split(","))]
         quant = json.loads(Path(a.quant).read_text()) if a.quant else None
-        run(tasks, a.url, a.model, a.out, a.runs, a.max_tokens, sampling_for(a.model, a.sampling), a.timeout,
-            json.loads(a.effort) if a.effort else None, quant)
+        run(tasks, a.url, a.model, a.out, a.runs, a.max_tokens, json.loads(a.sampling) if a.sampling else None,
+            a.timeout, json.loads(a.effort) if a.effort else None, quant)
     elif a.cmd == "judge-pack":
         key = J.pack(load_tasks(sets={a.set}), read_rows(a.files), a.out, a.seed,
                      a.kinds.split(",") if a.kinds else None, render)

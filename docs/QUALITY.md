@@ -65,14 +65,11 @@ Then run:
   run 2.
 - `--max-tokens`: default 32768, the same for every model. Thinking counts
   against it. Sets `s1` and `h` first ran at 16384.
-- `--sampling`: JSON. Without it, the model's production sampling is sent:
-
-  | model | temperature | top_p | top_k | min_p |
-  |---|---:|---:|---:|---:|
-  | qwen3.8-flash-next-mtp, qwen4-35b-a3b-mtp, bonsai-2.5-27b-mtp | 1.0 | 0.95 | 20 | 0.0 |
-  | nano | 1.0 | 1.0 | 0 | 0.005 |
-
-  A model not in the table needs `--sampling`.
+- `--sampling`: JSON added to every request, for example
+  `{"temperature": 0.6}`. Without it, no sampling field is sent, and the
+  backend row's own sampling applies: `bin/common.sh` for the Qwen and
+  Bonsai rows, the row's own `TEMP`, `TOP_P`, `TOP_K` and `MIN_P` for Nano.
+  The row records what was sent: `null` for the backend's own.
 - `--effort`: JSON added to every request as given: `reasoning_effort`,
   `chat_template_kwargs` (for example `{"enable_thinking": false}`), a
   thinking budget, or any other key the server reads. Without it, nothing
@@ -328,8 +325,10 @@ with the same tasks and rules. `report` scores them the same.
   (rel10-one). Their `wall s` includes any swap and queue wait.
 - Nano ran on a test server with an upstream llama.cpp build, not on the
   router.
-- `max_tokens` 16384, production sampling (table above). No effort setting
-  was sent: each server's default applied.
+- `max_tokens` 16384. The bench sent each model's production sampling:
+  temperature 1.0, top_p 0.95, top_k 20, min_p 0.0 for Qwen3.8, Qwen4 and
+  Bonsai; 1.0, 1.0, 0 and 0.005 for Nano. No effort setting was sent: each
+  server's default applied.
 - Set `s1`: one run of each model.
 - Set `h`: two runs of Qwen3.8, Qwen4 and Bonsai. Nano: one run of 5 of the
   22 tasks (h01 to h05, math), cut short by its time slot. Its `h` line is
