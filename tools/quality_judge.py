@@ -12,8 +12,8 @@ from pathlib import Path
 RUBRIC_DIR = Path(__file__).resolve().parent / "quality-tasks" / "rubrics"
 
 
-def rubric(kind, rubric_dir=RUBRIC_DIR):
-    path = Path(rubric_dir) / f"{kind}.md"
+def rubric(kind):
+    path = RUBRIC_DIR / f"{kind}.md"
     if not path.exists():
         raise SystemExit(f"no rubric for kind {kind!r}: write {path}")
     return path.read_text()
@@ -127,9 +127,10 @@ def packet_text(task, prompt, texts, pairs):
     return "\n".join(out)
 
 
-def pack(tasks, rows, out, seed=None, kinds=None, render=None):
+def pack(tasks, rows, out, render, seed=None, kinds=None):
     """One packet per task with answers in `rows` (out/packets/<id>.md) and
-    the key to its labels (out/key.json). See docs/QUALITY.md."""
+    the key to its labels (out/key.json). render(task) is the prompt as
+    sent. See docs/QUALITY.md."""
     kinds = set(kinds or DEFAULT_KINDS)
     if seed is None:
         seed = random.SystemRandom().randrange(2 ** 32)

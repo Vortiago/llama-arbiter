@@ -367,7 +367,7 @@ CHECKS = {
     "sentence_max_words": lambda t, c: all(len(words(x)) <= c["n"] for x in sentences(t)),
     "sentence_starts": lambda t, c: len(sentences(t)) > c["index"]
                                     and sentences(t)[c["index"]].lstrip("«\"*").startswith(c["text"]),
-    "bullets": lambda t, c: len(_lines(t)) == c["n"] and all(x.startswith(c.get("prefix", "- ")) for x in _lines(t)),
+    "bullets": lambda t, c: len(_lines(t)) == c["n"] and all(x.startswith("- ") for x in _lines(t)),
     "bullet_max_words": lambda t, c: all(len(words(x)) <= c["n"] for x in _lines(t)),
     "first_line_contains": lambda t, c: bool(_lines(t)) and c["text"].lower() in _lines(t)[0].lower(),
     "no_regex": lambda t, c: not re.search(c["pattern"], t.lower() if c.get("lower") else t),

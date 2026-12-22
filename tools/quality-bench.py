@@ -448,8 +448,8 @@ def main(argv=None):
         run(tasks, a.url, a.model, a.out, a.runs, a.max_tokens, json.loads(a.sampling) if a.sampling else None,
             a.timeout, json.loads(a.effort) if a.effort else None, quant)
     elif a.cmd == "judge-pack":
-        key = J.pack(load_tasks(sets={a.set}), read_rows(a.files), a.out, a.seed,
-                     a.kinds.split(",") if a.kinds else None, render)
+        key = J.pack(load_tasks(sets={a.set}), read_rows(a.files), a.out, render, a.seed,
+                     a.kinds.split(",") if a.kinds else None)
         print(f"{len(key['packets'])} packets in {Path(a.out) / 'packets'}, key in {Path(a.out) / 'key.json'}, "
               f"seed {key['seed']}")
     elif a.cmd == "judge-score":
