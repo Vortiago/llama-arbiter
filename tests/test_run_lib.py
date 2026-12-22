@@ -1,27 +1,24 @@
 """Process control in bin/run-lib.sh: how fast a start sees its server."""
 import http.server
-import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import time
 import unittest
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from ports import free_ports  # noqa: E402
+
 BIN = Path(__file__).resolve().parent.parent / "bin"
-
-
-def free_port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
 
 
 class WaitFor(unittest.TestCase):
     def test_a_server_that_answers_is_seen_within_a_second(self):
         """A swap waits here for the new backend. A 3 s sleep between
         checks added up to 3 s to every swap (17 Dec 2026)."""
-        port = free_port()
+        port = free_ports(1)
         with tempfile.TemporaryDirectory() as run:
             alive = subprocess.Popen(["sleep", "30"])
             Path(run, "fake.pid").write_text(str(alive.pid))
