@@ -283,6 +283,14 @@ class Score(unittest.TestCase):
         self.assertIn("s01", result["invalid"])
         self.assertEqual(result["judged"], 0)
 
+    def test_a_pair_that_is_not_a_string_makes_the_packet_invalid(self):
+        p1, p2 = self.key["packets"]["s01"], self.key["packets"]["s02"]
+        bad = verdicts(p1, "CABD")
+        bad[0] = dict(bad[0], pair=bad[0]["pair"].split("-"))
+        result = self.score({"s01": bad, "s02": verdicts(p2, "CBAD")})
+        self.assertIn("s01", result["invalid"])
+        self.assertEqual(result["judged"], 1)
+
     def test_rows_per_run_and_per_kind(self):
         p1 = self.key["packets"]["s01"]
         result = self.score({"s01": verdicts(p1, "CABD")})
