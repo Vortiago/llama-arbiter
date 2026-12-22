@@ -16,8 +16,9 @@ requests. Temp 0 stays greedy. Each row records the sampling it sent.
 
 With two URLs the order alternates per rep: A B, then B A. The prompts are
 built once, from the first URL (chat template and token count), and both
-URLs get the same text. The first request to each URL is a warmup and is not
-recorded.
+URLs get the same text. The long one is a source file kept in
+tools/bench-text, so that a change to the router does not change the bench.
+The first request to each URL is a warmup and is not recorded.
 
 The gen_* fields come from the exp/gentrace llama.cpp patch. A build without
 it writes rows without them, and the step breakdown leaves those rows out.
@@ -259,7 +260,7 @@ def main():
     ap.add_argument("--prompts", default="code,prose,json,summary,edit")
     ap.add_argument("--seed", type=int, default=1234)
     ap.add_argument("--n-predict", type=int, default=256)
-    ap.add_argument("--long-file", default=str(ROOT / "bin/router/pool/pool.py"))
+    ap.add_argument("--long-file", default=str(ROOT / "tools/bench-text/source-file.txt"))
     ap.add_argument("--long-tokens", type=int, default=8000)
     ap.add_argument("--edit-file", default=str(ROOT / "tools/perf-ab.py"))
     add_sampling_args(ap)

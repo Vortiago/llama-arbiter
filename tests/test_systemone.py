@@ -155,9 +155,9 @@ class AnOrdinaryTurn(TypedCall):
 
     def test_the_dashboard_lists_it_under_its_own_path(self):
         self.ask(CHOICE, conv="asker")
-        self.assertTrue(wait_for(lambda: self.one.recent_requests),
+        self.assertTrue(wait_for(lambda: self.one.dashboard.requests),
                         "the turn never reached recent_requests")
-        self.assertEqual(self.one.recent_requests[0]["path"], router.SYSTEMONE)
+        self.assertEqual(self.one.dashboard.requests[0]["path"], router.SYSTEMONE)
 
     def test_every_stage_carries_the_label_the_dashboard_draws(self):
         """Including `queued`, which is noted before the turn holds anything.
@@ -166,7 +166,7 @@ class AnOrdinaryTurn(TypedCall):
         rows, and a queue is exactly when a reader wants to know what is in
         it."""
         self.ask(CHOICE, conv="asker")
-        log = self.one.flow.report()["log"]
+        log = self.one.dashboard.flow.report()["log"]
         mine = [row for row in log if row["conv"] == "asker"]
         self.assertTrue(mine, "the turn left no trace in the flow log")
         stages = {row["stage"]: row["kind"] for row in mine}
@@ -176,7 +176,7 @@ class AnOrdinaryTurn(TypedCall):
 
     def test_an_ordinary_turn_carries_no_label(self):
         self.turn(self.url, "talker")
-        log = self.one.flow.report()["log"]
+        log = self.one.dashboard.flow.report()["log"]
         for row in log:
             if row["conv"] == "talker":
                 self.assertIsNone(row["kind"], f"{row['stage']} was labelled")

@@ -294,7 +294,7 @@ class CardWiring(TwoModels):
     def test_a_swap_parks_runs_the_command_and_records_the_model(self):
         self.models.card = card = self.card()
         self.ask("alpha")
-        wait_for(lambda: not self.models.pools["alpha"].turns)
+        wait_for(lambda: not self.models.pools["alpha"].waiting.turns)
         card.swap("alpha", "beta")
         self.assertEqual(self.calls.read_text(), "alpha beta\n")
         self.assertEqual((self.root / "card-loaded").read_text(), "beta\n")
@@ -308,7 +308,7 @@ class CardWiring(TwoModels):
         # the recall at the next turn and read the whole prompt.
         self.models.card = card = self.card()
         self.ask("alpha")
-        wait_for(lambda: not self.models.pools["alpha"].turns)
+        wait_for(lambda: not self.models.pools["alpha"].waiting.turns)
         alpha = self.models.pools["alpha"]
         self.assertTrue(any(pin["slot"] is not None for pin in alpha.pins.values()))
         card.swap("alpha", "beta")
@@ -335,10 +335,10 @@ class AStreamThatDidNotWaitSaysNothingOfIt(unittest.TestCase):
     def test_no_wait_comment_without_a_wait(self):
         handler = router.Handler.__new__(router.Handler)
         handler.wfile = io.BytesIO()
-        handler.streaming, handler.sending = True, threading.Lock()
+        handler.streaming = True
         handler.wait = router.Wait()
         handler._forward = lambda *args, **kwargs: None
-        handler.relay({"name": "b0"}, b"{}", "c1")
+        handler.relay({"name": "b0"}, {}, "c1")
         self.assertEqual(handler.wfile.getvalue(), b"")
 
 

@@ -7,10 +7,9 @@ because a record is bookkeeping the Pool owns and a Link owns no state at all.
 """
 
 import json
-import urllib.error
 import urllib.request
 
-from ..transport import http_post, http_post_watched
+from ..transport import connection, http_post, http_post_watched
 
 # A read-only endpoint answers at once or the backend is in trouble. A slot
 # file takes as long as the slot takes. Pool hands in Tuning.post_timeout.
@@ -85,16 +84,24 @@ class Link:
                           "cache_prompt": True, "id_slot": slot},
                          alive, timeout)
 
-    def open(self, be, path, body, headers, method, timeout):
+    def open(self, be, path, body, headers, method, timeout, connected):
         """The client's own request, passed through. The caller reads the
-        response and closes it. An HTTPError is a reply the backend meant to
-        send, so it comes back rather than raising."""
-        request = urllib.request.Request(be["url"] + path, data=body,
-                                         headers=headers, method=method)
+        response and closes it. An error status is a reply the backend meant
+        to send, so it comes back rather than raising. `connected` is given
+        the socket before the request is sent: a reply that is not streamed
+        has no headers until it is whole, so the caller can end the wait only
+        from there."""
+        conn, prefix = connection(be["url"], timeout)
         try:
-            return urllib.request.urlopen(request, timeout=timeout)
-        except urllib.error.HTTPError as answered:
-            return answered
+            conn.connect()
+            connected(conn.sock)
+            conn.request(method, prefix + path, body,
+                         dict(headers, Connection="close"))
+            return conn.getresponse()
+        finally:
+            # A response keeps the socket open until it is closed itself.
+            if conn.sock:
+                conn.sock.close()
 
     # -- one way in for each convention
 

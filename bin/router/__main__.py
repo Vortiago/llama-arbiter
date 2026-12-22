@@ -4,7 +4,7 @@ import argparse, os, signal, socket, subprocess, sys, threading, time
 from pathlib import Path
 from .backends import card_loaded, models_in, read_table, run_dir
 from .card import Card
-from .models import build_models
+from .models import Models, build_models
 from .settings import Tuning
 from .store.events import EventLog
 from .store.stats import ModelStats
@@ -30,18 +30,18 @@ def build(env=None):
     return models, whence
 
 
-def park_everything(held, tuning):
-    """Copy every live cache out of `held` (a Pool, or every model's
-    Models) before its backends go away: at shutdown, and before a swap
-    stops a model. A cache only exists in a slot."""
+def park_everything(models, tuning):
+    """Copy every live cache of these models before their backends go away:
+    at shutdown, and before a swap stops a model. A cache only exists in a
+    slot."""
     # The worker's copy first. park_all skips a record being copied.
     began = time.time()
-    if not held.drain_parks(tuning.park_all_timeout):
+    if not models.drain_parks(tuning.park_all_timeout):
         print("[router] a copy on the worker did not land in time", flush=True)
-    parked = held.park_all(timeout=tuning.park_all_timeout,
-                           budget=max(1.0, tuning.park_all_budget
-                                      - (time.time() - began)))
-    kept = held.save_pins()
+    parked = models.park_all(timeout=tuning.park_all_timeout,
+                             budget=max(1.0, tuning.park_all_budget
+                                        - (time.time() - began)))
+    kept = models.save_pins()
     print(f"[router] parked {parked} conversation(s), wrote {kept} pin(s)",
           flush=True)
 
@@ -62,7 +62,7 @@ def card_for(models, env, events):
     ready = float(env.get("SWAP_UP_TIMEOUT") or 600)
 
     def swap(old, new):
-        park_everything(models.pools[old], models.pools[old].tuning)
+        park_everything(Models.of(models.pools[old]), models.pools[old].tuning)
         done = subprocess.run([command, old, new])
         if done.returncode != 0:
             raise RuntimeError(f"{command} {old} {new} exited with {done.returncode}")
@@ -121,7 +121,7 @@ if __name__ == "__main__":
     # Before the first poll every backend looks down, and a turn got 503.
     # A backend that does not answer costs its /props deadline here.
     for pool in MODELS.pools.values():
-        pool.wait_first_poll(60)
+        pool.watch.wait_first_poll(60)
     print(f"[router] listening on {args.host}:{args.port}", flush=True)
     server = Server((args.host, args.port), Handler)
     server.pool = POOL

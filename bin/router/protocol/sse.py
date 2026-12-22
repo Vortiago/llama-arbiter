@@ -51,7 +51,7 @@ def read_event(raw):
     return (name, fields) if isinstance(fields, dict) else (None, None)
 
 
-def opening_event(path, body):
+def opening_event(path, fields):
     """The event a stream of this protocol must begin with, or nothing.
 
     An anthropic stream that has only pinged has begun no message, and the
@@ -59,10 +59,7 @@ def opening_event(path, body):
     usage onto the closing message_delta."""
     if not anthropic(path):
         return b""
-    try:
-        model = json.loads(body).get("model")
-    except Exception:
-        model = None
+    model = fields.get("model") if isinstance(fields, dict) else None
     return sse_event("message_start", {
         "type": "message_start",
         "message": {"id": "msg_" + os.urandom(12).hex(), "type": "message",

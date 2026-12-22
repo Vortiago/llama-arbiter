@@ -1,14 +1,17 @@
 """End-to-end tests for the router.
 
-test_migration.py replaces every HTTP call with a stub. These drive the real
-Pool, and the real Handler where that is the only way in, against stub backends
-on real sockets, so the threads, the timing and the files are real.
+The tests beside the code replace every HTTP call with a stub. These drive the
+real Pool, and the real Handler where that is the only way in, against stub
+backends on real sockets, so the threads, the timing and the files are real.
 
 Offline and deterministic: every slow step in the stub is measured in
 milliseconds, so the file runs in a few seconds.
 """
 import atexit
+import contextlib
 import http.client
+import io
+import itertools
 import json
 import shutil
 import socket
@@ -58,6 +61,7 @@ def make_pool(backends, **kw):
     kw.setdefault("events", SANDBOX.events)
     return router.Pool(backends, **kw)
 from fake_backend import FakeBackend
+from test_turn import json_calls
 
 # A system prompt long enough that prompt_cuts names a cut in it. Below
 # Tuning.prefix_min_chars the router writes down no opening at all.
@@ -74,7 +78,7 @@ READ_MS = 150
 # The daemon loops a Pool starts, by the name each thread carries. `_builder`
 # was here until the opening builder went, and matched nothing after that.
 # The park worker is not in this list: it is stopped outright below, by
-# stop_parks, rather than left to a bomb it cannot meet.
+# worker.stop, rather than left to a bomb it cannot meet.
 POOL_LOOPS = ("_watch",)
 
 
@@ -212,7 +216,9 @@ class EndToEnd(unittest.TestCase):
     # ---- driving a conversation ------------------------------------------
 
     @staticmethod
-    def body(conv, text="hello", system="You are helpful.", tools=None):
+    def body(conv, text="hello", system="You are helpful.", tools=None,
+             **extra):
+        """A chat request. `extra` adds top level fields, such as `stream`."""
         return json.dumps({
             "model": "fake-model",
             # The router names the conversation from this, exactly as it does
@@ -221,17 +227,23 @@ class EndToEnd(unittest.TestCase):
             "messages": [{"role": "system", "content": system},
                          {"role": "user", "content": text}],
             **({"tools": tools} if tools else {}),
+            **extra,
         }).encode()
+
+    @staticmethod
+    def send(url, body, path="/v1/chat/completions", timeout=30):
+        """Post one request to the router. Returns the whole reply."""
+        request = urllib.request.Request(
+            url + path, data=body,
+            headers={"Content-Type": "application/json"}, method="POST")
+        with urllib.request.urlopen(request, timeout=timeout) as reply:
+            return reply.read()
 
     def turn(self, url, conv, text="hello", system="You are helpful.",
              tools=None, timeout=30):
         """One conversation turn, through the router."""
-        request = urllib.request.Request(
-            url + "/v1/chat/completions",
-            data=self.body(conv, text, system, tools),
-            headers={"Content-Type": "application/json"}, method="POST")
-        with urllib.request.urlopen(request, timeout=timeout) as reply:
-            return json.load(reply)
+        return json.loads(self.send(url, self.body(conv, text, system, tools),
+                                    timeout=timeout))
 
     def start_turn(self, url, conv, **kw):
         """Start a turn in the background. Returns a box for its result."""
@@ -287,7 +299,7 @@ class EndToEnd(unittest.TestCase):
             # so the bomb below never reaches it. Ended here, past the turns
             # that could start it again and past the backends it would write
             # to, so what is left on its queue is dropped rather than saved.
-            pool.stop_parks()
+            pool.copies.worker.stop()
             # The pool took its tuning when it was built, so shortening the
             # sandbox's reaches no running loop. Shorten each pool's own, and
             # do it before the bombs go in.
@@ -368,9 +380,7 @@ class RecallFires(EndToEnd):
         self.assertEqual(other.restores, ["early.park"])
         self.assertIn("early", [c["key"] for c in other.answers],
                       "early did not answer where its cache was restored")
-        # The read pass is the one that would have read the prompt again, so
-        # it is the one that has to find the cache waiting for it.
-        self.assertGreater(other.probes[-1]["cached"], 0,
+        self.assertGreater(other.answers[-1]["cached"], 0,
                            "the second backend served it without the cache")
         mine.release()
 
@@ -387,10 +397,9 @@ class ParkBeforeTheNewcomer(EndToEnd):
         paths = [row["path"] + row["query"] for row in self.cpu.requests]
         save = paths.index("/slots/0?action=save")
         chats = [n for n, path in enumerate(paths) if path == "/v1/chat/completions"]
-        # Two calls a turn now: the read pass, then the turn that answers.
-        self.assertEqual(len(chats), 4)
-        self.assertLess(chats[1], save, "the save came before the first turn")
-        self.assertLess(save, chats[2], "the newcomer went in before the save")
+        self.assertEqual(len(chats), 2)
+        self.assertLess(chats[0], save, "the save came before the first turn")
+        self.assertLess(save, chats[1], "the newcomer went in before the save")
         self.assertEqual(pool.pins["resident"]["parked"], "resident.park")
         self.assertTrue((SANDBOX.store.slots / "resident.park").exists())
 
@@ -568,8 +577,8 @@ class ShutdownRoundTrip(EndToEnd):
         # A file the pin map does not vouch for. Nothing knows whose cache it
         # is, so the next run must throw it away.
         (SANDBOX.store.slots / "orphan.park").write_bytes(b"nobody claims this")
-        self.parked = self.first.park_all()
-        self.kept_pins = self.first.save_pins()
+        self.parked = self.first.copies.parks.park_all()
+        self.kept_pins = self.first.copies.kept.save_pins()
 
     def second_pool(self):
         """A fresh Pool over the same stubs, as a restart would build.
@@ -603,7 +612,7 @@ class ShutdownRoundTrip(EndToEnd):
         self.turn(self.url, "survivor")
         self.assertEqual(self.cpu.restores, ["survivor.park"])
         self.assertEqual(len(self.cpu.answers), before + 1)
-        self.assertGreater(self.cpu.probes[-1]["cached"], 0,
+        self.assertGreater(self.cpu.answers[-1]["cached"], 0,
                            "the turn after the restart read its prompt again")
         self.assertEqual(pool.pins["survivor"]["backend"], "cpu")
 
@@ -621,8 +630,8 @@ class TheFirstSessionSavesTheOpening(EndToEnd):
         url = self.serve(pool)
         self.turn(url, "asker", system=LONG_SYSTEM)
 
-        self.assertTrue(pool.openings, "the opening was not kept")
-        name = next(iter(pool.openings.values()))
+        self.assertTrue(pool.openings.shelf.files, "the opening was not kept")
+        name = next(iter(pool.openings.shelf.files.values()))
         self.assertTrue(name.startswith("base-") and name.endswith(".park"))
         # Two renderings, then the read of the opening itself.
         self.assertEqual(self.cpu.templates, 2)
@@ -636,7 +645,7 @@ class TheFirstSessionSavesTheOpening(EndToEnd):
         pool = self.pool([self.stub("cpu", 1, slots=2)])
         url = self.serve(pool)
         self.turn(url, "first", system=LONG_SYSTEM)
-        name = next(iter(pool.openings.values()))
+        name = next(iter(pool.openings.shelf.files.values()))
         before = self.cpu.templates
 
         self.turn(url, "second", system=LONG_SYSTEM)
@@ -667,8 +676,8 @@ class AnOpenCodeSessionHasAnOpeningToo(EndToEnd):
         url = self.serve(pool)
         self.turn(url, "opencode", system=LONG_SYSTEM, tools=self.TOOLS)
 
-        self.assertTrue(pool.openings, "the opening was not kept")
-        name = next(iter(pool.openings.values()))
+        self.assertTrue(pool.openings.shelf.files, "the opening was not kept")
+        name = next(iter(pool.openings.shelf.files.values()))
         self.assertIn(name, self.cpu.saves)
         self.assertTrue((SANDBOX.store.slots / name).exists())
 
@@ -676,7 +685,7 @@ class AnOpenCodeSessionHasAnOpeningToo(EndToEnd):
         pool = self.pool([self.stub("cpu", 1, slots=2)])
         url = self.serve(pool)
         self.turn(url, "first", system=LONG_SYSTEM, tools=self.TOOLS)
-        name = next(iter(pool.openings.values()))
+        name = next(iter(pool.openings.shelf.files.values()))
 
         self.turn(url, "second", system=LONG_SYSTEM, tools=self.TOOLS)
         self.assertIn(name, self.cpu.restores, "it did not load the opening")
@@ -704,7 +713,7 @@ class SessionsThatStartTogether(EndToEnd):
         for n, box in enumerate(boxes):
             self.assertNotIn("error", box, f"session {n}: {box.get('error')}")
 
-        name = next(iter(pool.openings.values()))
+        name = next(iter(pool.openings.shelf.files.values()))
         read = [c for c in self.cpu.completions if c["read"] > 0]
         self.assertEqual(self.cpu.saves.count(name), 1,
                          f"the opening was saved {self.cpu.saves.count(name)} "
@@ -743,7 +752,7 @@ class TheDeliberateCost(EndToEnd):
             "both cpu instances never filled")
 
         box = self.start_turn(url, "third")
-        self.assertTrue(wait_for(lambda: pool.waiting == 1),
+        self.assertTrue(wait_for(lambda: len(pool.waiting.waiters) == 1),
                         "the third conversation never queued")
         time.sleep(0.5)
         self.assertEqual(box, {}, "the third conversation was served anyway")
@@ -815,7 +824,7 @@ class TheReplyTimingsReachTheTurnRecord(EndToEnd):
         # The client has the last byte, but the turn's thread still runs its
         # finally, which notes the request and then writes the event. Wait for
         # the note, which precedes the write.
-        self.assertTrue(wait_for(lambda: pool.recent_requests),
+        self.assertTrue(wait_for(lambda: pool.dashboard.requests),
                         "the turn never finished")
         events.flush()
         rows = [json.loads(line)
@@ -828,22 +837,34 @@ class TheReplyTimingsReachTheTurnRecord(EndToEnd):
         self.assertIsNotNone(request["ctx"])
 
 
+class TheRelayParsesNothingAgain(EndToEnd):
+    """The turn parsed the body. The relay asks for the usage chunk on the
+    client's behalf, and reads and changes that same parse to do it."""
+
+    def test_a_streamed_turn_is_parsed_once_by_the_router(self):
+        url = self.serve(self.pool([self.stub("gpu", 0)]))
+        body = self.body("c1", "x" * 200_000, stream=True)
+        with json_calls(least=len(body)) as calls:
+            self.send(url, body)
+        # The stub is in this process too. What it parses is longer: the
+        # router asked for the usage chunk.
+        self.assertEqual(calls.count(("loads", len(body))), 1)
+
+
 class TheReadPassGeneratesNothing(EndToEnd):
     """Whatever name the client puts its token limit under, the pass that
     reads the prompt asks for no tokens, and only the reply generates."""
 
     def test_one_pass_reads_and_one_generates(self):
-        url = self.serve(self.pool([self.stub("gpu", 0)]))
+        url = self.serve(self.pool([
+            self.stub("cpu", 1, generate=False),
+            self.stub("gpu", 0, prefill=False)]))
         for limit in ("max_tokens", "max_completion_tokens"):
-            before = len(self.gpu.chats)
-            body = dict(json.loads(self.body(f"conv-{limit}")), **{limit: 900})
-            request = urllib.request.Request(
-                url + "/v1/chat/completions", data=json.dumps(body).encode(),
-                headers={"Content-Type": "application/json"}, method="POST")
-            with urllib.request.urlopen(request, timeout=30) as reply:
-                reply.read()
-            self.assertEqual([c["probe"] for c in self.gpu.chats[before:]],
-                             [True, False], limit)
+            before = len(self.cpu.chats), len(self.gpu.chats)
+            self.send(url, self.body(f"conv-{limit}", **{limit: 900}))
+            self.assertEqual([[c["probe"] for c in be.chats[seen:]]
+                              for be, seen in zip((self.cpu, self.gpu), before)],
+                             [[True], [False]], limit)
 
 
 class TheStreamedReplyTimingsReachTheTurnRecord(EndToEnd):
@@ -867,7 +888,7 @@ class TheStreamedReplyTimingsReachTheTurnRecord(EndToEnd):
             headers={"Content-Type": "application/json"}, method="POST")
         with urllib.request.urlopen(request, timeout=30) as reply:
             reply.read()                      # read the stream to its end
-        self.assertTrue(wait_for(lambda: pool.recent_requests),
+        self.assertTrue(wait_for(lambda: pool.dashboard.requests),
                         "the turn never finished")
         events.flush()
         rows = [json.loads(line)
@@ -902,7 +923,7 @@ class TheHandoff(EndToEnd):
         self.assertEqual(self.gpu.probes, [], "the gpu was given a prompt")
         self.assertEqual(self.duo.pins["talker"]["backend"], "gpu")
         # One turn for the client, whatever the router did behind it.
-        self.assertTrue(wait_for(lambda: len(self.duo.recent_requests) == 1),
+        self.assertTrue(wait_for(lambda: len(self.duo.dashboard.requests) == 1),
                         "the client's one request was not one request")
 
     def test_the_slot_is_carried_over_on_the_conversation_s_own_copy(self):
@@ -930,8 +951,8 @@ class TheHandoff(EndToEnd):
         """A carried turn must not be filed under the reader with the
         generator's build. `backend` is the reader, `serving` the generator,
         and the slot is the one the generator answered in."""
-        self.assertTrue(wait_for(lambda: self.duo.recent_requests))
-        row = self.duo.recent_requests[0]
+        self.assertTrue(wait_for(lambda: self.duo.dashboard.requests))
+        row = self.duo.dashboard.requests[0]
         self.assertEqual(row["backend"], "cpu")     # the reader
         self.assertEqual(row["serving"], "gpu")     # the generator
         self.assertEqual(row["slot"], 0)            # from pin_slot, on the gpu
@@ -1182,8 +1203,8 @@ class ASwapWaitsForTheNewBackend(EndToEnd):
         pool = self.pool([self.stub("gpu", 0)], watch=False)
         be = self.backend(pool, "gpu")
         self.gpu.down = True
-        pool._poll(be)
-        pool._poll(be)                    # two misses before down
+        pool.watch.poll(be)
+        pool.watch.poll(be)                    # two misses before down
         self.assertFalse(be["up"])
         self.gpu.down = False
         self.assertTrue(pool.wait_up(0.5), "it waited for a poll that never came")
@@ -1198,13 +1219,13 @@ class TheFirstPoll(EndToEnd):
         spec = self.stub("gpu", 0)
         made = make_pool([spec], watch=True)
         self.pools.append(made)
-        self.assertTrue(made.wait_first_poll(PATIENCE))
+        self.assertTrue(made.watch.wait_first_poll(PATIENCE))
         self.assertTrue(self.backend(made, "gpu")["up"])
 
     def test_without_a_watch_there_is_nothing_to_wait_for(self):
         made = make_pool([self.stub("gpu", 0)], watch=False)
         self.pools.append(made)
-        self.assertTrue(made.wait_first_poll(0.1))
+        self.assertTrue(made.watch.wait_first_poll(0.1))
 
 
 class ADrainedBackendThatRestarts(EndToEnd):
@@ -1239,13 +1260,13 @@ class ADrainedBackendThatRestarts(EndToEnd):
         always comes before the next one."""
         pool = self.pool([self.stub("gpu", 0)], watch=False)
         be = self.backend(pool, "gpu")
-        pool._poll(be)
+        pool.watch.poll(be)
         self.assertTrue(be["up"])
         url = self.serve(pool)
         pool.drain("gpu", deadline=PATIENCE)
         self.gpu.down = True
-        pool._poll(be)
-        pool._poll(be)                    # two misses before down
+        pool.watch.poll(be)
+        pool.watch.poll(be)                    # two misses before down
         self.assertFalse(be["up"])
 
         box = self.start_turn(url, "waiter")
@@ -1439,7 +1460,7 @@ class AFullBoxMakesTheClientWait(EndToEnd):
         self.cpu.release()
         self.assertTrue(wait_for(lambda: "reply" in second, patience=20),
                         f"the waiting turn never ran: {second}")
-        self.assertIn("second", [c["key"] for c in self.cpu.probes])
+        self.assertIn("second", [c["key"] for c in self.cpu.answers])
 
     def test_the_waiting_client_is_sent_keep_alives(self):
         self.cpu.hold()
@@ -1473,11 +1494,16 @@ class WorkNobodyIsWaitingForIsStopped(EndToEnd):
 
     A client that gives up sends the turn again, and the retry queues behind
     the read it replaced, so one abandoned turn costs the box two. Dropping
-    the connection to the backend is also what tells it to cancel the task."""
+    the connection to the backend is also what tells it to cancel the task.
+
+    The read is a pass of its own here. AClientThatLeavesDuringTheOneCall, in
+    test_one_pass.py, is the turn that reads and answers in one."""
 
     def setUp(self):
         super().setUp()
-        self.only = self.pool([self.stub("cpu", 0, gate_wait=60)])
+        self.only = self.pool([
+            self.stub("cpu", 1, generate=False, gate_wait=60),
+            self.stub("gpu", 0, prefill=False)])
         self.url = self.serve(self.only)
 
     def leave_mid_read(self):
@@ -1697,7 +1723,9 @@ class TheReadPassIsReportedAsACacheWrite(EndToEnd):
 
     def ask(self, stream):
         self.said = SaidEvents()
-        pool = self.pool([self.stub("cpu", 0)], events=self.said)
+        pool = self.pool([self.stub("cpu", 1, generate=False),
+                          self.stub("gpu", 0, prefill=False)],
+                         events=self.said)
         url = self.serve(pool)
         parts = urllib.parse.urlsplit(url)
         conn = http.client.HTTPConnection(parts.hostname, parts.port, timeout=30)
@@ -1754,15 +1782,15 @@ class AnIdleClientIsNotAGoneOne(EndToEnd):
         held = self.start_turn(url, "quiet")
         self.assertTrue(wait_for(lambda: self.backend(pool, "cpu")["busy"] == 1),
                         "the read never started")
-        # http_post_wanted looks every two seconds. Sit still through three
-        # looks, sending nothing, which is what a client does while it waits.
+        # The router looks every second. Sit still through some looks,
+        # sending nothing, which is what a client does while it waits.
         time.sleep(6.5)
         self.assertEqual(self.backend(pool, "cpu")["busy"], 1,
                          "an idle client had its read taken away")
         self.cpu.release()
         self.assertTrue(wait_for(lambda: "reply" in held, patience=20),
                         f"the turn never finished: {held}")
-        self.assertIn("quiet", [c["key"] for c in self.cpu.probes],
+        self.assertIn("quiet", [c["key"] for c in self.cpu.answers],
                       "the prompt was never read")
 
 
@@ -1936,6 +1964,202 @@ class ABodyIsBoundedInTimeAndInTotal(EndToEnd):
         # Say nothing at all: without the timeout a thread waited for a
         # request line that would never come.
         self.assertEqual(sock.recv(1), b"")
+
+
+class AClientThatStopsReadingIsGone(EndToEnd):
+    """A client can stop reading its reply and keep the connection open.
+
+    Only a write that finds no room says so. Each one waits out
+    Handler.timeout, and the turn holds its slot meanwhile, so the first one
+    has to be the last."""
+
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(setattr, router.Handler, "timeout",
+                        router.Handler.timeout)
+        router.Handler.timeout = 0.5
+        SANDBOX.tuning = replace(SANDBOX.tuning, ping_every=0.05)
+        self.only = self.pool([self.stub("gpu", 0)])
+        self.url = self.serve(self.only)
+        # Accepted connections inherit it. A client that does not read fills
+        # a small buffer at once.
+        self.servers[-1][0].socket.setsockopt(
+            socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
+        self.log = self.enterContext(contextlib.redirect_stdout(io.StringIO()))
+
+    def ask(self, path="/v1/chat/completions", **fields):
+        """Send a turn, and leave the reply unread."""
+        sock = socket.socket()
+        self.addCleanup(sock.close)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+        sock.settimeout(PATIENCE)
+        parts = urllib.parse.urlsplit(self.url)
+        sock.connect((parts.hostname, parts.port))
+        body = json.dumps({"model": "q", "stream": True, "max_tokens": 16,
+                           "messages": [{"role": "user", "content": "hi"}],
+                           **fields}).encode()
+        sock.sendall(b"POST %s HTTP/1.1\r\nHost: router\r\n"
+                     b"Content-Type: application/json\r\n"
+                     b"x-claude-code-session-id: stalled\r\n"
+                     b"Content-Length: %d\r\n\r\n%s"
+                     % (path.encode(), len(body), body))
+        return sock
+
+    @staticmethod
+    def endless():
+        """A reply that ends only when the router hangs up."""
+        return itertools.repeat(b"data: " + json.dumps(
+            {"choices": [{"index": 0, "delta": {"content": "x" * 8000}}]}
+            ).encode() + b"\n\n")
+
+    def busy(self):
+        return self.backend(self.only, "gpu")["busy"]
+
+    def time_to_free(self):
+        """Seconds until the slot is free again."""
+        began = time.monotonic()
+        self.assertTrue(wait_for(lambda: self.busy() == 0),
+                        f"the slot was never freed: {self.log.getvalue()}")
+        return time.monotonic() - began
+
+    def test_the_slot_is_free_after_one_limit(self):
+        # Over the one second a relay's keep-alive sleeps: its thread is
+        # waiting to write when the limit passes, as it is in production.
+        router.Handler.timeout = 1.5
+        self.gpu.says = self.endless
+        self.ask()
+        self.assertTrue(wait_for(lambda: self.gpu.answers),
+                        "the reply never started")
+        self.assertLess(self.time_to_free(), 2.5,
+                        self.log.getvalue())
+        self.assertTrue(wait_for(lambda: self.gpu.cancelled == 1),
+                        "the backend went on generating")
+        said = self.log.getvalue()
+        self.assertNotIn("gpu stopped", said)
+        self.assertNotIn("gpu: ", said)
+        self.assertIn("stopped reading", said)
+
+    def test_a_client_that_reads_again_finds_the_stream_closed(self):
+        """The write that timed out sent part of a frame. A client that wakes
+        up must not find an error event in the middle of it."""
+        self.gpu.says = self.endless
+        sock = self.ask()
+        self.assertTrue(wait_for(lambda: self.gpu.answers),
+                        "the reply never started")
+        time.sleep(router.Handler.timeout + 0.2)
+        reply = b"".join(iter(lambda: sock.recv(1 << 16), b""))
+        self.assertIn(b"xxxx", reply)
+        self.assertNotIn(b"error", reply)
+        self.assertFalse(reply.endswith(b"0\r\n\r\n"), "it ended as if whole")
+
+    def test_a_keep_alive_nobody_reads_ends_the_read(self):
+        """The backend is still reading the prompt, so the keep-alive is the
+        only writer. The anthropic ping is the longer one."""
+        self.only.tuning = replace(self.only.tuning, ping_every=0.001)
+        self.gpu.hold()
+        self.ask("/v1/messages")
+        self.assertTrue(wait_for(lambda: self.busy() == 1),
+                        "the read never started")
+        self.time_to_free()
+        self.assertTrue(wait_for(lambda: self.gpu.cancelled == 1),
+                        "the backend read on")
+        said = self.log.getvalue()
+        self.assertIn(": the client stopped reading", said)
+        self.assertIn("(stopped reading", said)
+
+    def test_a_client_that_hangs_up_on_a_quiet_backend_ends_the_turn(self):
+        """The turn is waiting for the backend, and writes nothing itself."""
+        quiet = threading.Event()
+        self.addCleanup(quiet.set)
+
+        def says():
+            yield b": the last words for a while\n\n"
+            quiet.wait(PATIENCE * 2)
+
+        self.gpu.says = says
+        sock = self.ask()
+        self.assertTrue(wait_for(lambda: self.gpu.answers),
+                        "the reply never started")
+        sock.close()
+        self.time_to_free()
+        said = self.log.getvalue()
+        self.assertNotIn("gpu stopped", said)
+        self.assertNotIn("gpu: ", said)
+        self.assertIn("stalled left ", said)
+
+    def test_a_whole_reply_nobody_reads_is_not_the_backends_fault(self):
+        self.gpu.text = "x" * 1_000_000
+        self.ask("/v1/messages", stream=False)
+        self.assertTrue(wait_for(lambda: self.gpu.answers),
+                        "the reply never started")
+        self.time_to_free()
+        said = self.log.getvalue()
+        self.assertNotIn("gpu: ", said)
+        self.assertIn("(stopped reading", said)
+
+    def test_typed_answers_nobody_reads_are_not_the_backends_fault(self):
+        """The router composes this reply. It names the model the client
+        asked for, which is what makes it long here."""
+        self.ask(router.SYSTEMONE, stream=False, model="m" * 100_000,
+                 state="the light is green", questions={"go": {}})
+        self.assertTrue(wait_for(lambda: self.busy() == 1),
+                        "the turn never started")
+        self.time_to_free()
+        said = self.log.getvalue()
+        self.assertNotIn("gpu: ", said)
+        self.assertIn("(stopped reading", said)
+
+
+class ABackendThatFailsMidReplyIsNamed(EndToEnd):
+    """The client reads on, so what failed is the backend. It raises what a
+    failed write to a client raises, and must not be taken for one."""
+
+    def setUp(self):
+        super().setUp()
+        self.only = self.pool([self.stub("gpu", 0)])
+        self.url = self.serve(self.only)
+        self.log = self.enterContext(contextlib.redirect_stdout(io.StringIO()))
+
+    def check(self, why):
+        request = urllib.request.Request(
+            self.url + "/v1/chat/completions", method="POST",
+            data=json.dumps({"model": "q", "stream": True,
+                             "messages": [{"role": "user", "content": "hi"}]}
+                            ).encode(),
+            headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(request, timeout=PATIENCE) as reply:
+            events = [data for _, data in sse_events(reply)]
+        self.assertEqual(events[-1], {"error": {"message": f"gpu: {why}"}})
+        said = self.log.getvalue()
+        self.assertIn(f"gpu stopped mid-reply: {why}", said)
+        self.assertNotIn(" left ", said)
+
+    def test_one_that_goes_quiet(self):
+        quiet = threading.Event()
+        self.addCleanup(quiet.set)
+
+        def says():
+            yield b'data: {"choices": []}\n\n'
+            quiet.wait(PATIENCE * 2)
+
+        self.gpu.says = says
+        self.only.tuning = replace(self.only.tuning, forward_timeout=0.5)
+        self.check("timed out")
+
+    def test_one_that_resets_the_connection(self):
+        forward = self.only.link.open
+
+        def reset(*args):
+            raise ConnectionResetError(104, "Connection reset by peer")
+
+        def open_then_reset(*args):
+            upstream = forward(*args)
+            upstream.read1 = reset
+            return upstream
+
+        self.only.link.open = open_then_reset
+        self.check("[Errno 104] Connection reset by peer")
+
 
 if __name__ == "__main__":
     unittest.main()

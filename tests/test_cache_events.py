@@ -191,7 +191,7 @@ class TheLogFollowsWhatThePoolDecided(unittest.TestCase):
         # Registered before anything else this setUp does, so a throw part way
         # through still restores the globals below and takes the directory
         # with it. The tearDown here restored the globals and left the
-        # directory; CacheWatching in test_migration.py removes its own.
+        # directory; CacheWatching in router/store removes its own.
         self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
         self.log = router.EventLog(directory=self.dir, on=True)
         self.old = SANDBOX.events
@@ -210,12 +210,12 @@ class TheLogFollowsWhatThePoolDecided(unittest.TestCase):
                                 store=SANDBOX.store, watch=False)
 
     def test_an_unshared_deep_cut_is_written_as_a_fork_of_its_holder(self):
-        self.pool.openings["k1"] = "base-k1.park"
-        self.pool.holds[("cpu", 0)] = {"k2"}
+        self.pool.openings.shelf.files["k1"] = "base-k1.park"
+        self.pool.holds.slots[("cpu", 0)] = {"k2"}
         self.pool.pins["parent"] = {"backend": "cpu", "slot": 0}
-        self.pool._load_prefix = lambda *a, **k: True
+        self.pool.openings.shelf.load = lambda *a, **k: True
         self.pool.link = QuietLink()
-        self.pool.warm_prefix("child", [(0, "k1"), (3, "k2")],
+        self.pool.openings.warm_prefix("child", [(0, "k1"), (3, "k2")],
                               [{"role": "user", "content": "x"}], "", [],
                               self.pool.backends[0], 0, "/v1/chat/completions")
         self.log.flush()
@@ -228,9 +228,9 @@ class TheLogFollowsWhatThePoolDecided(unittest.TestCase):
         self.assertEqual(choice["shelf"], "base")
 
     def test_a_load_says_which_shelf_and_how_long_the_read_took(self):
-        self.pool.openings["k1"] = "base-k1.park"
+        self.pool.openings.shelf.files["k1"] = "base-k1.park"
         self.pool.link = QuietLink()
-        self.assertTrue(self.pool._load_prefix("k1", "base-k1.park",
+        self.assertTrue(self.pool.openings.shelf.load("k1", "base-k1.park",
                                                self.pool.backends[0], 0))
         self.log.flush()
         load = [r for r in rows_of(self.dir) if r["event"] == "load"][-1]
@@ -242,10 +242,10 @@ class TheLogFollowsWhatThePoolDecided(unittest.TestCase):
         self.pool.pins["conv1"] = {"backend": "cpu", "slot": 0,
                                    "inflight": True, "parked": None}
         self.pool.link = QuietLink(SANDBOX.tuning.park_floor + 1)
-        self.assertTrue(self.pool._save_park("conv1", self.pool.backends[0],
+        self.assertTrue(self.pool.copies.save_park("conv1", self.pool.backends[0],
                                              0, remove=lambda n: None))
         self.pool.pins["conv1"]["slot"] = None
-        self.pool.recall("conv1", self.pool.backends[0], 1)
+        self.pool.copies.recall("conv1", self.pool.backends[0], 1)
         self.log.flush()
         park = [r for r in rows_of(self.dir) if r["event"] == "park"][-1]
         recall = [r for r in rows_of(self.dir) if r["event"] == "recall"][-1]
@@ -356,17 +356,19 @@ class TheStreamKeepsWhatItShould(unittest.TestCase):
         self.assertEqual(tee.usage, {})
 
     def test_the_ask_sets_the_option_and_nothing_else_changes(self):
-        body = json.dumps({"model": "m", "messages": [], "stream": True}).encode()
-        injected = json.loads(router.with_usage(body))
-        self.assertTrue(injected["stream_options"]["include_usage"])
-        self.assertEqual(injected["model"], "m")
-        self.assertFalse(router.wants_usage(body))
-        self.assertTrue(router.wants_usage(json.dumps(
-            {"stream_options": {"include_usage": True}}).encode()))
+        fields = {"model": "m", "messages": [], "stream": True,
+                  "stream_options": {"include_usage": False, "other": 1}}
+        before = json.dumps(fields)
+        injected = router.with_usage(fields)
+        self.assertEqual(injected, dict(fields, stream_options={
+            "include_usage": True, "other": 1}))
+        self.assertEqual(json.dumps(fields), before)
+        self.assertFalse(router.wants_usage(fields))
+        self.assertTrue(router.wants_usage(injected))
 
-    def test_a_body_that_is_not_json_is_left_alone(self):
-        self.assertIsNone(router.with_usage(b"not json"))
-        self.assertFalse(router.wants_usage(b"not json"))
+    def test_a_request_that_is_not_an_object_asks_for_no_usage(self):
+        for fields in (None, [1, 2]):
+            self.assertFalse(router.wants_usage(fields))
 
 
 class ARequestNamesItsClient(unittest.TestCase):
