@@ -265,6 +265,11 @@ class FakeBackend:
         # A backend can turn a generate call down. Set by a test that wants
         # the path where the refusal lands in a stream already under way.
         self.refuse = False
+        # What a streamed openai reply sends, as a function that yields the
+        # events. Set by a test that wants a long reply, or one that stops.
+        self.says = None
+        # What a whole anthropic reply says.
+        self.text = "ok"
         # A backend that restarts: every request gets 503, as llama-server
         # answers while it loads. Set by a test.
         self.down = False
@@ -720,7 +725,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             return 503, json.dumps({"error": {"message": "no slot"}}).encode(), JSON
         cached, read = self._turn(be, slot, body)
         reply = {"id": f"msg_{slot.task}", "type": "message", "role": "assistant",
-                 "model": be.model, "content": [{"type": "text", "text": "ok"}],
+                 "model": be.model, "content": [{"type": "text", "text": be.text}],
                  "stop_reason": "end_turn", "stop_sequence": None,
                  "usage": {"cache_read_input_tokens": cached,
                            "input_tokens": read, "output_tokens": 1}}
@@ -752,22 +757,27 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(payload)))
             self.end_headers()
             return self.wfile.write(payload)
-        cached, read = self._turn(be, slot, body)
-        self.send_response(200)
-        self.send_header("Content-Type", "text/event-stream")
-        self.send_header("Cache-Control", "no-cache")
-        self.send_header("Transfer-Encoding", "chunked")
-        self.end_headers()
+        self._begin_stream()
         try:
+            cached, read = self._turn(be, slot, body)
             for name, data in anthropic_stream(be.model, cached, read):
                 frame = f"event: {name}\ndata: {json.dumps(data)}\n\n".encode()
                 self.wfile.write(b"%x\r\n%s\r\n" % (len(frame), frame))
                 self.wfile.flush()
             self.wfile.write(b"0\r\n\r\n")
             self.wfile.flush()
-        except (BrokenPipeError, ConnectionResetError):
+        except (Cancelled, BrokenPipeError, ConnectionResetError):
             self.close_connection = True   # the router hung up, as it does when
                                            # its own client did
+
+    def _begin_stream(self):
+        """A stream's headers. llama-server sends them when it starts to read
+        the prompt, not when it has read it."""
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Transfer-Encoding", "chunked")
+        self.end_headers()
 
     def _chat_stream(self, be, body):
         """The openai endpoint, streamed.
@@ -784,22 +794,24 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             return self.wfile.write(payload)
         prompt = render(body.get("messages") or [])
-        cached, read = be.run_turn(slot, prompt, want_tokens(body),
-                                   self._client_gone)
+        self._begin_stream()
+        try:
+            cached, read = be.run_turn(slot, prompt, want_tokens(body),
+                                       self._client_gone)
+        except Cancelled:
+            self.close_connection = True
+            return
         with be.lock:
             be.chats.append({"slot": slot.id, "cached": cached, "read": read,
                              "key": body.get("prompt_cache_key"),
                              "named": body.get("id_slot") is not None,
                              "probe": is_probe(body)})
         include = bool((body.get("stream_options") or {}).get("include_usage"))
-        self.send_response(200)
-        self.send_header("Content-Type", "text/event-stream")
-        self.send_header("Cache-Control", "no-cache")
-        self.send_header("Transfer-Encoding", "chunked")
-        self.end_headers()
+        frames = (be.says() if be.says else
+                  (b"data: " + json.dumps(chunk).encode() + b"\n\n"
+                   for chunk in oai_stream(be.model, cached, read, include)))
         try:
-            for chunk in oai_stream(be.model, cached, read, include):
-                frame = b"data: " + json.dumps(chunk).encode() + b"\n\n"
+            for frame in frames:
                 self.wfile.write(b"%x\r\n%s\r\n" % (len(frame), frame))
                 self.wfile.flush()
             done = b"data: [DONE]\n\n"
@@ -807,6 +819,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             self.wfile.write(b"0\r\n\r\n")
             self.wfile.flush()
         except (BrokenPipeError, ConnectionResetError):
+            with be.lock:
+                be.cancelled += 1
             self.close_connection = True   # the router hung up, as it does when
                                            # its own client did
 

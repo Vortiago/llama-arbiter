@@ -1,7 +1,7 @@
 """One turn: the steps from a prompt to the reply, and the seam back to
 whoever asked.
 
-A Turn talks to its client through six operations and four values. The
+A Turn talks to its client through these operations and values. The
 handler is the only real client; a test writes its own, which is what lets a
 whole turn run with no socket.
 
@@ -10,14 +10,22 @@ whole turn run with no socket.
                            timeout, retry and version, for the event log
     reply_facts            what the reply did, once relayed: its tool calls
                            and why it stopped, or None
+    timings, usage         what the reply says it read and wrote, once
+                           relayed, or None
+    system_fingerprint     what the backend that replied says it is, or None
     went                   why the client stopped waiting, once alive() is False
     alive()                False once the client has gone
     open(opening)          start the stream, with its protocol's opening event
     settle()               stop the keep-alive. Twice is safe
-    relay(be, body, conv, prefilled)
-                           send this backend's reply to the client, with what
-                           the read pass prefilled reported as a cache write
-    answer(payload)        send one whole reply the router composed
+    relay(be, fields, conv, body, prefilled, begun)
+                           ask this backend for the reply and send it to the
+                           client, with what the read pass prefilled reported
+                           as a cache write. `body` is the bytes the client
+                           sent, or None when `fields` is not what they say.
+                           `begun` is called when the reply begins. Raises
+                           Gone when the client has left
+    answer(payload)        send one whole reply the router composed. Raises
+                           Gone when the client has left
     fail(code, message)    say the turn cannot be served. Once a stream has
                            begun there is no status line left, so a client
                            that opened one may only be able to send `message`
@@ -25,10 +33,11 @@ whole turn run with no socket.
 
 import time
 from dataclasses import dataclass
+from functools import cached_property
 
 from ..identity import conversation_id, once_key, prompt_key, short_key
 from ..protocol.systemone import SYSTEMONE_UP, answers, systemone_largest
-from ..protocol.body import (hoist_system, prompt_cuts, read_only,
+from ..protocol.body import (fields_of, hoist_system, prompt_cuts, read_only,
                              tool_errors, wants_stream, with_template_effort)
 from ..protocol.sse import opening_event
 from ..sizing import request_cost
@@ -126,15 +135,14 @@ def name_conversation(ask):
     """Which conversation this turn belongs to, and how the router knew it.
 
     The conversation the client named beats a guess from the prompt, and
-    covers /v1/messages, where the system prompt is a separate field. Decided
-    once: a re-parse of a ctx 150000 turn is megabytes.
+    covers /v1/messages, where the system prompt is a separate field.
     """
     if ask.conv:
         return ask.conv, "header"
-    named = prompt_key(ask.body)
+    named = prompt_key(ask.fields)
     if named:
         return named, "cache_key"
-    named = conversation_id(ask.body)
+    named = conversation_id(ask.fields)
     return named, ("hash" if named else "none")
 
 
@@ -158,6 +166,13 @@ class Ask:
     # rebuilt one says nothing about the client. None means `body` is it.
     sent: bytes | None = None
 
+    @cached_property
+    def fields(self):
+        """The body as json, or None when it is not json. Parsed at the first
+        look and never again: a body is megabytes. Every step of the turn
+        reads this one, so nothing may change it."""
+        return fields_of(self.body)
+
 
 class Turn:
     """One prompt the client sends, and the reply it gets."""
@@ -165,15 +180,15 @@ class Turn:
     def __init__(self, pool):
         self.pool = pool
 
-    def say_answers(self, plan, be, slot, client, began, read_stats):
+    def say_answers(self, plan, be, slot, client, began, timing):
         """Ask every question against the slot that holds the state, and
         answer in one piece. There is one reply a question to gather, so
         there is nothing to stream on."""
         said, wrote, steps = answers(self.pool.link, be, slot, plan,
                                      self.pool.tuning.read_timeout,
                                      client.alive)
-        read = read_stats.get("read_prompt_n") or 0
-        reused = read_stats.get("read_cache_n") or 0
+        read = timing.get("prompt_n") or 0
+        reused = timing.get("cache_n") or 0
         client.answer({
             "model": plan["model"],
             "answers": said,
@@ -187,9 +202,9 @@ class Turn:
         pool = self.pool
         # A typed plan asks every question against one slot, so size it by
         # its longest question, not by the first one the read pass carries.
-        sized = systemone_largest(ask.plan) if ask.plan else ask.body
-        tokens, images, image_charge = request_cost(sized, pool.vision(),
-                                                    pool.tuning)
+        sized = Ask(ask.path, systemone_largest(ask.plan)) if ask.plan else ask
+        tokens, images, image_charge = request_cost(
+            sized.body, sized.fields, pool.vision(), pool.tuning)
         # `tokens` carries reply_tokens of room the client never sent.
         prompt_tokens = max(0, tokens - pool.tuning.reply_tokens)
         largest = pool.largest(ask.path)
@@ -213,27 +228,25 @@ class Turn:
         if once:
             conv, conv_source = once_key(), "once"
         short = short_key(conv) if conv else None
-        # Some templates refuse a late system message. A typed body is
-        # built by the handler, and always in order, so asking would parse the
-        # whole state again to learn nothing.
-        body = ask.body if ask.plan else hoist_system(ask.body)
-        if body is not ask.body:
+        # Some templates refuse a late system message.
+        fields = hoist_system(ask.fields)
+        if fields is not ask.fields:
             print(f"[router] a late system message became a user message "
                   f"for {ask.path}", flush=True)
             pool.events.write("start_over", conv=short, reason="late_system",
                               client=client.kind, path=ask.path)
         # Before anything reads the prompt: the effort changes its first
         # line, so the cuts and the read pass must see it.
-        body, effort, asked_effort = (
-            (body, None, None) if ask.plan
-            else with_template_effort(body, ask.path, pool.tuning.effort_map))
-        cuts, messages, system, tools = prompt_cuts(body, pool.tuning)
-        # Read here, from the parse prompt_cuts already made.
+        fields, effort, asked_effort = with_template_effort(
+            fields, ask.path, pool.tuning.effort_map)
+        # A body nothing changed goes on as the bytes the client sent.
+        body = ask.body if fields is ask.fields else None
+        cuts, messages, system, tools = prompt_cuts(fields, pool.tuning)
         errors = tool_errors(messages)
         start = time.time()
-        asked = read_only(body)
-        if asked is not None and wants_stream(body):
-            client.open(opening_event(ask.path, body))
+        asked = read_only(fields)
+        if asked is not None and wants_stream(fields):
+            client.open(opening_event(ask.path, fields))
 
         ticket = pool.begin_wait(conv, tokens, images, image_charge)
         mine = False
@@ -271,11 +284,29 @@ class Turn:
                                else "the client left while waiting for a backend")
         be, slot = got
         serving = be
-        answered = False                       # a body reached a generator
-        left = False                           # the client gave up mid-read
-        read_stats = {}
+        answered = False                       # a generator began the reply
+        left = False                           # the client gave up
+        timing = {}                            # what it says of the read
+        # With nowhere else to generate, the call that generates reads too: a
+        # second call would render and tokenize the whole prompt again.
+        one_call = (asked is not None and not ask.plan
+                    and pool.generate_queue.stays(be, ask.path))
         recalled = loaded = warm = False
         recall_s = handoff_s = readers = None
+
+        def begun():
+            """The prompt is read, and the reply begins."""
+            nonlocal answered, readers
+            answered = True
+            if one_call:
+                pool.note_slot(conv, slot)
+            if serving is be:
+                # Nothing was carried. hand_off already noted a carried turn.
+                pool.note_stage(conv, "generate", be["name"], slot, work)
+            # Counted where the reply will be generated: a read landing there
+            # while it runs is what makes the first tokens late.
+            readers = pool.readers_on_node(serving.get("node"))
+
         # Held from here. Every way out runs the same ending: claim_turn
         # has no deadline, so a claim left behind stops the conversation.
         try:
@@ -283,63 +314,50 @@ class Turn:
             # A typed turn answers where it is read: hand_off is not asked to
             # move it, so nothing waits for a generator on its behalf.
             pool.note_stage(conv, "prefill", be["name"], slot, work,
-                            stays=bool(ask.plan))
-            pool.ensure_parked(be, conv)
+                            stays=bool(ask.plan) or one_call)
+            pool.copies.ensure_parked(be, conv)
             pool.take_slot(be, slot, conv)
-            if pool.forget_stale_park(conv, cuts):
+            if pool.copies.forget_stale_park(conv, cuts):
                 pool.events.write("start_over", conv=short, reason="stale_copy",
                                   client=client.kind, path=ask.path)
             started_recall = time.time()
-            recalled = pool.recall(conv, be, slot)
+            recalled = pool.copies.recall(conv, be, slot)
             recall_s = time.time() - started_recall
             loaded = (not recalled
-                      and pool.warm_prefix(conv, cuts, messages, system, tools,
-                                           be, slot, ask.path,
-                                           alive=client.alive,
-                                           template=(asked or {}).get(
-                                               "chat_template_kwargs")))
-            # warm_prefix was their last reader, and each holds a parsed
-            # copy of the prompt. The read below runs for tens of minutes.
-            messages = system = tools = None
-            if asked is not None:
-                # `asked` is reused: a second parse of this body is megabytes.
+                      and pool.openings.warm_prefix(
+                          conv, cuts, messages, system, tools, be, slot,
+                          ask.path, alive=client.alive,
+                          template=(asked or {}).get("chat_template_kwargs")))
+            if one_call:
+                fields, body = dict(fields, id_slot=slot), None
+            elif asked is not None:
                 answer = pool.link.work(be, up_path,
                                         dict(asked, id_slot=slot),
                                         client.alive, pool.tuning.read_timeout)
                 timing = read_timings(answer)
-                read_stats = {"read_prompt_n": timing.get("prompt_n"),
-                              "read_cache_n": timing.get("cache_n"),
-                              # The whole object, so the request record can
-                              # decompose it with the reply's.
-                              "read_timings": timing}
                 pool.note_slot(conv, slot)
                 started_handoff = time.time()
-                serving = pool.hand_off(conv, be, tokens,
-                                        alive=client.alive,
-                                        migrate=not ask.plan,
-                                        path=ask.path)
+                serving = pool.generate_queue.hand_off(
+                    conv, be, tokens, alive=client.alive,
+                    migrate=not ask.plan, path=ask.path)
                 handoff_s = time.time() - started_handoff
                 if serving is None:
                     raise Gone("after its prompt was parked")
-            if serving is be:
-                # Nothing was carried. hand_off already noted a carried turn.
-                pool.note_stage(conv, "generate", be["name"], slot, work)
-            # Counted where the reply will be generated: a read landing there
-            # while it runs is what makes the first tokens late.
-            readers = pool.readers_on_node(serving.get("node"))
-            client.settle()
-            answered = True
+            if not one_call:
+                begun()
             if ask.plan:
+                client.settle()
                 self.say_answers(ask.plan, serving,
                                  slot if serving is be else None,
-                                 client, start, read_stats)
+                                 client, start, timing)
             else:
-                client.relay(serving, body, conv,
-                             read_stats.get("read_prompt_n"))
+                client.relay(serving, fields, conv, body,
+                             timing.get("prompt_n"),
+                             begun if one_call else None)
         except Gone as gone:
             # Nobody to answer. What the read got through is parked below.
             print(f"[router] {short} left {gone}, {time.time() - start:.0f}s "
-                  f"into {be['name']} ({client.went})", flush=True)
+                  f"into {(serving or be)['name']} ({client.went})", flush=True)
             left = True
         except Overloaded as err:
             if not holds_reader(err):
@@ -365,17 +383,21 @@ class Turn:
                     pool.release(serving, conv)
                 # After the release: these write the copy that is not behind.
                 # None: hand_off parked the read and gave the slot back, so
-                # what is in it now may be another turn's.
-                if left and serving is not None:
-                    pool.park_partial(conv, be, slot)
+                # what is in it now may be another turn's. A read that ended
+                # is whole in its slot.
+                if left and not answered and serving is not None:
+                    pool.copies.park_partial(conv, be, slot)
                 if serving is not None:
-                    parking = pool.park_later(serving, conv, ticket,
-                                              path=ask.path)
+                    parking = pool.copies.park_later(serving, conv, ticket,
+                                                     path=ask.path)
             except Exception as err:
                 # claim_turn has no deadline, so the lines below must run.
                 print(f"[router] {short} could not be put away: {err}",
                       flush=True)
             took = time.time() - start
+            if one_call:
+                timing = read_timings({"timings": client.timings,
+                                       "usage": client.usage})
             started = how_started(warm, recalled, loaded)
             pool.note_stage(conv, "done")
             if not parking:
@@ -385,8 +407,7 @@ class Turn:
             # build and node: `build`/`node` describe the reader, so a carried
             # turn is not filed under the reader with the generator's build.
             settled = serving or be
-            record = timing_fields(read_stats.get("read_timings"),
-                                   getattr(client, "timings", None))
+            record = timing_fields(timing, client.timings)
             record.update(
                 serving=settled["name"],
                 slot=(slot if serving is be else pool.pin_slot(conv)),
@@ -394,7 +415,7 @@ class Turn:
                 build=pool.read_settings(be).get("build"),
                 serving_node=settled.get("node"),
                 serving_build=pool.read_settings(settled).get("build"),
-                fingerprint=getattr(client, "system_fingerprint", None),
+                fingerprint=client.system_fingerprint,
                 recall_s=round(recall_s, 2) if recall_s is not None else None,
                 handoff_s=round(handoff_s, 2) if handoff_s is not None else None,
                 readers_on_node=readers,
@@ -402,8 +423,8 @@ class Turn:
                 reasoning_effort=effort,
                 asked_effort=asked_effort,
                 **model_fields(pool.model, (ask.plan or asked or {}).get("model")))
-            read = {"read_prompt_n": read_stats.get("read_prompt_n"),
-                    "read_cache_n": read_stats.get("read_cache_n")}
+            read = {"read_prompt_n": timing.get("prompt_n"),
+                    "read_cache_n": timing.get("cache_n")}
             pool.note_request(conv, be, ask.path, took, waited, started,
                               prompt_tokens, images=images,
                               image_tokens_=image_charge, **read, **record)

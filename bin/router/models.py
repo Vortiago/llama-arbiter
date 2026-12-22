@@ -1,7 +1,7 @@
 """The models this router serves: one pool for each, and which pool a request
 goes to."""
 
-import json, time
+import time
 from .card import ClientGone
 from .protocol.body import wants_stream
 from .protocol.sse import opening_event
@@ -90,12 +90,12 @@ class Models:
         still its own pool, so the request gets that pool's answer."""
         return self.pools.get(asked) or self.default_pool
 
-    def select_for(self, body, plan=None):
-        """The pool a request body selects. With one model nothing is
-        parsed: a turn's body is megabytes."""
+    def select_for(self, ask):
+        """The pool a request selects. With one model nothing is parsed: a
+        body is megabytes, and not every path has to read it."""
         if len(self.pools) == 1:
             return self.default_pool
-        return self.select(asked_model(body, plan))
+        return self.select(asked_model(ask))
 
     def turn(self, ask, client):
         """Run one turn on the pool its body selects. With a card, wait for
@@ -103,15 +103,15 @@ class Models:
         model on the model loaded now. Raises SwapFailed (router/card.py)
         when the swap this turn waited for failed."""
         if self.card is None:
-            return self.select_for(ask.body, ask.plan).turn(ask, client)
-        said = asked_model(ask.body, ask.plan)
+            return self.select_for(ask).turn(ask, client)
+        said = asked_model(ask)
         want = said if said in self.pools else None
         model = self.card.enter(want, wait=False)
         if model is None:
             # The wait can be a whole turn and a swap, and a client drops a
             # quiet stream. turn.run's own open is then a no-op.
-            if wants_stream(ask.body):
-                client.open(opening_event(ask.path, ask.body))
+            if wants_stream(ask.fields):
+                client.open(opening_event(ask.path, ask.fields))
             try:
                 model = self.card.enter(want, alive=client.alive)
             except ClientGone:
@@ -173,7 +173,7 @@ class Models:
         """Wait for the copies each pool's worker holds, under one clock.
         True when every one landed."""
         stop = time.time() + timeout
-        return all([pool.drain_parks(max(0.0, stop - time.time()))
+        return all([pool.copies.drain_parks(max(0.0, stop - time.time()))
                     for pool in self.pools.values()])
 
     def park_all(self, timeout, budget):
@@ -187,12 +187,13 @@ class Models:
                 print(f"[router] out of time before model {pool.model}",
                       flush=True)
                 break
-            parked += pool.park_all(timeout=timeout, budget=left)
+            parked += pool.copies.park_all(timeout=timeout, budget=left)
         return parked
 
     def save_pins(self):
         """Write each model's pin map. Returns the pins written."""
-        return sum(pool.save_pins() or 0 for pool in self.pools.values())
+        return sum(pool.copies.save_pins() or 0
+                   for pool in self.pools.values())
 
     def budgets(self):
         """One line for each model's disk budgets, and their sum: two models
@@ -225,14 +226,8 @@ MERGED_COUNTS = ("waiting", "waiting_to_generate", "pinned_conversations",
                  "saved_prompts")
 
 
-def asked_model(body, plan=None):
+def asked_model(ask):
     """The `model` field a request names, or None."""
-    if plan is not None:
-        said = plan.get("model")
-    else:
-        try:
-            fields = json.loads(body)
-        except Exception:
-            return None
-        said = fields.get("model") if isinstance(fields, dict) else None
+    fields = ask.fields if ask.plan is None else ask.plan
+    said = fields.get("model") if isinstance(fields, dict) else None
     return said if isinstance(said, str) else None

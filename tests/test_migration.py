@@ -123,7 +123,7 @@ class AnOpeningIsRenderedByItsOwnProtocol(unittest.TestCase):
                 asked.append(route)
                 return {"prompt": "rendered"}
 
-        pool._render_block("rules", [], [{"role": "user", "content": "hi"}],
+        pool.openings._render_block("rules", [], [{"role": "user", "content": "hi"}],
                            pool.backends[0], Rendering(), "/v1/messages",
                            lambda: True)
         self.assertEqual(set(asked), {"/v1/messages/apply-template"})
@@ -154,7 +154,7 @@ class AnOpeningIsWhatEveryNextTurnShares(unittest.TestCase):
             def render(inner, be, route, payload, alive, timeout=None):
                 return {"prompt": template(payload["messages"])}
 
-        return pool._render_block("rules", [], head, pool.backends[0],
+        return pool.openings._render_block("rules", [], head, pool.backends[0],
                                   Rendering(), "/v1/chat/completions",
                                   lambda: True)
 
@@ -193,7 +193,7 @@ class AnOpeningRendersWithTheRequestsTemplateOptions(unittest.TestCase):
                 sent.append(payload.get("chat_template_kwargs"))
                 return {"prompt": "rendered"}
 
-        pool._render_block("rules", [], [{"role": "user", "content": "hi"}],
+        pool.openings._render_block("rules", [], [{"role": "user", "content": "hi"}],
                            pool.backends[0], Rendering(),
                            "/v1/chat/completions", lambda: True,
                            template=self.KWARGS)
@@ -204,7 +204,7 @@ class AnOpeningRendersWithTheRequestsTemplateOptions(unittest.TestCase):
             body = dict(extra, messages=[
                 {"role": "system", "content": "rules " * 1000},
                 {"role": "user", "content": "hi"}])
-            cuts, _, _, _ = router.prompt_cuts(json.dumps(body))
+            cuts, _, _, _ = router.prompt_cuts(body)
             return [key for _, key in cuts]
 
         self.assertTrue(keys())
@@ -259,8 +259,8 @@ class TheSystemPromptIsAlwaysWorthACut(unittest.TestCase):
     then nothing can ever be shared between two sessions."""
 
     def cuts(self, system, messages):
-        body = json.dumps({"system": system, "messages": messages}).encode()
-        return router.prompt_cuts(body)[0]
+        return router.prompt_cuts({"system": system,
+                                   "messages": messages})[0]
 
     def test_a_real_system_prompt_gets_its_own_cut(self):
         """Claude Code sends about 6,100 characters. At 30 tokens a second
@@ -350,15 +350,14 @@ class OneSessionReadsTheOpeningForAll(unittest.TestCase):
                                               for i in range(4)])
 
     def body(self, opening, first):
-        return json.dumps({"system": opening,
-                           "messages": [{"role": "user", "content": first}]}
-                          ).encode()
+        return {"system": opening,
+                "messages": [{"role": "user", "content": first}]}
 
     def warm(self, conv, opening, first, link, slot=0):
         self.pool.link = link
         cuts, messages, system, tools = router.prompt_cuts(
             self.body(opening, first))
-        return self.pool.warm_prefix(conv, cuts, messages, system, tools,
+        return self.pool.openings.warm_prefix(conv, cuts, messages, system, tools,
                                      self.be, slot, "/v1/messages")
 
     def test_only_one_of_them_reads_it(self):
@@ -448,7 +447,7 @@ class MidCopy:
         self.pool._take(self.be, conv, tokens=10)
         self.pool.pick_slot(self.be, conv)
         self.pool.release(self.be, conv)       # the client has its reply
-        self.saver = threading.Thread(target=self.pool.park_partial,
+        self.saver = threading.Thread(target=self.pool.copies.park_partial,
                                       args=(conv, self.be, 0), daemon=True)
         self.saver.start()
         self.addCleanup(self.saver.join, 10)
@@ -476,7 +475,7 @@ class ASlotBeingSavedIsNotHandedOut(MidCopy, unittest.TestCase):
         self.assertIsNone(self.pool.acquire("second", 10, alive=lambda: False))
 
     def test_the_save_is_claimed_by_save_park_and_not_its_callers(self):
-        """Five callers reach _save_park. A claim each one has to remember is
+        """Five callers reach save_park. A claim each one has to remember is
         a claim one of them forgets."""
         self.saving("first")
         # As a set: `saving` counts the saves reading each slot, and this is
@@ -484,7 +483,7 @@ class ASlotBeingSavedIsNotHandedOut(MidCopy, unittest.TestCase):
         self.assertEqual(set(self.be["saving"]), {0})
 
     def test_the_claim_and_the_slot_come_back_once_the_save_lands(self):
-        """_save_park discards the claim in a finally, before the thread
+        """save_park discards the claim in a finally, before the thread
         ends, so the join is enough: no polling."""
         self.saving("first")
         self.link.release()
@@ -620,9 +619,9 @@ class ToolsBelongToTheOpening(unittest.TestCase):
               "input_schema": {"type": "object"}}]
 
     def cuts(self, system, tools):
-        body = json.dumps({"system": system, "tools": tools,
-                           "messages": [{"role": "user", "content": "hi"}]})
-        return router.prompt_cuts(body.encode())[0]
+        return router.prompt_cuts({
+            "system": system, "tools": tools,
+            "messages": [{"role": "user", "content": "hi"}]})[0]
 
     def test_the_same_tools_give_the_same_opening(self):
         a = self.cuts("R" * 3000, self.TOOLS)
@@ -644,10 +643,10 @@ class ToolsBelongToTheOpening(unittest.TestCase):
         """The same request as an openai client sends it.
 
         There is no system field: the system prompt is the first message."""
-        body = json.dumps({"tools": tools,
-                           "messages": [{"role": "system", "content": system},
-                                        {"role": "user", "content": "hi"}]})
-        return router.prompt_cuts(body.encode())[0]
+        return router.prompt_cuts({
+            "tools": tools,
+            "messages": [{"role": "system", "content": system},
+                         {"role": "user", "content": "hi"}]})[0]
 
     def test_an_openai_opening_is_its_first_message(self):
         """Nothing can be rendered before that message.
@@ -677,7 +676,7 @@ class ToolsBelongToTheOpening(unittest.TestCase):
                 sent.append(payload)
                 return {"prompt": "rendered"}
 
-        pool._render_block("rules", self.TOOLS,
+        pool.openings._render_block("rules", self.TOOLS,
                            [{"role": "user", "content": "hi"}],
                            pool.backends[0], Rendering(), "/v1/messages",
                            lambda: True)
@@ -698,7 +697,7 @@ class ACutHasToBeSomewhereATemplateCanStop(unittest.TestCase):
     LONG = "T" * SANDBOX.tuning.prefix_min_chars
 
     def cuts(self, messages):
-        return router.prompt_cuts(json.dumps({"messages": messages}).encode())[0]
+        return router.prompt_cuts({"messages": messages})[0]
 
     def test_an_openai_tool_call_is_not_a_cut(self):
         cuts = self.cuts([
@@ -788,6 +787,9 @@ class WhatAnImageCosts(unittest.TestCase):
         align = router.VISION["patch_size"] * router.VISION["n_merge"]
         return router.VISION["image_max_pixels"] // (align * align)
 
+    def estimate(self, body):
+        return router.token_estimate(body, router.fields_of(body))
+
     def test_a_picture_costs_what_the_backend_charged_for_it(self):
         """A 240x120 png measured n_tokens_batch = 32 on cpu0_0."""
         self.assertEqual(router.image_tokens(
@@ -826,15 +828,15 @@ class WhatAnImageCosts(unittest.TestCase):
         refused a screenshot that fits with room to spare."""
         body = openai_body(png(1280, 800, weigh=500000))
         self.assertGreater(len(body) / SANDBOX.tuning.chars_per_tok, 150016)
-        self.assertLess(router.token_estimate(body), 150016)
+        self.assertLess(self.estimate(body), 150016)
 
     def test_each_picture_is_counted_once(self):
         """The url sits inside an image_url that the walk also descends into,
         so a careless walk charges twice for one picture."""
         body = openai_body(png(1280, 800), png(1280, 800))
-        self.assertEqual(len(router.images_in(body)), 2)
+        self.assertEqual(len(router.images_in(router.fields_of(body))), 2)
         self.assertEqual(sum(router.image_tokens(p)
-                             for p in router.images_in(body)), 2000)
+                             for p in router.images_in(router.fields_of(body))), 2000)
 
     def test_it_reads_the_shape_claude_code_sends(self):
         body = json.dumps({"messages": [{"role": "user", "content": [
@@ -842,13 +844,13 @@ class WhatAnImageCosts(unittest.TestCase):
                                          "media_type": "image/png",
                                          "data": base64.b64encode(
                                              png(240, 120)).decode()}}]}]}).encode()
-        self.assertEqual(router.token_estimate(body) - SANDBOX.tuning.reply_tokens - 32,
+        self.assertEqual(self.estimate(body) - SANDBOX.tuning.reply_tokens - 32,
                          int((len(body) - len(base64.b64encode(png(240, 120))))
                              / SANDBOX.tuning.chars_per_tok))
 
     def test_a_request_with_no_picture_is_still_its_length(self):
         body = json.dumps({"messages": [{"role": "user", "content": "hi"}]}).encode()
-        self.assertEqual(router.token_estimate(body),
+        self.assertEqual(self.estimate(body),
                          int(len(body) / SANDBOX.tuning.chars_per_tok) + SANDBOX.tuning.reply_tokens)
 
     def test_a_mixed_fleet_charges_the_dearest_geometry(self):
@@ -860,13 +862,15 @@ class WhatAnImageCosts(unittest.TestCase):
         dense = dict(router.VISION, patch_size=8)
         self.assertEqual(router.image_tokens(picture, fine), 32)
         self.assertEqual(router.image_tokens(picture, dense), 15 * 8)
-        self.assertEqual(router.request_cost(body, [fine, dense])[2], 15 * 8,
+        fields = router.fields_of(body)
+        self.assertEqual(router.request_cost(body, fields, [fine, dense])[2],
+                         15 * 8,
                          "the fleet's dearest encoder, not the first one read")
-        self.assertEqual(router.request_cost(body, fine)[2], 32,
+        self.assertEqual(router.request_cost(body, fields, fine)[2], 32,
                          "a lone geometry is still a geometry")
 
     def test_a_body_that_is_not_json_is_still_its_length(self):
-        self.assertEqual(router.token_estimate(b"<not json>"),
+        self.assertEqual(self.estimate(b"<not json>"),
                          int(10 / SANDBOX.tuning.chars_per_tok) + SANDBOX.tuning.reply_tokens)
 
 
@@ -1298,27 +1302,27 @@ class RequestShape(unittest.TestCase):
         body = json.dumps({"messages": [{"role": "system", "content": "a"},
                                         {"role": "user", "content": "b"},
                                         {"role": "system", "content": "c"}]})
-        self.assertEqual(router.request_shape(body.encode())["roles"],
+        self.assertEqual(router.request_shape(router.fields_of(body))["roles"],
                          ["system", "user", "system"])
 
     def test_notes_a_top_level_system_field(self):
         body = json.dumps({"system": "be terse", "messages": []})
-        self.assertEqual(router.request_shape(body.encode())["system"], "str")
+        self.assertEqual(router.request_shape(router.fields_of(body))["system"], "str")
 
     def test_notes_when_there_is_no_system_field(self):
         body = json.dumps({"messages": []})
-        self.assertIsNone(router.request_shape(body.encode())["system"])
+        self.assertIsNone(router.request_shape(router.fields_of(body))["system"])
 
     def test_counts_tools(self):
         body = json.dumps({"messages": [], "tools": [{"name": "a"}, {"name": "b"}]})
-        self.assertEqual(router.request_shape(body.encode())["tools"], 2)
+        self.assertEqual(router.request_shape(router.fields_of(body))["tools"], 2)
 
     def test_keeps_no_message_text(self):
         body = json.dumps({"messages": [{"role": "user", "content": "SECRET"}]})
-        self.assertNotIn("SECRET", json.dumps(router.request_shape(body.encode())))
+        self.assertNotIn("SECRET", json.dumps(router.request_shape(router.fields_of(body))))
 
     def test_a_body_it_cannot_parse_has_no_shape(self):
-        self.assertIsNone(router.request_shape(b"not json"))
+        self.assertIsNone(router.request_shape(None))
 
 
 class HoistSystem(unittest.TestCase):
@@ -1332,8 +1336,7 @@ class HoistSystem(unittest.TestCase):
     Left where it is, everything before it still matches."""
 
     def hoist(self, messages):
-        out = router.hoist_system(json.dumps({"messages": messages}).encode())
-        return json.loads(out)["messages"]
+        return router.hoist_system({"messages": messages})["messages"]
 
     def test_a_late_system_message_stays_where_it_was(self):
         got = self.hoist([{"role": "user", "content": "a"},
@@ -1374,17 +1377,20 @@ class HoistSystem(unittest.TestCase):
         self.assertNotIn("developer", [m["role"] for m in got])
         self.assertEqual([m["content"] for m in got], ["a", "rules"])
 
-    def test_leaves_a_correct_body_byte_for_byte(self):
-        body = json.dumps({"messages": [{"role": "system", "content": "s"},
-                                        {"role": "user", "content": "u"}]}).encode()
-        self.assertEqual(router.hoist_system(body), body)
+    def test_gives_back_the_fields_of_a_correct_body(self):
+        """The same object, which is how a turn knows to send the client's
+        own bytes on."""
+        fields = {"messages": [{"role": "system", "content": "s"},
+                               {"role": "user", "content": "u"}]}
+        self.assertIs(router.hoist_system(fields), fields)
 
-    def test_leaves_a_body_with_no_system_message_alone(self):
-        body = json.dumps({"messages": [{"role": "user", "content": "u"}]}).encode()
-        self.assertEqual(router.hoist_system(body), body)
+    def test_gives_back_the_fields_of_a_body_with_no_system_message(self):
+        fields = {"messages": [{"role": "user", "content": "u"}]}
+        self.assertIs(router.hoist_system(fields), fields)
 
-    def test_leaves_a_body_it_cannot_parse_alone(self):
-        self.assertEqual(router.hoist_system(b"not json"), b"not json")
+    def test_leaves_a_body_that_is_not_a_request_alone(self):
+        for fields in (None, [1, 2], {"messages": "hi"}):
+            self.assertIs(router.hoist_system(fields), fields)
 
 
 class WhatAClientSaysAboutItself(unittest.TestCase):
@@ -1433,14 +1439,13 @@ class TheAnthropicEffortSetsTheTemplate(unittest.TestCase):
     PATH = "/v1/messages"
 
     def effort(self, fields):
-        body = json.dumps(fields).encode()
-        sent, effort, _ = router.with_template_effort(body, self.PATH)
-        return body, sent, effort
+        sent, effort, _ = router.with_template_effort(fields, self.PATH)
+        return fields, sent, effort
 
     def test_low_and_medium_reach_the_template(self):
         for level in ("low", "medium"):
             _, sent, effort = self.effort({"output_config": {"effort": level}})
-            self.assertEqual(json.loads(sent)["chat_template_kwargs"],
+            self.assertEqual(sent["chat_template_kwargs"],
                              {"reasoning_effort": level})
             self.assertEqual(effort, level)
 
@@ -1473,9 +1478,8 @@ class TheOpenaiEffortAgreesWithTheServer(unittest.TestCase):
     PATH = "/v1/chat/completions"
 
     def effort(self, fields):
-        sent, effort, _ = router.with_template_effort(
-            json.dumps(fields).encode(), self.PATH)
-        return json.loads(sent), effort
+        sent, effort, _ = router.with_template_effort(fields, self.PATH)
+        return sent, effort
 
     def test_low_moves_into_the_template_setting(self):
         fields, effort = self.effort({"reasoning_effort": "low"})
@@ -1504,11 +1508,10 @@ class TheOpenaiEffortAgreesWithTheServer(unittest.TestCase):
     def test_the_two_forms_name_the_same_cuts(self):
         system = [{"role": "system", "content": "r" * 3000},
                   {"role": "user", "content": "hi"}]
-        top = router.with_template_effort(json.dumps(
-            {"messages": system, "reasoning_effort": "medium"}).encode(),
-            self.PATH)[0]
-        kwarg = json.dumps({"messages": system, "chat_template_kwargs": {
-            "reasoning_effort": "medium"}}).encode()
+        top = router.with_template_effort(
+            {"messages": system, "reasoning_effort": "medium"}, self.PATH)[0]
+        kwarg = {"messages": system, "chat_template_kwargs": {
+            "reasoning_effort": "medium"}}
         self.assertEqual(router.prompt_cuts(top)[0],
                          router.prompt_cuts(kwarg)[0])
 
@@ -1524,18 +1527,16 @@ class AnEffortMapGivesTheTemplateALevelItKnows(unittest.TestCase):
     MAP = (("medium", "high"), ("high", "xhigh"))
 
     def effort(self, path, fields, effort_map=MAP):
-        body = json.dumps(fields).encode()
-        sent, effort, asked = router.with_template_effort(body, path,
+        sent, effort, asked = router.with_template_effort(fields, path,
                                                           effort_map)
-        return body, sent, effort, asked
+        return fields, sent, effort, asked
 
     def test_a_mapped_level_reaches_the_template_once(self):
         _, sent, effort, asked = self.effort(
             "/v1/messages", {"output_config": {"effort": "medium"}})
-        fields = json.loads(sent)
-        self.assertEqual(fields["chat_template_kwargs"],
+        self.assertEqual(sent["chat_template_kwargs"],
                          {"reasoning_effort": "high"})
-        self.assertEqual(fields["output_config"], {"effort": "high"})
+        self.assertEqual(sent["output_config"], {"effort": "high"})
         self.assertEqual((effort, asked), ("high", "medium"))
 
     def test_the_templates_default_level_is_mapped_too(self):
@@ -1543,10 +1544,9 @@ class AnEffortMapGivesTheTemplateALevelItKnows(unittest.TestCase):
         setting. A map that names it sets both fields the server reads."""
         _, sent, effort, asked = self.effort(
             "/v1/messages", {"output_config": {"effort": "high"}})
-        fields = json.loads(sent)
-        self.assertEqual(fields["chat_template_kwargs"],
+        self.assertEqual(sent["chat_template_kwargs"],
                          {"reasoning_effort": "xhigh"})
-        self.assertEqual(fields["output_config"], {"effort": "xhigh"})
+        self.assertEqual(sent["output_config"], {"effort": "xhigh"})
         self.assertEqual((effort, asked), ("xhigh", "high"))
 
     def test_a_mapped_level_replaces_the_level_the_server_reads(self):
@@ -1555,16 +1555,15 @@ class AnEffortMapGivesTheTemplateALevelItKnows(unittest.TestCase):
         _, sent, _, _ = self.effort(
             "/v1/messages", {"output_config": {"effort": "medium",
                                                "format": "text"}})
-        self.assertEqual(json.loads(sent)["output_config"],
+        self.assertEqual(sent["output_config"],
                          {"effort": "high", "format": "text"})
 
     def test_the_openai_route_maps_each_level_once(self):
         for asked_level, given in (("medium", "high"), ("high", "xhigh")):
             _, sent, effort, asked = self.effort(
                 "/v1/chat/completions", {"reasoning_effort": asked_level})
-            fields = json.loads(sent)
-            self.assertNotIn("reasoning_effort", fields)
-            self.assertEqual(fields["chat_template_kwargs"],
+            self.assertNotIn("reasoning_effort", sent)
+            self.assertEqual(sent["chat_template_kwargs"],
                              {"reasoning_effort": given})
             self.assertEqual((effort, asked), (given, asked_level))
 
@@ -1572,14 +1571,14 @@ class AnEffortMapGivesTheTemplateALevelItKnows(unittest.TestCase):
         _, sent, effort, asked = self.effort(
             "/v1/messages", {"output_config": {"effort": "high"}},
             (("high", "high"),))
-        self.assertEqual(json.loads(sent)["chat_template_kwargs"],
+        self.assertEqual(sent["chat_template_kwargs"],
                          {"reasoning_effort": "high"})
         self.assertEqual((effort, asked), ("high", None))
 
     def test_a_level_the_map_does_not_name_is_unchanged(self):
         _, sent, effort, asked = self.effort(
             "/v1/messages", {"output_config": {"effort": "low"}})
-        self.assertEqual(json.loads(sent)["chat_template_kwargs"],
+        self.assertEqual(sent["chat_template_kwargs"],
                          {"reasoning_effort": "low"})
         self.assertEqual((effort, asked), ("low", None))
 
@@ -1726,22 +1725,22 @@ class PromptKey(unittest.TestCase):
     own in a header. Both beat guessing from the text of the prompt."""
 
     def test_reads_the_prompt_cache_key(self):
-        body = json.dumps({"prompt_cache_key": "oc-123", "messages": []}).encode()
-        self.assertEqual(router.prompt_key(body), "oc-123")
+        fields = {"prompt_cache_key": "oc-123", "messages": []}
+        self.assertEqual(router.prompt_key(fields), "oc-123")
 
     def test_no_key_in_the_body_means_none(self):
-        self.assertIsNone(router.prompt_key(json.dumps({"messages": []}).encode()))
+        self.assertIsNone(router.prompt_key({"messages": []}))
 
     def test_an_empty_key_is_not_a_key(self):
-        body = json.dumps({"prompt_cache_key": "  ", "messages": []}).encode()
-        self.assertIsNone(router.prompt_key(body))
+        self.assertIsNone(router.prompt_key(
+            {"prompt_cache_key": "  ", "messages": []}))
 
     def test_a_body_it_cannot_parse_has_no_key(self):
-        self.assertIsNone(router.prompt_key(b"not json"))
+        self.assertIsNone(router.prompt_key(router.fields_of(b"not json")))
 
     def test_a_key_that_is_not_text_is_ignored(self):
-        body = json.dumps({"prompt_cache_key": 17, "messages": []}).encode()
-        self.assertIsNone(router.prompt_key(body))
+        self.assertIsNone(router.prompt_key(
+            {"prompt_cache_key": 17, "messages": []}))
 
 
 class WantsPing(unittest.TestCase):
@@ -1965,7 +1964,7 @@ class ParkIsReal(SlotDirCase):
 
     def park(self, written):
         return with_link(self.pool,
-                         FakeLink(written=written))._save_park("b", self.cpu, 0)
+                         FakeLink(written=written)).copies.save_park("b", self.cpu, 0)
 
     def test_keeps_a_copy_that_holds_real_state(self):
         self.assertTrue(self.park(120_000_000))
@@ -1995,20 +1994,20 @@ class ParkBeforeAdmitting(SlotDirCase):
     def test_copies_the_resident_before_letting_a_newcomer_in(self):
         self.pool.pins["old"] = pin("cpu", slot=0, last=1.0)
         post = linked(self.pool, self.saver())
-        self.pool.ensure_parked(self.cpu, "new")
+        self.pool.copies.ensure_parked(self.cpu, "new")
         self.assertEqual(self.pool.pins["old"]["parked"], "old.park")
         self.assertEqual(post.ops()[0], "save")
 
     def test_does_not_copy_the_conversation_being_admitted(self):
         self.pool.pins["new"] = pin("cpu", slot=0, last=1.0)
         post = linked(self.pool, self.saver())
-        self.pool.ensure_parked(self.cpu, "new")
+        self.pool.copies.ensure_parked(self.cpu, "new")
         self.assertEqual(post.calls, [])
 
     def test_does_not_copy_again_what_is_already_on_disk(self):
         self.pool.pins["old"] = pin("cpu", slot=0, last=1.0, parked="old.park")
         post = linked(self.pool, self.saver())
-        self.pool.ensure_parked(self.cpu, "new")
+        self.pool.copies.ensure_parked(self.cpu, "new")
         self.assertEqual(post.calls, [])
 
     def test_copies_again_a_slot_that_has_run_past_its_copy(self):
@@ -2021,21 +2020,21 @@ class ParkBeforeAdmitting(SlotDirCase):
         self.pool.pins["old"] = pin("cpu", slot=0, last=1.0, turns=4,
                                     parked="old.park", parked_turn=1)
         post = linked(self.pool, self.saver())
-        self.pool.ensure_parked(self.cpu, "new")
+        self.pool.copies.ensure_parked(self.cpu, "new")
         self.assertEqual(post.ops()[0], "save")
         self.assertEqual(self.pool.pins["old"]["parked_turn"], 4)
 
     def test_skips_a_conversation_that_is_working(self):
         self.pool.pins["busy"] = pin("cpu", slot=0, last=1.0, inflight=True)
         post = linked(self.pool, self.saver())
-        self.pool.ensure_parked(self.cpu, "new")
+        self.pool.copies.ensure_parked(self.cpu, "new")
         self.assertEqual(post.calls, [])
 
     def test_stops_asking_when_the_cache_is_gone(self):
         """A slot that changed hands has nothing to give. Do not ask twice."""
         self.pool.pins["old"] = pin("cpu", slot=0, last=1.0)
         post = linked(self.pool, self.saver(written=900))
-        self.pool.ensure_parked(self.cpu, "new")
+        self.pool.copies.ensure_parked(self.cpu, "new")
         self.assertEqual(len(post.calls), 1)
         self.assertIsNone(self.pool.pins["old"]["slot"])
 
@@ -2061,7 +2060,7 @@ class ParkBeforeAdmitting(SlotDirCase):
         self.pool.pins["old"]["slot"] = 0
         self.pool.release(self.cpu, "old")
         self.assertFalse(
-            with_link(self.pool, self.saver()).recall("old", self.cpu, 0))
+            with_link(self.pool, self.saver()).copies.recall("old", self.cpu, 0))
 
     def test_a_turn_with_no_copy_deletes_nothing(self):
         stranger = self.slot_dir() / "someone-else.park"
@@ -2079,7 +2078,7 @@ class ParkBeforeAdmitting(SlotDirCase):
     def test_records_how_much_disk_a_copy_uses(self):
         self.pool.pins["old"] = pin("cpu", slot=0, last=1.0)
         with_link(self.pool,
-                  self.saver(written=200_000_000)).ensure_parked(self.cpu, "new")
+                  self.saver(written=200_000_000)).copies.ensure_parked(self.cpu, "new")
         self.assertEqual(self.pool.pins["old"]["bytes"], 200_000_000)
 
     def test_the_copy_just_written_is_the_one_that_stays(self):
@@ -2092,7 +2091,7 @@ class ParkBeforeAdmitting(SlotDirCase):
         half = SANDBOX.tuning.park_budget // 2
         self.pool.pins["early"] = pin("cpu", slot=0, last=1.0, inflight=True)
         self.hold("later", half, last=2.0)
-        with_link(self.pool, self.saver(written=half + 1))._save_park(
+        with_link(self.pool, self.saver(written=half + 1)).copies.save_park(
             "early", self.cpu, 0, remove=removed.append)
         self.assertEqual(self.pool.pins["early"]["parked"], "early.park")
         self.assertEqual(removed, ["later.park"])
@@ -2105,7 +2104,7 @@ class ParkBeforeAdmitting(SlotDirCase):
         self.pool.pins["stuck"] = pin("cpu", slot=0, last=1.0)
         self.hold("big", SANDBOX.tuning.park_budget, last=2.0)
         post = linked(self.pool, self.saver(written=200_000_000))
-        self.pool.ensure_parked(self.cpu, "new")
+        self.pool.copies.ensure_parked(self.cpu, "new")
         written = post.files("save")
         self.assertEqual(len(written), len(set(written)))
         self.assertEqual(written.count("stuck.park"), 1)
@@ -2118,7 +2117,7 @@ class ParkBeforeAdmitting(SlotDirCase):
         self.hold("old", half, last=1.0)
         self.hold("mid", half, last=2.0)
         self.pool.pins["new"] = pin("cpu", slot=0, last=99.0, inflight=True)
-        with_link(self.pool, self.saver(written=half))._save_park(
+        with_link(self.pool, self.saver(written=half)).copies.save_park(
             "new", self.cpu, 0, remove=removed.append)
         self.assertEqual(removed, ["old.park"])
         self.assertIsNone(self.pool.pins["old"]["parked"])
@@ -2128,7 +2127,7 @@ class ParkBeforeAdmitting(SlotDirCase):
         removed = []
         self.pool.pins["new"] = pin("cpu", slot=0, last=99.0, inflight=True)
         with_link(self.pool,
-                  self.saver(written=SANDBOX.tuning.park_budget * 2))._save_park(
+                  self.saver(written=SANDBOX.tuning.park_budget * 2)).copies.save_park(
             "new", self.cpu, 0, remove=removed.append)
         self.assertEqual(removed, [])
         self.assertEqual(self.pool.pins["new"]["parked"], "new.park")
@@ -2150,7 +2149,7 @@ class ParkBeforeAdmitting(SlotDirCase):
         self.hold("big_and_fresh", half, last=now - 60)
         self.pool.pins["new"] = pin("cpu", slot=0, last=now, inflight=True)
         linked(self.pool, self.saver(written=half))
-        self.pool._save_park("new", self.cpu, 0, remove=removed.append)
+        self.pool.copies.save_park("new", self.cpu, 0, remove=removed.append)
         self.assertEqual(removed, ["small_and_stale.park"])
         self.assertEqual(self.pool.pins["big_and_fresh"]["parked"],
                          "big_and_fresh.park")
@@ -2175,7 +2174,7 @@ class ParkBeforeAdmitting(SlotDirCase):
                     + SANDBOX.tuning.reply_tokens)
         self.pool.pins["short"] = short
         post = linked(self.pool, self.saver())
-        self.pool.ensure_parked(self.cpu, "new")
+        self.pool.copies.ensure_parked(self.cpu, "new")
         self.assertEqual(post.calls, [], "a short prompt was copied to disk")
         self.assertFalse(short["inflight"], "the turn was left reserved")
 
@@ -2185,7 +2184,7 @@ class ParkBeforeAdmitting(SlotDirCase):
             tokens=SANDBOX.tuning.park_min_tokens
             + SANDBOX.tuning.reply_tokens)
         post = linked(self.pool, self.saver())
-        self.pool.ensure_parked(self.cpu, "new")
+        self.pool.copies.ensure_parked(self.cpu, "new")
         self.assertEqual(post.ops()[0], "save")
 
     def test_the_floor_is_read_in_prompt_tokens_not_the_estimate(self):
@@ -2220,13 +2219,13 @@ class Recall(unittest.TestCase):
 
     def test_restores_the_parked_cache_on_the_new_backend(self):
         post = linked(self.pool, FakeLink())
-        self.assertTrue(self.pool.recall("conv1", self.cpu, 1))
+        self.assertTrue(self.pool.copies.recall("conv1", self.cpu, 1))
         op, name, slot, filename = post.calls[0]
         self.assertEqual((op, name, slot), ("restore", "cpu", 1))
         self.assertEqual(filename, "conv1.park")
 
     def test_repins_the_conversation_where_it_landed(self):
-        with_link(self.pool, FakeLink()).recall("conv1", self.cpu, 1)
+        with_link(self.pool, FakeLink()).copies.recall("conv1", self.cpu, 1)
         record = self.pool.pins["conv1"]
         self.assertEqual(record["backend"], "cpu")
         self.assertEqual(record["slot"], 1)
@@ -2235,13 +2234,13 @@ class Recall(unittest.TestCase):
         # The record still claims slot 0, and 0 is what is asked for, so the
         # cache is already here. A different slot is a case of its own, below.
         post = linked(self.pool, FakeLink())
-        self.assertFalse(self.pool.recall("conv1", self.gpu, 0))
+        self.assertFalse(self.pool.copies.recall("conv1", self.gpu, 0))
         self.assertEqual(post.calls, [])
 
     def test_does_nothing_without_a_parked_copy(self):
         self.pool.pins["conv1"]["parked"] = None
         post = linked(self.pool, FakeLink())
-        self.assertFalse(self.pool.recall("conv1", self.cpu, 1))
+        self.assertFalse(self.pool.copies.recall("conv1", self.cpu, 1))
         self.assertEqual(post.calls, [])
 
     def test_a_stale_slot_claim_restores_into_the_requested_slot(self):
@@ -2252,13 +2251,13 @@ class Recall(unittest.TestCase):
         slot, not the claim, decides."""
         self.gpu["handed"] = {0}      # a carry holds the record's own slot
         post = linked(self.pool, FakeLink())
-        self.assertTrue(self.pool.recall("conv1", self.gpu, 1))
+        self.assertTrue(self.pool.copies.recall("conv1", self.gpu, 1))
         self.assertEqual(post.ops(), ["restore"])
         self.assertEqual(self.pool.pins["conv1"]["slot"], 1)
 
     def test_a_failed_restore_leaves_the_pin_alone(self):
         with_link(self.pool,
-                  FakeLink(fail_on="restore")).recall("conv1", self.cpu, 1)
+                  FakeLink(fail_on="restore")).copies.recall("conv1", self.cpu, 1)
         self.assertEqual(self.pool.pins["conv1"]["backend"], "gpu")
 
     def test_a_copy_the_backend_refuses_is_forgotten(self):
@@ -2273,7 +2272,7 @@ class Recall(unittest.TestCase):
 
         post.restore = restore
         self.pool.link = post
-        self.assertFalse(self.pool.recall("conv1", self.cpu, 1,
+        self.assertFalse(self.pool.copies.recall("conv1", self.cpu, 1,
                                           remove=removed.append))
         self.assertIsNone(self.pool.pins["conv1"]["parked"])
         self.assertEqual(removed, ["conv1.park"])
@@ -2286,7 +2285,7 @@ class Recall(unittest.TestCase):
 
         post.restore = restore
         self.pool.link = post
-        self.assertFalse(self.pool.recall("conv1", self.cpu, 1))
+        self.assertFalse(self.pool.copies.recall("conv1", self.cpu, 1))
         self.assertEqual(self.pool.pins["conv1"]["parked"], "conv1.park")
 
 
@@ -2329,21 +2328,21 @@ class ASlotFileLeavesThePageCache(unittest.TestCase):
 
     def test_a_park_settles_its_copy_after_the_save(self):
         self.pool.pins["c"] = pin("cpu", slot=0)
-        self.assertTrue(self.pool._save_park("c", self.cpu, 0))
+        self.assertTrue(self.pool.copies.save_park("c", self.cpu, 0))
         self.assertEqual(self.store.settled, [("c.park", ["save"])])
 
     def test_a_recall_settles_the_copy_it_read(self):
         self.pool.pins["c"] = pin("gpu", slot=0, parked="c.park")
-        self.assertTrue(self.pool.recall("c", self.cpu, 1))
+        self.assertTrue(self.pool.copies.recall("c", self.cpu, 1))
         self.assertEqual(self.store.settled, [("c.park", ["restore"])])
 
     def test_an_opening_load_settles_its_file(self):
-        self.assertTrue(self.pool._load_prefix("k" * 16, "base-k.park",
+        self.assertTrue(self.pool.openings._load_prefix("k" * 16, "base-k.park",
                                                self.cpu, 0))
         self.assertEqual(self.store.settled, [("base-k.park", ["restore"])])
 
     def test_an_opening_build_settles_its_file(self):
-        self.assertTrue(self.pool._read_prefix(
+        self.assertTrue(self.pool.openings._read_prefix(
             (0, "k" * 16), [{"role": "user", "content": "hi"}], "rules", [],
             self.cpu, 0, "/v1/messages", lambda: True))
         self.assertEqual([name for name, _ in self.store.settled],
@@ -2352,7 +2351,7 @@ class ASlotFileLeavesThePageCache(unittest.TestCase):
 
     def test_a_deep_opening_build_settles_its_file(self):
         start = ("d" * 16, "the shared start", "k" * 16, 0, None)
-        self.assertTrue(self.pool._read_start(
+        self.assertTrue(self.pool.openings._read_start(
             start, [{"role": "user", "content": "the shared start, then"}],
             "rules", [], self.cpu, 0, "/v1/messages", lambda: True, None))
         self.assertEqual([name for name, _ in self.store.settled],
@@ -2367,13 +2366,13 @@ class ASlotFileLeavesThePageCache(unittest.TestCase):
         self.gpu.update(prefill=False, generate=True)
         self.pool.pins["c"] = pin("cpu", slot=0, inflight=True)
         self.cpu["busy"] = 1
-        self.assertIs(self.pool.hand_off("c", self.cpu, 1000), self.gpu)
+        self.assertIs(self.pool.generate_queue.hand_off("c", self.cpu, 1000), self.gpu)
         self.assertEqual(self.store.settled, [("c.park", ["save", "restore"])])
 
     def test_a_failed_save_settles_nothing(self):
         self.post.fail_on = "save"
         self.pool.pins["c"] = pin("cpu", slot=0)
-        self.assertFalse(self.pool._save_park("c", self.cpu, 0))
+        self.assertFalse(self.pool.copies.save_park("c", self.cpu, 0))
         self.assertEqual(self.store.settled, [])
 
 
@@ -2563,7 +2562,7 @@ class PrefixCase:
         """Slot 1 is the free one. The request path decides it once and hands
         it to everything that puts something in a slot."""
         self.pool.link = link
-        return self.pool.warm_prefix(
+        return self.pool.openings.warm_prefix(
             conv, self.CUTS[:1] if cuts is None else cuts, self.TALK,
             system, [], self.cpu, slot, "/v1/chat/completions", alive=alive)
 
@@ -2608,17 +2607,17 @@ class TheSharedStartOfAMessage(PrefixCase, unittest.TestCase):
         self.pool.pins[conv] = pin("cpu", slot=None, inflight=True)
         self.pool.link = link
         cuts, messages, system, tools = router.prompt_cuts(
-            json.dumps({"messages": self.messages(case)}))
-        loaded = self.pool.warm_prefix(conv, cuts, messages, system, tools,
+            {"messages": self.messages(case)})
+        loaded = self.pool.openings.warm_prefix(conv, cuts, messages, system, tools,
                                        self.cpu, 1, "/v1/chat/completions")
         return loaded, link
 
     def setUp(self):
         super().setUp()
         cuts, _, _, _ = router.prompt_cuts(
-            json.dumps({"messages": self.messages("x")}))
+            {"messages": self.messages("x")})
         self.base = cuts[0][1]
-        self.pool.openings[self.base] = f"base-{self.base}.park"
+        self.pool.openings.files[self.base] = f"base-{self.base}.park"
 
     def test_the_first_request_has_nothing_to_share_with(self):
         loaded, link = self.ask("one", "case one")
@@ -2655,11 +2654,11 @@ class TheSharedStartOfAMessage(PrefixCase, unittest.TestCase):
         name = made.files("save")[0]
         (SANDBOX.store.slots / name).write_bytes(b"x")
         (SANDBOX.store.slots / f"base-{self.base}.park").write_bytes(b"x")
-        self.pool.save_openings()
+        self.pool.openings.save_openings()
         again = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0}],
                           store=SANDBOX.store, watch=False)
         again.adopt(remove=lambda name: None)
-        self.assertIn(name, again.openings.values())
+        self.assertIn(name, again.openings.files.values())
         self.pool, self.cpu = again, again.backends[0]
         self.cpu.update(up=True, slots=3, n_ctx=150000, slots_detail=[])
         _, link = self.ask("four", "case four")
@@ -2678,7 +2677,7 @@ class TheSharedStartAfterAShortSystemPrompt(TheSharedStartOfAMessage):
     def setUp(self):
         PrefixCase.setUp(self)
         cuts, _, _, _ = router.prompt_cuts(
-            json.dumps({"messages": self.messages("x")}))
+            {"messages": self.messages("x")})
         self.assertEqual(cuts, [], "the system prompt became a cut after all")
 
     def test_the_first_request_has_nothing_to_share_with(self):
@@ -2700,11 +2699,11 @@ class TheSharedStartAfterAShortSystemPrompt(TheSharedStartOfAMessage):
         _, made = self.ask("two", "case two")
         name = made.files("save")[0]
         (SANDBOX.store.slots / name).write_bytes(b"x")
-        self.pool.save_openings()
+        self.pool.openings.save_openings()
         again = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0}],
                           store=SANDBOX.store, watch=False)
         again.adopt(remove=lambda name: None)
-        self.assertIn(name, again.openings.values())
+        self.assertIn(name, again.openings.files.values())
         self.pool, self.cpu = again, again.backends[0]
         self.cpu.update(up=True, slots=3, n_ctx=150000, slots_detail=[])
         _, link = self.ask("four", "case four")
@@ -2717,8 +2716,8 @@ class TheSharedStartAfterAShortSystemPrompt(TheSharedStartOfAMessage):
         self.pool.link = self.renders()
         self.pool.pins["five"] = pin("cpu", slot=None, inflight=True)
         cuts, messages, system, tools = router.prompt_cuts(
-            json.dumps({"messages": self.messages("case five")}))
-        self.pool.warm_prefix("five", cuts, messages, system, tools,
+            {"messages": self.messages("case five")})
+        self.pool.openings.warm_prefix("five", cuts, messages, system, tools,
                               self.cpu, 1, "/v1/chat/completions",
                               template={"enable_thinking": False})
         self.assertNotIn(made.files("save")[0], self.pool.link.files())
@@ -2734,8 +2733,8 @@ class WarmPrefix(PrefixCase, unittest.TestCase):
     result instead of reading the same tokens again."""
 
     def test_loads_the_deepest_saved_opening(self):
-        self.pool.openings["k1"] = "base-k1.park"
-        self.pool.openings["k2"] = "deep-k2.park"
+        self.pool.openings.files["k1"] = "base-k1.park"
+        self.pool.openings.files["k2"] = "deep-k2.park"
         post = linked(self.pool, self.talker())
         self.assertTrue(self.warm(post, cuts=self.CUTS))
         self.assertEqual(self.paths(post), ["restore"])
@@ -2755,12 +2754,12 @@ class WarmPrefix(PrefixCase, unittest.TestCase):
         """A llama.cpp of another state version refuses every file the old
         one saved. Kept, the opening failed to load on every request, and
         nobody read a new one, because the router still had it."""
-        self.pool.openings["k1"] = "base-k1.park"
+        self.pool.openings.files["k1"] = "base-k1.park"
         (SANDBOX.store.slots / "base-k1.park").write_bytes(b"old")
         post = self.refusing(router.Rejected(
             "400 on /slots/1?action=restore: invalid slot save file"))
         self.assertFalse(self.warm(post))
-        self.assertNotIn("k1", self.pool.openings)
+        self.assertNotIn("k1", self.pool.openings.files)
         self.assertFalse((SANDBOX.store.slots / "base-k1.park").exists())
 
         post = linked(self.pool, self.talker())
@@ -2770,13 +2769,13 @@ class WarmPrefix(PrefixCase, unittest.TestCase):
 
     def test_an_opening_on_a_backend_that_is_down_is_kept(self):
         """No answer is not a refusal: the backend may be restarting."""
-        self.pool.openings["k1"] = "base-k1.park"
+        self.pool.openings.files["k1"] = "base-k1.park"
         post = self.refusing(ConnectionRefusedError("connection refused"))
         self.assertFalse(self.warm(post))
-        self.assertIn("k1", self.pool.openings)
+        self.assertIn("k1", self.pool.openings.files)
 
     def test_reads_nothing_when_the_opening_is_already_on_the_shelf(self):
-        self.pool.openings["k1"] = "base-k1.park"
+        self.pool.openings.files["k1"] = "base-k1.park"
         post = linked(self.pool, self.talker())
         self.assertTrue(self.warm(post))
         self.assertEqual(self.paths(post), ["restore"])
@@ -2785,7 +2784,7 @@ class WarmPrefix(PrefixCase, unittest.TestCase):
         """In memory it is lost on the restart that needs it most. Nothing
         else writes this file often enough: a build happens once per opening,
         so without a write here the count and the order are a week stale."""
-        self.pool.openings["k1"] = "base-k1.park"
+        self.pool.openings.files["k1"] = "base-k1.park"
         self.assertTrue(self.warm(self.talker()))
         self.assertEqual(SANDBOX.store.read_openings(),
                          [{"key": "k1", "file": "base-k1.park", "loads": 1}])
@@ -2797,7 +2796,7 @@ class WarmPrefix(PrefixCase, unittest.TestCase):
         self.assertTrue(self.warm(post, system="rules"))
         self.assertEqual(self.paths(post),
                          ["render", "render", "prefill", "save"])
-        self.assertIn("k1", self.pool.openings)
+        self.assertIn("k1", self.pool.openings.files)
 
     def test_the_read_of_an_opening_watches_the_client(self):
         """Reading an opening is the longest call the router makes: tens of
@@ -2823,13 +2822,13 @@ class WarmPrefix(PrefixCase, unittest.TestCase):
         self.cpu["busy"] = 3
         post = linked(self.pool, self.talker())
         self.assertTrue(self.warm(post, system="rules"))
-        self.assertIn("k1", self.pool.openings)
+        self.assertIn("k1", self.pool.openings.files)
 
     def test_it_measures_the_deeper_cut_and_reads_only_the_opening(self):
         """A deeper cut was built 0 times and loaded 0 times in 51 hours of
         real traffic. It is still found, because it is what the choice event
         measures the fork question with, but nothing reads it."""
-        self.pool.openings["k1"] = "base-k1.park"
+        self.pool.openings.files["k1"] = "base-k1.park"
         self.pool.holds[("cpu", 0)] = {"k1", "k2"}
         post = linked(self.pool, self.talker())
         self.warm(post, cuts=self.CUTS)
@@ -2872,8 +2871,8 @@ class WarmPrefix(PrefixCase, unittest.TestCase):
         self.assertEqual(post.calls, [])
 
     def test_a_failed_load_is_not_fatal(self):
-        self.pool.openings["k1"] = "base-k1.park"
-        self.pool.openings["k2"] = "deep-k2.park"
+        self.pool.openings.files["k1"] = "base-k1.park"
+        self.pool.openings.files["k2"] = "deep-k2.park"
         self.assertFalse(self.warm(self.talker(fail_on="restore"),
                                    cuts=self.CUTS))
 
@@ -2892,10 +2891,10 @@ class WarmPrefix(PrefixCase, unittest.TestCase):
         The opening loaded has to be the one at the FRONT. Loading the one
         already last asserted the order it had been given, and passed with
         _load_prefix's move_to_end deleted."""
-        self.pool.openings["k0"] = "base-k0.park"
-        self.pool.openings["k1"] = "base-k1.park"
+        self.pool.openings.files["k0"] = "base-k0.park"
+        self.pool.openings.files["k1"] = "base-k1.park"
         self.warm(self.talker(), cuts=[(0, "k0")])
-        self.assertEqual(list(self.pool.openings), ["k1", "k0"])
+        self.assertEqual(list(self.pool.openings.files), ["k1", "k0"])
 
 
 class ABackendThatAnswersNoIsNotDown(unittest.TestCase):
@@ -3009,7 +3008,7 @@ class AdoptFiles(unittest.TestCase):
         removed = []
         pool.adopt(["base-k1.park", "base-k2.park", "old.park"],
                    remove=removed.append)
-        self.assertEqual(pool.openings,
+        self.assertEqual(pool.openings.files,
                          OrderedDict(k1="base-k1.park", k2="base-k2.park"))
         self.assertEqual(removed, ["old.park"])
 
@@ -3063,7 +3062,7 @@ class BlockOnTheFasterDisk(unittest.TestCase):
         pool = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0}],
                            watch=False)
         pool.adopt()
-        self.assertEqual(pool.openings, OrderedDict())
+        self.assertEqual(pool.openings.files, OrderedDict())
         self.assertFalse((self.slots / "base-k1.park").is_symlink())
 
 
@@ -3078,7 +3077,7 @@ class PromptCuts(unittest.TestCase):
         payload = {"messages": list(messages)}
         if system is not None:
             payload["system"] = system
-        return json.dumps(payload).encode()
+        return payload
 
     def keys(self, *messages, **kw):
         cuts, _, _, _ = router.prompt_cuts(self.body(*messages, **kw))
@@ -3166,7 +3165,78 @@ class PromptCuts(unittest.TestCase):
         self.assertEqual(system, LONG)
 
     def test_ignores_a_body_that_is_not_a_request(self):
-        self.assertEqual(router.prompt_cuts(b"not json"), ([], [], "", []))
+        for fields in (None, [1, 2], {"prompt": "hi"}, {"messages": "hi"}):
+            self.assertEqual(router.prompt_cuts(fields), ([], [], "", []),
+                             fields)
+
+
+class TheKeysOfARequestNeverChange(unittest.TestCase):
+    """These keys name the parked copies and the openings on disk. Another
+    key for the same request orphans its files, and its prompt is read again.
+    The values are what the router gave before it parsed a body once."""
+
+    TOOLS = [{"name": "read", "description": "read a file",
+              "input_schema": {"type": "object"}}]
+
+    def keys(self, path, request):
+        """Named as a turn names them: the conversation from the request as
+        it came, the cuts from the request the backend gets."""
+        came = router.fields_of(json.dumps(request).encode())
+        sent = router.with_template_effort(router.hoist_system(came), path)[0]
+        return router.conversation_id(came), router.prompt_cuts(sent)[0]
+
+    def test_an_openai_request(self):
+        self.assertEqual(self.keys("/v1/chat/completions", {
+            "messages": [{"role": "system", "content": "rules " * 400},
+                         {"role": "user", "content": "caf\u00e9 " * 2000}],
+            "tools": self.TOOLS, "reasoning_effort": "low"}),
+            ("d23911474719c1b73d36073560b20773"
+             "caa566afa901668ce202abf1f318ccce",
+             [(0, "c372edfbdff0de93"), (1, "7853af6b4a6fa3f0")]))
+
+    def test_an_anthropic_request(self):
+        self.assertEqual(self.keys("/v1/messages", {
+            "system": [{"type": "text", "text": "rules " * 400,
+                        "cache_control": {"type": "ephemeral"}}],
+            "tools": self.TOOLS,
+            "messages": [{"role": "user", "content": [
+                             {"type": "text", "text": "word " * 2000}]},
+                         {"role": "system", "content": "tokens: 12"}],
+            "output_config": {"effort": "medium"}}),
+            ("1873afa5467828bd3ad0eb3803460ddf"
+             "8a7bc3076e382211286f23bcbfe6da3f",
+             [(-1, "e079e7d583906902"), (0, "89c582d2e9b55344"),
+              (1, "76dc0cf3b50f5748")]))
+
+
+class AStepLeavesTheFieldsAsTheyWere(unittest.TestCase):
+    """Every step of a turn reads the same parsed body, so one that changed
+    it would change what the next one reads."""
+
+    def request(self):
+        return {"model": "m", "stream": True, "max_tokens": 9,
+                "stream_options": {"include_usage": False},
+                "reasoning_effort": "medium",
+                "output_config": {"effort": "medium", "format": "text"},
+                "chat_template_kwargs": {"enable_thinking": True},
+                "messages": [{"role": "system", "content": LONG},
+                             {"role": "user", "content": "hi"},
+                             {"role": "system", "content": "tokens: 12"}]}
+
+    def test_no_step_changes_what_it_was_given(self):
+        efforts = (("medium", "high"),)
+        for name, step in (
+                ("hoist", router.hoist_system),
+                ("anthropic effort", lambda fields:
+                    router.with_template_effort(fields, "/v1/messages", efforts)),
+                ("openai effort", lambda fields:
+                    router.with_template_effort(fields, "/v1/completions", efforts)),
+                ("cuts", router.prompt_cuts),
+                ("read pass", router.read_only)):
+            with self.subTest(step=name):
+                fields = self.request()
+                step(fields)
+                self.assertEqual(fields, self.request())
 
 
 class DeepestShared(unittest.TestCase):
@@ -3215,28 +3285,28 @@ class ShutDownCleanly(unittest.TestCase):
         self.pool.pins["a"] = pin("gpu", slot=0)
         self.pool.pins["b"] = pin("cpu", slot=2)
         post = linked(self.pool, self.saver())
-        self.assertEqual(self.pool.park_all(), 2)
+        self.assertEqual(self.pool.copies.park_all(), 2)
         self.assertEqual(self.pool.pins["a"]["parked"], "a.park")
         self.assertEqual(self.pool.pins["b"]["parked"], "b.park")
 
     def test_leaves_a_conversation_whose_slot_is_unknown(self):
         self.pool.pins["a"] = pin("gpu", slot=None)
         post = linked(self.pool, self.saver())
-        self.assertEqual(self.pool.park_all(), 0)
+        self.assertEqual(self.pool.copies.park_all(), 0)
         self.assertEqual(post.calls, [])
 
     def test_leaves_a_conversation_that_is_still_working(self):
         """Its slot is busy, so the save would wait for a turn we are ending."""
         self.pool.pins["a"] = pin("gpu", slot=0, inflight=True)
         post = linked(self.pool, self.saver())
-        self.assertEqual(self.pool.park_all(), 0)
+        self.assertEqual(self.pool.copies.park_all(), 0)
         self.assertEqual(post.calls, [])
 
     def test_writes_the_pins_beside_the_copies(self):
         self.pool.pins["a"] = pin("cpu", slot=1, tokens=4321)
         self.pool.holds[("cpu", 1)] = {"k1"}
-        with_link(self.pool, self.saver()).park_all()
-        self.pool.save_pins()
+        with_link(self.pool, self.saver()).copies.park_all()
+        self.pool.copies.save_pins()
         kept = SANDBOX.store.read_pins()
         self.assertEqual(len(kept), 1)
         self.assertEqual(kept[0]["conv"], "a")
@@ -3297,8 +3367,8 @@ class ShutDownCleanly(unittest.TestCase):
         then = time.time() - 5 * 86400
         self.pool.pins["a"] = pin("cpu", slot=1, tokens=4321, last=then)
         linked(self.pool, self.saver())
-        self.pool.park_all()
-        self.pool.save_pins()
+        self.pool.copies.park_all()
+        self.pool.copies.save_pins()
         self.assertAlmostEqual(SANDBOX.store.read_pins()[0]["last"], then,
                                places=3)
 
@@ -3309,7 +3379,7 @@ class ShutDownCleanly(unittest.TestCase):
 
     def test_writes_nothing_for_a_conversation_with_no_copy(self):
         self.pool.pins["a"] = pin("cpu", slot=1, parked=None)
-        self.pool.save_pins()
+        self.pool.copies.save_pins()
         self.assertEqual(SANDBOX.store.read_pins(), [])
 
     def test_reads_nothing_when_there_is_no_pin_file(self):
@@ -3373,8 +3443,8 @@ class ComeBackAfterRestart(unittest.TestCase):
             openings=[{"key": "old", "file": "base-old.park", "loads": 0},
                       {"key": "busy", "file": "base-busy.park", "loads": 41}],
             names=["base-busy.park", "base-old.park"])   # built the other way
-        self.assertEqual(list(pool.openings), ["old", "busy"])
-        self.assertEqual(pool.loads["busy"], 41)
+        self.assertEqual(list(pool.openings.files), ["old", "busy"])
+        self.assertEqual(pool.openings.loads["busy"], 41)
 
     def test_an_opening_it_was_never_told_about_keeps_its_place(self):
         """Last, by the mtime it came in with: nothing says it is unused, so
@@ -3382,13 +3452,13 @@ class ComeBackAfterRestart(unittest.TestCase):
         pool = self.restarted(
             openings=[{"key": "known", "file": "base-known.park", "loads": 3}],
             names=["base-known.park", "base-new.park"])
-        self.assertEqual(list(pool.openings), ["known", "new"])
+        self.assertEqual(list(pool.openings.files), ["known", "new"])
 
     def test_a_shelf_file_it_cannot_parse_is_simply_ignored(self):
         pool = self.restarted(openings="not a list",
                               names=["base-a.park", "base-b.park"])
-        self.assertEqual(list(pool.openings), ["a", "b"])
-        self.assertEqual(pool.loads, {})
+        self.assertEqual(list(pool.openings.files), ["a", "b"])
+        self.assertEqual(pool.openings.loads, {})
 
     def restarted(self, openings, names):
         """A pool adopting `names` with `openings` left by the last run."""
@@ -3406,8 +3476,8 @@ class ComeBackAfterRestart(unittest.TestCase):
 
     def test_it_writes_down_what_the_openings_earned(self):
         pool = self.restarted(openings=[], names=["base-a.park"])
-        pool.loads["a"] = 7
-        pool.save_openings()
+        pool.openings.loads["a"] = 7
+        pool.openings.save_openings()
         self.assertEqual(
             SANDBOX.store.read_openings(),
             [{"key": "a", "file": "base-a.park", "loads": 7}])
@@ -3794,7 +3864,7 @@ class TheStripShowsTheRoutersSweep(unittest.TestCase):
         self.pool.pins["writing"] = pin("cpu", slot=0, parked="writing.park",
                                         last=1.0, parking=True)
         self.pool.pins["writing"]["bytes"] = budget * 2
-        self.assertEqual(self.pool._trim_copies(), [],
+        self.assertEqual(self.pool.copies._trim_copies(), [],
                          "a copy being written was swept")
         self.assertEqual(self.pool.pins["writing"]["parked"], "writing.park")
 
@@ -3811,7 +3881,7 @@ class TheStripShowsTheRoutersSweep(unittest.TestCase):
             self.pool.pins[conv]["bytes"] = size
         marked = {conv for conv, doomed in self.marks().items() if doomed}
         by_file = {p["parked"]: conv for conv, p in self.pool.pins.items()}
-        dropped = {by_file[name] for name in self.pool._trim_copies()}
+        dropped = {by_file[name] for name in self.pool.copies._trim_copies()}
         self.assertEqual(marked, dropped)
         self.assertNotIn("c", marked, "a copy being written was marked to go")
 
@@ -3862,14 +3932,14 @@ class WhoIsWaiting(unittest.TestCase):
 
         def queue_for_it():
             with self.pool.cv:
-                place = self.pool._join_generate_queue(
+                place = self.pool.generate_queue._join(
                     500, self.pool.backends[1])
             started.set()
             try:
-                self.pool._wait_to_generate(place, lambda: not len(seen))
+                self.pool.generate_queue._wait_to_generate(place, lambda: not len(seen))
             finally:
                 with self.pool.cv:
-                    self.pool._leave_generate_queue(place)
+                    self.pool.generate_queue._leave(place)
 
         hand = threading.Thread(target=queue_for_it, daemon=True)
         hand.start()
@@ -4360,7 +4430,7 @@ class ACopyIsNoUseWhenTheOpeningChanges(unittest.TestCase):
         self.pool.note_holds("a", self.pool.backends[0], self.cuts(opening))
 
     def drop(self, opening):
-        return self.pool.forget_stale_park("a", self.cuts(opening),
+        return self.pool.copies.forget_stale_park("a", self.cuts(opening),
                                            remove=self.removed.append)
 
     def test_the_copy_goes_when_the_opening_changed(self):
@@ -4388,11 +4458,11 @@ class ACopyIsNoUseWhenTheOpeningChanges(unittest.TestCase):
         """warm_prefix returns early for a conversation that has a copy, so
         dropping the copy is what puts it back on the path that loads one."""
         self.park("tools-v1")
-        self.pool.openings["tools-v2"] = "base-tools-v2.park"
+        self.pool.openings.files["tools-v2"] = "base-tools-v2.park"
         post = FakeLink(written=SANDBOX.tuning.park_floor + 1)
 
         self.drop("tools-v2")
-        loaded = with_link(self.pool, post).warm_prefix(
+        loaded = with_link(self.pool, post).openings.warm_prefix(
             "a", self.cuts("tools-v2"), [], "sys", [],
             self.pool.backends[0], 0, "/v1/messages")
         self.assertTrue(loaded, "no opening was loaded for the changed tools")
@@ -4438,7 +4508,7 @@ class ThePinRecordSurvivesTheNextTurn(unittest.TestCase):
         self.pool._take(self.cpu, "a", tokens=1000)     # the next turn starts
         removed = []
         self.assertTrue(
-            self.pool.forget_stale_park("a", self.cuts("tools-v2"),
+            self.pool.copies.forget_stale_park("a", self.cuts("tools-v2"),
                                         remove=removed.append),
             "the opening this conversation started from did not survive "
             "_take, so a changed one could never be noticed")
@@ -4449,7 +4519,7 @@ class ThePinRecordSurvivesTheNextTurn(unittest.TestCase):
         self.pool.pins["a"]["parked"] = "a.park"
         self.pool._take(self.cpu, "a", tokens=1000)
         removed = []
-        self.assertFalse(self.pool.forget_stale_park("a", self.cuts("tools-v1"),
+        self.assertFalse(self.pool.copies.forget_stale_park("a", self.cuts("tools-v1"),
                                                      remove=removed.append))
         self.assertEqual(self.pool.pins["a"]["parked"], "a.park")
 
@@ -4554,7 +4624,7 @@ class ARefusedParkKeepsTheCopyItHad(unittest.TestCase):
         self.removed = []
 
     def park(self, post):
-        return with_link(self.pool, post)._save_park(
+        return with_link(self.pool, post).copies.save_park(
             "a", self.cpu, 0, remove=self.removed.append)
 
     def test_a_refused_save_leaves_the_copy_named(self):
@@ -4610,7 +4680,7 @@ class ACopyIsMeasuredOnTheDisk(unittest.TestCase):
         (SANDBOX.store.slots / "a.park").write_bytes(b"\0" * real)
         # The backend undercounts by more than half, as an unpatched one does.
         with_link(self.pool,
-                  FakeLink(written=real // 3))._save_park("a", self.cpu, 0)
+                  FakeLink(written=real // 3)).copies.save_park("a", self.cpu, 0)
         self.assertEqual(self.pool.pins["a"]["bytes"], real,
                          "the budget was spent against the backend's figure")
 
@@ -4618,7 +4688,7 @@ class ACopyIsMeasuredOnTheDisk(unittest.TestCase):
         """A stub writes no file, and so does a backend whose save landed
         somewhere this router cannot stat."""
         with_link(self.pool,
-                  FakeLink(written=200_000_000))._save_park("a", self.cpu, 0)
+                  FakeLink(written=200_000_000)).copies.save_park("a", self.cpu, 0)
         self.assertEqual(self.pool.pins["a"]["bytes"], 200_000_000)
 
 
@@ -4689,7 +4759,7 @@ def generates_on(pool, tokens, source, path=None):
     """The names of the generators a turn read on `source` may take a slot
     on now, or [] when it is answered where it was read."""
     with pool.cv:
-        return [be["name"] for be in pool._generators(tokens, source, path)]
+        return [be["name"] for be in pool.generate_queue.generators(tokens, source, path)]
 
 
 class WhereToGenerate(unittest.TestCase):
@@ -4828,7 +4898,7 @@ class AnInstanceThatDoesNotGenerate(unittest.TestCase):
         # that says the source is already released - not the Gone of a turn
         # that still holds its reader.
         self.assertIsNone(
-            with_link(self.pool, FakeLink(written=200_000_000)).hand_off(
+            with_link(self.pool, FakeLink(written=200_000_000)).generate_queue.hand_off(
                 "a", self.pre, 1000, alive=alive),
             "it generated on an instance set not to")
         self.assertTrue(gave_up, "it never waited at all")
@@ -4843,7 +4913,7 @@ class AnInstanceThatDoesNotGenerate(unittest.TestCase):
         ending releases the slot, and the log says why."""
         self.pool.pins["a"] = pin("pre", slot=None)     # nothing to carry
         with self.assertRaises(router.Rejected):
-            with_link(self.pool, FakeLink()).hand_off("a", self.pre, 1000)
+            with_link(self.pool, FakeLink()).generate_queue.hand_off("a", self.pre, 1000)
 
 
 class ParkAfterGenerating(unittest.TestCase):
@@ -4867,8 +4937,8 @@ class ParkAfterGenerating(unittest.TestCase):
     def park(self, be, conv, link, ticket="t"):
         """Queue the copy and wait for the worker, as one call."""
         self.pool.link = link
-        took = self.pool.park_later(be, conv, ticket)
-        self.assertTrue(self.pool.drain_parks(10.0), "the copy never landed")
+        took = self.pool.copies.park_later(be, conv, ticket)
+        self.assertTrue(self.pool.copies.drain_parks(10.0), "the copy never landed")
         return took
 
     def test_parks_a_turn_that_generated_where_nothing_reads(self):
@@ -4898,7 +4968,7 @@ class ParkAfterGenerating(unittest.TestCase):
         be, _ = self.pool.acquire("a", 1000)
         self.assertEqual(be["name"], "cpu")
         post = linked(self.pool, FakeLink())
-        self.assertTrue(self.pool.recall("a", be, 1))
+        self.assertTrue(self.pool.copies.recall("a", be, 1))
         self.assertEqual(post.ops()[0], "restore")
 
     def test_a_copy_already_on_the_worker_is_not_started_again(self):
@@ -4911,14 +4981,14 @@ class ParkAfterGenerating(unittest.TestCase):
         self.pool.pins["a"] = pin("gpu", slot=0)
         slow = FakeLink(written=200_000_000, block=True)
         self.assertTrue(
-            with_link(self.pool, slow).park_later(self.gpu, "a", "t"))
+            with_link(self.pool, slow).copies.park_later(self.gpu, "a", "t"))
         self.assertTrue(self.pool.pins["a"]["parking"],
                         "nothing says the worker has this record")
         self.assertEqual(
-            with_link(self.pool, self.saver()).park_all(only="gpu"), 0,
+            with_link(self.pool, self.saver()).copies.park_all(only="gpu"), 0,
                          "a copy already being written was started again")
         slow.release()
-        self.assertTrue(self.pool.drain_parks(10.0))
+        self.assertTrue(self.pool.copies.drain_parks(10.0))
         self.assertEqual(self.pool.pins["a"]["parked"], "a.park")
 
     def test_the_turn_is_not_over_until_the_copy_has_landed(self):
@@ -4930,10 +5000,10 @@ class ParkAfterGenerating(unittest.TestCase):
         self.pool.claim_turn("a", "t")
         slow = FakeLink(written=200_000_000, block=True)
         self.assertTrue(
-            with_link(self.pool, slow).park_later(self.gpu, "a", "t"))
+            with_link(self.pool, slow).copies.park_later(self.gpu, "a", "t"))
         self.assertEqual(self.pool.turns.get("a"), "t")   # still held
         slow.release()
-        self.assertTrue(self.pool.drain_parks(10.0))
+        self.assertTrue(self.pool.copies.drain_parks(10.0))
         self.assertNotIn("a", self.pool.turns)            # and now given back
 
     def test_a_copy_that_throws_still_gives_the_turn_back(self):
@@ -4947,10 +5017,10 @@ class ParkAfterGenerating(unittest.TestCase):
         def explode(*args, **kwargs):
             raise RuntimeError("the disk is gone")
 
-        self.pool._save_park = explode      # past its own error handling
+        self.pool.copies.save_park = explode      # past its own error handling
         self.assertTrue(
-            with_link(self.pool, self.saver()).park_later(self.gpu, "a", "t"))
-        self.assertTrue(self.pool.drain_parks(10.0))
+            with_link(self.pool, self.saver()).copies.park_later(self.gpu, "a", "t"))
+        self.assertTrue(self.pool.copies.drain_parks(10.0))
         self.assertNotIn("a", self.pool.turns)
 
     def test_one_copy_at_a_time(self):
@@ -4959,12 +5029,12 @@ class ParkAfterGenerating(unittest.TestCase):
         self.pool.pins["b"] = pin("gpu", slot=0)
         slow = FakeLink(written=200_000_000, block=True)
         self.pool.link = slow
-        self.pool.park_later(self.gpu, "a", "ta")
-        self.pool.park_later(self.gpu, "b", "tb")
+        self.pool.copies.park_later(self.gpu, "a", "ta")
+        self.pool.copies.park_later(self.gpu, "b", "tb")
         slow.started.wait(5.0)
         self.assertEqual(len(slow.calls), 1, "both copies ran at once")
         slow.release()
-        self.assertTrue(self.pool.drain_parks(10.0))
+        self.assertTrue(self.pool.copies.drain_parks(10.0))
         self.assertEqual(len(slow.calls), 2)
 
     def test_a_slot_that_changed_hands_while_the_job_waited_is_not_saved(self):
@@ -4978,8 +5048,8 @@ class ParkAfterGenerating(unittest.TestCase):
         self.pool.pins["a"] = pin("gpu", slot=1)
         slow = FakeLink(written=200_000_000, block=True)
         self.pool.link = slow
-        self.assertTrue(self.pool.park_later(self.gpu, "other", "to"))
-        self.assertTrue(self.pool.park_later(self.gpu, "a", "ta"))
+        self.assertTrue(self.pool.copies.park_later(self.gpu, "other", "to"))
+        self.assertTrue(self.pool.copies.park_later(self.gpu, "a", "ta"))
         self.assertTrue(slow.started.wait(5.0), "the earlier copy never began")
 
         # B takes A's slot while A's job waits behind the earlier save.
@@ -4988,7 +5058,7 @@ class ParkAfterGenerating(unittest.TestCase):
         self.assertIsNone(self.pool.pins["a"]["slot"])
 
         slow.release()
-        self.assertTrue(self.pool.drain_parks(10.0))
+        self.assertTrue(self.pool.copies.drain_parks(10.0))
         self.assertNotIn("a.park", slow.files("save"))
         self.assertIsNone(self.pool.pins["a"]["parked"],
                           "a cache that changed hands was written under A's name")
@@ -5006,8 +5076,8 @@ class ParkAfterGenerating(unittest.TestCase):
         self.pool.pins["a"] = pin("gpu", slot=1)
         slow = FakeLink(written=200_000_000, block=True)
         self.pool.link = slow
-        self.assertTrue(self.pool.park_later(self.gpu, "other", "to"))
-        self.assertTrue(self.pool.park_later(self.gpu, "a", "ta"))
+        self.assertTrue(self.pool.copies.park_later(self.gpu, "other", "to"))
+        self.assertTrue(self.pool.copies.park_later(self.gpu, "a", "ta"))
         self.assertTrue(slow.started.wait(5.0), "the earlier copy never began")
 
         # B restarts while A's job waits behind the earlier save. Its
@@ -5015,7 +5085,7 @@ class ParkAfterGenerating(unittest.TestCase):
         with self.pool.cv:
             self.pool.forget_slots("gpu")
         slow.release()
-        self.assertTrue(self.pool.drain_parks(10.0))
+        self.assertTrue(self.pool.copies.drain_parks(10.0))
 
         self.assertNotIn("a.park", slow.files("save"))
         self.assertIsNone(self.pool.pins["a"]["parked"],
@@ -5035,15 +5105,15 @@ class ParkAfterGenerating(unittest.TestCase):
         self.pool.claim_turn("a", "ta")
         slow = FakeLink(written=200_000_000, block=True)
         self.pool.link = slow
-        self.assertTrue(self.pool.park_later(self.gpu, "other", "to"))
-        self.assertTrue(self.pool.park_later(self.gpu, "a", "ta"))
+        self.assertTrue(self.pool.copies.park_later(self.gpu, "other", "to"))
+        self.assertTrue(self.pool.copies.park_later(self.gpu, "a", "ta"))
         self.assertTrue(slow.started.wait(5.0), "the earlier copy never began")
 
         self.pool._take(self.gpu, "b", tokens=10)
         self.pool.take_slot(self.gpu, 1, "b")
 
         slow.release()
-        self.assertTrue(self.pool.drain_parks(10.0))
+        self.assertTrue(self.pool.copies.drain_parks(10.0))
         self.assertFalse(self.pool.pins["a"]["parking"],
                          "a refused job left the record reserved")
         self.assertNotIn("a", self.pool.turns,
@@ -5158,7 +5228,7 @@ class ReadOnly(unittest.TestCase):
     def ask(self, **extra):
         body = {"model": "q", "max_tokens": 900, "stream": True,
                 "messages": [{"role": "user", "content": "hi"}], **extra}
-        return router.read_only(json.dumps(body).encode())
+        return router.read_only(body)
 
     def test_asks_for_no_tokens_at_all(self):
         """A generated token lands in the slot. The slot would then hold the
@@ -5169,8 +5239,8 @@ class ReadOnly(unittest.TestCase):
 
     def test_uses_the_field_the_request_already_has(self):
         """/completion counts tokens with n_predict, not max_tokens."""
-        asked = router.read_only(json.dumps(
-            {"prompt": "hello", "n_predict": 900, "stream": True}).encode())
+        asked = router.read_only(
+            {"prompt": "hello", "n_predict": 900, "stream": True})
         self.assertEqual(asked["n_predict"], 0)
         self.assertNotIn("max_tokens", asked)
 
@@ -5192,14 +5262,15 @@ class ReadOnly(unittest.TestCase):
                          [{"role": "user", "content": "hi"}])
 
     def test_ignores_a_body_that_is_not_a_request(self):
-        self.assertIsNone(router.read_only(b"not json"))
-        self.assertIsNone(router.read_only(b"[1,2]"))
+        self.assertIsNone(router.read_only(None))
+        self.assertIsNone(router.read_only([1, 2]))
 
     def test_naming_a_conversation_ignores_one_too(self):
         # A body that is not an object reached the public port and raised
         # before any status line went out.
         for body in (b"not json", b"[1,2]", b"null", b'"hi"', b"5", b"true"):
-            self.assertIsNone(router.conversation_id(body), body)
+            self.assertIsNone(
+                router.conversation_id(router.fields_of(body)), body)
 
 
 class RestoreHangs(FakeLink):
@@ -5245,7 +5316,7 @@ class TwoCarriedTurnsNeverShareASlot(unittest.TestCase):
     def carried(self, conv):
         self.pool._take(self.cpu, conv, tokens=10)
         self.pool.note_slot(conv, 0)
-        self.assertIs(self.pool.hand_off(conv, self.cpu, 10), self.gpu)
+        self.assertIs(self.pool.generate_queue.hand_off(conv, self.cpu, 10), self.gpu)
         return self.pool.pins[conv]["slot"]
 
     def test_each_is_given_a_slot_of_its_own(self):
@@ -5301,7 +5372,7 @@ class HandOff(unittest.TestCase):
         return FakeLink(written=written, fail_on=fail_on)
 
     def go(self, post, alive=None):
-        return with_link(self.pool, post).hand_off(
+        return with_link(self.pool, post).generate_queue.hand_off(
             "a", self.cpu, 1000, remove=self.removed.append, alive=alive)
 
     def test_saves_here_and_restores_there(self):
@@ -5394,13 +5465,13 @@ class HandOff(unittest.TestCase):
         reader that may not, the read was parked, the reader given back, and
         the turn ended Overloaded after its whole patience."""
         self.pool.tuning = replace(self.pool.tuning, generate_patience=0.5)
-        carry = self.pool._carry
+        carry = self.pool.generate_queue._carry
 
         def generator_goes_down(*args, **kwargs):
             self.gpu["up"] = False
             return carry(*args, **kwargs)
 
-        self.pool._carry = generator_goes_down
+        self.pool.generate_queue._carry = generator_goes_down
         self.assertIs(self.go(self.mover()), self.cpu)
         self.assertEqual(self.cpu["busy"], 1, "the caller holds its reader")
 
@@ -5490,7 +5561,7 @@ class HandOff(unittest.TestCase):
         def explode(*args, **kwargs):
             raise RuntimeError("the disk is gone")
 
-        self.pool.ensure_parked = explode
+        self.pool.copies.ensure_parked = explode
         self.assertIs(self.go(self.mover()), self.cpu)
         self.assertEqual(self.gpu["busy"], 0)
         self.assertEqual(self.gpu["handed"], set())
@@ -5521,7 +5592,7 @@ class HandOff(unittest.TestCase):
         self.pool.pins["a"] = pin("gpu", slot=0, inflight=True)
         self.gpu["busy"], self.cpu["busy"] = 1, 0
         post = linked(self.pool, self.mover())
-        self.assertIs(self.pool.hand_off("a", self.gpu, 1000), self.gpu)
+        self.assertIs(self.pool.generate_queue.hand_off("a", self.gpu, 1000), self.gpu)
         self.assertEqual(post.calls, [])
 
     def test_the_cache_the_generator_holds_is_parked_before_the_restore(self):
@@ -5569,7 +5640,7 @@ class AReaderThatMayNotGenerateIsFreedForTheWait(unittest.TestCase):
 
     def carry(self):
         try:
-            self.got.append(self.pool.hand_off(
+            self.got.append(self.pool.generate_queue.hand_off(
                 "a", self.cpu, 1000, remove=self.removed.append,
                 alive=lambda: not self.gone.is_set()))
         except Exception as err:
@@ -5578,7 +5649,7 @@ class AReaderThatMayNotGenerateIsFreedForTheWait(unittest.TestCase):
     def wait_for_the_line(self):
         self.hand.start()
         for _ in range(500):
-            if self.cpu["busy"] == 0 and self.pool.generate_waits["gpu"]:
+            if self.cpu["busy"] == 0 and self.pool.generate_queue.waits["gpu"]:
                 return
             time.sleep(0.01)
         self.fail("the turn never gave its reader back to wait")
@@ -5633,7 +5704,7 @@ class AReaderThatMayNotGenerateIsFreedForTheWait(unittest.TestCase):
         self.wait_for_the_line()
         self.pool.tuning = replace(self.pool.tuning, park_budget=1)
         self.pool.pins["b"] = pin("cpu", slot=0)
-        self.pool.park_partial("b", self.cpu, 0, remove=self.removed.append)
+        self.pool.copies.park_partial("b", self.cpu, 0, remove=self.removed.append)
         self.assertNotIn("a.park", self.removed)
         self.assertEqual(self.pool.pins["a"]["parked"], "a.park")
 
@@ -5671,7 +5742,7 @@ class AReaderThatMayNotGenerateIsFreedForTheWait(unittest.TestCase):
         self.assertEqual(self.got, [None])
         self.assertEqual(self.cpu["busy"], 0)
         self.assertFalse(self.pool.pins["a"]["inflight"])
-        self.assertEqual(self.pool.generate_waits["gpu"], 0)
+        self.assertEqual(self.pool.generate_queue.waits["gpu"], 0)
 
 
 class SeveralGenerators(unittest.TestCase):
@@ -5720,7 +5791,7 @@ class SeveralGenerators(unittest.TestCase):
 
         def run():
             try:
-                self.got[conv] = self.pool.hand_off(
+                self.got[conv] = self.pool.generate_queue.hand_off(
                     conv, self.cpu, 1000, alive=alive)
             except Exception as err:
                 self.got[conv] = err
@@ -5738,9 +5809,9 @@ class SeveralGenerators(unittest.TestCase):
     def first_claim(self):
         """The generator a carried turn from the cpu claims a slot on."""
         with self.pool.cv:
-            place = self.pool._join_generate_queue(1000, self.cpu)
-            got = self.pool._claim_generator(place)
-            self.pool._leave_generate_queue(place)
+            place = self.pool.generate_queue._join(1000, self.cpu)
+            got = self.pool.generate_queue._claim_generator(place)
+            self.pool.generate_queue._leave(place)
         return got and got[0]
 
     def free(self, be, tell=True):
@@ -5881,30 +5952,30 @@ class SeveralGenerators(unittest.TestCase):
         self.gen1["busy"] = 1              # another reply runs
         self.carry("a")
         self.wait_for_refusals(link, 1)
-        self.assertEqual((self.pool.generate_waits["gen0"],
-                          self.pool.generate_waits["gen1"]), (0, 1))
+        self.assertEqual((self.pool.generate_queue.waits["gen0"],
+                          self.pool.generate_queue.waits["gen1"]), (0, 1))
 
     def test_a_copy_every_peer_refuses_marks_none_of_them(self):
         """The fault is in the copy, not in the generators."""
         self.refusing("gen0", "gen1")
         self.carry("a").join(10)
         self.assertIsInstance(self.got["a"], router.Rejected)
-        self.assertFalse(self.pool._refused_lately(self.gen0))
-        self.assertFalse(self.pool._refused_lately(self.gen1))
+        self.assertFalse(self.pool.generate_queue._refused_lately(self.gen0))
+        self.assertFalse(self.pool.generate_queue._refused_lately(self.gen1))
 
     def test_a_refusal_the_peer_then_takes_marks_the_refuser(self):
         self.refusing("gen0")
         self.carry("a").join(10)
         self.assertIs(self.got["a"], self.gen1)
-        self.assertTrue(self.pool._refused_lately(self.gen0))
-        self.assertFalse(self.pool._refused_lately(self.gen1))
+        self.assertTrue(self.pool.generate_queue._refused_lately(self.gen0))
+        self.assertFalse(self.pool.generate_queue._refused_lately(self.gen1))
 
     def test_the_mark_lapses_once_the_polls_could_see_a_crash(self):
         self.refusing("gen0")
         self.carry("a").join(10)
         self.pool.release(self.gen1, "a")  # a's reply is written
-        self.gen0["refused_at"] -= self.pool._refusal_lapse() + 1
-        self.assertFalse(self.pool._refused_lately(self.gen0))
+        self.gen0["refused_at"] -= self.pool.generate_queue._refusal_lapse() + 1
+        self.assertFalse(self.pool.generate_queue._refused_lately(self.gen0))
         self.assertIs(self.first_claim(), self.gen0)
 
     def test_a_reader_that_may_answer_stops_waiting_on_refusers_only(self):
@@ -5976,17 +6047,17 @@ class TheFirstTurnToWaitGeneratesFirst(unittest.TestCase):
 
     def wait_in_the_queue(self, name, patience=5.0):
         with self.pool.cv:
-            place = self.pool._join_generate_queue(1000, self.cpu)
+            place = self.pool.generate_queue._join(1000, self.cpu)
 
         def wait():
             try:
-                got = self.pool._wait_to_generate(
+                got = self.pool.generate_queue._wait_to_generate(
                     place, lambda: name not in self.gone,
                     time.time() + patience)
                 self.got[name] = got and got[1]
             finally:
                 with self.pool.cv:
-                    self.pool._leave_generate_queue(place)
+                    self.pool.generate_queue._leave(place)
         thread = threading.Thread(target=wait, daemon=True)
         self.threads.append(thread)
         thread.start()                     # its place is already taken
@@ -6018,9 +6089,9 @@ class TheFirstTurnToWaitGeneratesFirst(unittest.TestCase):
         first = self.wait_in_the_queue("first")
         with self.pool.cv:
             self.gpu["busy"] = 0           # freed, and nobody told yet
-            place = self.pool._join_generate_queue(1000, self.cpu)
-            claimed = self.pool._claim_generator(place)
-            self.pool._leave_generate_queue(place)
+            place = self.pool.generate_queue._join(1000, self.cpu)
+            claimed = self.pool.generate_queue._claim_generator(place)
+            self.pool.generate_queue._leave(place)
         first.join(5)
         self.assertIsNone(claimed)
         self.assertEqual(self.got, {"first": 0})
@@ -6208,7 +6279,7 @@ class AReadOnTheGeneratorEndsBeforeItIsNeeded(unittest.TestCase):
         self.assertEqual(self.reader("new", 2000), "gpu")
 
     def test_no_read_while_a_turn_waits_to_generate_there(self):
-        self.pool.generate_waits["gpu"] = 1
+        self.pool.generate_queue.waits["gpu"] = 1
         self.assertNotEqual(self.reader("new", 10), "gpu")
 
     def test_a_turn_whose_cache_is_in_the_slot_goes_first(self):
@@ -6242,7 +6313,7 @@ class AReadOnTheGeneratorEndsBeforeItIsNeeded(unittest.TestCase):
         """A turn in the generate queue was read and waits only for this
         slot. A read here, warm or not, would take the slot ahead of it."""
         self.pool.pins["a"] = pin("gpu", slot=0)
-        self.pool.generate_waits["gpu"] = 1
+        self.pool.generate_queue.waits["gpu"] = 1
         self.pool.tuning = replace(self.pool.tuning, pin_patience=0.0)
         self.assertNotEqual(self.reader("a", 100000), "gpu")
 
@@ -6474,8 +6545,7 @@ class WhichSlotReadIt(unittest.TestCase):
     def test_the_read_pass_names_no_slot_of_its_own(self):
         """Which slot to read into is the turn's to decide, and it adds the
         field itself. See TheReadNamesTheSlotTheTurnPicked."""
-        asked = router.read_only(json.dumps(
-            {"messages": [], "max_tokens": 900}).encode())
+        asked = router.read_only({"messages": [], "max_tokens": 900})
         self.assertNotIn("id_slot", asked)
 
 
@@ -6529,14 +6599,14 @@ class TheHandoffCanBeTurnedOff(unittest.TestCase):
     def test_it_stays_put_when_the_move_is_off(self):
         self.pool.tuning = replace(SANDBOX.tuning, handoff=False)
         post = linked(self.pool, FakeLink())
-        self.assertIs(self.pool.hand_off("a", self.cpu, 1000), self.cpu)
+        self.assertIs(self.pool.generate_queue.hand_off("a", self.cpu, 1000), self.cpu)
         self.assertEqual(post.calls, [], "it moved anyway")
 
     def test_it_moves_when_the_move_is_on(self):
         self.pool.tuning = replace(SANDBOX.tuning, handoff=True)
 
         post = linked(self.pool, FakeLink(written=200_000_000))
-        self.assertIs(self.pool.hand_off("a", self.cpu, 1000), self.gpu)
+        self.assertIs(self.pool.generate_queue.hand_off("a", self.cpu, 1000), self.gpu)
 
     def test_the_slot_it_moves_into_holds_nobody_else_after(self):
         """The restore overwrites the generator's slot. A claim left on it
@@ -6544,7 +6614,7 @@ class TheHandoffCanBeTurnedOff(unittest.TestCase):
         self.pool.tuning = replace(SANDBOX.tuning, handoff=True)
         self.pool.pins["old"] = pin("gpu0_0", slot=0, parked="old.park")
         linked(self.pool, FakeLink(written=200_000_000))
-        self.assertIs(self.pool.hand_off("a", self.cpu, 1000), self.gpu)
+        self.assertIs(self.pool.generate_queue.hand_off("a", self.cpu, 1000), self.gpu)
         self.assertIsNone(self.pool.pins["old"]["slot"])
 
 
@@ -6579,9 +6649,8 @@ class AnAnthropicStreamOpensWithAMessage(unittest.TestCase):
     opens with is all the client has to hold on to."""
 
     def opening(self, path="/v1/messages", **extra):
-        body = json.dumps({"model": "qwen3.8-flash-next-mtp", "stream": True,
-                           **extra}).encode()
-        return router.opening_event(path, body)
+        return router.opening_event(path, {
+            "model": "qwen3.8-flash-next-mtp", "stream": True, **extra})
 
     def test_the_anthropic_endpoint_opens_with_a_message_start(self):
         raw = self.opening()
@@ -6620,7 +6689,8 @@ class AnAnthropicStreamOpensWithAMessage(unittest.TestCase):
             self.assertEqual(self.opening(path), b"", path)
 
     def test_a_body_that_is_not_a_request_still_opens_a_stream(self):
-        self.assertTrue(router.opening_event("/v1/messages", b"not json"))
+        for fields in (None, [1, 2]):
+            self.assertTrue(router.opening_event("/v1/messages", fields))
 
 
 class TheBackendsMessageStartIsTakenOut(unittest.TestCase):
@@ -6936,10 +7006,10 @@ class WhatTheCachesDecided(unittest.TestCase):
 
     def test_it_records_why_an_opening_was_not_cut_deeper(self):
         """The interesting case: a request shares only the system prompt."""
-        self.pool.openings["k1"] = "base-k1.park"
+        self.pool.openings.files["k1"] = "base-k1.park"
         self.pool.pins["new"] = pin("cpu1_1", slot=None, inflight=True)
         post = linked(self.pool, FakeLink())
-        self.pool.warm_prefix("new", [(0, "k1"), (1, "k2")], [], "", [],
+        self.pool.openings.warm_prefix("new", [(0, "k1"), (1, "k2")], [], "", [],
                               self.cpu, 1, "/v1/chat/completions")
         chose = self.pool.choices.get("new")
         self.assertEqual(chose["cuts"], 2)
@@ -6947,7 +7017,7 @@ class WhatTheCachesDecided(unittest.TestCase):
         self.assertIsNone(chose["shared"], "nothing else held a deeper cut")
 
     def test_it_records_a_deeper_cut_when_a_slot_holds_one(self):
-        self.pool.openings["k1"] = "base-k1.park"
+        self.pool.openings.files["k1"] = "base-k1.park"
         self.pool.holds[("cpu1_1", 0)] = {"k1", "k2"}
         self.pool.pins["new"] = pin("cpu1_1", slot=None, inflight=True)
         # The plan here is "load", which restores through the link. Without a
@@ -6955,7 +7025,7 @@ class WhatTheCachesDecided(unittest.TestCase):
         # _load_prefix's except, so the case passed while asking a live
         # backend to overwrite one of its slots.
         linked(self.pool, FakeLink())
-        self.pool.warm_prefix("new", [(0, "k1"), (1, "k2")], [{}, {}], "", [],
+        self.pool.openings.warm_prefix("new", [(0, "k1"), (1, "k2")], [{}, {}], "", [],
                               self.cpu, 1, "/v1/chat/completions")
         self.assertEqual(self.pool.choices["new"]["shared"], 1)
 

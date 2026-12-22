@@ -31,9 +31,9 @@ def build(env=None):
 
 
 def park_everything(held, tuning):
-    """Copy every live cache out of `held` (a Pool, or every model's
-    Models) before its backends go away: at shutdown, and before a swap
-    stops a model. A cache only exists in a slot."""
+    """Copy every live cache out of `held` (one pool's Copies, or every
+    model's Models) before its backends go away: at shutdown, and before a
+    swap stops a model. A cache only exists in a slot."""
     # The worker's copy first. park_all skips a record being copied.
     began = time.time()
     if not held.drain_parks(tuning.park_all_timeout):
@@ -62,7 +62,7 @@ def card_for(models, env, events):
     ready = float(env.get("SWAP_UP_TIMEOUT") or 600)
 
     def swap(old, new):
-        park_everything(models.pools[old], models.pools[old].tuning)
+        park_everything(models.pools[old].copies, models.pools[old].tuning)
         done = subprocess.run([command, old, new])
         if done.returncode != 0:
             raise RuntimeError(f"{command} {old} {new} exited with {done.returncode}")

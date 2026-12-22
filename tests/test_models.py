@@ -383,20 +383,21 @@ class SelectingAModel(unittest.TestCase):
 
     def test_a_served_name_selects_its_model(self):
         models = self.models()
-        body = json.dumps({"model": "beta"}).encode()
-        self.assertEqual(models.select_for(body).model, "beta")
+        ask = router.Ask("/tokenize", b'{"model": "beta"}')
+        self.assertEqual(models.select_for(ask).model, "beta")
 
     def test_any_other_name_selects_the_default(self):
         models = self.models()
         for body in (b'{"model": "a-client-name"}', b"{}", b"not json",
-                     b'{"model": 7}'):
+                     b'{"model": 7}', b'["beta"]'):
             with self.subTest(body=body):
-                self.assertEqual(models.select_for(body).model, "alpha")
+                self.assertEqual(models.select_for(
+                    router.Ask("/tokenize", body)).model, "alpha")
 
     def test_a_typed_question_selects_by_its_plan(self):
         models = self.models()
-        self.assertEqual(models.select_for(b"", {"model": "beta"}).model,
-                         "beta")
+        ask = router.Ask(router.SYSTEMONE, b"{}", plan={"model": "beta"})
+        self.assertEqual(models.select_for(ask).model, "beta")
 
     def test_each_model_has_its_own_tuning(self):
         models = self.models()

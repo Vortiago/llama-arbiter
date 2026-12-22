@@ -12,10 +12,12 @@ class Splice:
     """A backend's stream, rewritten one whole event at a time.
 
     feed() holds back a partial event, so that half a `data:` line never
-    reaches the client. What a whole one becomes is _one()'s business."""
+    reaches the client. What a whole one becomes is _one()'s business.
+    `began` says that one carried data. A comment is only a keep-alive."""
 
     def __init__(self):
         self.rest = b""
+        self.began = False
 
     def feed(self, chunk):
         """What to pass on for this piece of the backend's stream."""
@@ -26,6 +28,7 @@ class Splice:
             if not end:
                 break
             event, self.rest = self.rest[:end.end()], self.rest[end.end():]
+            self.began = self.began or b"data:" in event
             out.append(self._one(event))
         return b"".join(out)
 
@@ -185,34 +188,19 @@ class AnthropicSplice(Splice):
             self.thinking_tokens = details["thinking_tokens"]
 
 
-def wants_usage(body):
+def wants_usage(fields):
     """True when an openai stream request asked for the usage chunk itself."""
-    try:
-        fields = json.loads(body)
-    except Exception:
-        return False
     opts = fields.get("stream_options") if isinstance(fields, dict) else None
     return bool(isinstance(opts, dict) and opts.get("include_usage"))
 
 
-def with_usage(body):
-    """A copy of the body with stream_options.include_usage set, or None. A
-    streamed openai reply carries no usage unless asked. The answer is a
-    final chunk with no choices (probe-usage.py)."""
-    try:
-        fields = json.loads(body)
-    except Exception:
-        return None
-    if not isinstance(fields, dict):
-        return None
+def with_usage(fields):
+    """The same request with stream_options.include_usage set. A streamed
+    openai reply carries no usage unless asked. The answer is a final chunk
+    with no choices (probe-usage.py)."""
     opts = fields.get("stream_options")
     opts = dict(opts) if isinstance(opts, dict) else {}
-    opts["include_usage"] = True
-    fields["stream_options"] = opts
-    try:
-        return json.dumps(fields).encode()
-    except (TypeError, ValueError):
-        return None
+    return dict(fields, stream_options=dict(opts, include_usage=True))
 
 
 def read_oai(body):

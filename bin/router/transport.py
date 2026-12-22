@@ -55,6 +55,17 @@ def holds_reader(err):
     return not getattr(err, "reader_released", False)
 
 
+def connection(url, timeout):
+    """A connection to this backend, not opened yet, and what its url puts
+    in front of every path."""
+    parts = urllib.parse.urlsplit(url)
+    secure = parts.scheme == "https"
+    opener = http.client.HTTPSConnection if secure else http.client.HTTPConnection
+    conn = opener(parts.hostname, parts.port or (443 if secure else 80),
+                  timeout=timeout)
+    return conn, parts.path.rstrip("/")
+
+
 def http_post_watched(url, path, payload, timeout, alive, every=2.0):
     """POST to a backend. Stop when nobody waits for the answer.
 
@@ -62,12 +73,7 @@ def http_post_watched(url, path, payload, timeout, alive, every=2.0):
     Use shutdown(), not close(): the reading thread holds the socket open
     through its file object, so close() alone never reaches the backend.
     Raises Gone when the client has left."""
-    parts = urllib.parse.urlsplit(url)
-    secure = parts.scheme == "https"
-    opener = http.client.HTTPSConnection if secure else http.client.HTTPConnection
-    conn = opener(parts.hostname, parts.port or (443 if secure else 80),
-                  timeout=timeout)
-    prefix = parts.path.rstrip("/")
+    conn, prefix = connection(url, timeout)
     got = {}
 
     def run():
