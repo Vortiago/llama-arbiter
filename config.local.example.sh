@@ -331,6 +331,19 @@
 # reverse order against batch7: same temp-0 replies, 25.23 -> 25.35
 # ms/step (+0.5%), gen-bench 81.8/86.9 -> 81.3/86.5, prefill equal, 194
 # MiB less VRAM at start (run/exp/rel10-gate/e2e/bonsai-one).
+# Since 22 Dec 2026 17:53 gpu_bonsai's SERVER_MTP is llama.cpp-rel11-one
+# (28c8a81a9 + core 0001-0058 + I1 P1 Q1, tree ad2993fa). Two runs in
+# reverse order against rel10-one: same temp-0 replies, depth -0.5 to -1.7%
+# ms/step, gen-bench -3.1/-1.6%, real-task step ms and prefill equal, same
+# VRAM (run/exp/rel11-gate/e2e/bonsai).
+# Measured, not moved: gpu_q38 and gpu_q4 stay on rel10-one. Against it,
+# rel11-one has the same temp-0 replies and VRAM, but is slower:
+#   q38: depth +0.5 to +1.1%, gen-bench +1.1/+0.4%, real tasks +0.2%
+#   q4:  depth +0.6 to +1.4%, gen-bench +1.4/+0.9%, real tasks +0.6 to +0.9%
+# The step parts split the loss two ways. In 2 of the 4 rel11-one starts
+# the ckpt part (speculative checkpoint save and restore) was 0.3-0.9 ms
+# higher; in no rel10-one start was it. The decode part leans +0.1 to
+# +0.4 ms. The cause search goes on (run/exp/rel11-gate/e2e/q38, q4).
 # koishi's fourth model (18 Dec 2026): Mistral 5 Nano (NemoChonk Nano
 # 95B-A7B, arch nemochonk), as mistral5-nano-mtp on gpu_nano :8083.
 # BF16 trunk on the card, MXFP4 experts on the CPU, read from the mapped
