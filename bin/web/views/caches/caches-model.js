@@ -1,6 +1,8 @@
 // @ts-check
 // The disks under the caches, and how turns started. No DOM.
 
+import { startName } from "../../lib/status.js";
+
 /** @typedef {import("../../lib/status.js").Mount} Mount */
 
 /** The disks under the files. Models have their own directories on one disk, and
@@ -21,7 +23,10 @@ export function disksOf(mounts) {
 export function startsOf({ models }) {
   /** @type {Map<string, number>} */ const by = new Map();
   for (const m of models) {
-    for (const [how, n] of Object.entries(m.totals.starts ?? {})) by.set(how, (by.get(how) ?? 0) + n);
+    for (const [started, n] of Object.entries(m.totals.starts ?? {})) {
+      const how = startName(started);
+      by.set(how, (by.get(how) ?? 0) + n);
+    }
   }
   return [...by].sort((a, b) => b[1] - a[1]);
 }

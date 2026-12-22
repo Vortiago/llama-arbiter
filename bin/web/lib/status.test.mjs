@@ -1,7 +1,7 @@
 // @ts-check
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { modelsOf, stateOf, swapOf, turnsOf, waitingOf } from "./status.js";
+import { modelsOf, startName, stateOf, swapOf, turnsOf, waitingOf } from "./status.js";
 
 const slot = (over = {}) => ({ id: 0, busy: false, phase: "idle", prompt: 0, done: 0, cached: 0,
   decoded: 0, whole: null, limit: null, pp_rate: null, tg_rate: null, ...over });
@@ -113,4 +113,8 @@ test("which model is on the card", () => {
   assert.deepEqual(modelsOf(now()).map((m) => [m.name, m.on, m.coming, m.reserved]), [["a", true, false, false], ["b", false, false, false]]);
   const swap = modelsOf(now({ card: card({ swap_to: "b", held: "b" }) }));
   assert.deepEqual(swap.map((m) => [m.on, m.coming, m.reserved]), [[false, false, false], [false, true, true]]);
+});
+
+test("a turn that began from an opening says so, whatever the router calls it", () => {
+  assert.deepEqual(["saved prompt", "recalled", "cold"].map(startName), ["opening", "recalled", "cold"]);
 });

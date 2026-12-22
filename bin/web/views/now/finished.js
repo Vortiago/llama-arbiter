@@ -3,6 +3,7 @@
 import { pick, tpl } from "../../lib/templates.js";
 import { renderRegion } from "../../lib/render.js";
 import { listen } from "../../lib/feed.js";
+import { startName } from "../../lib/status.js";
 import { time } from "../../lib/format.js";
 import { count, span } from "../../lib/units.js";
 
@@ -15,7 +16,7 @@ function buildRow(r) {
   const row = tpl("tpl-now-finished");
   pick(row, "at").textContent = time(r.at * 1000, { weekday: "short", hour: "2-digit", minute: "2-digit" });
   pick(row, "conv").textContent = r.conv;
-  pick(row, "started").textContent = r.started;
+  pick(row, "started").textContent = startName(r.started);
   pick(row, "cached").textContent = count(r.reused);
   pick(row, "read").textContent = count(r.read);
   pick(row, "written").textContent = count(r.gen_n);

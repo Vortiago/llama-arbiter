@@ -142,3 +142,7 @@ export function swapOf(card, usual, at) {
   const sofar = Math.max(0, at - (card.swap_since ?? at));
   return { sofar, usual, share: usual ? Math.min(1, sofar / usual) : 0 };
 }
+
+/** How a turn started. The router and its event log call an opening a saved prompt.
+ * @param {string} started */
+export const startName = (started) => (started === "saved prompt" ? "opening" : started);

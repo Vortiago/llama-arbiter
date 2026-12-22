@@ -4,7 +4,7 @@
  * not a backend: so one instance that reads and writes is one gate, and a
  * router with separate readers needs no other rule. No DOM.
  */
-import { modelsOf, turnsOf } from "../../lib/status.js";
+import { modelsOf, startName, turnsOf } from "../../lib/status.js";
 
 /** @typedef {import("../../lib/status.js").Said} Said */
 /** @typedef {import("../../lib/status.js").Now} Now */
@@ -71,7 +71,7 @@ export function finishedOf(said, place) {
     .filter((r) => (r.serving ?? r.backend) === place.backend && (r.slot ?? 0) === place.slot)
     .map((r) => {
       const { key, since } = beganOf(said, r.conv, r.at);
-      return { key, since, conv: r.conv, phase: "done", waited: r.waited, started: r.started,
+      return { key, since, conv: r.conv, phase: "done", waited: r.waited, started: startName(r.started),
         cached: r.reused ?? 0, read: r.read ?? 0, toRead: r.read ?? 0,
         written: r.gen_n ?? 0, limit: null, rate: r.tg ?? null,
         saved: copies.find((f) => f.at >= r.at && r.conv.startsWith(f.name))?.bytes ?? null };
