@@ -129,14 +129,10 @@ def name_conversation(ask):
     """Which conversation this turn belongs to, and how the router knew it.
 
     The conversation the client named beats a guess from the prompt, and
-    covers /v1/messages, where the system prompt is a separate field. Decided
-    once per request (Ask.naming): a re-parse of a ctx 150000 turn is
-    megabytes, and a request that waits for the card is named twice.
+    covers /v1/messages, where the system prompt is a separate field. Read it
+    as Ask.naming, which decides once per request: a re-parse of a ctx 150000
+    turn is megabytes, and a request that waits for the card is named twice.
     """
-    return ask.naming
-
-
-def _name(ask):
     if ask.conv:
         return ask.conv, "header"
     named = prompt_key(ask.body)
@@ -184,10 +180,7 @@ class Ask:
     # rebuilt one says nothing about the client. None means `body` is it.
     sent: bytes | None = None
 
-    @cached_property
-    def naming(self):
-        """(conversation, how the router knew it): see name_conversation."""
-        return _name(self)
+    naming = cached_property(name_conversation)
 
 
 class Turn:
@@ -230,7 +223,7 @@ class Turn:
         if not largest:
             return client.fail(503, "no backend is up yet")
 
-        conv, conv_source = name_conversation(ask)
+        conv, conv_source = ask.naming
         work = "typed" if ask.plan else None
         # The backend has never heard of the router's typed path.
         up_path = SYSTEMONE_UP if ask.plan else ask.path

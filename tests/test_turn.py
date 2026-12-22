@@ -1656,6 +1656,6 @@ class AConversationIsNamedOnce(unittest.TestCase):
                                         {"role": "user", "content": "hi"}]}).encode()
         ask = router.Ask("/v1/chat/completions", body)
         with mock.patch.object(turn, "conversation_id", wraps=turn.conversation_id) as named:
-            first = router.name_conversation(ask)
-            self.assertEqual(router.name_conversation(ask), first)
+            first = ask.naming
+            self.assertEqual(ask.naming, first)
         self.assertEqual(named.call_count, 1)
