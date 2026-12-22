@@ -45,6 +45,20 @@ class ShutDownCleanly(unittest.TestCase):
         self.assertEqual(self.pool.pins["a"]["parked"], "a.park")
         self.assertEqual(self.pool.pins["b"]["parked"], "b.park")
 
+    def test_a_save_gets_no_more_than_what_is_left_of_the_budget(self):
+        """stop-all.sh kills the router after 90 s, the pin map unwritten."""
+        self.pool.pins["a"] = pin("gpu", slot=0)
+        given = []
+
+        class Timed(FakeLink):
+            def save(self, be, slot, name, timeout=None):
+                given.append(timeout)
+                return super().save(be, slot, name, timeout)
+
+        linked(self.pool, Timed(written=200_000_000))
+        self.assertEqual(self.pool.copies.parks.park_all(timeout=60, budget=5), 1)
+        self.assertLessEqual(given[0], 5)
+
     def test_leaves_a_conversation_whose_slot_is_unknown(self):
         self.pool.pins["a"] = pin("gpu", slot=None)
         post = linked(self.pool, self.saver())
@@ -60,7 +74,7 @@ class ShutDownCleanly(unittest.TestCase):
 
     def test_writes_the_pins_beside_the_copies(self):
         self.pool.pins["a"] = pin("cpu", slot=1, tokens=4321)
-        self.pool.holds[("cpu", 1)] = {"k1"}
+        self.pool.holds.slots[("cpu", 1)] = {"k1"}
         with_link(self.pool, self.saver()).copies.parks.park_all()
         self.pool.copies.kept.save_pins()
         kept = SANDBOX.store.read_pins()

@@ -226,7 +226,7 @@ class GenerateQueue:
         for turns ahead of it, as (backend, slot), or None. Held under the
         lock."""
         free = [(be, slot) for be in self.untried_generators(place)
-                for slot in self.pool.free_generator_slots(be)
+                for slot in self.pool.slots.free_generator_slots(be)
                 if (be["name"], slot) not in kept]
         return min(free, key=lambda pair: self._generator_rank(*pair),
                    default=None)

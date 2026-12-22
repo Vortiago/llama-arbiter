@@ -275,7 +275,7 @@ class WithTheHandOffOff(LiveRouter):
     def test_the_conversation_stays_where_it_read(self):
         self.turn(self.url, "handoff", self.messages)
         self.assertEqual(self.pool_.pins["handoff"]["backend"], "cpu1_0")
-        self.assertEqual([row["did"] for row in self.pool_.recent
+        self.assertEqual([row["did"] for row in self.pool_.dashboard.files
                           if row["did"] == "moved"], [])
 
     def test_an_instance_that_does_not_read_is_given_nothing_at_all(self):
@@ -312,7 +312,7 @@ class WithTheHandOffOn(LiveRouter):
 
     def test_the_slot_really_is_carried_across(self):
         self.turn(self.url, "cost", self.messages)
-        self.assertIn("moved", [row["did"] for row in self.pool_.recent],
+        self.assertIn("moved", [row["did"] for row in self.pool_.dashboard.files],
                       "no slot was carried, so there is nothing to measure")
         self.assertEqual(self.pool_.pins["cost"]["backend"], "gpu0_0")
 
@@ -378,7 +378,7 @@ class SavedOpeningsAreLoaded(LiveRouter):
                         "no opening was kept")
         before = self.be.mark()
         self.turn(self.url, "second", self.head + [{"role": "user", "content": "Two."}])
-        self.assertIn("loaded opening", [row["did"] for row in self.pool_.recent],
+        self.assertIn("loaded opening", [row["did"] for row in self.pool_.dashboard.files],
                       "the second session did not load the opening")
         read_again = read_tokens(self.be.since(before))
         cold = self.SYSTEM_CHARS // 4          # roughly what reading it costs
@@ -464,7 +464,7 @@ class ParkedCachesComeBack(LiveRouter):
                   + [{"role": "user", "content": "One."},
                      {"role": "assistant", "content": self.said(first)},
                      {"role": "user", "content": "Two."}])
-        self.assertIn("recalled", [row["did"] for row in self.pool_.recent],
+        self.assertIn("recalled", [row["did"] for row in self.pool_.dashboard.files],
                       "the copy was never restored")
         read_again = read_tokens(elsewhere.since(before))
         self.assertLess(read_again, self.SYSTEM_CHARS // 8,

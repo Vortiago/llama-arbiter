@@ -53,7 +53,7 @@ class ParkAfterGenerating(unittest.TestCase):
         """park then acquire then recall is the whole round trip."""
         self.pool.pins["a"] = pin("gpu", slot=0)
         self.park(self.gpu, "a", self.saver())
-        be, _ = self.pool.acquire("a", 1000)
+        be, _ = self.pool.readers.acquire("a", 1000)
         self.assertEqual(be["name"], "cpu")
         post = linked(self.pool, FakeLink())
         self.assertTrue(self.pool.copies.recall("a", be, 1))
@@ -85,14 +85,14 @@ class ParkAfterGenerating(unittest.TestCase):
         Same name, in place - so a turn let go early would restore a half
         written file. The ticket travels with the job for that reason."""
         self.pool.pins["a"] = pin("gpu", slot=0)
-        self.pool.claim_turn("a", "t")
+        self.pool.waiting.claim_turn("a", "t")
         slow = FakeLink(written=200_000_000, block=True)
         self.assertTrue(
             with_link(self.pool, slow).copies.worker.park_later(self.gpu, "a", "t"))
-        self.assertEqual(self.pool.turns.get("a"), "t")   # still held
+        self.assertEqual(self.pool.waiting.turns.get("a"), "t")   # still held
         slow.release()
         self.assertTrue(self.pool.copies.worker.drain(10.0))
-        self.assertNotIn("a", self.pool.turns)            # and now given back
+        self.assertNotIn("a", self.pool.waiting.turns)            # and now given back
 
     def test_a_copy_that_throws_still_gives_the_turn_back(self):
         """claim_turn has no deadline, so a lost ticket wedges it for good.
@@ -100,7 +100,7 @@ class ParkAfterGenerating(unittest.TestCase):
         Worse than any copy not written, and the reason the worker ends the
         turn in a finally."""
         self.pool.pins["a"] = pin("gpu", slot=0)
-        self.pool.claim_turn("a", "t")
+        self.pool.waiting.claim_turn("a", "t")
 
         def explode(*args, **kwargs):
             raise RuntimeError("the disk is gone")
@@ -109,7 +109,7 @@ class ParkAfterGenerating(unittest.TestCase):
         self.assertTrue(
             with_link(self.pool, self.saver()).copies.worker.park_later(self.gpu, "a", "t"))
         self.assertTrue(self.pool.copies.worker.drain(10.0))
-        self.assertNotIn("a", self.pool.turns)
+        self.assertNotIn("a", self.pool.waiting.turns)
 
     def test_one_copy_at_a_time(self):
         """Two multi-gigabyte writes at once only divide the same disk."""
@@ -141,8 +141,8 @@ class ParkAfterGenerating(unittest.TestCase):
         self.assertTrue(slow.started.wait(5.0), "the earlier copy never began")
 
         # B takes A's slot while A's job waits behind the earlier save.
-        self.pool._take(self.gpu, "b", tokens=10)
-        self.pool.take_slot(self.gpu, 1, "b")
+        self.pool.slots.take(self.gpu, "b", tokens=10)
+        self.pool.slots.take_slot(self.gpu, 1, "b")
         self.assertIsNone(self.pool.pins["a"]["slot"])
 
         slow.release()
@@ -171,7 +171,7 @@ class ParkAfterGenerating(unittest.TestCase):
         # B restarts while A's job waits behind the earlier save. Its
         # `parking` record kept the slot claim; the generation did not.
         with self.pool.cv:
-            self.pool.forget_slots("gpu")
+            self.pool.slots.forget_slots("gpu")
         slow.release()
         self.assertTrue(self.pool.copies.worker.drain(10.0))
 
@@ -190,19 +190,19 @@ class ParkAfterGenerating(unittest.TestCase):
                                     {"id": 1, "busy": False}]
         self.pool.pins["other"] = pin("gpu", slot=0)
         self.pool.pins["a"] = pin("gpu", slot=1)
-        self.pool.claim_turn("a", "ta")
+        self.pool.waiting.claim_turn("a", "ta")
         slow = FakeLink(written=200_000_000, block=True)
         self.pool.link = slow
         self.assertTrue(self.pool.copies.worker.park_later(self.gpu, "other", "to"))
         self.assertTrue(self.pool.copies.worker.park_later(self.gpu, "a", "ta"))
         self.assertTrue(slow.started.wait(5.0), "the earlier copy never began")
 
-        self.pool._take(self.gpu, "b", tokens=10)
-        self.pool.take_slot(self.gpu, 1, "b")
+        self.pool.slots.take(self.gpu, "b", tokens=10)
+        self.pool.slots.take_slot(self.gpu, 1, "b")
 
         slow.release()
         self.assertTrue(self.pool.copies.worker.drain(10.0))
         self.assertFalse(self.pool.pins["a"]["parking"],
                          "a refused job left the record reserved")
-        self.assertNotIn("a", self.pool.turns,
+        self.assertNotIn("a", self.pool.waiting.turns,
                          "the turn waited on a ticket the worker never finished")

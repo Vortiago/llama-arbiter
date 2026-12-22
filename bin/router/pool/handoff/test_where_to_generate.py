@@ -129,7 +129,7 @@ class AnInstanceThatDoesNotGenerate(unittest.TestCase):
             be.update(up=True, slots=1, n_ctx=150000)
 
     def test_it_is_still_where_a_new_prompt_is_read(self):
-        self.assertEqual(self.pool.acquire("a", 1000)[0]["name"], "pre")
+        self.assertEqual(self.pool.readers.acquire("a", 1000)[0]["name"], "pre")
 
     def test_it_waits_rather_than_generate_where_it_is_set_not_to(self):
         """The old fallback was "answering slowly beats not answering", which

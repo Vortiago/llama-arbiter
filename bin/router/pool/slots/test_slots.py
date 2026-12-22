@@ -23,8 +23,8 @@ class TwoRequestsNeverShareASlot(unittest.TestCase):
                                               {"id": 1, "busy": False}])
 
     def taking(self, conv):
-        self.pool._take(self.be, conv, tokens=10)
-        return self.pool.pick_slot(self.be, conv)
+        self.pool.slots.take(self.be, conv, tokens=10)
+        return self.pool.slots.pick_slot(self.be, conv)
 
     def test_two_conversations_are_given_different_slots(self):
         self.assertNotEqual(self.taking("one"), self.taking("two"))
@@ -40,18 +40,18 @@ class TwoRequestsNeverShareASlot(unittest.TestCase):
         """A conversation with no pin yet has no record when the slot is
         picked. Its claim must still be made, or the next turn is handed
         the slot it is reading in."""
-        _, first = self.pool._take(self.be, "one", tokens=10)
-        _, second = self.pool._take(self.be, "two", tokens=10)
+        _, first = self.pool.slots.take(self.be, "one", tokens=10)
+        _, second = self.pool.slots.take(self.be, "two", tokens=10)
         self.assertNotEqual(first, second)
 
     def test_a_conversation_keeps_the_slot_its_cache_is_in(self):
-        self.pool._take(self.be, "keeper", tokens=10)
+        self.pool.slots.take(self.be, "keeper", tokens=10)
         self.pool.pins["keeper"]["slot"] = 1
-        self.assertEqual(self.pool.pick_slot(self.be, "keeper"), 1)
+        self.assertEqual(self.pool.slots.pick_slot(self.be, "keeper"), 1)
 
     def test_a_slot_comes_back_when_the_request_ends(self):
         first = self.taking("one")
-        self.pool.release(self.be, "one")
+        self.pool.slots.release(self.be, "one")
         self.assertEqual(self.taking("two"), first)
 
 
@@ -65,19 +65,19 @@ class SlotHistory(unittest.TestCase):
 
     def test_records_the_cuts_a_slot_now_holds(self):
         self.pool.pins["a"] = pin("cpu", slot=2)
-        self.pool.note_holds("a", self.cpu, [(0, "k1"), (1, "k2")])
-        self.assertEqual(self.pool.holds[("cpu", 2)], {"k1", "k2"})
+        self.pool.holds.note("a", self.cpu, [(0, "k1"), (1, "k2")])
+        self.assertEqual(self.pool.holds.slots[("cpu", 2)], {"k1", "k2"})
 
     def test_records_nothing_for_a_slot_it_does_not_know(self):
         self.pool.pins["a"] = pin("cpu", slot=None)
-        self.pool.note_holds("a", self.cpu, [(0, "k1")])
-        self.assertEqual(self.pool.holds, {})
+        self.pool.holds.note("a", self.cpu, [(0, "k1")])
+        self.assertEqual(self.pool.holds.slots, {})
 
     def test_a_later_request_replaces_what_the_slot_held(self):
         self.pool.pins["a"] = pin("cpu", slot=2)
-        self.pool.note_holds("a", self.cpu, [(0, "k1")])
-        self.pool.note_holds("a", self.cpu, [(0, "k9")])
-        self.assertEqual(self.pool.holds[("cpu", 2)], {"k9"})
+        self.pool.holds.note("a", self.cpu, [(0, "k1")])
+        self.pool.holds.note("a", self.cpu, [(0, "k9")])
+        self.assertEqual(self.pool.holds.slots[("cpu", 2)], {"k9"})
 
 
 class WhichSlotReadIt(unittest.TestCase):
@@ -97,21 +97,21 @@ class WhichSlotReadIt(unittest.TestCase):
                                       {"id": 1, "busy": False, "phase": "idle"}])
 
     def test_it_takes_a_slot_that_is_free(self):
-        self.assertEqual(self.pool.pick_slot(self.cpu, "a"), 1)
+        self.assertEqual(self.pool.slots.pick_slot(self.cpu, "a"), 1)
 
     def test_it_keeps_the_slot_this_conversation_already_has(self):
         """Reading there extends the cache instead of starting again."""
         self.pool.pins["a"] = pin("cpu1_0", slot=0)
-        self.assertEqual(self.pool.pick_slot(self.cpu, "a"), 0)
+        self.assertEqual(self.pool.slots.pick_slot(self.cpu, "a"), 0)
 
     def test_it_ignores_a_slot_held_on_another_backend(self):
         self.pool.pins["a"] = pin("elsewhere", slot=0)
-        self.assertEqual(self.pool.pick_slot(self.cpu, "a"), 1)
+        self.assertEqual(self.pool.slots.pick_slot(self.cpu, "a"), 1)
 
     def test_it_falls_back_to_the_first_slot(self):
         """Nothing polled yet, or every slot busy. The backend queues it."""
         self.cpu["slots_detail"] = []
-        self.assertEqual(self.pool.pick_slot(self.cpu, "a"), 0)
+        self.assertEqual(self.pool.slots.pick_slot(self.cpu, "a"), 0)
 
     def test_the_read_pass_names_no_slot_of_its_own(self):
         """Which slot to read into is the turn's to decide, and it adds the
@@ -127,16 +127,16 @@ class HowFarInASlotHolds(unittest.TestCase):
     def test_status_names_the_deepest_cut_each_slot_holds(self):
         pool = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0}], watch=False)
         cpu = pool.backends[0]
-        pool._take(cpu, "conv1", tokens=500)
-        pool.note_slot("conv1", 2)
-        pool.note_holds("conv1", cpu, [(-1, "sys"), (0, "m0"), (3, "m3")])
+        pool.slots.take(cpu, "conv1", tokens=500)
+        pool.slots.note_slot("conv1", 2)
+        pool.holds.note("conv1", cpu, [(-1, "sys"), (0, "m0"), (3, "m3")])
         held = pool.status()["slots_hold"]
         self.assertEqual(held, [{"backend": "cpu", "slot": 2, "cuts": 3, "through": 3}])
 
     def test_a_slot_holding_only_the_system_prompt_says_so(self):
         pool = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0}], watch=False)
         cpu = pool.backends[0]
-        pool._take(cpu, "conv1", tokens=500)
-        pool.note_slot("conv1", 0)
-        pool.note_holds("conv1", cpu, [(-1, "sys")])
+        pool.slots.take(cpu, "conv1", tokens=500)
+        pool.slots.note_slot("conv1", 0)
+        pool.holds.note("conv1", cpu, [(-1, "sys")])
         self.assertEqual(pool.status()["slots_hold"][0]["through"], -1)

@@ -26,7 +26,7 @@ class AReaderThatMayNotGenerateIsFreedForTheWait(unittest.TestCase):
         for be in self.pool.backends:
             be.update(up=True, slots=1, n_ctx=150000)
         self.pool.pins["a"] = dict(pin("cpu", slot=0, inflight=True), using=0)
-        self.pool.turns["a"] = 1           # the turn is open
+        self.pool.waiting.turns["a"] = 1           # the turn is open
         self.cpu["busy"] = 1               # the read holds it
         self.gpu["busy"] = 1               # another turn generates
         self.removed = []
@@ -66,7 +66,7 @@ class AReaderThatMayNotGenerateIsFreedForTheWait(unittest.TestCase):
 
     def test_another_conversation_reads_in_the_slot_during_the_wait(self):
         self.wait_for_the_line()
-        self.assertEqual(self.pool.pick_slot(self.cpu, "b"), 0)
+        self.assertEqual(self.pool.slots.pick_slot(self.cpu, "b"), 0)
 
     def test_the_waiting_pin_claims_no_slot_on_the_reader(self):
         self.wait_for_the_line()
@@ -124,7 +124,7 @@ class AReaderThatMayNotGenerateIsFreedForTheWait(unittest.TestCase):
         self.pool.tuning = replace(self.pool.tuning, generate_patience=0.5)
         self.wait_for_the_line()
         with self.pool.cv:
-            self.pool._take(self.cpu, "b", tokens=10)  # the next read
+            self.pool.slots.take(self.cpu, "b", tokens=10)  # the next read
         self.hand.join(10)
         self.assertIsInstance(self.got[0], router.Overloaded)
         self.assertTrue(self.got[0].reader_released)

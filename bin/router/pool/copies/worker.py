@@ -93,7 +93,7 @@ class ParkWorker:
             finally:
                 # Whatever happened above. claim_turn has no deadline, so a
                 # lost ticket wedges the conversation until a restart.
-                self.pool.finish_turn(conv, ticket)
+                self.pool.waiting.finish_turn(conv, ticket)
                 self.jobs.task_done()
 
     def drain(self, timeout=30.0):

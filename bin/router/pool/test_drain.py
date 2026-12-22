@@ -34,12 +34,22 @@ class DrainABackend(unittest.TestCase):
 
     def test_a_draining_backend_takes_no_new_work(self):
         self.pool.drain("gpu")
-        self.assertFalse(self.pool._usable(self.gpu, 1000))
-        self.assertTrue(self.pool._usable(self.cpu, 1000))
+        self.assertFalse(self.pool.slots.usable(self.gpu, 1000))
+        self.assertTrue(self.pool.slots.usable(self.cpu, 1000))
 
     def test_work_goes_to_the_other_backend_while_it_drains(self):
         self.pool.drain("gpu")
-        self.assertEqual(self.pool.acquire("a", 1000)[0]["name"], "cpu")
+        self.assertEqual(self.pool.readers.acquire("a", 1000)[0]["name"], "cpu")
+
+    def test_a_turn_waits_for_a_backend_that_restarts(self):
+        """A drain is a restart, so the backend is down for a while and comes
+        back. Refused then, the turn is a 503 for nothing."""
+        for be in self.pool.backends:
+            be.update(up=False, draining=True)
+        asked = []
+        self.assertIsNone(self.pool.readers.acquire(
+            "a", 100, alive=lambda: asked.append("alive")))
+        self.assertEqual(asked, ["alive"], "it was refused, not left waiting")
 
     def test_draining_parks_what_it_holds(self):
         self.pool.pins["a"] = pin("gpu", slot=0)
@@ -66,7 +76,7 @@ class DrainABackend(unittest.TestCase):
     def test_resuming_puts_it_back_in_service(self):
         self.pool.drain("gpu")
         self.assertTrue(self.pool.resume("gpu"))
-        self.assertTrue(self.pool._usable(self.gpu, 1000))
+        self.assertTrue(self.pool.slots.usable(self.gpu, 1000))
 
     def test_an_unknown_backend_cannot_be_drained(self):
         self.assertIsNone(self.pool.drain("nope"))
@@ -74,7 +84,7 @@ class DrainABackend(unittest.TestCase):
 
     def test_it_waits_for_work_in_flight_to_finish(self):
         """A request already running must be allowed to end."""
-        self.pool._take(self.gpu, "a", tokens=10)          # gpu busy = 1
+        self.pool.slots.take(self.gpu, "a", tokens=10)          # gpu busy = 1
         done = threading.Event()
 
         def drain():
@@ -83,11 +93,11 @@ class DrainABackend(unittest.TestCase):
 
         threading.Thread(target=drain, daemon=True).start()
         self.assertFalse(done.wait(0.3))                   # still waiting
-        self.pool.release(self.gpu, "a")
+        self.pool.slots.release(self.gpu, "a")
         self.assertTrue(done.wait(3.0))
 
     def test_it_gives_up_waiting_rather_than_hanging(self):
-        self.pool._take(self.gpu, "a", tokens=10)
+        self.pool.slots.take(self.gpu, "a", tokens=10)
         report = self.pool.drain("gpu", deadline=0.2)
         self.assertFalse(report["quiet"])
 

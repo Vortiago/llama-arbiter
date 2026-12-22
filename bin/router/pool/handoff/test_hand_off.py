@@ -173,7 +173,7 @@ class HandOff(unittest.TestCase):
             for _ in range(200):
                 if self.cpu["busy"] == 0:
                     with self.pool.cv:
-                        seen["slot"] = self.pool.pick_slot(self.cpu, "b")
+                        seen["slot"] = self.pool.slots.pick_slot(self.cpu, "b")
                         seen["inflight"] = self.pool.pins["a"]["inflight"]
                     freed.set()
                     break
@@ -249,7 +249,7 @@ class HandOff(unittest.TestCase):
 
     def test_it_shows_up_in_the_dashboard_feed(self):
         self.go(self.mover())
-        self.assertEqual(self.pool.recent[0]["did"], "moved")
+        self.assertEqual(self.pool.dashboard.files[0]["did"], "moved")
 
     def test_a_generator_that_also_reads_takes_the_turn(self):
         """Read on a cpu, generated on the gpu, though the gpu reads too."""

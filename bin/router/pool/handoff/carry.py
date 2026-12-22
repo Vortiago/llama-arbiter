@@ -135,7 +135,7 @@ class Carry:
                 return False               # nothing to wait on yet; try again
             self._let_go_of_read(record)
             self.source["busy"] -= 1       # the reader takes the next prompt
-            pool.flow.note(self.conv, "generate-queue")
+            pool.dashboard.flow.note(self.conv, "generate-queue")
             pool.cv.notify_all()
         return True
 
@@ -174,7 +174,7 @@ class Carry:
             if got is None:
                 self._let_go_for_the_wait()
             self.source["busy"] -= 1       # the reader takes the next prompt
-            pool.flow.note(self.conv, "generate-queue")
+            pool.dashboard.flow.note(self.conv, "generate-queue")
             pool.cv.notify_all()
         self._settle_for_the_wait()
         return got
@@ -259,16 +259,16 @@ class Carry:
             target["handed"].discard(slot)
             record = pool.pins.get(conv)
             if record:
-                pool.end_claims(target, slot, conv)
+                pool.slots.end_claims(target, slot, conv)
                 record["backend"] = target["name"]
                 record["slot"] = slot
                 # Both: `slot` is where the cache is, `using` is what this
-                # turn was handed. _turn_slots answers from `using`, so
+                # turn was handed. Slots._turn_slots answers from `using`, so
                 # without it a carried turn is invisible to the next chooser.
                 record["using"] = slot
                 record["inflight"] = True
-            pool.note_file("moved", conv, target, slot, self.size)
-            pool.flow.note(conv, "generate", target["name"], slot)
+            pool.dashboard.note_file("moved", conv, target, slot, self.size)
+            pool.dashboard.flow.note(conv, "generate", target["name"], slot)
             pool.cv.notify_all()
         pool.events.write("migrate", conv=short_key(conv),
                           src=self.source["name"], dst=target["name"],

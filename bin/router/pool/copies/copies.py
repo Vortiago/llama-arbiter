@@ -183,7 +183,7 @@ class Copies:
             record["bytes"] = saved.written
             record["parked_at"] = time.time()
             record["parked_turn"] = saved.turn       # for copy_is_current
-            self.pool.note_file("parked", conv, be, slot, saved.written)
+            self.pool.dashboard.note_file("parked", conv, be, slot, saved.written)
         elif not saved.refused and mine:
             record["parked"] = None
             record["bytes"] = 0
@@ -234,7 +234,7 @@ class Copies:
                 record["backend"] = be["name"]
                 record["slot"] = target_slot
             note_bytes = record.get("bytes", 0) if record else 0
-            pool.note_file("recalled", conv, be, target_slot, note_bytes)
+            pool.dashboard.note_file("recalled", conv, be, target_slot, note_bytes)
         pool.store.settle(name)
         pool.events.write("recall", conv=short_key(conv), backend=be["name"],
                      slot=target_slot, ok=True, bytes=note_bytes,

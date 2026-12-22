@@ -248,9 +248,9 @@ class ATurnThatLosesItsClientTakesNoSlot(unittest.TestCase):
 
     def test_a_client_that_goes_while_it_queues_takes_no_slot(self):
         pool = one_backend()
-        ahead = pool.begin_wait("conv", 10)
-        pool.claim_turn("conv", ahead)          # the turn ahead holds it
-        pool.end_wait(ahead)
+        ahead = pool.waiting.begin("conv", 10)
+        pool.waiting.claim_turn("conv", ahead)          # the turn ahead holds it
+        pool.waiting.end(ahead)
 
         client = FakeClient(alive=False)
         pool.turn(router.Ask("/v1/chat/completions", prompt(10), "conv"),
@@ -263,9 +263,9 @@ class ATurnThatLosesItsClientTakesNoSlot(unittest.TestCase):
         """The log must say the client left, not that no backend can
         serve: the second sends the reader looking for a fault."""
         pool = one_backend()
-        ahead = pool.begin_wait("conv", 10)
-        pool.claim_turn("conv", ahead)
-        pool.end_wait(ahead)
+        ahead = pool.waiting.begin("conv", 10)
+        pool.waiting.claim_turn("conv", ahead)
+        pool.waiting.end(ahead)
 
         client = FakeClient(alive=False)
         pool.turn(router.Ask("/v1/chat/completions", prompt(10), "conv"),
@@ -278,14 +278,14 @@ class ATurnThatLosesItsClientTakesNoSlot(unittest.TestCase):
         """finish_turn matches on the ticket, so a turn that gave up waiting
         must not end the turn that is running."""
         pool = one_backend()
-        ahead = pool.begin_wait("conv", 10)
-        pool.claim_turn("conv", ahead)
-        pool.end_wait(ahead)
+        ahead = pool.waiting.begin("conv", 10)
+        pool.waiting.claim_turn("conv", ahead)
+        pool.waiting.end(ahead)
 
         pool.turn(router.Ask("/v1/chat/completions", prompt(10), "conv"),
                   FakeClient(alive=False))
 
-        self.assertEqual(pool.turns.get("conv"), ahead)
+        self.assertEqual(pool.waiting.turns.get("conv"), ahead)
 
 
 class ATurnRunsToTheEndAndPutsEverythingBack(unittest.TestCase):
@@ -317,15 +317,15 @@ class ATurnRunsToTheEndAndPutsEverythingBack(unittest.TestCase):
                   FakeClient())
 
         self.assertEqual(pool.backends[0]["busy"], 0)
-        self.assertNotIn("c1", pool.turns)
+        self.assertNotIn("c1", pool.waiting.turns)
 
     def test_the_turn_is_written_down(self):
         pool = one_backend()
         pool.turn(router.Ask("/v1/chat/completions", prompt(10), "c1"),
                   FakeClient())
 
-        self.assertEqual(len(pool.recent_requests), 1)
-        self.assertEqual(pool.recent_requests[0]["started"], "cold")
+        self.assertEqual(len(pool.dashboard.requests), 1)
+        self.assertEqual(pool.dashboard.requests[0]["started"], "cold")
 
 
 class ATurnWritesDownWhatTheClientSent(unittest.TestCase):
@@ -480,7 +480,7 @@ class ACopyBeatsAnOpening(unittest.TestCase):
         pool.turn(router.Ask("/v1/chat/completions", body, "c1"), FakeClient())
 
         self.assertEqual(pool.link.ops(), ["restore"])
-        self.assertEqual(pool.recent_requests[0]["started"], "recalled")
+        self.assertEqual(pool.dashboard.requests[0]["started"], "recalled")
 
     def test_a_turn_with_no_copy_loads_the_opening_it_shares(self):
         pool = one_backend()
@@ -491,7 +491,7 @@ class ACopyBeatsAnOpening(unittest.TestCase):
         pool.turn(router.Ask("/v1/chat/completions", body, "c1"), FakeClient())
 
         self.assertEqual(pool.link.ops(), ["restore"])
-        self.assertEqual(pool.recent_requests[0]["started"], "saved prompt")
+        self.assertEqual(pool.dashboard.requests[0]["started"], "saved prompt")
 
 
 class AWaitForAnOpeningWatchesTheClient(unittest.TestCase):
@@ -544,7 +544,7 @@ class AClientThatGoesMidReadLeavesItsCacheOnDisk(unittest.TestCase):
                   FakeClient())
 
         self.assertEqual(pool.backends[0]["busy"], 0)
-        self.assertNotIn("c1", pool.turns)
+        self.assertNotIn("c1", pool.waiting.turns)
 
 
 class ATurnWithNowhereToGenerateStopsAfterTheRead(unittest.TestCase):
@@ -559,7 +559,7 @@ class ATurnWithNowhereToGenerateStopsAfterTheRead(unittest.TestCase):
         pool.turn(router.Ask("/v1/chat/completions", prompt(10), "c1"), client)
 
         self.assertEqual(client.relayed, [])
-        self.assertNotIn("c1", pool.turns)
+        self.assertNotIn("c1", pool.waiting.turns)
 
 
 class APrefillSlotIsNeverLeftHeld(unittest.TestCase):
@@ -569,7 +569,7 @@ class APrefillSlotIsNeverLeftHeld(unittest.TestCase):
 
     def test_giving_up_before_the_handoff_says_the_client_went(self):
         pool = reader_only()
-        pool.acquire("c1", 10)             # the prefiller is held from here
+        pool.readers.acquire("c1", 10)             # the prefiller is held from here
         self.assertEqual(pool.backends[0]["busy"], 1)
 
         with self.assertRaises(router.Gone):
@@ -919,13 +919,13 @@ class AClaimIsNeverLeftBehind(unittest.TestCase):
         def boom(*a, **kw):
             raise RuntimeError("the pool fell over")
 
-        pool.acquire = boom
+        pool.readers.acquire = boom
         with self.assertRaises(RuntimeError):
             pool.turn(router.Ask("/v1/chat/completions",
                                  prompt(10),
                                  "c1"), FakeClient())
 
-        self.assertNotIn("c1", pool.turns,
+        self.assertNotIn("c1", pool.waiting.turns,
                          "the conversation is claimed by a turn that is gone")
 
     def test_a_stream_already_open_is_stopped_on_the_way_out(self):
@@ -937,14 +937,14 @@ class AClaimIsNeverLeftBehind(unittest.TestCase):
         def boom(*a, **kw):
             raise RuntimeError("the pool fell over")
 
-        pool.acquire = boom
+        pool.readers.acquire = boom
         client = FakeClient()
         with self.assertRaises(RuntimeError):
             pool.turn(router.Ask("/v1/chat/completions",
                                  prompt(10, stream=True), "c1"), client)
 
         self.assertIn("settle", client.did, "the keep-alive was left running")
-        self.assertNotIn("c1", pool.flow.live,
+        self.assertNotIn("c1", pool.dashboard.flow.live,
                          "the board still shows a turn that is gone")
 
 
@@ -1055,7 +1055,7 @@ class ARequestEventCarriesTheNumbers(unittest.TestCase):
 class TheWaitReasonIsSnapshotted(unittest.TestCase):
     """A turn that had no slot says why, and one served at once says nothing.
 
-    The reason is taken while the turn is still in the queue. `_take` points
+    The reason is taken while the turn is still in the queue. `Slots.take` points
     the record at the backend that just took the request, so classified after
     acquire every served conversation reads `pinned` and `turn`/`big` are
     unreachable."""
@@ -1112,9 +1112,9 @@ class TheWaitReasonIsSnapshotted(unittest.TestCase):
         pool = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0}],
                          events=self.log)
         pool.backends[0].update(up=True, n_ctx=150000)
-        ahead = pool.begin_wait("c1", 10)
-        pool.claim_turn("c1", ahead)             # the turn ahead holds it
-        pool.end_wait(ahead)
+        ahead = pool.waiting.begin("c1", 10)
+        pool.waiting.claim_turn("c1", ahead)             # the turn ahead holds it
+        pool.waiting.end(ahead)
         client = FakeClient()
 
         turn = threading.Thread(
@@ -1126,7 +1126,7 @@ class TheWaitReasonIsSnapshotted(unittest.TestCase):
         # claim_turn asks alive() once per pass of its wait.
         self.assertTrue(client.asked.wait(10), "the turn never queued")
 
-        pool.finish_turn("c1", ahead)            # the turn ahead ends
+        pool.waiting.finish_turn("c1", ahead)            # the turn ahead ends
         turn.join(10)
 
         self.assertEqual(client.relayed, [("cpu", "c1")])
@@ -1202,7 +1202,7 @@ class ANonDictTimingsObjectIsTolerated(unittest.TestCase):
 
         pool.turn(router.Ask("/v1/chat/completions", prompt(10), "c1"), client)
 
-        self.assertEqual(len(pool.recent_requests), 1)
+        self.assertEqual(len(pool.dashboard.requests), 1)
 
     def test_a_read_pass_with_non_dict_timings_still_serves(self):
         pool = one_backend(link=TurnLink(reading={"timings": ["oops"]}))
@@ -1211,7 +1211,7 @@ class ANonDictTimingsObjectIsTolerated(unittest.TestCase):
         pool.turn(router.Ask("/v1/chat/completions", prompt(10), "c1"), client)
 
         self.assertEqual(client.relayed, [("cpu", "c1")])
-        self.assertEqual(len(pool.recent_requests), 1)
+        self.assertEqual(len(pool.dashboard.requests), 1)
 
 
 class ACpuGeneratesOnlyTypedTurns(unittest.TestCase):
@@ -1318,7 +1318,7 @@ class ACpuGeneratesOnlyTypedTurns(unittest.TestCase):
         self.assertEqual(pool.status()["waiting_to_generate"], 1,
                          "the wait was never counted")
         with pool.cv:
-            owed = pool._owed(gpu, "new", 10, "/v1/chat/completions")
+            owed = pool.readers._owed(gpu, "new", 10, "/v1/chat/completions")
         self.assertTrue(owed, "a read would land on the generator it waits for")
         done.append(True)
         with pool.cv:
@@ -1359,9 +1359,9 @@ class ACpuGeneratesOnlyTypedTurns(unittest.TestCase):
         self.assertEqual(cpu["busy"], 0, "the cpu slot was not given back")
         self.assertFalse(pool.pins["c1"]["inflight"],
                          "the pin still claims its read slot")
-        self.assertIsNotNone(pool.pick_slot(cpu, "asker"),
+        self.assertIsNotNone(pool.slots.pick_slot(cpu, "asker"),
                              "the freed cpu slot was not handed out")
-        typed = pool.acquire("asker", 10, path=router.SYSTEMONE)
+        typed = pool.readers.acquire("asker", 10, path=router.SYSTEMONE)
         self.assertTrue(typed, "a typed turn could not read on the cpu")
         self.assertIs(typed[0], cpu, "the typed turn did not take the cpu")
 
@@ -1440,17 +1440,17 @@ class ATurnThatCannotBeCarriedReadsWhereItGenerates(unittest.TestCase):
 
     def test_a_chat_with_no_conversation_reads_on_the_gpu(self):
         pool, cpu, gpu = self.pair()
-        got = pool.acquire(None, 10, path="/v1/chat/completions")
+        got = pool.readers.acquire(None, 10, path="/v1/chat/completions")
         self.assertIs(got[0], gpu, "it was read where it cannot be answered")
 
     def test_a_chat_with_a_conversation_still_reads_on_the_cpu(self):
         pool, cpu, gpu = self.pair()
-        got = pool.acquire("c1", 10, path="/v1/chat/completions")
+        got = pool.readers.acquire("c1", 10, path="/v1/chat/completions")
         self.assertIs(got[0], cpu)
 
     def test_a_typed_turn_with_no_conversation_reads_on_the_cpu(self):
         pool, cpu, gpu = self.pair()
-        got = pool.acquire(None, 10, path=router.SYSTEMONE)
+        got = pool.readers.acquire(None, 10, path=router.SYSTEMONE)
         self.assertIs(got[0], cpu)
 
     def test_with_the_gpu_draining_it_waits_and_never_takes_the_cpu(self):
@@ -1462,7 +1462,7 @@ class ATurnThatCannotBeCarriedReadsWhereItGenerates(unittest.TestCase):
             asked.append(None)
             return len(asked) < 2
 
-        self.assertIsNone(pool.acquire(None, 10, alive,
+        self.assertIsNone(pool.readers.acquire(None, 10, alive,
                                        path="/v1/chat/completions"))
         self.assertEqual(cpu["busy"], 0, "it took the cpu")
 
@@ -1485,10 +1485,10 @@ class ATurnWithNoConversationIsCarriedUnderAOnceKey(unittest.TestCase):
 
     def test_a_split_table_needs_a_carry_key(self):
         pool, gen, pre = self.split()
-        self.assertTrue(pool.needs_carry_key("/v1/responses"))
+        self.assertTrue(pool.readers.needs_carry_key("/v1/responses"))
 
     def test_a_backend_that_reads_and_generates_needs_none(self):
-        self.assertFalse(one_backend().needs_carry_key("/v1/responses"))
+        self.assertFalse(one_backend().readers.needs_carry_key("/v1/responses"))
 
     def test_it_is_read_on_the_reader_and_answered_on_the_generator(self):
         pool, gen, pre = self.split()
@@ -1534,11 +1534,11 @@ class ATurnIsSizedByWhereItCanBeGenerated(unittest.TestCase):
         """The turn waits for a generator that restarts, so its ctx counts."""
         pool, gpu, cpu = self.pair()
         gpu.update(up=False, n_ctx=150000)
-        self.assertEqual(pool.largest("/v1/chat/completions"), 150000)
+        self.assertEqual(pool.readers.largest("/v1/chat/completions"), 150000)
 
     def test_a_typed_turn_is_sized_by_the_cpu_that_answers_it(self):
         pool, gpu, cpu = self.pair()
-        self.assertEqual(pool.largest(router.SYSTEMONE), 150000)
+        self.assertEqual(pool.readers.largest(router.SYSTEMONE), 150000)
 
 
 class AWaitForAGeneratorHasADeadline(unittest.TestCase):
@@ -1600,7 +1600,7 @@ class AWaitForAGeneratorHasADeadline(unittest.TestCase):
         self.assertEqual(client.relayed, [])
         self.assertEqual(cpu["busy"], 0)
         self.assertEqual(gpu["busy"], 0)
-        self.assertNotIn("c1", pool.turns)
+        self.assertNotIn("c1", pool.waiting.turns)
         self.assertFalse(pool.pins["c1"]["inflight"])
         self.assertTrue(pool.pins["c1"]["parked"], "the read was not kept")
 
@@ -1656,7 +1656,7 @@ class AFaultInTheWaitGivesTheReaderBackOnce(unittest.TestCase):
         self.assertEqual([code for code, _ in client.failed], [502])
         self.assertEqual(cpu["busy"], 0)
         self.assertEqual(gpu["busy"], 1)
-        self.assertNotIn("c1", pool.turns)
+        self.assertNotIn("c1", pool.waiting.turns)
         self.assertFalse(pool.pins["c1"]["inflight"])
 
     def test_a_fault_while_no_generator_is_up_is_counted_once(self):
@@ -1736,7 +1736,7 @@ class ASlotGivenBackIsNotSavedAgain(unittest.TestCase):
         self.assertEqual(len(saves), 1,
                          "a slot given back was saved under its name")
         self.assertEqual(cpu["busy"], 0)
-        self.assertNotIn("c1", pool.turns)
+        self.assertNotIn("c1", pool.waiting.turns)
 
 
 if __name__ == "__main__":

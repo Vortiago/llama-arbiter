@@ -41,7 +41,7 @@ class Openings:
         opening was loaded."""
         pool = self.pool
         with pool.cv:
-            if pool.has_cache(conv):
+            if pool.slots.has_cache(conv):
                 return False       # its own cache is better
             saved = self.files
             stored = deepest_shared(cuts, saved) if cuts else None
@@ -88,7 +88,7 @@ class Openings:
                 if plan[0] == "start":
                     self.building[plan[1]] = time.time()
             if cuts:
-                pool.note_choice(conv, cuts, stored,
+                pool.holds.note_choice(conv, cuts, stored,
                                  shelf_of(saved[stored[1]]) if stored else None,
                                  plan[0] if plan else None)
                 if plan is None:
@@ -167,7 +167,7 @@ class Openings:
             self.files.move_to_end(key)
             self.sizes[key] = written
             self.starts[key] = (anchor, len(text))
-            pool.note_file("kept opening", key, be, slot, written)
+            pool.dashboard.note_file("kept opening", key, be, slot, written)
             dropped = trim_openings(self.files, self.sizes,
                                     keep=set(self.building),
                                     budget=pool.tuning.block_budget)
@@ -226,7 +226,7 @@ class Openings:
             self.files[key] = name
             self.files.move_to_end(key)      # just read, so the newest
             self.sizes[key] = written
-            pool.note_file("kept opening", key, be, slot, written)
+            pool.dashboard.note_file("kept opening", key, be, slot, written)
             # `building` has no file to count yet.
             dropped = trim_openings(self.files, self.sizes,
                                     keep=set(self.building),
@@ -285,7 +285,7 @@ class Openings:
                 self.files.move_to_end(key)  # in use, so keep it longest
                 shelf = shelf_of(self.files[key])
             self.loads[key] = self.loads.get(key, 0) + 1
-            pool.note_file("loaded opening", key, be, slot, read)
+            pool.dashboard.note_file("loaded opening", key, be, slot, read)
             loads = self.loads[key]
         self.save_openings()      # a load earns an opening its place
         pool.events.write("load", key=short_key(key), shelf=shelf,

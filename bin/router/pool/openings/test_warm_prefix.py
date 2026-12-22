@@ -2,7 +2,7 @@
 import unittest
 
 import router
-from router.testing import FakeLink, SANDBOX, linked, make_pool, pin
+from router.testing import FakeLink, SANDBOX, Said, linked, make_pool, pin
 from .prefix_case import PrefixCase
 
 
@@ -112,11 +112,11 @@ class WarmPrefix(PrefixCase, unittest.TestCase):
         real traffic. It is still found, because it is what the choice event
         measures the fork question with, but nothing reads it."""
         self.pool.openings.files["k1"] = "base-k1.park"
-        self.pool.holds[("cpu", 0)] = {"k1", "k2"}
+        self.pool.holds.slots[("cpu", 0)] = {"k1", "k2"}
         post = linked(self.pool, self.talker())
         self.warm(post, cuts=self.CUTS)
         self.assertEqual(self.paths(post), ["restore"])
-        self.assertEqual(self.pool.choices["new"]["shared"], 1,
+        self.assertEqual(self.pool.holds.choices["new"]["shared"], 1,
                          "the fork is still seen, only not acted on")
 
     def test_it_measures_a_fork_against_a_parked_parent(self):
@@ -126,15 +126,15 @@ class WarmPrefix(PrefixCase, unittest.TestCase):
         self.pool.pins["parent"] = pin("cpu", slot=None, parked="parent.park")
         self.pool.pins["parent"]["holds"] = {"k1", "k2", "k3"}
         self.warm(self.talker(), cuts=self.CUTS)
-        self.assertIsNone(self.pool.choices["new"]["shared"],
+        self.assertIsNone(self.pool.holds.choices["new"]["shared"],
                           "no slot holds it, which is the point")
-        self.assertEqual(self.pool.choices["new"]["copied"], 2)
+        self.assertEqual(self.pool.holds.choices["new"]["copied"], 2)
 
     def test_a_conversation_is_not_measured_against_its_own_copy(self):
         self.pool.pins["new"]["parked"] = None
         self.pool.pins["new"]["holds"] = {"k1", "k2", "k3"}
         self.warm(self.talker(), cuts=self.CUTS)
-        self.assertIsNone(self.pool.choices["new"]["copied"])
+        self.assertIsNone(self.pool.holds.choices["new"]["copied"])
 
     def test_does_nothing_without_a_cut(self):
         post = linked(self.pool, self.talker())
@@ -196,7 +196,7 @@ class WhatTheCachesDecided(unittest.TestCase):
 
     def test_it_reports_what_each_slot_holds(self):
         self.pool.pins["a"] = pin("cpu1_1", slot=0)
-        self.pool.note_holds("a", self.cpu, [(0, "k1"), (1, "k2"), (2, "k3")])
+        self.pool.holds.note("a", self.cpu, [(0, "k1"), (1, "k2"), (2, "k3")])
         held = self.pool.status()["slots_hold"]
         self.assertEqual(held, [{"backend": "cpu1_1", "slot": 0, "cuts": 3, "through": 2}])
 
@@ -210,14 +210,14 @@ class WhatTheCachesDecided(unittest.TestCase):
         post = linked(self.pool, FakeLink())
         self.pool.openings.warm_prefix("new", [(0, "k1"), (1, "k2")], [], "", [],
                               self.cpu, 1, "/v1/chat/completions")
-        chose = self.pool.choices.get("new")
+        chose = self.pool.holds.choices.get("new")
         self.assertEqual(chose["cuts"], 2)
         self.assertEqual(chose["stored"], 0, "it loaded the system prompt")
         self.assertIsNone(chose["shared"], "nothing else held a deeper cut")
 
     def test_it_records_a_deeper_cut_when_a_slot_holds_one(self):
         self.pool.openings.files["k1"] = "base-k1.park"
-        self.pool.holds[("cpu1_1", 0)] = {"k1", "k2"}
+        self.pool.holds.slots[("cpu1_1", 0)] = {"k1", "k2"}
         self.pool.pins["new"] = pin("cpu1_1", slot=None, inflight=True)
         # The plan here is "load", which restores through the link. Without a
         # stand-in that is a real POST to http://cpu, swallowed by
@@ -226,4 +226,15 @@ class WhatTheCachesDecided(unittest.TestCase):
         linked(self.pool, FakeLink())
         self.pool.openings.warm_prefix("new", [(0, "k1"), (1, "k2")], [{}, {}], "", [],
                               self.cpu, 1, "/v1/chat/completions")
-        self.assertEqual(self.pool.choices["new"]["shared"], 1)
+        self.assertEqual(self.pool.holds.choices["new"]["shared"], 1)
+
+    def test_a_fork_is_logged_once_a_depth(self):
+        """The same request comes each turn, and is the same fork."""
+        self.pool.events = Said()
+        self.pool.pins["parent"] = pin("cpu1_1", slot=0)
+        self.pool.holds.slots[("cpu1_1", 0)] = {"k1", "k2", "k3"}
+        for cuts in (["k1", "k2"], ["k1", "k2"], ["k1", "k2", "k3"]):
+            self.pool.holds.note_choice("new", list(enumerate(cuts)), None,
+                                        None, "read")
+        self.assertEqual([row["depth"] for row in self.pool.events.of("fork")],
+                         [1, 2])

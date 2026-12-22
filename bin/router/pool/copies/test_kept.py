@@ -20,7 +20,7 @@ class AParkedCopyKeepsItsSize(unittest.TestCase):
         pool.pins["c"] = {"backend": "cpu", "slot": 0, "parked": "c.park",
                           "bytes": 2_587_862_136, "turns": 1,
                           "inflight": False, "last": 0, "tokens": 10}
-        pool._take(pool.backends[0], "c", tokens=20)
+        pool.slots.take(pool.backends[0], "c", tokens=20)
         self.assertEqual(pool.pins["c"]["parked"], "c.park")
         self.assertEqual(pool.pins["c"]["bytes"], 2_587_862_136)
 

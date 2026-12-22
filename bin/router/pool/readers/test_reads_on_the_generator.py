@@ -44,7 +44,7 @@ class AReadOnTheGeneratorEndsBeforeItIsNeeded(unittest.TestCase):
                                "prompt": left}]
 
     def reader(self, conv, tokens):
-        return self.pool.acquire(conv, tokens)[0]["name"]
+        return self.pool.readers.acquire(conv, tokens)[0]["name"]
 
     def test_with_nothing_in_flight_a_long_read_takes_the_gpu(self):
         self.assertEqual(self.reader("new", 100000), "gpu")
@@ -59,7 +59,7 @@ class AReadOnTheGeneratorEndsBeforeItIsNeeded(unittest.TestCase):
         it never needs the gpu to generate. Counted as one that does, it kept
         the gpu idle while typed calls queued for the cpus."""
         self.reading_on(self.cpu, "x", 500)
-        self.pool.note_stage("x", "prefill", "cpu", 0, "typed", stays=True)
+        self.pool.dashboard.note_stage("x", "prefill", "cpu", 0, "typed", stays=True)
         self.assertEqual(self.reader("new", 100000), "gpu")
 
     def test_a_short_read_still_takes_the_gpu(self):
@@ -73,7 +73,7 @@ class AReadOnTheGeneratorEndsBeforeItIsNeeded(unittest.TestCase):
 
     def test_a_turn_whose_cache_is_in_the_slot_goes_first(self):
         self.pool.pins["warm"] = pin("gpu", slot=0)
-        self.pool.begin_wait("warm", 1000)
+        self.pool.waiting.begin("warm", 1000)
         self.assertNotEqual(self.reader("new", 10), "gpu")
 
     def test_a_parked_copy_still_holds_its_warm_slot(self):
@@ -81,7 +81,7 @@ class AReadOnTheGeneratorEndsBeforeItIsNeeded(unittest.TestCase):
         so a waiter with both still holds the generator. Guarding on `parked`
         would read a warm reuse as a disk recall."""
         self.pool.pins["warm"] = pin("gpu", slot=0, parked="warm.park")
-        self.pool.begin_wait("warm", 1000)
+        self.pool.waiting.begin("warm", 1000)
         self.assertNotEqual(self.reader("new", 10), "gpu")
 
     def test_a_waiter_too_big_for_the_generator_holds_nothing(self):
@@ -89,7 +89,7 @@ class AReadOnTheGeneratorEndsBeforeItIsNeeded(unittest.TestCase):
         it must not keep the generator idle while a read waits for it."""
         self.pool.pins["warm"] = pin("gpu", slot=0)
         self.gpu["n_ctx"] = 500
-        self.pool.begin_wait("warm", 100000)
+        self.pool.waiting.begin("warm", 100000)
         self.assertEqual(self.reader("new", 10), "gpu")
 
     def test_its_own_cache_in_the_slot_is_read_there_whatever_reads(self):
@@ -128,7 +128,7 @@ class AReadOnTheGeneratorEndsBeforeItIsNeeded(unittest.TestCase):
     def test_a_turn_not_yet_reading_counts_by_its_estimate(self):
         """Between the claim and the first poll that shows it reading, the
         estimate is all there is. 1,000 tokens on a cpu is 20 s."""
-        self.pool._take(self.cpu, "x", tokens=1000)
+        self.pool.slots.take(self.cpu, "x", tokens=1000)
         self.assertEqual(self.reader("new", 100000), "cpu2")
         self.assertEqual(self.reader("short", 1000), "gpu")
 
@@ -165,7 +165,7 @@ class AReadOnTheGeneratorEndsBeforeItIsNeeded(unittest.TestCase):
         got = {}
 
         def ask():
-            got["be"] = self.pool.acquire("new", 100000)[0]["name"]
+            got["be"] = self.pool.readers.acquire("new", 100000)[0]["name"]
 
         threading.Thread(target=ask, daemon=True).start()
         time.sleep(0.3)

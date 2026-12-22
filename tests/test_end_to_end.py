@@ -752,7 +752,7 @@ class TheDeliberateCost(EndToEnd):
             "both cpu instances never filled")
 
         box = self.start_turn(url, "third")
-        self.assertTrue(wait_for(lambda: pool.waiting == 1),
+        self.assertTrue(wait_for(lambda: len(pool.waiting.waiters) == 1),
                         "the third conversation never queued")
         time.sleep(0.5)
         self.assertEqual(box, {}, "the third conversation was served anyway")
@@ -824,7 +824,7 @@ class TheReplyTimingsReachTheTurnRecord(EndToEnd):
         # The client has the last byte, but the turn's thread still runs its
         # finally, which notes the request and then writes the event. Wait for
         # the note, which precedes the write.
-        self.assertTrue(wait_for(lambda: pool.recent_requests),
+        self.assertTrue(wait_for(lambda: pool.dashboard.requests),
                         "the turn never finished")
         events.flush()
         rows = [json.loads(line)
@@ -888,7 +888,7 @@ class TheStreamedReplyTimingsReachTheTurnRecord(EndToEnd):
             headers={"Content-Type": "application/json"}, method="POST")
         with urllib.request.urlopen(request, timeout=30) as reply:
             reply.read()                      # read the stream to its end
-        self.assertTrue(wait_for(lambda: pool.recent_requests),
+        self.assertTrue(wait_for(lambda: pool.dashboard.requests),
                         "the turn never finished")
         events.flush()
         rows = [json.loads(line)
@@ -923,7 +923,7 @@ class TheHandoff(EndToEnd):
         self.assertEqual(self.gpu.probes, [], "the gpu was given a prompt")
         self.assertEqual(self.duo.pins["talker"]["backend"], "gpu")
         # One turn for the client, whatever the router did behind it.
-        self.assertTrue(wait_for(lambda: len(self.duo.recent_requests) == 1),
+        self.assertTrue(wait_for(lambda: len(self.duo.dashboard.requests) == 1),
                         "the client's one request was not one request")
 
     def test_the_slot_is_carried_over_on_the_conversation_s_own_copy(self):
@@ -951,8 +951,8 @@ class TheHandoff(EndToEnd):
         """A carried turn must not be filed under the reader with the
         generator's build. `backend` is the reader, `serving` the generator,
         and the slot is the one the generator answered in."""
-        self.assertTrue(wait_for(lambda: self.duo.recent_requests))
-        row = self.duo.recent_requests[0]
+        self.assertTrue(wait_for(lambda: self.duo.dashboard.requests))
+        row = self.duo.dashboard.requests[0]
         self.assertEqual(row["backend"], "cpu")     # the reader
         self.assertEqual(row["serving"], "gpu")     # the generator
         self.assertEqual(row["slot"], 0)            # from pin_slot, on the gpu

@@ -207,7 +207,7 @@ class Turn:
             sized.body, sized.fields, pool.watch.vision(), pool.tuning)
         # `tokens` carries reply_tokens of room the client never sent.
         prompt_tokens = max(0, tokens - pool.tuning.reply_tokens)
-        largest = pool.largest(ask.path)
+        largest = pool.readers.largest(ask.path)
         if largest and tokens > largest:
             return client.fail(413, f"needs about {tokens} tokens. "
                                     f"The largest backend holds {largest}.")
@@ -224,7 +224,7 @@ class Turn:
         # would never be trimmed.
         capture(pool.capture_dir, conv, ask.sent or ask.body,
                 pool.tuning.capture_keep)
-        once = not conv and pool.needs_carry_key(ask.path)
+        once = not conv and pool.readers.needs_carry_key(ask.path)
         if once:
             conv, conv_source = once_key(), "once"
         short = short_key(conv) if conv else None
@@ -248,12 +248,12 @@ class Turn:
         if asked is not None and wants_stream(fields):
             client.open(opening_event(ask.path, fields))
 
-        ticket = pool.begin_wait(conv, tokens, images, image_charge)
+        ticket = pool.waiting.begin(conv, tokens, images, image_charge)
         mine = False
         waited_on = None
         try:
-            mine = pool.claim_turn(conv, ticket, client.alive, work)
-            got = pool.acquire(conv, tokens, client.alive, ask.path,
+            mine = pool.waiting.claim_turn(conv, ticket, client.alive, work)
+            got = pool.readers.acquire(conv, tokens, client.alive, ask.path,
                                ticket) if mine else None
         except BaseException:
             # The same ending as the branch below, for a way out nobody
@@ -263,21 +263,21 @@ class Turn:
             # running. settle() stops a keep-alive `open` may already have
             # started: it runs before the claim is taken.
             if mine:
-                pool.note_stage(conv, "done")
-            pool.finish_turn(conv, ticket)
+                pool.dashboard.note_stage(conv, "done")
+            pool.waiting.finish_turn(conv, ticket)
             client.settle()
             raise
         finally:
             # The reason acquire stopped waiting, kept before the waiter is
             # dropped.
-            waited_on = pool.end_wait(ticket)
+            waited_on = pool.waiting.end(ticket)
         waited = time.time() - start
         if not got:
             # Only if this turn held it: Flow is keyed by conversation,
             # so otherwise this deletes the running turn's row.
             if mine:
-                pool.note_stage(conv, "done")
-            pool.finish_turn(conv, ticket)
+                pool.dashboard.note_stage(conv, "done")
+            pool.waiting.finish_turn(conv, ticket)
             client.settle()
             return client.fail(503, "no backend can serve this request"
                                if client.alive()
@@ -299,24 +299,24 @@ class Turn:
             nonlocal answered, readers
             answered = True
             if one_call:
-                pool.note_slot(conv, slot)
+                pool.slots.note_slot(conv, slot)
             if serving is be:
                 # Nothing was carried. hand_off already noted a carried turn.
-                pool.note_stage(conv, "generate", be["name"], slot, work)
+                pool.dashboard.note_stage(conv, "generate", be["name"], slot, work)
             # Counted where the reply will be generated: a read landing there
             # while it runs is what makes the first tokens late.
-            readers = pool.readers_on_node(serving.get("node"))
+            readers = pool.readers.on_node(serving.get("node"))
 
         # Held from here. Every way out runs the same ending: claim_turn
         # has no deadline, so a claim left behind stops the conversation.
         try:
-            warm = bool(conv) and pool.holds_slot(conv)
+            warm = bool(conv) and pool.slots.holds_slot(conv)
             # A typed turn answers where it is read: hand_off is not asked to
             # move it, so nothing waits for a generator on its behalf.
-            pool.note_stage(conv, "prefill", be["name"], slot, work,
+            pool.dashboard.note_stage(conv, "prefill", be["name"], slot, work,
                             stays=bool(ask.plan) or one_call)
             pool.copies.parks.ensure_parked(be, conv)
-            pool.take_slot(be, slot, conv)
+            pool.slots.take_slot(be, slot, conv)
             if pool.copies.forget_stale_park(conv, cuts):
                 pool.events.write("start_over", conv=short, reason="stale_copy",
                                   client=client.kind, path=ask.path)
@@ -335,7 +335,7 @@ class Turn:
                                         dict(asked, id_slot=slot),
                                         client.alive, pool.tuning.read_timeout)
                 timing = read_timings(answer)
-                pool.note_slot(conv, slot)
+                pool.slots.note_slot(conv, slot)
                 started_handoff = time.time()
                 serving = pool.generate_queue.hand_off(
                     conv, be, tokens, alive=client.alive,
@@ -374,13 +374,13 @@ class Turn:
             parking = False
             try:
                 if serving is not None:
-                    pool.note_holds(conv, serving, cuts)
+                    pool.holds.note(conv, serving, cuts)
                 # Before the release: ensure_parked skips a record in flight,
                 # so no other turn starts a save of this one.
                 if once:
-                    pool.forget(conv)
+                    pool.slots.forget(conv)
                 if serving is not None:
-                    pool.release(serving, conv)
+                    pool.slots.release(serving, conv)
                 # After the release: these write the copy that is not behind.
                 # None: hand_off parked the read and gave the slot back, so
                 # what is in it now may be another turn's. A read that ended
@@ -399,9 +399,9 @@ class Turn:
                 timing = read_timings({"timings": client.timings,
                                        "usage": client.usage})
             started = how_started(warm, recalled, loaded)
-            pool.note_stage(conv, "done")
+            pool.dashboard.note_stage(conv, "done")
             if not parking:
-                pool.finish_turn(conv, ticket)
+                pool.waiting.finish_turn(conv, ticket)
             # One decomposed record of what this turn took. `backend` above is
             # the reader and `serving` the generator. Each carries its own
             # build and node: `build`/`node` describe the reader, so a carried
@@ -410,7 +410,7 @@ class Turn:
             record = timing_fields(timing, client.timings)
             record.update(
                 serving=settled["name"],
-                slot=(slot if serving is be else pool.pin_slot(conv)),
+                slot=(slot if serving is be else pool.slots.pin_slot(conv)),
                 node=be.get("node"),
                 build=pool.watch.read_settings(be).get("build"),
                 serving_node=settled.get("node"),
@@ -425,7 +425,7 @@ class Turn:
                 **model_fields(pool.model, (ask.plan or asked or {}).get("model")))
             read = {"read_prompt_n": timing.get("prompt_n"),
                     "read_cache_n": timing.get("cache_n")}
-            pool.note_request(conv, be, ask.path, took, waited, started,
+            pool.dashboard.note_request(conv, be, ask.path, took, waited, started,
                               prompt_tokens, images=images,
                               image_tokens_=image_charge, **read, **record)
             pool.events.write("request", conv=short, source=conv_source,

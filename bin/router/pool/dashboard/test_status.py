@@ -29,7 +29,7 @@ class RecentRequests(unittest.TestCase):
         pool = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0}], watch=False)
         be = pool.backends[0]
         for i in range(SANDBOX.tuning.recent_requests + 5):
-            pool.note_request(f"conv{i:04d}xx", be, "/v1/messages", 12.34, 1.0, "cold", 100)
+            pool.dashboard.note_request(f"conv{i:04d}xx", be, "/v1/messages", 12.34, 1.0, "cold", 100)
         rows = pool.status()["recent_requests"]
         self.assertEqual(len(rows), SANDBOX.tuning.recent_requests)
         self.assertEqual(rows[0]["conv"], f"conv{SANDBOX.tuning.recent_requests + 4:04d}"[:8])
@@ -40,7 +40,7 @@ class RecentRequests(unittest.TestCase):
         """The request event's numbers are the same ones the dashboard lists,
         so a reader can open the log and match a row to it."""
         pool = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0}], watch=False)
-        pool.note_request("c1", pool.backends[0], "/v1/chat/completions",
+        pool.dashboard.note_request("c1", pool.backends[0], "/v1/chat/completions",
                           5.0, 1.0, "cold", 100, serving="gpu", slot=2, node=1,
                           build="b1", ctx=500, pre_ms=3.0, gen_ms=4.0, gen_n=7,
                           tg=1750.0, draft_n=10, accept=60.0, recall_s=0.5,

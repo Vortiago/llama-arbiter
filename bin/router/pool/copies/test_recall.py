@@ -118,7 +118,7 @@ class ACopyIsNoUseWhenTheOpeningChanges(unittest.TestCase):
     def park(self, opening):
         self.pool.pins["a"] = pin("cpu", slot=0, parked="a.park")
         self.pool.pins["a"]["bytes"] = 5_000_000
-        self.pool.note_holds("a", self.pool.backends[0], self.cuts(opening))
+        self.pool.holds.note("a", self.pool.backends[0], self.cuts(opening))
 
     def drop(self, opening):
         return self.pool.copies.forget_stale_park("a", self.cuts(opening),

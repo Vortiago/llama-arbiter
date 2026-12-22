@@ -19,22 +19,22 @@ class WhoIsWaiting(unittest.TestCase):
             be["n_ctx"] = 1000
 
     def test_a_ticket_counts_until_it_ends(self):
-        ticket = self.pool.begin_wait("abcdefghij", 500)
+        ticket = self.pool.waiting.begin("abcdefghij", 500)
         self.assertEqual(self.pool.status()["waiting"], 1)
-        self.assertEqual(self.pool.waiting, 1)
-        self.pool.end_wait(ticket)
+        self.assertEqual(len(self.pool.waiting.waiters), 1)
+        self.pool.waiting.end(ticket)
         self.assertEqual(self.pool.status()["waiting"], 0)
         self.assertEqual(self.pool.status()["waiting_detail"], [])
 
     def test_a_new_conversation_wants_a_reader(self):
-        self.pool.begin_wait("abcdefghij", 500)
+        self.pool.waiting.begin("abcdefghij", 500)
         row = self.pool.status()["waiting_detail"][0]
         self.assertEqual((row["conv"], row["tokens"], row["waiting_on"]), ("abcdefgh", 500, "prefill"))
         self.assertGreaterEqual(row["waited"], 0)
 
     def test_a_pinned_conversation_wants_its_backend(self):
         self.pool.pins["abc"] = pin("cpu")
-        self.pool.begin_wait("abc", 500)
+        self.pool.waiting.begin("abc", 500)
         row = self.pool.status()["waiting_detail"][0]
         self.assertEqual((row["waiting_on"], row["backend"]), ("pinned", "cpu"))
 
@@ -83,12 +83,12 @@ class WhoIsWaiting(unittest.TestCase):
         free, so naming the gpu here reads as the gpu holding the box up while
         it sits idle. What this waits for is a reader."""
         self.pool.pins["abc"] = pin("gpu")
-        self.pool.begin_wait("abc", 500)
+        self.pool.waiting.begin("abc", 500)
         row = self.pool.status()["waiting_detail"][0]
         self.assertEqual((row["waiting_on"], row["backend"]), ("prefill", None))
 
     def test_too_big_for_any_reader(self):
-        self.pool.begin_wait("abc", 5000)
+        self.pool.waiting.begin("abc", 5000)
         self.assertEqual(self.pool.status()["waiting_detail"][0]["waiting_on"], "big")
 
     def test_status_says_what_each_backend_may_do(self):
@@ -124,10 +124,10 @@ class OneTurnAtATime(unittest.TestCase):
     def claim(self, conv, alive=None):
         """Claim in a thread, and say when it got in. Returns (thread, got)."""
         got = threading.Event()
-        ticket = self.pool.begin_wait(conv, 500)
+        ticket = self.pool.waiting.begin(conv, 500)
 
         def run():
-            if self.pool.claim_turn(conv, ticket, alive):
+            if self.pool.waiting.claim_turn(conv, ticket, alive):
                 got.set()
 
         thread = threading.Thread(target=run, daemon=True)
@@ -135,49 +135,49 @@ class OneTurnAtATime(unittest.TestCase):
         return thread, got, ticket
 
     def test_the_second_turn_waits_for_the_first(self):
-        first = self.pool.begin_wait("abc", 500)
-        self.assertTrue(self.pool.claim_turn("abc", first))
+        first = self.pool.waiting.begin("abc", 500)
+        self.assertTrue(self.pool.waiting.claim_turn("abc", first))
         _, got, _ = self.claim("abc")
         self.assertFalse(got.wait(2))
-        self.pool.finish_turn("abc", first)
+        self.pool.waiting.finish_turn("abc", first)
         self.assertTrue(got.wait(5))
 
     def test_another_conversation_is_not_held_up(self):
-        first = self.pool.begin_wait("abc", 500)
-        self.pool.claim_turn("abc", first)
+        first = self.pool.waiting.begin("abc", 500)
+        self.pool.waiting.claim_turn("abc", first)
         _, got, _ = self.claim("xyz")
         self.assertTrue(got.wait(5))
 
     def test_a_request_with_no_conversation_is_never_held(self):
-        self.assertTrue(self.pool.claim_turn(None, 1))
-        self.assertTrue(self.pool.claim_turn(None, 2))
-        self.assertEqual(self.pool.turns, {})
+        self.assertTrue(self.pool.waiting.claim_turn(None, 1))
+        self.assertTrue(self.pool.waiting.claim_turn(None, 2))
+        self.assertEqual(self.pool.waiting.turns, {})
 
     def test_a_client_that_leaves_stops_waiting_and_holds_nothing(self):
-        first = self.pool.begin_wait("abc", 500)
-        self.pool.claim_turn("abc", first)
+        first = self.pool.waiting.begin("abc", 500)
+        self.pool.waiting.claim_turn("abc", first)
         here = [True]
         thread, got, second = self.claim("abc", lambda: here[0])
         here[0] = False
         thread.join(5)
         self.assertFalse(got.is_set())
-        self.assertEqual(self.pool.turns.get("abc"), first)
+        self.assertEqual(self.pool.waiting.turns.get("abc"), first)
         # It never held the conversation, so its ending must not free it.
-        self.pool.finish_turn("abc", second)
-        self.assertEqual(self.pool.turns.get("abc"), first)
+        self.pool.waiting.finish_turn("abc", second)
+        self.assertEqual(self.pool.waiting.turns.get("abc"), first)
 
     def test_finishing_lets_the_next_turn_hold_it(self):
-        first = self.pool.begin_wait("abc", 500)
-        self.pool.claim_turn("abc", first)
-        self.pool.finish_turn("abc", first)
-        self.assertEqual(self.pool.turns, {})
-        second = self.pool.begin_wait("abc", 500)
-        self.assertTrue(self.pool.claim_turn("abc", second))
-        self.assertEqual(self.pool.turns, {"abc": second})
+        first = self.pool.waiting.begin("abc", 500)
+        self.pool.waiting.claim_turn("abc", first)
+        self.pool.waiting.finish_turn("abc", first)
+        self.assertEqual(self.pool.waiting.turns, {})
+        second = self.pool.waiting.begin("abc", 500)
+        self.assertTrue(self.pool.waiting.claim_turn("abc", second))
+        self.assertEqual(self.pool.waiting.turns, {"abc": second})
 
     def test_the_waiter_says_it_waits_for_a_turn(self):
-        first = self.pool.begin_wait("abc", 500)
-        self.pool.claim_turn("abc", first)
+        first = self.pool.waiting.begin("abc", 500)
+        self.pool.waiting.claim_turn("abc", first)
         self.claim("abc")
         for _ in range(50):
             rows = self.pool.status()["waiting_detail"]
@@ -189,12 +189,12 @@ class OneTurnAtATime(unittest.TestCase):
 
     def test_the_turn_ahead_keeps_its_place_on_the_flow_board(self):
         """Both turns are one conversation, and the board has one row for it."""
-        first = self.pool.begin_wait("abc", 500)
-        self.pool.claim_turn("abc", first)
-        self.pool.note_stage("abc", "generate", "cpu", 0)
+        first = self.pool.waiting.begin("abc", 500)
+        self.pool.waiting.claim_turn("abc", first)
+        self.pool.dashboard.note_stage("abc", "generate", "cpu", 0)
         self.claim("abc")
         time.sleep(0.3)
-        live = self.pool.flow.report()["live"]
+        live = self.pool.dashboard.flow.report()["live"]
         self.assertEqual([row["stage"] for row in live], ["generate"])
 
 

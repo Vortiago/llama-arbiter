@@ -20,7 +20,7 @@ class Watch:
     A poll writes the backend's own record: `up`, `slots`, `n_ctx`, `model`,
     `misses`, `seen`, `stats`, `counters`, `cache`, `config` and why it is
     down. It touches no pin. A backend that came back has empty slots, and
-    Pool.forget_slots deals with that.
+    Slots.forget_slots deals with that.
 
     `polling` allows one poll at a time. For the rest there is no lock here:
     see Pool."""
@@ -136,7 +136,7 @@ class Watch:
             # refused and the turn read its whole prompt with a good copy on
             # disk.
             if came_back:
-                pool.forget_slots(be["name"])
+                pool.slots.forget_slots(be["name"])
             pool.cv.notify_all()
 
     def _right_model(self, be):

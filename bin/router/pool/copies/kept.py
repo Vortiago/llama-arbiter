@@ -41,7 +41,7 @@ class Kept:
             record = pool.pins[name]
             total += record.get("bytes") or 0
             if (total > pool.tuning.park_budget and name != keep
-                    and not record.get("parking") and name not in pool.turns):
+                    and not record.get("parking") and name not in pool.waiting.turns):
                 doomed.add(name)
         return doomed
 

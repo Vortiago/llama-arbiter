@@ -211,7 +211,7 @@ class TheLogFollowsWhatThePoolDecided(unittest.TestCase):
 
     def test_an_unshared_deep_cut_is_written_as_a_fork_of_its_holder(self):
         self.pool.openings.files["k1"] = "base-k1.park"
-        self.pool.holds[("cpu", 0)] = {"k2"}
+        self.pool.holds.slots[("cpu", 0)] = {"k2"}
         self.pool.pins["parent"] = {"backend": "cpu", "slot": 0}
         self.pool.openings._load_prefix = lambda *a, **k: True
         self.pool.link = QuietLink()

@@ -135,26 +135,26 @@ class ParkBeforeAdmitting(SlotDirCase):
         next save overwrites under the same name."""
         copy = self.slot_dir() / "old.park"
         copy.write_bytes(b"state")
-        self.pool._take(self.cpu, "old", tokens=10)
+        self.pool.slots.take(self.cpu, "old", tokens=10)
         self.pool.pins["old"]["parked"] = "old.park"
-        self.pool.release(self.cpu, "old")
+        self.pool.slots.release(self.cpu, "old")
         self.assertEqual(self.pool.pins["old"]["parked"], "old.park")
         self.assertTrue(copy.exists(), "the only copy on disk was deleted")
 
     def test_the_copy_is_not_restored_over_a_slot_that_still_holds_it(self):
         """Which is what made deleting it look necessary."""
-        self.pool._take(self.cpu, "old", tokens=10)
+        self.pool.slots.take(self.cpu, "old", tokens=10)
         self.pool.pins["old"]["parked"] = "old.park"
         self.pool.pins["old"]["slot"] = 0
-        self.pool.release(self.cpu, "old")
+        self.pool.slots.release(self.cpu, "old")
         self.assertFalse(
             with_link(self.pool, self.saver()).copies.recall("old", self.cpu, 0))
 
     def test_a_turn_with_no_copy_deletes_nothing(self):
         stranger = self.slot_dir() / "someone-else.park"
         stranger.write_bytes(b"state")
-        self.pool._take(self.cpu, "old", tokens=10)
-        self.pool.release(self.cpu, "old")
+        self.pool.slots.take(self.cpu, "old", tokens=10)
+        self.pool.slots.release(self.cpu, "old")
         self.assertTrue(stranger.exists())
 
 

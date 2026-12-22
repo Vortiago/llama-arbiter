@@ -49,8 +49,8 @@ class TwoCarriedTurnsNeverShareASlot(unittest.TestCase):
                                       {"id": 1, "busy": False}])
 
     def carried(self, conv):
-        self.pool._take(self.cpu, conv, tokens=10)
-        self.pool.note_slot(conv, 0)
+        self.pool.slots.take(self.cpu, conv, tokens=10)
+        self.pool.slots.note_slot(conv, 0)
         self.assertIs(self.pool.generate_queue.hand_off(conv, self.cpu, 10), self.gpu)
         return self.pool.pins[conv]["slot"]
 
@@ -110,7 +110,7 @@ class SeveralGenerators(unittest.TestCase):
         """A turn that has read its prompt in this cpu slot."""
         self.pool.pins[conv] = dict(pin("cpu", slot=slot, inflight=True),
                                     using=slot)
-        self.pool.turns[conv] = conv
+        self.pool.waiting.turns[conv] = conv
         self.cpu["busy"] += 1
 
     def carry(self, conv, slot=0, alive=None):
@@ -235,7 +235,7 @@ class SeveralGenerators(unittest.TestCase):
         until a poll found it down."""
         link = self.refusing("gen0")
         self.carry("a").join(10)
-        self.pool.release(self.gen1, "a")  # a's reply is written
+        self.pool.slots.release(self.gen1, "a")  # a's reply is written
         self.carry("b", slot=1).join(10)
         self.assertIs(self.got["b"], self.gen1)
         self.assertEqual([call[1] for call in link.calls
@@ -273,7 +273,7 @@ class SeveralGenerators(unittest.TestCase):
         self.carry("a")
         self.wait_for_refusals(link, 1)
         self.assertFalse(self.pool.pins["a"]["inflight"])
-        self.assertEqual(self.pool.pick_slot(self.cpu, "x"), 0,
+        self.assertEqual(self.pool.slots.pick_slot(self.cpu, "x"), 0,
                          "another turn cannot read in the reader's slot")
 
     def test_a_refused_turn_no_longer_counts_against_the_refuser(self):
@@ -303,7 +303,7 @@ class SeveralGenerators(unittest.TestCase):
     def test_the_mark_lapses_once_the_polls_could_see_a_crash(self):
         self.refusing("gen0")
         self.carry("a").join(10)
-        self.pool.release(self.gen1, "a")  # a's reply is written
+        self.pool.slots.release(self.gen1, "a")  # a's reply is written
         self.gen0["refused_at"] -= self.pool.generate_queue._refusal_lapse() + 1
         self.assertFalse(self.pool.generate_queue._refused_lately(self.gen0))
         self.assertIs(self.first_claim(), self.gen0)
