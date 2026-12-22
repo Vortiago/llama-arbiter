@@ -70,10 +70,11 @@ WEB = Path(__file__).resolve().parents[2] / "web"
 
 MIME = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
         ".css": "text/css; charset=utf-8",  ".json": "application/json",
-        ".svg": "image/svg+xml", ".ico": "image/x-icon", ".map": "application/json"}
+        ".svg": "image/svg+xml", ".ico": "image/x-icon", ".map": "application/json",
+        ".woff2": "font/woff2"}
 
 
-ON_THE_PAGE = ("lib", "views", "components")   # directories the browser needs
+ON_THE_PAGE = ("lib", "views", "components", "fonts")   # directories the browser needs
 
 
 PAGE_FILES = ("index.html", "shell.js", "shell.css")
@@ -87,6 +88,13 @@ def on_the_page(rel):
         return True                       # a directory, answered by its index
     head = rel.split("/", 1)[0]
     return head in ON_THE_PAGE or rel in PAGE_FILES
+
+
+def is_a_view(rel):
+    """True for a path the page routes on (bin/web/shell.js): one word, where
+    a file has an extension or a directory in front."""
+    rel = rel.strip("/")
+    return bool(rel) and "/" not in rel and "." not in rel
 
 
 class ClientLeft(Gone, BrokenPipeError):
@@ -303,6 +311,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def _static(self, rel):
         """Serve the dashboard from bin/web. Files are read per request, so
         editing the page needs no restart."""
+        if self.command == "GET" and is_a_view(rel):
+            rel = "index.html"
         if not on_the_page(rel):
             return self._error(404, f"no such file: {rel}")
         base = WEB.resolve()

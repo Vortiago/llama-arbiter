@@ -138,6 +138,7 @@ def slot_state(raw, previous, rate_window, now):
         sid = slot.get("id")
         task = slot.get("id_task")
         decoded = token.get("n_decoded", 0)
+        remain = token.get("n_remain", -1)         # -1: no limit
         processed = slot.get("n_prompt_tokens_processed", 0)
 
         busy = bool(slot.get("is_processing"))
@@ -208,6 +209,8 @@ def slot_state(raw, previous, rate_window, now):
             "done": processed,
             "cached": cached,
             "decoded": decoded,
+            # The most tokens the reply may have, or null.
+            "limit": decoded + remain if remain >= 0 else None,
             # The prompt the task arrived with, when the backend reports it
             # (patches/slots-report-the-prompt-size.patch). The bar pins its
             # track to this; absent, it falls back to cached + done + left.

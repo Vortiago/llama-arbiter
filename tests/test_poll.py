@@ -202,6 +202,27 @@ class WhatIsLeftToReadIsWhatTheDashboardCountsDown(unittest.TestCase):
         self.assertEqual(detail[0]["decoded"], 4)
 
 
+class ASlotSaysHowLongItsReplyMayBe(unittest.TestCase):
+    """llama-server counts down n_remain, and answers -1 for no limit
+    (server-context.cpp, server_slot::n_remaining)."""
+
+    def limit(self, **token):
+        _, detail = router.slot_state([slot(next_token=[token])], {}, 10, 100.0)
+        return detail[0]["limit"]
+
+    def test_what_is_written_plus_what_remains(self):
+        self.assertEqual(self.limit(n_decoded=5184, n_remain=3008), 8192)
+
+    def test_a_reply_at_its_limit(self):
+        self.assertEqual(self.limit(n_decoded=8192, n_remain=0), 8192)
+
+    def test_no_limit(self):
+        self.assertIsNone(self.limit(n_decoded=5184, n_remain=-1))
+
+    def test_a_backend_that_does_not_say(self):
+        self.assertIsNone(self.limit(n_decoded=5184))
+
+
 class TheDraftPositionsSayHowLongDraftsRun(unittest.TestCase):
     """One labelled counter: accepted draft tokens by position. Position i
     counts the steps that accepted at least i+1, so the counts fall off and
