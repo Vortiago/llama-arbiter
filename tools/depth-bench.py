@@ -25,6 +25,9 @@ the backend's own settings give the rest. The gen_* fields come from core/0043
 import argparse, importlib.util, json, pathlib, sys, time
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+# A copy of the router's source at one commit, so that a change to the router
+# does not change the bench. The quality bench keeps it by its sha256.
+TEXT = ROOT / "tools" / "quality-tasks" / "top" / "corpus" / "router-532a3c8e.txt"
 _spec = importlib.util.spec_from_file_location("gen_bench", ROOT / "tools" / "gen-bench.py")
 gen_bench = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(gen_bench)
@@ -192,8 +195,8 @@ def parser():
     ap.add_argument("--temps", default="0,1", help="comma list of 0 and/or 1")
     ap.add_argument("--seed", type=int, default=1234)
     ap.add_argument("--n-predict", type=int, default=256)
-    ap.add_argument("--text", nargs="+", default=sorted(str(p) for p in (ROOT / "bin" / "router").rglob("*.py")),
-                    help="files whose text, joined, fills the context (default: the router's source)")
+    ap.add_argument("--text", nargs="+", default=[str(TEXT)],
+                    help="files whose text, joined, fills the context (default: a frozen copy of the router's source)")
     ap.add_argument("--reuse", action="store_true", help="keep slot files already in --slot-dir")
     ap.add_argument("--out", help="JSONL to append rows to (default: run/exp/depth-bench-<time>.jsonl)")
     ap.add_argument("--summarize", metavar="JSONL", help="print the summary of a written file and exit")
