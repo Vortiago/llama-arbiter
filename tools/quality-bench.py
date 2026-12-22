@@ -122,14 +122,15 @@ def router_wait(headers):
 
 
 def done_runs(out):
-    """(id, rep) pairs that have a row without an error."""
+    """(model, id, rep) of the rows without an error: the key `summarize`
+    counts a task run by."""
     done = set()
     if Path(out).exists():
         with open(out) as f:
             for line in f:
                 r = json.loads(line)
                 if not r.get("error"):
-                    done.add((r["id"], r["rep"]))
+                    done.add((r["model"], r["id"], r["rep"]))
     return done
 
 
@@ -144,15 +145,21 @@ def run(tasks, url, model, out, runs, max_tokens, sampling, timeout=7200, effort
     prompts = {}
     for rep in range(runs):
         for t in tasks:
-            if (t["id"], rep) in done:
+            if (model, t["id"], rep) in done:
                 continue
             if t["id"] not in prompts:
                 prompts[t["id"]] = render(t)
             try:
                 r = chat(url, model, prompts[t["id"]], sampling, max_tokens, timeout, effort)
-                score = Q.score(t["scoring"], r["content"])
             except Exception as e:
-                r, score = {"content": "", "error": f"{type(e).__name__}: {e}"}, 0.0
+                r = {"content": "", "error": f"{type(e).__name__}: {e}"}
+            score = 0.0
+            if not r.get("error"):
+                # A scorer that fails keeps the reply: `report` scores it again.
+                try:
+                    score = Q.score(t["scoring"], r["content"])
+                except Exception as e:
+                    r["score_error"] = f"{type(e).__name__}: {e}"
             r.update({"id": t["id"], "set": t["set"], "category": t["category"], "kind": t["kind"],
                       "rep": rep, "model": model, "sampling": sampling, "max_tokens": max_tokens,
                       "effort": effort or {}, "quant": quant,
@@ -160,7 +167,7 @@ def run(tasks, url, model, out, runs, max_tokens, sampling, timeout=7200, effort
             with open(out, "a") as f:
                 f.write(json.dumps(r, ensure_ascii=False) + "\n")
             print(f"{t['id']} run {rep} score {score:.2f} {r.get('wall_s')}s finish={r.get('finish')} "
-                  f"{r.get('error', '')}", flush=True)
+                  f"{r.get('error') or r.get('score_error') or ''}", flush=True)
 
 
 GGML_TYPES = {0: "F32", 1: "F16", 2: "Q4_0", 3: "Q4_1", 6: "Q5_0", 7: "Q5_1", 8: "Q8_0", 9: "Q8_1",
