@@ -152,16 +152,25 @@ time only between runs with the same build and knobs.
 Each task file has a `[scoring]` table. Its `method` picks the rule. Every
 score is from 0 to 1.
 
+A tag line such as `ANSWER: 42` is read the same way in every method:
+
+- The tag starts its line. Markup before it (`-`, `*`, `#`, `>`, backticks)
+  and around it (`**Answer:**`) does not count, nor does case.
+- `*` and backticks around the value do not count.
+- A Norwegian tag counts wherever its English tag does: `SVAR` for
+  `ANSWER`, `VALGT` for `SELECTED`, `KONFLIKT` for `CONFLICT`, `MANGLER`
+  for `MISSING`.
+
 | method | used by | score |
 |---|---|---|
 | `answer` | math, logic, `longctx` | 1 if the last `ANSWER:` line equals one of `want`. Case, spaces, commas and markup (`` ` ``, `*`, `.`) do not count; a number may end in `s` or `seconds`; a name may end in `()`. |
 | `checks` | Python functions, `feature`, `bugfix`, `refactor` | The share of `checks` that hold. Each check is a Python expression, run after the reply's longest Python code block. No code block: 0. |
 | `mutants` | `tests` | The share of `mutants` that the reply's tests catch. A mutant replaces the last match of a text in `source`. 0 if no `test...` function runs, or if one fails on the correct code. |
 | `review_line` | `review` | 1 if the last `ANSWER:` line is the bug line. A `+` sign, backticks and spacing do not count. |
-| `choice` | `tradeoff` | 1 if the last `ANSWER:` or `SVAR:` line starts with the right letter. |
-| `selected` | `backlog` | 1 if the last `SELECTED:` or `VALGT:` line names exactly the right items. |
+| `choice` | `tradeoff` | 1 if the last `ANSWER:` line starts with the right letter. |
+| `selected` | `backlog` | 1 if the last `SELECTED:` line names exactly the right items. |
 | `order` | `backlog` | 1 for the exact order. Else 0.5 times the share of items in the right place. |
-| `spec_f1` | `spec` | F1 of the issues found against the planted ones. `CONFLICT: Rx, Ry` (or `KONFLIKT`) names a pair. `MISSING: Rx` (or `MANGLER`) names a gap. |
+| `spec_f1` | `spec` | F1 of the issues found against the planted ones. `CONFLICT: Rx, Ry` names a pair. `MISSING: Rx` names a gap. |
 | `stories` | `stories` | 0.2 for the format: at least three story blocks, each with As, Given, When and Then. 0.6 times the share of requirements covered. 0.2 if no Given/When/Then/And line names a term the request rules out. Under 20 words: 0. |
 | `notes` | `notes` | 0.5 times the share of `must` items covered, plus 0.5 times the share of rules met: at most `max_words` words, no ticket IDs, no `must_not` term, and (with `bokmal`) written in Bokmål: common Bokmål words are over 12% of the words, with at most one common English word, as the `norwegian` constraint checks. Under 10 words: 0. |
 | `constraints` | writing, one `notes` task | The mean of the `constraints` met. Some give a share, such as an acrostic. A reply under `min_words` words scores 0. |

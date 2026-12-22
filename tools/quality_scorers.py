@@ -95,11 +95,28 @@ def sandbox_works():
     return run_sandboxed("_result('ok')", []) == "ok"
 
 
+# The Norwegian tag a reply may write in place of the English one.
+NORWEGIAN_TAGS = {"ANSWER": "SVAR", "SELECTED": "VALGT", "CONFLICT": "KONFLIKT", "MISSING": "MANGLER"}
+
+
+def tagged(text, tag):
+    """The values of the lines `TAG: value`, in text order, for `tag` or its
+    Norwegian tag. The tag starts its line. Case, markup around the tag
+    (`**Answer:**`, `- ANSWER:`, `### ANSWER:`) and `*` or backticks around
+    the value do not count."""
+    alt = "|".join(re.escape(t) for t in (tag, NORWEGIAN_TAGS.get(tag)) if t)
+    out = []
+    for line in text.splitlines():
+        m = re.match(rf"[\s*_`#>-]*(?:{alt})[*_`\s]*[:：]\s*(.+)", line, re.I)
+        if m:
+            out.append(m.group(1).strip("*` \t"))
+    return out
+
+
 def answer_line(text):
-    """The text after the last `ANSWER:`, or None. Case and markup around
-    the tag (`**ANSWER**:`, `**Answer:**`) do not count."""
-    m = re.findall(r"ANSWER[*_`]*\s*[:：]\s*(.+)", text, re.I)
-    return m[-1].strip().lstrip("* ") if m else None
+    """The value of the last ANSWER line, or None."""
+    got = tagged(text, "ANSWER")
+    return got[-1] if got else None
 
 
 def _norm_answer(s):
@@ -129,20 +146,8 @@ def score_review_line(sc, text):
     return 1.0 if any(_norm_code(w) == _norm_code(a) for w in sc["want"]) else 0.0
 
 
-def tagged(text, tags):
-    """The values of lines `TAG: value` for any of `tags`, in text order.
-    Case and leading markup do not count."""
-    alt = "|".join(re.escape(t) for t in tags)
-    out = []
-    for line in text.splitlines():
-        m = re.match(rf"^[*_`\-\s]*(?:{alt})[*_`\s]*[:：]\s*(.+)$", line.strip(), re.I)
-        if m:
-            out.append(m.group(1).strip().strip("*`_ ."))
-    return out
-
-
 def score_choice(sc, text):
-    got = tagged(text, ["ANSWER", "SVAR"])
+    got = tagged(text, "ANSWER")
     return 1.0 if got and got[-1].upper()[:1] == sc["want"].upper() else 0.0
 
 
@@ -407,13 +412,13 @@ def _ids(value):
 
 
 def score_selected(sc, text):
-    got = tagged(text, ["SELECTED", "VALGT"])
+    got = tagged(text, "SELECTED")
     return 1.0 if got and set(_ids(got[-1])) == set(sc["want"]) else 0.0
 
 
 def score_order(sc, text):
     """1 for the exact order, else half the share of places right."""
-    got = tagged(text, ["ORDER"])
+    got = tagged(text, "ORDER")
     if not got:
         return 0.0
     g = _ids(got[-1])
@@ -427,11 +432,11 @@ def score_spec_f1(sc, text):
     with information missing."""
     want = {("C",) + tuple(sorted(c)) for c in sc["conflicts"]} | {("M", m) for m in sc["missing"]}
     got = set()
-    for v in tagged(text, ["CONFLICT", "KONFLIKT"]):
+    for v in tagged(text, "CONFLICT"):
         r = sorted(set(re.findall(r"R\d+", v.upper())))
         if len(r) == 2:
             got.add(("C",) + tuple(r))
-    for v in tagged(text, ["MISSING", "MANGLER"]):
+    for v in tagged(text, "MISSING"):
         for r in set(re.findall(r"R\d+", v.upper())):
             got.add(("M", r))
     tp = len(got & want)
