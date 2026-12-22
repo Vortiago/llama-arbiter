@@ -389,6 +389,10 @@ def score_constraints(sc, text):
     return sum(parts) / len(parts)
 
 
+# A Given/When/Then/And line of a story, in English or Norwegian, after list markup.
+CRITERIA_RE = re.compile(r"^[*\-\s]*(given|when|then|and|gitt|når|så|og)\b", re.I)
+
+
 def score_stories(sc, text):
     """0.2 for the format (at least three story blocks, each with As/Given/
     When/Then), 0.6 for the share of requirements covered (any keyword of
@@ -401,8 +405,7 @@ def score_stories(sc, text):
            and re.search(r"(?i)\b(when|når)\b", b) and re.search(r"(?i)\b(then|så)\b", b)]
     fmt = 1.0 if len(blocks) >= 3 and len(gwt) == len(blocks) else 0.0
     cov = sum(1 for r in sc["reqs"] if any(k in low for k in r)) / len(sc["reqs"])
-    crit = [line.lower() for line in text.splitlines()
-            if re.match(r"(?i)^[*\-\s]*(given|when|then|and|gitt|når|så|og)\b", line.strip())]
+    crit = [line.lower() for line in text.splitlines() if CRITERIA_RE.match(line.strip())]
     scope = 0.0 if any(b in c for c in crit for b in sc["banned"]) else 1.0
     return 0.2 * fmt + 0.6 * cov + 0.2 * scope
 

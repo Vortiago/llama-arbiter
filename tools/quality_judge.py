@@ -9,6 +9,8 @@ import re
 import statistics
 from pathlib import Path
 
+import quality_scorers as Q
+
 RUBRIC_DIR = Path(__file__).resolve().parent / "quality-tasks" / "rubrics"
 
 
@@ -54,7 +56,6 @@ def blind(text):
 
 
 DEFAULT_KINDS = ("feature", "bugfix", "refactor", "tests", "stories", "backlog", "spec", "notes", "tradeoff")
-CRITERIA_RE = re.compile(r"^\s*(given|when|then|and|gitt|når|så|og)\b", re.I)
 
 
 def weak(task):
@@ -68,7 +69,7 @@ def weak(task):
         return "```python\n" + task["scoring"]["source"].strip() + "\n```"
     lines = ref.split("\n")
     if task["kind"] == "stories":
-        return "\n".join(x for x in lines if not CRITERIA_RE.match(x))
+        return "\n".join(x for x in lines if not Q.CRITERIA_RE.match(x))
     if len(lines) == 1:
         units = re.split(r"(?<=[.!?])\s+", ref)
         return " ".join(units[:len(units) // 2])
