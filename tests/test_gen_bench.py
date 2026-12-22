@@ -4,6 +4,8 @@ No server: each case gives the rows a run would write and checks the
 numbers the summary prints from them.
 """
 import importlib.util
+import tempfile
+import pathlib
 import unittest
 from pathlib import Path
 
@@ -142,6 +144,26 @@ class HeadTokens(unittest.TestCase):
     def test_a_short_text_is_taken_whole(self):
         text = "a = 1\n" * 10
         self.assertEqual(gen_bench.head_tokens("", text, 4096), text)
+
+
+class Prompts(unittest.TestCase):
+    def test_a_code_cut_mid_line_still_closes_its_fence_on_a_line_of_its_own(self):
+        def post(url, path, body, timeout=900):
+            if path == "/apply-template":
+                return {"prompt": body["messages"][0]["content"]}
+            return fake_post(url, path, body, timeout)
+        real, gen_bench.post = gen_bench.post, post
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                f = pathlib.Path(d) / "m.py"
+                f.write_text("def a_long_function_name(self):\n    return 1\n" * 400)
+                prompts = gen_bench.build_prompts("", str(f), 30, str(f))
+        finally:
+            gen_bench.post = real
+        for pid in ("summary", "edit"):
+            with self.subTest(pid):
+                self.assertTrue(prompts[pid].endswith("\n```"))
+                self.assertFalse(prompts[pid].endswith("\n\n```"))
 
 
 class Sampling(unittest.TestCase):
