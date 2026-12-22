@@ -342,10 +342,6 @@ class AStreamThatDidNotWaitSaysNothingOfIt(unittest.TestCase):
         self.assertEqual(handler.wfile.getvalue(), b"")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class AStreamWaitingForItsModelIsKeptAlive(TwoModels):
     """A request for the model off the card waits for its turn: up to a
     whole turn (CARD_TURN, 900 s) plus the swap. A client drops a quiet
@@ -402,3 +398,7 @@ class AStreamWaitingForItsModelIsKeptAlive(TwoModels):
         reply.read(1)
         self.models.card.release()
         self.assertIn(b"beta did not start", reply.read())
+
+
+if __name__ == "__main__":
+    unittest.main()

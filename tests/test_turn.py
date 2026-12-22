@@ -1640,10 +1640,6 @@ class ASlotGivenBackIsNotSavedAgain(unittest.TestCase):
         self.assertNotIn("c1", pool.turns)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class AConversationIsNamedOnce(unittest.TestCase):
     """A request that waits for its model's turn is named for the card's
     queue and again for its pool. A guess from the body parses megabytes,
@@ -1659,3 +1655,7 @@ class AConversationIsNamedOnce(unittest.TestCase):
             first = ask.naming
             self.assertEqual(ask.naming, first)
         self.assertEqual(named.call_count, 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
