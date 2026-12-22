@@ -4,11 +4,11 @@ The router reads a prompt in a pass of its own so that it can choose the
 generator afterwards. A model with one backend has nothing to choose, and the
 second call renders and tokenizes the whole prompt again.
 """
+import http.client
 import json
-import socket
 import threading
 import unittest
-import urllib.request
+import urllib.parse
 from dataclasses import replace
 
 from test_end_to_end import SANDBOX, EndToEnd as _EndToEnd, wait_for
@@ -28,14 +28,16 @@ class OneBackend(_EndToEnd):
         self.url = self.serve(self.the_pool)
 
     def ask(self, conv, text="hello", path=CHAT, **extra):
-        body = dict(json.loads(self.body(conv, text)), max_tokens=64, **extra)
-        if path == MESSAGES:
-            body["messages"] = body["messages"][1:]
-        request = urllib.request.Request(
-            self.url + path, data=json.dumps(body).encode(),
-            headers={"Content-Type": "application/json"}, method="POST")
-        with urllib.request.urlopen(request, timeout=30) as reply:
-            return reply.read()
+        return self.send(self.url, self.body(conv, text, max_tokens=64, **extra),
+                         path)
+
+    def start(self, body):
+        """Send a turn and leave its reply unread. Returns the socket."""
+        parts = urllib.parse.urlsplit(self.url)
+        conn = http.client.HTTPConnection(parts.hostname, parts.port)
+        self.addCleanup(conn.close)
+        conn.request("POST", CHAT, body, {"Content-Type": "application/json"})
+        return conn.sock
 
     def finished(self, count=1):
         self.assertTrue(wait_for(lambda: len(self.the_pool.recent_requests) >= count),
@@ -114,13 +116,7 @@ class TheReplyBeginsWithItsFirstEvent(OneBackend):
         return live[0]["stage"] if live else None
 
     def begin(self):
-        body = dict(json.loads(self.body("c1")), stream=True)
-        raw = json.dumps(body).encode()
-        client = socket.create_connection(
-            ("127.0.0.1", int(self.url.rsplit(":", 1)[1])))
-        self.addCleanup(client.close)
-        client.sendall(b"POST /v1/chat/completions HTTP/1.1\r\nHost: r\r\n"
-                       b"Content-Length: %d\r\n\r\n" % len(raw) + raw)
+        client = self.start(self.body("c1", stream=True))
         self.assertTrue(wait_for(lambda: self.gpu.chats))
         return client
 
@@ -150,14 +146,7 @@ class AClientThatLeavesDuringTheOneCall(OneBackend):
 
     def leave_mid_read(self, stream):
         self.gpu.hold()
-        body = dict(json.loads(self.body("quitter", "x" * 4000)), stream=stream)
-        raw = json.dumps(body).encode()
-        client = socket.create_connection(
-            ("127.0.0.1", int(self.url.rsplit(":", 1)[1])))
-        self.addCleanup(client.close)
-        client.sendall(b"POST /v1/chat/completions HTTP/1.1\r\nHost: r\r\n"
-                       b"Content-Type: application/json\r\n"
-                       b"Content-Length: %d\r\n\r\n" % len(raw) + raw)
+        client = self.start(self.body("quitter", "x" * 4000, stream=stream))
         self.assertTrue(wait_for(lambda: any(s.busy for s in self.gpu.slots)),
                         "the backend never started")
         if stream:

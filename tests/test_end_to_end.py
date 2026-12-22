@@ -61,6 +61,7 @@ def make_pool(backends, **kw):
     kw.setdefault("events", SANDBOX.events)
     return router.Pool(backends, **kw)
 from fake_backend import FakeBackend
+from test_turn import json_calls
 
 # A system prompt long enough that prompt_cuts names a cut in it. Below
 # Tuning.prefix_min_chars the router writes down no opening at all.
@@ -215,7 +216,9 @@ class EndToEnd(unittest.TestCase):
     # ---- driving a conversation ------------------------------------------
 
     @staticmethod
-    def body(conv, text="hello", system="You are helpful.", tools=None):
+    def body(conv, text="hello", system="You are helpful.", tools=None,
+             **extra):
+        """A chat request. `extra` adds top level fields, such as `stream`."""
         return json.dumps({
             "model": "fake-model",
             # The router names the conversation from this, exactly as it does
@@ -224,17 +227,23 @@ class EndToEnd(unittest.TestCase):
             "messages": [{"role": "system", "content": system},
                          {"role": "user", "content": text}],
             **({"tools": tools} if tools else {}),
+            **extra,
         }).encode()
+
+    @staticmethod
+    def send(url, body, path="/v1/chat/completions", timeout=30):
+        """Post one request to the router. Returns the whole reply."""
+        request = urllib.request.Request(
+            url + path, data=body,
+            headers={"Content-Type": "application/json"}, method="POST")
+        with urllib.request.urlopen(request, timeout=timeout) as reply:
+            return reply.read()
 
     def turn(self, url, conv, text="hello", system="You are helpful.",
              tools=None, timeout=30):
         """One conversation turn, through the router."""
-        request = urllib.request.Request(
-            url + "/v1/chat/completions",
-            data=self.body(conv, text, system, tools),
-            headers={"Content-Type": "application/json"}, method="POST")
-        with urllib.request.urlopen(request, timeout=timeout) as reply:
-            return json.load(reply)
+        return json.loads(self.send(url, self.body(conv, text, system, tools),
+                                    timeout=timeout))
 
     def start_turn(self, url, conv, **kw):
         """Start a turn in the background. Returns a box for its result."""
@@ -834,23 +843,12 @@ class TheRelayParsesNothingAgain(EndToEnd):
 
     def test_a_streamed_turn_is_parsed_once_by_the_router(self):
         url = self.serve(self.pool([self.stub("gpu", 0)]))
-        body = json.dumps(dict(json.loads(self.body("c1", "x" * 200_000)),
-                               stream=True)).encode()
-        loads, parsed = json.loads, []
-
-        def watched(text, *args, **kw):
-            if text == body:           # the stub parses what it is sent
-                parsed.append(len(text))
-            return loads(text, *args, **kw)
-
-        json.loads = watched
-        self.addCleanup(setattr, json, "loads", loads)
-        request = urllib.request.Request(
-            url + "/v1/chat/completions", data=body,
-            headers={"Content-Type": "application/json"}, method="POST")
-        with urllib.request.urlopen(request, timeout=30) as reply:
-            reply.read()
-        self.assertEqual(len(parsed), 1)
+        body = self.body("c1", "x" * 200_000, stream=True)
+        with json_calls(least=len(body)) as calls:
+            self.send(url, body)
+        # The stub is in this process too. What it parses is longer: the
+        # router asked for the usage chunk.
+        self.assertEqual(calls.count(("loads", len(body))), 1)
 
 
 class TheReadPassGeneratesNothing(EndToEnd):
@@ -863,12 +861,7 @@ class TheReadPassGeneratesNothing(EndToEnd):
             self.stub("gpu", 0, prefill=False)]))
         for limit in ("max_tokens", "max_completion_tokens"):
             before = len(self.cpu.chats), len(self.gpu.chats)
-            body = dict(json.loads(self.body(f"conv-{limit}")), **{limit: 900})
-            request = urllib.request.Request(
-                url + "/v1/chat/completions", data=json.dumps(body).encode(),
-                headers={"Content-Type": "application/json"}, method="POST")
-            with urllib.request.urlopen(request, timeout=30) as reply:
-                reply.read()
+            self.send(url, self.body(f"conv-{limit}", **{limit: 900}))
             self.assertEqual([[c["probe"] for c in be.chats[seen:]]
                               for be, seen in zip((self.cpu, self.gpu), before)],
                              [[True], [False]], limit)
@@ -1485,11 +1478,16 @@ class WorkNobodyIsWaitingForIsStopped(EndToEnd):
 
     A client that gives up sends the turn again, and the retry queues behind
     the read it replaced, so one abandoned turn costs the box two. Dropping
-    the connection to the backend is also what tells it to cancel the task."""
+    the connection to the backend is also what tells it to cancel the task.
+
+    The read is a pass of its own here. AClientThatLeavesDuringTheOneCall, in
+    test_one_pass.py, is the turn that reads and answers in one."""
 
     def setUp(self):
         super().setUp()
-        self.only = self.pool([self.stub("cpu", 0, gate_wait=60)])
+        self.only = self.pool([
+            self.stub("cpu", 1, generate=False, gate_wait=60),
+            self.stub("gpu", 0, prefill=False)])
         self.url = self.serve(self.only)
 
     def leave_mid_read(self):
@@ -1971,9 +1969,7 @@ class AClientThatStopsReadingIsGone(EndToEnd):
         # a small buffer at once.
         self.servers[-1][0].socket.setsockopt(
             socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
-        log = contextlib.redirect_stdout(io.StringIO())
-        self.log = log.__enter__()
-        self.addCleanup(log.__exit__, None, None, None)
+        self.log = self.enterContext(contextlib.redirect_stdout(io.StringIO()))
 
     def ask(self, path="/v1/chat/completions", **fields):
         """Send a turn, and leave the reply unread."""
@@ -2020,7 +2016,7 @@ class AClientThatStopsReadingIsGone(EndToEnd):
                         "the reply never started")
         self.assertLess(self.time_to_free(), 2.5,
                         self.log.getvalue())
-        self.assertTrue(wait_for(lambda: self.gpu.hung_up == 1),
+        self.assertTrue(wait_for(lambda: self.gpu.cancelled == 1),
                         "the backend went on generating")
         said = self.log.getvalue()
         self.assertNotIn("gpu stopped", said)
@@ -2106,9 +2102,7 @@ class ABackendThatFailsMidReplyIsNamed(EndToEnd):
         super().setUp()
         self.only = self.pool([self.stub("gpu", 0)])
         self.url = self.serve(self.only)
-        log = contextlib.redirect_stdout(io.StringIO())
-        self.log = log.__enter__()
-        self.addCleanup(log.__exit__, None, None, None)
+        self.log = self.enterContext(contextlib.redirect_stdout(io.StringIO()))
 
     def check(self, why):
         request = urllib.request.Request(

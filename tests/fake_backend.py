@@ -288,7 +288,6 @@ class FakeBackend:
         self.erases = []
         self.templates = 0
         self.cancelled = 0                # turns whose client left
-        self.hung_up = 0                  # replies the router stopped reading
         self.counters = {"prompt_tokens_total": 0.0,
                          "prompt_tokens_cached_total": 0.0,
                          "prompt_seconds_total": 0.0,
@@ -821,7 +820,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             self.wfile.flush()
         except (BrokenPipeError, ConnectionResetError):
             with be.lock:
-                be.hung_up += 1
+                be.cancelled += 1
             self.close_connection = True   # the router hung up, as it does when
                                            # its own client did
 

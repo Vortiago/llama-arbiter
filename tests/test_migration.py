@@ -475,7 +475,7 @@ class ASlotBeingSavedIsNotHandedOut(MidCopy, unittest.TestCase):
         self.assertIsNone(self.pool.acquire("second", 10, alive=lambda: False))
 
     def test_the_save_is_claimed_by_save_park_and_not_its_callers(self):
-        """Five callers reach _save_park. A claim each one has to remember is
+        """Five callers reach save_park. A claim each one has to remember is
         a claim one of them forgets."""
         self.saving("first")
         # As a set: `saving` counts the saves reading each slot, and this is
@@ -483,7 +483,7 @@ class ASlotBeingSavedIsNotHandedOut(MidCopy, unittest.TestCase):
         self.assertEqual(set(self.be["saving"]), {0})
 
     def test_the_claim_and_the_slot_come_back_once_the_save_lands(self):
-        """_save_park discards the claim in a finally, before the thread
+        """save_park discards the claim in a finally, before the thread
         ends, so the join is enough: no polling."""
         self.saving("first")
         self.link.release()
