@@ -20,9 +20,10 @@ The modules, in the order a turn meets them:
     sizing          what the request costs in tokens
     identity        what names this conversation
     protocol.body   its cuts, its system prompt, its shape
-    pool.pool       the slot, the pin and the handoff
+    pool.pool       the slot and the pin
     pool.copies     the park, the recall, and which copies are kept
     pool.openings   the opening a new conversation starts from
+    pool.handoff    the generate queue, and the move to a generator
     store.files     what that leaves on disk
     backend.link    the one way to a backend
     transport       how any of it reaches a backend

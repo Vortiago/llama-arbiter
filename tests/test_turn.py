@@ -550,7 +550,7 @@ class APrefillSlotIsNeverLeftHeld(unittest.TestCase):
         self.assertEqual(pool.backends[0]["busy"], 1)
 
         with self.assertRaises(router.Gone):
-            pool.hand_off("c1", pool.backends[0], 10, alive=lambda: False)
+            pool.generate_queue.hand_off("c1", pool.backends[0], 10, alive=lambda: False)
 
     def test_a_turn_that_loses_its_client_before_the_handoff_holds_nothing(self):
         pool = reader_only()
@@ -600,7 +600,7 @@ class TheHandOffOutlivesItsGenerator(unittest.TestCase):
                 gpu["up"] = False
             return len(asked) < 3          # and then the client gives up
 
-        self.assertIsNone(pool.hand_off("c1", cpu, 10, alive=alive))
+        self.assertIsNone(pool.generate_queue.hand_off("c1", cpu, 10, alive=alive))
         # Once, by hand_off. The turn's ending releases what it still holds,
         # and past a None it holds nothing.
         self.assertEqual(cpu["busy"], 0)
@@ -1209,13 +1209,13 @@ class ACpuGeneratesOnlyTypedTurns(unittest.TestCase):
     def test_a_chat_turn_is_never_sent_to_the_cpu_to_generate(self):
         pool, gpu, cpu = self.duo()
         with pool.cv:
-            self.assertEqual(pool._generators(10, cpu, "/v1/chat/completions"),
+            self.assertEqual(pool.generate_queue.generators(10, cpu, "/v1/chat/completions"),
                              [gpu])
 
     def test_a_draining_gpu_leaves_no_generator_at_all(self):
         pool, gpu, cpu = self.duo(draining=True)
         with pool.cv:
-            self.assertEqual(pool._generators(10, cpu, "/v1/chat/completions"),
+            self.assertEqual(pool.generate_queue.generators(10, cpu, "/v1/chat/completions"),
                              [])
 
     def test_a_chat_handoff_waits_rather_than_stay_on_the_cpu(self):
@@ -1225,7 +1225,7 @@ class ACpuGeneratesOnlyTypedTurns(unittest.TestCase):
             return False                  # the client gives up at once
 
         with self.assertRaises(router.Gone):
-            pool.hand_off("c1", cpu, 10, path="/v1/chat/completions",
+            pool.generate_queue.hand_off("c1", cpu, 10, path="/v1/chat/completions",
                           alive=alive)
 
     def test_a_chat_handoff_that_loses_its_generator_answers_nowhere(self):
@@ -1246,10 +1246,10 @@ class ACpuGeneratesOnlyTypedTurns(unittest.TestCase):
                 gpu["up"] = False           # the generator goes away
             return len(asked) < 3           # and then the client gives up
 
-        self.assertIsNone(pool.hand_off("c1", cpu, 10,
+        self.assertIsNone(pool.generate_queue.hand_off("c1", cpu, 10,
                                         path="/v1/chat/completions",
                                         alive=alive))
-        self.assertEqual(pool.generate_waits["gpu"], 0,
+        self.assertEqual(pool.generate_queue.waits["gpu"], 0,
                          "the wait outlived the handoff")
         self.assertEqual(cpu["busy"], 0, "the cpu was left holding a slot")
 
@@ -1268,7 +1268,7 @@ class ACpuGeneratesOnlyTypedTurns(unittest.TestCase):
 
         def wait():
             try:
-                pool.hand_off("c1", cpu, 10, path="/v1/chat/completions",
+                pool.generate_queue.hand_off("c1", cpu, 10, path="/v1/chat/completions",
                               alive=lambda: not done)
             except router.Gone:
                 pass
@@ -1288,12 +1288,12 @@ class ACpuGeneratesOnlyTypedTurns(unittest.TestCase):
         with pool.cv:
             pool.cv.notify_all()
         hand.join(10)
-        self.assertEqual(pool.generate_waits["gpu"], 0,
+        self.assertEqual(pool.generate_queue.waits["gpu"], 0,
                          "the count outlived the wait")
 
     def test_a_typed_turn_answers_where_it_was_read(self):
         pool, gpu, cpu = self.duo(draining=True)
-        self.assertIs(pool.hand_off("c1", cpu, 10, migrate=False,
+        self.assertIs(pool.generate_queue.hand_off("c1", cpu, 10, migrate=False,
                                     path=router.SYSTEMONE), cpu)
 
     def test_a_wait_for_a_generator_gives_the_read_slot_back(self):
@@ -1309,7 +1309,7 @@ class ACpuGeneratesOnlyTypedTurns(unittest.TestCase):
 
         def wait():
             try:
-                got.append(pool.hand_off("c1", cpu, 10, path="/v1/chat/completions",
+                got.append(pool.generate_queue.hand_off("c1", cpu, 10, path="/v1/chat/completions",
                                          alive=lambda: not got))
             except router.Gone:
                 got.append(None)
@@ -1338,7 +1338,7 @@ class ACpuGeneratesOnlyTypedTurns(unittest.TestCase):
         self.assertEqual(pool.pins["c1"]["backend"], "gpu")
         self.assertIn(("restore", "gpu", "c1.park"), pool.link.calls,
                       "the parked read was not restored onto the gpu")
-        self.assertEqual(pool.generate_waits["gpu"], 0,
+        self.assertEqual(pool.generate_queue.waits["gpu"], 0,
                          "the wait outlived the handoff")
 
 
@@ -1367,12 +1367,12 @@ class ASecondConversationIsReadWhileTheFirstWaitsToGenerate(unittest.TestCase):
                  for conv, client in (("c1", first), ("c2", second))]
         turns[0].start()
         for _ in range(500):
-            if pool.generate_waits["gpu"] == 1:
+            if pool.generate_queue.waits["gpu"] == 1:
                 break
             time.sleep(0.01)
         turns[1].start()
         for _ in range(300):
-            if pool.generate_waits["gpu"] == 2:
+            if pool.generate_queue.waits["gpu"] == 2:
                 break
             time.sleep(0.01)
         reads = [call[2] for call in pool.link.calls if call[0] == "read"]
@@ -1533,12 +1533,12 @@ class AWaitForAGeneratorHasADeadline(unittest.TestCase):
 
     def check_it_gave_up(self, pool, gpu, cpu):
         with self.assertRaises(router.Overloaded):
-            pool.hand_off("c1", cpu, 10, path="/v1/chat/completions",
+            pool.generate_queue.hand_off("c1", cpu, 10, path="/v1/chat/completions",
                           alive=lambda: True)
         # The reader went back for the wait and stays given back: another
         # turn may read in its slot by now.
         self.assertEqual(cpu["busy"], 0)
-        self.assertEqual(pool.generate_waits["gpu"], 0,
+        self.assertEqual(pool.generate_queue.waits["gpu"], 0,
                          "the wait outlived the handoff")
         self.assertEqual(gpu["handed"], set())
         self.assertTrue(pool.pins["c1"]["parked"], "the read was not kept")
@@ -1613,7 +1613,7 @@ class AFaultInTheWaitGivesTheReaderBackOnce(unittest.TestCase):
         def fault(*args, **kwargs):
             raise RuntimeError("a fault in the wait")
 
-        pool._wait_to_generate = fault
+        pool.generate_queue._wait_to_generate = fault
         client = FakeClient()
         pool.turn(router.Ask("/v1/chat/completions", prompt(10), "c1"),
                   client)
@@ -1632,7 +1632,7 @@ class AFaultInTheWaitGivesTheReaderBackOnce(unittest.TestCase):
         gpu.update(up=True, n_ctx=150000, draining=True)
         cpu.update(up=True, n_ctx=150000)
         looked = []
-        first_look = pool._generators
+        first_look = pool.generate_queue.generators
 
         def fault_on_the_second_look(*args, **kwargs):
             looked.append(None)
@@ -1640,7 +1640,7 @@ class AFaultInTheWaitGivesTheReaderBackOnce(unittest.TestCase):
                 raise RuntimeError("a fault in the wait")
             return first_look(*args, **kwargs)
 
-        pool._generators = fault_on_the_second_look
+        pool.generate_queue.generators = fault_on_the_second_look
         client = FakeClient()
         pool.turn(router.Ask("/v1/chat/completions", prompt(10), "c1"),
                   client)
@@ -1660,7 +1660,7 @@ class AFaultInTheWaitGivesTheReaderBackOnce(unittest.TestCase):
         def fault(*args, **kwargs):
             raise RuntimeError("a fault in the wait")
 
-        pool._wait_to_generate = fault
+        pool.generate_queue._wait_to_generate = fault
         client = FakeClient()
         pool.turn(router.Ask("/v1/chat/completions", prompt(10), "c1"),
                   client)

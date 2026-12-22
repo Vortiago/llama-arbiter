@@ -321,10 +321,9 @@ class Turn:
                               "read_timings": timing}
                 pool.note_slot(conv, slot)
                 started_handoff = time.time()
-                serving = pool.hand_off(conv, be, tokens,
-                                        alive=client.alive,
-                                        migrate=not ask.plan,
-                                        path=ask.path)
+                serving = pool.generate_queue.hand_off(
+                    conv, be, tokens, alive=client.alive,
+                    migrate=not ask.plan, path=ask.path)
                 handoff_s = time.time() - started_handoff
                 if serving is None:
                     raise Gone("after its prompt was parked")

@@ -2366,7 +2366,7 @@ class ASlotFileLeavesThePageCache(unittest.TestCase):
         self.gpu.update(prefill=False, generate=True)
         self.pool.pins["c"] = pin("cpu", slot=0, inflight=True)
         self.cpu["busy"] = 1
-        self.assertIs(self.pool.hand_off("c", self.cpu, 1000), self.gpu)
+        self.assertIs(self.pool.generate_queue.hand_off("c", self.cpu, 1000), self.gpu)
         self.assertEqual(self.store.settled, [("c.park", ["save", "restore"])])
 
     def test_a_failed_save_settles_nothing(self):
@@ -3932,14 +3932,14 @@ class WhoIsWaiting(unittest.TestCase):
 
         def queue_for_it():
             with self.pool.cv:
-                place = self.pool._join_generate_queue(
+                place = self.pool.generate_queue._join(
                     500, self.pool.backends[1])
             started.set()
             try:
-                self.pool._wait_to_generate(place, lambda: not len(seen))
+                self.pool.generate_queue._wait_to_generate(place, lambda: not len(seen))
             finally:
                 with self.pool.cv:
-                    self.pool._leave_generate_queue(place)
+                    self.pool.generate_queue._leave(place)
 
         hand = threading.Thread(target=queue_for_it, daemon=True)
         hand.start()
@@ -4759,7 +4759,7 @@ def generates_on(pool, tokens, source, path=None):
     """The names of the generators a turn read on `source` may take a slot
     on now, or [] when it is answered where it was read."""
     with pool.cv:
-        return [be["name"] for be in pool._generators(tokens, source, path)]
+        return [be["name"] for be in pool.generate_queue.generators(tokens, source, path)]
 
 
 class WhereToGenerate(unittest.TestCase):
@@ -4898,7 +4898,7 @@ class AnInstanceThatDoesNotGenerate(unittest.TestCase):
         # that says the source is already released - not the Gone of a turn
         # that still holds its reader.
         self.assertIsNone(
-            with_link(self.pool, FakeLink(written=200_000_000)).hand_off(
+            with_link(self.pool, FakeLink(written=200_000_000)).generate_queue.hand_off(
                 "a", self.pre, 1000, alive=alive),
             "it generated on an instance set not to")
         self.assertTrue(gave_up, "it never waited at all")
@@ -4913,7 +4913,7 @@ class AnInstanceThatDoesNotGenerate(unittest.TestCase):
         ending releases the slot, and the log says why."""
         self.pool.pins["a"] = pin("pre", slot=None)     # nothing to carry
         with self.assertRaises(router.Rejected):
-            with_link(self.pool, FakeLink()).hand_off("a", self.pre, 1000)
+            with_link(self.pool, FakeLink()).generate_queue.hand_off("a", self.pre, 1000)
 
 
 class ParkAfterGenerating(unittest.TestCase):
@@ -5316,7 +5316,7 @@ class TwoCarriedTurnsNeverShareASlot(unittest.TestCase):
     def carried(self, conv):
         self.pool._take(self.cpu, conv, tokens=10)
         self.pool.note_slot(conv, 0)
-        self.assertIs(self.pool.hand_off(conv, self.cpu, 10), self.gpu)
+        self.assertIs(self.pool.generate_queue.hand_off(conv, self.cpu, 10), self.gpu)
         return self.pool.pins[conv]["slot"]
 
     def test_each_is_given_a_slot_of_its_own(self):
@@ -5372,7 +5372,7 @@ class HandOff(unittest.TestCase):
         return FakeLink(written=written, fail_on=fail_on)
 
     def go(self, post, alive=None):
-        return with_link(self.pool, post).hand_off(
+        return with_link(self.pool, post).generate_queue.hand_off(
             "a", self.cpu, 1000, remove=self.removed.append, alive=alive)
 
     def test_saves_here_and_restores_there(self):
@@ -5465,13 +5465,13 @@ class HandOff(unittest.TestCase):
         reader that may not, the read was parked, the reader given back, and
         the turn ended Overloaded after its whole patience."""
         self.pool.tuning = replace(self.pool.tuning, generate_patience=0.5)
-        carry = self.pool._carry
+        carry = self.pool.generate_queue._carry
 
         def generator_goes_down(*args, **kwargs):
             self.gpu["up"] = False
             return carry(*args, **kwargs)
 
-        self.pool._carry = generator_goes_down
+        self.pool.generate_queue._carry = generator_goes_down
         self.assertIs(self.go(self.mover()), self.cpu)
         self.assertEqual(self.cpu["busy"], 1, "the caller holds its reader")
 
@@ -5592,7 +5592,7 @@ class HandOff(unittest.TestCase):
         self.pool.pins["a"] = pin("gpu", slot=0, inflight=True)
         self.gpu["busy"], self.cpu["busy"] = 1, 0
         post = linked(self.pool, self.mover())
-        self.assertIs(self.pool.hand_off("a", self.gpu, 1000), self.gpu)
+        self.assertIs(self.pool.generate_queue.hand_off("a", self.gpu, 1000), self.gpu)
         self.assertEqual(post.calls, [])
 
     def test_the_cache_the_generator_holds_is_parked_before_the_restore(self):
@@ -5640,7 +5640,7 @@ class AReaderThatMayNotGenerateIsFreedForTheWait(unittest.TestCase):
 
     def carry(self):
         try:
-            self.got.append(self.pool.hand_off(
+            self.got.append(self.pool.generate_queue.hand_off(
                 "a", self.cpu, 1000, remove=self.removed.append,
                 alive=lambda: not self.gone.is_set()))
         except Exception as err:
@@ -5649,7 +5649,7 @@ class AReaderThatMayNotGenerateIsFreedForTheWait(unittest.TestCase):
     def wait_for_the_line(self):
         self.hand.start()
         for _ in range(500):
-            if self.cpu["busy"] == 0 and self.pool.generate_waits["gpu"]:
+            if self.cpu["busy"] == 0 and self.pool.generate_queue.waits["gpu"]:
                 return
             time.sleep(0.01)
         self.fail("the turn never gave its reader back to wait")
@@ -5742,7 +5742,7 @@ class AReaderThatMayNotGenerateIsFreedForTheWait(unittest.TestCase):
         self.assertEqual(self.got, [None])
         self.assertEqual(self.cpu["busy"], 0)
         self.assertFalse(self.pool.pins["a"]["inflight"])
-        self.assertEqual(self.pool.generate_waits["gpu"], 0)
+        self.assertEqual(self.pool.generate_queue.waits["gpu"], 0)
 
 
 class SeveralGenerators(unittest.TestCase):
@@ -5791,7 +5791,7 @@ class SeveralGenerators(unittest.TestCase):
 
         def run():
             try:
-                self.got[conv] = self.pool.hand_off(
+                self.got[conv] = self.pool.generate_queue.hand_off(
                     conv, self.cpu, 1000, alive=alive)
             except Exception as err:
                 self.got[conv] = err
@@ -5809,9 +5809,9 @@ class SeveralGenerators(unittest.TestCase):
     def first_claim(self):
         """The generator a carried turn from the cpu claims a slot on."""
         with self.pool.cv:
-            place = self.pool._join_generate_queue(1000, self.cpu)
-            got = self.pool._claim_generator(place)
-            self.pool._leave_generate_queue(place)
+            place = self.pool.generate_queue._join(1000, self.cpu)
+            got = self.pool.generate_queue._claim_generator(place)
+            self.pool.generate_queue._leave(place)
         return got and got[0]
 
     def free(self, be, tell=True):
@@ -5952,30 +5952,30 @@ class SeveralGenerators(unittest.TestCase):
         self.gen1["busy"] = 1              # another reply runs
         self.carry("a")
         self.wait_for_refusals(link, 1)
-        self.assertEqual((self.pool.generate_waits["gen0"],
-                          self.pool.generate_waits["gen1"]), (0, 1))
+        self.assertEqual((self.pool.generate_queue.waits["gen0"],
+                          self.pool.generate_queue.waits["gen1"]), (0, 1))
 
     def test_a_copy_every_peer_refuses_marks_none_of_them(self):
         """The fault is in the copy, not in the generators."""
         self.refusing("gen0", "gen1")
         self.carry("a").join(10)
         self.assertIsInstance(self.got["a"], router.Rejected)
-        self.assertFalse(self.pool._refused_lately(self.gen0))
-        self.assertFalse(self.pool._refused_lately(self.gen1))
+        self.assertFalse(self.pool.generate_queue._refused_lately(self.gen0))
+        self.assertFalse(self.pool.generate_queue._refused_lately(self.gen1))
 
     def test_a_refusal_the_peer_then_takes_marks_the_refuser(self):
         self.refusing("gen0")
         self.carry("a").join(10)
         self.assertIs(self.got["a"], self.gen1)
-        self.assertTrue(self.pool._refused_lately(self.gen0))
-        self.assertFalse(self.pool._refused_lately(self.gen1))
+        self.assertTrue(self.pool.generate_queue._refused_lately(self.gen0))
+        self.assertFalse(self.pool.generate_queue._refused_lately(self.gen1))
 
     def test_the_mark_lapses_once_the_polls_could_see_a_crash(self):
         self.refusing("gen0")
         self.carry("a").join(10)
         self.pool.release(self.gen1, "a")  # a's reply is written
-        self.gen0["refused_at"] -= self.pool._refusal_lapse() + 1
-        self.assertFalse(self.pool._refused_lately(self.gen0))
+        self.gen0["refused_at"] -= self.pool.generate_queue._refusal_lapse() + 1
+        self.assertFalse(self.pool.generate_queue._refused_lately(self.gen0))
         self.assertIs(self.first_claim(), self.gen0)
 
     def test_a_reader_that_may_answer_stops_waiting_on_refusers_only(self):
@@ -6047,17 +6047,17 @@ class TheFirstTurnToWaitGeneratesFirst(unittest.TestCase):
 
     def wait_in_the_queue(self, name, patience=5.0):
         with self.pool.cv:
-            place = self.pool._join_generate_queue(1000, self.cpu)
+            place = self.pool.generate_queue._join(1000, self.cpu)
 
         def wait():
             try:
-                got = self.pool._wait_to_generate(
+                got = self.pool.generate_queue._wait_to_generate(
                     place, lambda: name not in self.gone,
                     time.time() + patience)
                 self.got[name] = got and got[1]
             finally:
                 with self.pool.cv:
-                    self.pool._leave_generate_queue(place)
+                    self.pool.generate_queue._leave(place)
         thread = threading.Thread(target=wait, daemon=True)
         self.threads.append(thread)
         thread.start()                     # its place is already taken
@@ -6089,9 +6089,9 @@ class TheFirstTurnToWaitGeneratesFirst(unittest.TestCase):
         first = self.wait_in_the_queue("first")
         with self.pool.cv:
             self.gpu["busy"] = 0           # freed, and nobody told yet
-            place = self.pool._join_generate_queue(1000, self.cpu)
-            claimed = self.pool._claim_generator(place)
-            self.pool._leave_generate_queue(place)
+            place = self.pool.generate_queue._join(1000, self.cpu)
+            claimed = self.pool.generate_queue._claim_generator(place)
+            self.pool.generate_queue._leave(place)
         first.join(5)
         self.assertIsNone(claimed)
         self.assertEqual(self.got, {"first": 0})
@@ -6279,7 +6279,7 @@ class AReadOnTheGeneratorEndsBeforeItIsNeeded(unittest.TestCase):
         self.assertEqual(self.reader("new", 2000), "gpu")
 
     def test_no_read_while_a_turn_waits_to_generate_there(self):
-        self.pool.generate_waits["gpu"] = 1
+        self.pool.generate_queue.waits["gpu"] = 1
         self.assertNotEqual(self.reader("new", 10), "gpu")
 
     def test_a_turn_whose_cache_is_in_the_slot_goes_first(self):
@@ -6313,7 +6313,7 @@ class AReadOnTheGeneratorEndsBeforeItIsNeeded(unittest.TestCase):
         """A turn in the generate queue was read and waits only for this
         slot. A read here, warm or not, would take the slot ahead of it."""
         self.pool.pins["a"] = pin("gpu", slot=0)
-        self.pool.generate_waits["gpu"] = 1
+        self.pool.generate_queue.waits["gpu"] = 1
         self.pool.tuning = replace(self.pool.tuning, pin_patience=0.0)
         self.assertNotEqual(self.reader("a", 100000), "gpu")
 
@@ -6599,14 +6599,14 @@ class TheHandoffCanBeTurnedOff(unittest.TestCase):
     def test_it_stays_put_when_the_move_is_off(self):
         self.pool.tuning = replace(SANDBOX.tuning, handoff=False)
         post = linked(self.pool, FakeLink())
-        self.assertIs(self.pool.hand_off("a", self.cpu, 1000), self.cpu)
+        self.assertIs(self.pool.generate_queue.hand_off("a", self.cpu, 1000), self.cpu)
         self.assertEqual(post.calls, [], "it moved anyway")
 
     def test_it_moves_when_the_move_is_on(self):
         self.pool.tuning = replace(SANDBOX.tuning, handoff=True)
 
         post = linked(self.pool, FakeLink(written=200_000_000))
-        self.assertIs(self.pool.hand_off("a", self.cpu, 1000), self.gpu)
+        self.assertIs(self.pool.generate_queue.hand_off("a", self.cpu, 1000), self.gpu)
 
     def test_the_slot_it_moves_into_holds_nobody_else_after(self):
         """The restore overwrites the generator's slot. A claim left on it
@@ -6614,7 +6614,7 @@ class TheHandoffCanBeTurnedOff(unittest.TestCase):
         self.pool.tuning = replace(SANDBOX.tuning, handoff=True)
         self.pool.pins["old"] = pin("gpu0_0", slot=0, parked="old.park")
         linked(self.pool, FakeLink(written=200_000_000))
-        self.assertIs(self.pool.hand_off("a", self.cpu, 1000), self.gpu)
+        self.assertIs(self.pool.generate_queue.hand_off("a", self.cpu, 1000), self.gpu)
         self.assertIsNone(self.pool.pins["old"]["slot"])
 
 
