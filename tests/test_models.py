@@ -206,7 +206,7 @@ class ABackendOfAnotherModelIsOutOfService(unittest.TestCase):
                            store=router.Store(Room.make(self)),
                            link=ReportingLink({"b0": alias}), watch=False,
                            model=model)
-        made._poll(made.backends[0])
+        made.watch.poll(made.backends[0])
         return made, made.backends[0]
 
     def test_the_model_the_table_names_comes_up(self):
@@ -224,7 +224,7 @@ class ABackendOfAnotherModelIsOutOfService(unittest.TestCase):
     def test_a_backend_that_was_up_goes_down_at_once(self):
         pool, be = self.pool("alpha", "alpha")
         pool.link.aliases["b0"] = "beta"
-        pool._poll(be)
+        pool.watch.poll(be)
         self.assertFalse(be["up"])
 
     def test_one_unnamed_model_takes_whatever_the_backend_reports(self):
@@ -431,8 +431,8 @@ class SelectingAModel(unittest.TestCase):
         for model, ats in (("alpha", (3, 1)), ("beta", (4, 2))):
             pool = models.pools[model]
             for at in reversed(ats):
-                pool.recent_requests.appendleft({"conv": model, "at": at})
-                pool.recent.appendleft({"did": "parked", "at": at})
+                pool.dashboard.requests.appendleft({"conv": model, "at": at})
+                pool.dashboard.files.appendleft({"did": "parked", "at": at})
         status = models.status()
         for key in ("recent_requests", "recent_files"):
             self.assertEqual([row["at"] for row in status[key]], [4, 3, 2, 1],
@@ -529,7 +529,7 @@ class TwoModelsBehindOnePort(EndToEnd):
         its own, and each copy lands in its own model's folder."""
         self.ask("alpha", conv="shared")
         self.ask("beta", conv="shared")
-        wait_for(lambda: all(not pool.turns
+        wait_for(lambda: all(not pool.waiting.turns
                              for pool in self.models.pools.values()))
         self.models.park_all(timeout=5, budget=10)
         self.assertTrue(self.models.drain_parks(10))
@@ -542,13 +542,13 @@ class TwoModelsBehindOnePort(EndToEnd):
         refuses its copy, and the router deletes that copy alone."""
         self.ask("alpha", conv="shared")
         self.ask("beta", conv="shared")
-        wait_for(lambda: all(not pool.turns
+        wait_for(lambda: all(not pool.waiting.turns
                              for pool in self.models.pools.values()))
         self.models.park_all(timeout=5, budget=10)
         self.assertTrue(self.models.drain_parks(10))
         beta = self.models.pools["beta"]
         with beta.cv:
-            beta.forget_slots("b0")       # as after a restart of b0
+            beta.slots.forget_slots("b0")       # as after a restart of b0
         self.b0.fail_restore = True
         self.ask("beta", conv="shared")
         self.assertFalse((self.beta_store.slots / "shared.park").exists())

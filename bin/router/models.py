@@ -173,7 +173,7 @@ class Models:
         """Wait for the copies each pool's worker holds, under one clock.
         True when every one landed."""
         stop = time.time() + timeout
-        return all([pool.copies.drain_parks(max(0.0, stop - time.time()))
+        return all([pool.copies.worker.drain(max(0.0, stop - time.time()))
                     for pool in self.pools.values()])
 
     def park_all(self, timeout, budget):
@@ -187,12 +187,12 @@ class Models:
                 print(f"[router] out of time before model {pool.model}",
                       flush=True)
                 break
-            parked += pool.copies.park_all(timeout=timeout, budget=left)
+            parked += pool.copies.parks.park_all(timeout=timeout, budget=left)
         return parked
 
     def save_pins(self):
         """Write each model's pin map. Returns the pins written."""
-        return sum(pool.copies.save_pins() or 0
+        return sum(pool.copies.kept.save_pins() or 0
                    for pool in self.pools.values())
 
     def budgets(self):

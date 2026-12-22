@@ -1,8 +1,8 @@
 """End-to-end tests for the router.
 
-test_migration.py replaces every HTTP call with a stub. These drive the real
-Pool, and the real Handler where that is the only way in, against stub backends
-on real sockets, so the threads, the timing and the files are real.
+The tests beside the code replace every HTTP call with a stub. These drive the
+real Pool, and the real Handler where that is the only way in, against stub
+backends on real sockets, so the threads, the timing and the files are real.
 
 Offline and deterministic: every slow step in the stub is measured in
 milliseconds, so the file runs in a few seconds.
@@ -78,7 +78,7 @@ READ_MS = 150
 # The daemon loops a Pool starts, by the name each thread carries. `_builder`
 # was here until the opening builder went, and matched nothing after that.
 # The park worker is not in this list: it is stopped outright below, by
-# stop_parks, rather than left to a bomb it cannot meet.
+# worker.stop, rather than left to a bomb it cannot meet.
 POOL_LOOPS = ("_watch",)
 
 
@@ -299,7 +299,7 @@ class EndToEnd(unittest.TestCase):
             # so the bomb below never reaches it. Ended here, past the turns
             # that could start it again and past the backends it would write
             # to, so what is left on its queue is dropped rather than saved.
-            pool.copies.stop_parks()
+            pool.copies.worker.stop()
             # The pool took its tuning when it was built, so shortening the
             # sandbox's reaches no running loop. Shorten each pool's own, and
             # do it before the bombs go in.
@@ -577,8 +577,8 @@ class ShutdownRoundTrip(EndToEnd):
         # A file the pin map does not vouch for. Nothing knows whose cache it
         # is, so the next run must throw it away.
         (SANDBOX.store.slots / "orphan.park").write_bytes(b"nobody claims this")
-        self.parked = self.first.copies.park_all()
-        self.kept_pins = self.first.copies.save_pins()
+        self.parked = self.first.copies.parks.park_all()
+        self.kept_pins = self.first.copies.kept.save_pins()
 
     def second_pool(self):
         """A fresh Pool over the same stubs, as a restart would build.
@@ -630,8 +630,8 @@ class TheFirstSessionSavesTheOpening(EndToEnd):
         url = self.serve(pool)
         self.turn(url, "asker", system=LONG_SYSTEM)
 
-        self.assertTrue(pool.openings.files, "the opening was not kept")
-        name = next(iter(pool.openings.files.values()))
+        self.assertTrue(pool.openings.shelf.files, "the opening was not kept")
+        name = next(iter(pool.openings.shelf.files.values()))
         self.assertTrue(name.startswith("base-") and name.endswith(".park"))
         # Two renderings, then the read of the opening itself.
         self.assertEqual(self.cpu.templates, 2)
@@ -645,7 +645,7 @@ class TheFirstSessionSavesTheOpening(EndToEnd):
         pool = self.pool([self.stub("cpu", 1, slots=2)])
         url = self.serve(pool)
         self.turn(url, "first", system=LONG_SYSTEM)
-        name = next(iter(pool.openings.files.values()))
+        name = next(iter(pool.openings.shelf.files.values()))
         before = self.cpu.templates
 
         self.turn(url, "second", system=LONG_SYSTEM)
@@ -676,8 +676,8 @@ class AnOpenCodeSessionHasAnOpeningToo(EndToEnd):
         url = self.serve(pool)
         self.turn(url, "opencode", system=LONG_SYSTEM, tools=self.TOOLS)
 
-        self.assertTrue(pool.openings.files, "the opening was not kept")
-        name = next(iter(pool.openings.files.values()))
+        self.assertTrue(pool.openings.shelf.files, "the opening was not kept")
+        name = next(iter(pool.openings.shelf.files.values()))
         self.assertIn(name, self.cpu.saves)
         self.assertTrue((SANDBOX.store.slots / name).exists())
 
@@ -685,7 +685,7 @@ class AnOpenCodeSessionHasAnOpeningToo(EndToEnd):
         pool = self.pool([self.stub("cpu", 1, slots=2)])
         url = self.serve(pool)
         self.turn(url, "first", system=LONG_SYSTEM, tools=self.TOOLS)
-        name = next(iter(pool.openings.files.values()))
+        name = next(iter(pool.openings.shelf.files.values()))
 
         self.turn(url, "second", system=LONG_SYSTEM, tools=self.TOOLS)
         self.assertIn(name, self.cpu.restores, "it did not load the opening")
@@ -713,7 +713,7 @@ class SessionsThatStartTogether(EndToEnd):
         for n, box in enumerate(boxes):
             self.assertNotIn("error", box, f"session {n}: {box.get('error')}")
 
-        name = next(iter(pool.openings.files.values()))
+        name = next(iter(pool.openings.shelf.files.values()))
         read = [c for c in self.cpu.completions if c["read"] > 0]
         self.assertEqual(self.cpu.saves.count(name), 1,
                          f"the opening was saved {self.cpu.saves.count(name)} "
@@ -752,7 +752,7 @@ class TheDeliberateCost(EndToEnd):
             "both cpu instances never filled")
 
         box = self.start_turn(url, "third")
-        self.assertTrue(wait_for(lambda: pool.waiting == 1),
+        self.assertTrue(wait_for(lambda: len(pool.waiting.waiters) == 1),
                         "the third conversation never queued")
         time.sleep(0.5)
         self.assertEqual(box, {}, "the third conversation was served anyway")
@@ -824,7 +824,7 @@ class TheReplyTimingsReachTheTurnRecord(EndToEnd):
         # The client has the last byte, but the turn's thread still runs its
         # finally, which notes the request and then writes the event. Wait for
         # the note, which precedes the write.
-        self.assertTrue(wait_for(lambda: pool.recent_requests),
+        self.assertTrue(wait_for(lambda: pool.dashboard.requests),
                         "the turn never finished")
         events.flush()
         rows = [json.loads(line)
@@ -888,7 +888,7 @@ class TheStreamedReplyTimingsReachTheTurnRecord(EndToEnd):
             headers={"Content-Type": "application/json"}, method="POST")
         with urllib.request.urlopen(request, timeout=30) as reply:
             reply.read()                      # read the stream to its end
-        self.assertTrue(wait_for(lambda: pool.recent_requests),
+        self.assertTrue(wait_for(lambda: pool.dashboard.requests),
                         "the turn never finished")
         events.flush()
         rows = [json.loads(line)
@@ -923,7 +923,7 @@ class TheHandoff(EndToEnd):
         self.assertEqual(self.gpu.probes, [], "the gpu was given a prompt")
         self.assertEqual(self.duo.pins["talker"]["backend"], "gpu")
         # One turn for the client, whatever the router did behind it.
-        self.assertTrue(wait_for(lambda: len(self.duo.recent_requests) == 1),
+        self.assertTrue(wait_for(lambda: len(self.duo.dashboard.requests) == 1),
                         "the client's one request was not one request")
 
     def test_the_slot_is_carried_over_on_the_conversation_s_own_copy(self):
@@ -951,8 +951,8 @@ class TheHandoff(EndToEnd):
         """A carried turn must not be filed under the reader with the
         generator's build. `backend` is the reader, `serving` the generator,
         and the slot is the one the generator answered in."""
-        self.assertTrue(wait_for(lambda: self.duo.recent_requests))
-        row = self.duo.recent_requests[0]
+        self.assertTrue(wait_for(lambda: self.duo.dashboard.requests))
+        row = self.duo.dashboard.requests[0]
         self.assertEqual(row["backend"], "cpu")     # the reader
         self.assertEqual(row["serving"], "gpu")     # the generator
         self.assertEqual(row["slot"], 0)            # from pin_slot, on the gpu
@@ -1203,13 +1203,13 @@ class TheFirstPoll(EndToEnd):
         spec = self.stub("gpu", 0)
         made = make_pool([spec], watch=True)
         self.pools.append(made)
-        self.assertTrue(made.wait_first_poll(PATIENCE))
+        self.assertTrue(made.watch.wait_first_poll(PATIENCE))
         self.assertTrue(self.backend(made, "gpu")["up"])
 
     def test_without_a_watch_there_is_nothing_to_wait_for(self):
         made = make_pool([self.stub("gpu", 0)], watch=False)
         self.pools.append(made)
-        self.assertTrue(made.wait_first_poll(0.1))
+        self.assertTrue(made.watch.wait_first_poll(0.1))
 
 
 class ADrainedBackendThatRestarts(EndToEnd):
@@ -1244,13 +1244,13 @@ class ADrainedBackendThatRestarts(EndToEnd):
         always comes before the next one."""
         pool = self.pool([self.stub("gpu", 0)], watch=False)
         be = self.backend(pool, "gpu")
-        pool._poll(be)
+        pool.watch.poll(be)
         self.assertTrue(be["up"])
         url = self.serve(pool)
         pool.drain("gpu", deadline=PATIENCE)
         self.gpu.down = True
-        pool._poll(be)
-        pool._poll(be)                    # two misses before down
+        pool.watch.poll(be)
+        pool.watch.poll(be)                    # two misses before down
         self.assertFalse(be["up"])
 
         box = self.start_turn(url, "waiter")

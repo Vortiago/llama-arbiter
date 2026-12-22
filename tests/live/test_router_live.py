@@ -54,7 +54,7 @@ def make_pool(backends, **kw):
 
 # The daemon loops a Pool starts, by the name each thread carries. `_builder`
 # was here until the opening builder went, and matched nothing after that. The
-# park worker is not in this list: stop_parks below ends it outright.
+# park worker is not in this list: worker.stop below ends it outright.
 POOL_LOOPS = ("_watch",)
 
 # How long a test waits for another thread. Only reached when it is about to
@@ -231,7 +231,7 @@ class LiveRouter(LiveCase):
             # so the bomb below never reaches it. Ended here, past the turns
             # that could start it again and past the backends it would write
             # to, so what is left on its queue is dropped rather than saved.
-            pool.copies.stop_parks()
+            pool.copies.worker.stop()
             # The pool took its tuning when it was built, so shortening the
             # sandbox's reaches no running loop. Shorten each pool's own, and
             # do it before the bombs go in.
@@ -275,7 +275,7 @@ class WithTheHandOffOff(LiveRouter):
     def test_the_conversation_stays_where_it_read(self):
         self.turn(self.url, "handoff", self.messages)
         self.assertEqual(self.pool_.pins["handoff"]["backend"], "cpu1_0")
-        self.assertEqual([row["did"] for row in self.pool_.recent
+        self.assertEqual([row["did"] for row in self.pool_.dashboard.files
                           if row["did"] == "moved"], [])
 
     def test_an_instance_that_does_not_read_is_given_nothing_at_all(self):
@@ -312,7 +312,7 @@ class WithTheHandOffOn(LiveRouter):
 
     def test_the_slot_really_is_carried_across(self):
         self.turn(self.url, "cost", self.messages)
-        self.assertIn("moved", [row["did"] for row in self.pool_.recent],
+        self.assertIn("moved", [row["did"] for row in self.pool_.dashboard.files],
                       "no slot was carried, so there is nothing to measure")
         self.assertEqual(self.pool_.pins["cost"]["backend"], "gpu0_0")
 
@@ -365,20 +365,20 @@ class SavedOpeningsAreLoaded(LiveRouter):
 
     def test_the_opening_is_read_and_kept(self):
         self.first_session()
-        self.assertTrue(wait_for(lambda: bool(self.pool_.openings.files), patience=180),
+        self.assertTrue(wait_for(lambda: bool(self.pool_.openings.shelf.files), patience=180),
                         "no opening was kept")
-        name = next(iter(self.pool_.openings.files.values()))
+        name = next(iter(self.pool_.openings.shelf.files.values()))
         kept = SANDBOX.store.slots / name
         self.assertTrue(kept.exists())
         self.assertGreater(kept.stat().st_size, SANDBOX.tuning.park_floor)
 
     def test_a_second_session_starts_from_it_instead_of_reading_it(self):
         self.first_session()
-        self.assertTrue(wait_for(lambda: bool(self.pool_.openings.files), patience=180),
+        self.assertTrue(wait_for(lambda: bool(self.pool_.openings.shelf.files), patience=180),
                         "no opening was kept")
         before = self.be.mark()
         self.turn(self.url, "second", self.head + [{"role": "user", "content": "Two."}])
-        self.assertIn("loaded opening", [row["did"] for row in self.pool_.recent],
+        self.assertIn("loaded opening", [row["did"] for row in self.pool_.dashboard.files],
                       "the second session did not load the opening")
         read_again = read_tokens(self.be.since(before))
         cold = self.SYSTEM_CHARS // 4          # roughly what reading it costs
@@ -389,7 +389,7 @@ class SavedOpeningsAreLoaded(LiveRouter):
     def test_an_opening_is_only_any_use_to_a_session_that_shares_it(self):
         """The control. A different system prompt has nothing to load."""
         self.first_session()
-        self.assertTrue(wait_for(lambda: bool(self.pool_.openings.files), patience=180))
+        self.assertTrue(wait_for(lambda: bool(self.pool_.openings.shelf.files), patience=180))
         before = self.be.mark()
         self.turn(self.url, "stranger",
                   self.opening("different") + [{"role": "user", "content": "Two."}])
@@ -464,7 +464,7 @@ class ParkedCachesComeBack(LiveRouter):
                   + [{"role": "user", "content": "One."},
                      {"role": "assistant", "content": self.said(first)},
                      {"role": "user", "content": "Two."}])
-        self.assertIn("recalled", [row["did"] for row in self.pool_.recent],
+        self.assertIn("recalled", [row["did"] for row in self.pool_.dashboard.files],
                       "the copy was never restored")
         read_again = read_tokens(elsewhere.since(before))
         self.assertLess(read_again, self.SYSTEM_CHARS // 8,

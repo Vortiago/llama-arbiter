@@ -8,8 +8,8 @@ from .store.files import DEFAULT_MARK, STORE_SUFFIXES, store_for
 
 # A prefill is compute bound for tens of minutes. A generation is memory
 # bound for seconds. A turn moves forward in `pref` to the first instance
-# that generates: Pool.generator. One slot per instance: a slot reading a
-# long prompt blocks every other slot on it.
+# that generates: GenerateQueue.generators. One slot per instance: a slot
+# reading a long prompt blocks every other slot on it.
 DEFAULT_BACKENDS = [
     {"name": "solo", "url": "http://127.0.0.1:8080", "pref": 0,
      "prefill": True, "generate": True, "node": 0, "launch": "qwen-mtp.sh"},

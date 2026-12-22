@@ -29,6 +29,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "bin"))
 
 import router
+from router.testing import render, text_of
 
 JSON = "application/json"
 
@@ -38,14 +39,6 @@ class Cancelled(Exception):
 
 CHARS_PER_TOKEN = 4        # the same rough measure the router itself uses
 REPLY = "ok<|im_end|>\n"   # what a turn leaves in the slot behind the prompt
-
-
-def text_of(content):
-    """The words in a message, whether it is a string or a list of parts."""
-    if isinstance(content, list):
-        return "".join(part.get("text", "") for part in content
-                       if isinstance(part, dict))
-    return content if isinstance(content, str) else ""
 
 
 def anthropic_messages(body):
@@ -133,17 +126,6 @@ def closes(message):
     return not (isinstance(content, list)
                 and any(isinstance(part, dict) and part.get("type") == "tool_use"
                         for part in content))
-
-
-def render(messages):
-    """These messages as a chat template would lay them out.
-
-    The trailing generation prompt is what makes two renderings of the same
-    opening differ, which is how the router finds where the opening ends."""
-    parts = [f"<|im_start|>{m.get('role')}\n{text_of(m.get('content'))}"
-             f"<|im_end|>\n" for m in messages if isinstance(m, dict)]
-    parts.append("<|im_start|>assistant\n")
-    return "".join(parts)
 
 
 def tokens_in(text):

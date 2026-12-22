@@ -20,10 +20,16 @@ The modules, in the order a turn meets them:
     sizing          what the request costs in tokens
     identity        what names this conversation
     protocol.body   its cuts, its system prompt, its shape
-    pool.pool       the slot and the pin
+    pool.pool       the backends, the pins, and the parts below
+    pool.waiting    who waits, and one turn of a conversation at a time
+    pool.readers    which backend reads the prompt
+    pool.slots      the slot it takes, and what each slot holds
     pool.copies     the park, the recall, and which copies are kept
     pool.openings   the opening a new conversation starts from
     pool.handoff    the generate queue, and the move to a generator
+    pool.dashboard  what all of it reports
+    pool.watch      the poll that says which backend is up, and what the polls
+                    add up to
     store.files     what that leaves on disk
     backend.link    the one way to a backend
     transport       how any of it reaches a backend
@@ -39,7 +45,8 @@ from .backend.poll import (RATE_FLOOR, accepted_positions, counters,
 from .pool.machine import (GPU_CMD, Flow, History, Machine,
                            cpu_times, gpu_query, node_busy, node_meminfo,
                            parse_cpulist, read_nodes, resident_bytes)
-from .pool.pool import Pool, disk_summary
+from .pool.dashboard import disk_summary
+from .pool.pool import Pool
 from .pool.turn import (Ask, Turn, capture, how_started, name_conversation,
                         timing_fields)
 from .protocol.body import (IGNORED_KEYS, SYSTEM_ROLES, closes,

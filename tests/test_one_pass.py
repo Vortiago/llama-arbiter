@@ -40,9 +40,9 @@ class OneBackend(_EndToEnd):
         return conn.sock
 
     def finished(self, count=1):
-        self.assertTrue(wait_for(lambda: len(self.the_pool.recent_requests) >= count),
+        self.assertTrue(wait_for(lambda: len(self.the_pool.dashboard.requests) >= count),
                         "the turn never finished")
-        return self.the_pool.recent_requests[0]
+        return self.the_pool.dashboard.requests[0]
 
 
 class ATurnOnOneBackendIsOneCall(OneBackend):
@@ -75,7 +75,7 @@ class ATurnOnOneBackendIsOneCall(OneBackend):
         for path, stream in ((CHAT, False), (CHAT, True), (MESSAGES, False),
                              (MESSAGES, True)):
             with self.subTest(path=path, stream=stream):
-                count = len(self.the_pool.recent_requests) + 1
+                count = len(self.the_pool.dashboard.requests) + 1
                 self.ask(f"r{path[4:8]}{stream}", f"{count} " + "x" * 4000,
                          path, stream=stream)
                 row, call = self.finished(count), self.gpu.chats[-1]
@@ -112,7 +112,7 @@ class TheReplyBeginsWithItsFirstEvent(OneBackend):
 
     def stage(self):
         with self.the_pool.cv:
-            live = self.the_pool.flow.report()["live"]
+            live = self.the_pool.dashboard.flow.report()["live"]
         return live[0]["stage"] if live else None
 
     def begin(self):

@@ -2,7 +2,7 @@
 
 Every function here is given what llama-server answered and gives back a
 value. Nothing opens a socket, reads a clock or writes to a backend record,
-so a case states a payload as a literal and reads the answer. Pool does the
+so a case states a payload as a literal and reads the answer. Watch does the
 reading and holds what carries between polls.
 """
 

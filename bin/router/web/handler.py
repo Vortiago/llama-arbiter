@@ -158,9 +158,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if self.command != "POST":
                     return self._error(405, "post to reset the rates")
                 for pool in self._models().pools.values():
-                    pool.reset_rates(True)
+                    pool.watch.rates.reset(True)
                 return self._send(200, json.dumps(
-                    {"rates_since": self._models().default_pool.rates_since}).encode())
+                    {"rates_since": self._models().default_pool.watch.rates.since}).encode())
             if rest.startswith("config/"):
                 return self._config(rest[len("config/"):])
             return self._static(rest or "index.html")
