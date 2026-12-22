@@ -24,7 +24,7 @@ class ParkWorker:
         """Copy a cache out of a backend that cannot read it, on a worker: the
         copy runs to gigabytes and the client already has its reply.
         `parking` reserves the record before this returns. The turn ticket
-        goes with the job, because the copy overwrites the file the next turn
+        goes with the job, because the copy replaces the file the next turn
         restores from. Returns False, with the ticket still the caller's,
         when there is nothing to copy."""
         pool = self.pool

@@ -499,6 +499,8 @@ lists what those tests found.
 
 - A conversation has one pin, one slot and one copy on disk. One turn runs at a
   time, and the next turn waits, because two turns move the same three things.
+- A save goes to a new file. The last copy is deleted after the save succeeds.
+  A save that fails leaves the last copy as it was.
 - A prompt under `PARK_MIN_TOKENS` is read again rather than copied. A copy
   costs about the same however little it holds, so a short one buys seconds
   and spends hundreds of megabytes. A copy still carries a turn to the
