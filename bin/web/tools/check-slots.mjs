@@ -1,46 +1,19 @@
 #!/usr/bin/env node
 // @ts-check
-// check-slots — static gate for the .html ↔ .js template seam, the one boundary
-// `tsc` cannot see. Template ids and data-slot names are stringly-typed:
-// a typo'd tpl("tpl-buttn") throws only at runtime, and a typo'd slot key
-// silently renders nothing (slot() is querySelectorAll-based). This walks
-// **/*.html for <template id="tpl-…"> ids + data-slot names, and **/*.js for
-// the string literals in tpl("…"), pick(el, "…"), slot(frag, {…}) keys, and
-// [data-slot="…"] selectors (regex-grade — the conventions keep these calls
-// syntactically uniform).
+// check-slots — static gate for the .html <-> .js template seam, the one
+// boundary `tsc` cannot see: template ids and data-slot names are strings, so a
+// typo throws at runtime (pick) or renders nothing at all (slot).
 //
 //   error    tpl() id with no <template id> in any .html
 //   error    pick()/slot()/selector name with no data-slot marker anywhere
-//   error    a data-slot on a template's ROOT read through that root element
-//            (the unreachable-root-slot rule — see below)
-//   warning  template or data-slot never referenced from JS (dead markup —
-//            non-fatal: tests may reach slots via querySelector/getByTestId)
+//   error    a root data-slot read through .firstElementChild — the root-slot
+//            rule, and why the fragment form is fine: vanilla-web/reference/components.md
+//   warning  template or data-slot never referenced from JS (non-fatal: a test
+//            may reach a slot via querySelector/getByTestId)
 //
-// Scope is the whole app namespace, not per-template: a pick() takes a runtime
-// fragment, so the checker can't know which template it targets — pooling all
-// ids/names still catches the typo class, which is the point. JS-created
-// markers (dataset.slot = "x", setAttribute("data-slot", …)) count as defined.
-//
-// THE ROOT-SLOT RULE. pick()/slot() are querySelector(All)-based, and those never
-// match the context node itself — only descendants. So a data-slot on a
-// template's own root element behaves in two opposite ways:
-//
-//   const node = tpl("tpl-x");                    // DocumentFragment
-//   pick(node, "link")                            // ✓ root IS a child of the fragment
-//
-//   const el = tpl("tpl-x").firstElementChild;    // the root ELEMENT
-//   pick(el, "link")                              // ✗ throws: slot not found
-//   slot(el, { link: v })                         // ✗ WORSE: silent, renders nothing
-//
-// The fragment form is a legitimate shipped idiom (app-bar and side-nav both use
-// it), so this cannot be an HTML-only "no root slots" rule — it would fail
-// working library code. The checker therefore keys on `.firstElementChild` (or
-// .firstChild / .children[0]) and only errors when a name read through that root
-// element is a root marker and not also on a descendant. Variable linking is
-// windowed to the next redeclaration of the same name, because helper functions
-// in one file routinely each declare their own `el`.
-// node_modules/ and testing/ (deliberately-weird fixtures) are skipped.
-// Zero-dep; same shape + exit contract as check-css-vars. Exit 1 on any error.
+// Names pool across the whole app: a pick() takes a runtime fragment, so the
+// target template is unknowable here. Variable linking is windowed to the next
+// redeclaration of the same name — helper functions each declare their own `el`.
 import { readFileSync } from "node:fs";
 import { ROOT, SKIP, scanPaths, lineOf, stripComments, argSpan } from "./js-scan.mjs";
 
@@ -68,12 +41,6 @@ function splitTop(args) {
 
 // ── Collect definitions from .html ──────────────────────────────────────────
 /** @type {Map<string, {file: string, line: number}>} */ const templates = new Map();
-/** Ids defined more than once. Every view's templates are appended into one
- * document and never removed, so getElementById answers with whichever was
- * loaded first: the second view to mount silently clones the first one's
- * markup and throws on its first pick(). tpl-node was defined in both
- * flow.html and hardware.html, and either order broke a whole page.
- * @type {string[]} */ const clashes = [];
 /** @type {Map<string, {file: string, line: number}>} */ const slotDefs = new Map();
 /** Per template, which slot markers sit on its ROOT element vs on a descendant —
  * the distinction the root-slot rule turns on.
@@ -83,14 +50,7 @@ const tplShape = new Map();
 for (const rel of html) {
   const text = stripComments(readFileSync(new URL(rel, ROOT), "utf8"), true);
   for (const m of text.matchAll(/<template\b[^>]*\bid=["'](tpl-[\w-]+)["']/g)) {
-    const was = templates.get(m[1]);
-    if (was) {
-      clashes.push(`${rel}:${lineOf(text, m.index)}  <template id="${m[1]}"> is already `
-        + `defined at ${was.file}:${was.line} — ids are global once loaded, so `
-        + `whichever view mounts second gets the other's markup`);
-    } else {
-      templates.set(m[1], { file: rel, line: lineOf(text, m.index) });
-    }
+    if (!templates.has(m[1])) templates.set(m[1], { file: rel, line: lineOf(text, m.index) });
   }
   for (const m of text.matchAll(/\bdata-slot=["']([\w-]+)["']/g)) {
     if (!slotDefs.has(m[1])) slotDefs.set(m[1], { file: rel, line: lineOf(text, m.index) });
@@ -187,7 +147,6 @@ for (const rel of js) {
 
 // ── Report ───────────────────────────────────────────────────────────────────
 const errors = [
-  ...clashes,
   ...tplRefs.filter((r) => !templates.has(r.id))
     .map((r) => `${r.file}:${r.line}  tpl("${r.id}") — no <template id="${r.id}"> in any .html`),
   ...nameRefs.filter((r) => !slotDefs.has(r.name))

@@ -1820,6 +1820,56 @@ class ARefusalReachesAStreamAsAnEvent(EndToEnd):
         self.assertEqual(names, ["message_start", "error"], names)
 
 
+class OnlyTheRoutersOwnPageMayAsk(EndToEnd):
+    """A browser names the page that asks, in Origin. llama-server knows only
+    its own address, so it refused the dashboard's chat. Its refusal is what
+    keeps another site's page away from a backend that runs with --agent."""
+
+    def ask(self, origin=None, host=None, **extra):
+        """A page asks. `host` is the name the browser knows the router by."""
+        url = self.serve(self.pool([self.stub("gpu", 0)]))
+        here = url.replace("127.0.0.1", host) if host else url
+        request = urllib.request.Request(url + "/v1/chat/completions", self.body("page", **extra), {
+            "Content-Type": "application/json", "Origin": origin or here,
+            "Host": here.removeprefix("http://")})
+        try:
+            with urllib.request.urlopen(request, timeout=30) as reply:
+                return reply.status, reply.read().decode()
+        except urllib.error.HTTPError as err:
+            with err:
+                return err.code, err.read().decode()
+
+    def test_the_dashboard_can_chat(self):
+        status, said = self.ask(stream=True)
+        self.assertEqual(status, 200)
+        self.assertNotIn("Cross-origin", said)
+        self.assertIn("[DONE]", said)
+
+    def test_the_dashboard_can_ask_for_a_whole_reply(self):
+        self.assertEqual(self.ask()[0], 200)
+
+    def test_the_dashboard_can_be_opened_by_this_machines_name(self):
+        for host in ("localhost", socket.gethostname(), "192.0.2.7", "[2001:db8::7]"):
+            with self.subTest(host=host):
+                self.assertEqual(self.ask(host=host)[0], 200)
+
+    def test_a_site_that_points_its_own_name_here_is_refused(self):
+        """DNS rebinding: the page's Origin and Host agree, on a name that
+        belongs to someone else."""
+        for host in ("elsewhere.example", socket.gethostname() + ".elsewhere.example"):
+            with self.subTest(host=host):
+                status, said = self.ask(host=host)
+                self.assertEqual(status, 403)
+                self.assertIn("Cross-origin", said)
+
+    def test_another_sites_page_is_still_refused(self):
+        for origin in ("http://elsewhere.example", "null", "http://[half"):
+            with self.subTest(origin=origin):
+                status, said = self.ask(origin)
+                self.assertEqual(status, 403)
+                self.assertIn("Cross-origin", said)
+
+
 class AWaitTooLongForAGeneratorIsOverloaded(EndToEnd):
     """A turn that waits out its patience for a generator is answered as
     overloaded, which a client sends again after a backoff. A 502 said the

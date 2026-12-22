@@ -1,0 +1,56 @@
+@layer components;
+@scope (.now) {
+  :scope { display: grid; gap: 22px; grid-template-columns: minmax(0, 1fr) minmax(380px, 500px) minmax(0, 1fr); grid-template-areas: "say gate models" "turns turns turns" "machine machine machine" "log log log"; }
+  .say { grid-area: say; justify-content: center; gap: 18px; }
+  .say h1 { font-size: clamp(40px, 4.6cqi, 66px); line-height: 1; }
+  .portal { grid-area: gate; container-type: inline-size; }
+  .models { grid-area: models; align-self: center; min-width: 0; }
+  .models h2 { padding: 0 14px 10px; }
+  .turns { grid-area: turns; }
+  .machine { grid-area: machine; display: grid; gap: 22px; grid-auto-flow: column; grid-template-rows: repeat(2, auto); grid-auto-columns: minmax(0, 1fr); }
+  .log { grid-area: log; gap: 8px; }
+  .log table { min-width: 800px; }
+  .log td { white-space: nowrap; }
+
+  .list { display: grid; gap: 18px; }
+  .list:empty, .list:not(:empty) + .none { display: none; }
+
+  .tone { color: var(--tone); font-weight: 500; }
+  .tone.end { text-align: end; }
+  .model { border-block-start: 1px solid var(--line); }
+  .model summary { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 14px; padding: 12px 14px; list-style: none; cursor: pointer; }
+  .model summary::-webkit-details-marker { display: none; }
+  .model summary:hover, .model[open] { background: var(--well); }
+  .more { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 22px; padding: 4px 14px 14px; }
+  .more .tipped { margin-inline-start: auto; }
+  .more output:empty { display: none; }
+
+  .turn { display: grid; gap: 22px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .turn .stack { gap: 8px; }
+  .bands { display: flex; gap: 2px; height: 18px; background: var(--well); overflow: clip; }
+  .bands i { min-width: 4px; }
+  .bands .cached { width: var(--cached); background: var(--dim); }
+  .bands .read { width: var(--read); background: var(--prompt); }
+  .bands .written { width: var(--written); background: var(--reply); }
+  .facts { display: flex; flex-wrap: wrap; gap: 4px 18px; }
+  .facts span:empty { display: none; }
+  .key::before { content: ""; display: inline-block; width: 12px; height: 12px; margin-inline-end: 7px; vertical-align: -1px; background: var(--dim); }
+  .key.read::before { background: var(--prompt); }
+  .key.write::before { background: var(--reply); }
+
+  .gauge { display: grid; gap: 8px; align-content: start; }
+  .gauge .value { font-size: 24px; line-height: 1.2; }
+  .gauge svg { width: 100%; height: 44px; }
+  .gauge path { fill: none; stroke: var(--prompt); stroke-width: 2; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+  .gauge path.write { stroke: var(--reply); }
+  .gauge p:empty { display: none; }
+
+  @container page (width <= 1140px) {
+    :scope { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-areas: "gate gate" "say models" "turns turns" "machine machine" "log log"; }
+  }
+  @container page (width <= 720px) {
+    :scope { grid-template-columns: minmax(0, 1fr); grid-template-areas: "say" "gate" "models" "turns" "machine" "log"; }
+    .turn { grid-template-columns: minmax(0, 1fr); }
+    .machine { gap: 14px; grid-auto-flow: row; grid-template: none / repeat(2, minmax(0, 1fr)); }
+  }
+}

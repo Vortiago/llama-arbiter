@@ -1,0 +1,16 @@
+@layer components;
+@scope (.caches) {
+  .axis { font-size: 13px; }
+  .strip { display: flex; height: 44px; background: var(--well); }
+  .strip button { flex: none; width: var(--size); height: 44px; min-width: 3px; padding: 0; border: 0; border-inline-end: 2px solid var(--panel); background: color-mix(in oklch, var(--prompt), var(--well) var(--faded)); }
+  .strip button[aria-current="true"] { background: var(--gate); }
+  .strip button:focus-visible { outline-offset: -2px; }
+
+  .racks { display: grid; gap: 22px; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); }
+  .rack { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+  .crystals { display: flex; align-items: end; gap: 4px; height: 132px; padding: 0 10px; background: var(--well); border-block-end: 4px solid var(--line); }
+  .crystals i { flex: 0 1 18px; height: max(8px, var(--tall)); border-radius: 6px 6px 0 0; corner-shape: bevel; background: color-mix(in oklch, var(--prompt), var(--well) 55%); }
+  .crystals .used { background: var(--gate); }
+
+  .measure { display: grid; gap: 5px; }
+}

@@ -1,6 +1,7 @@
 """The public port: what it serves and what it refuses."""
 
-import hmac, http.client, http.server, io, json, os, select, socket, threading, time
+import hmac, http.client, http.server, io, ipaddress, json, os, select, socket
+import threading, time
 import urllib.parse
 from pathlib import Path
 from ..identity import client_facts, client_kind, session_key, short_key
@@ -16,6 +17,7 @@ from ..protocol.sse import (_say, anthropic, ping_for, sse_event, wait_comment,
 from ..protocol.systemone import SYSTEMONE, Refused, systemone_body, systemone_plan
 from ..transport import Gone, said_in
 from .config import CONFIG_FILES, client_config, host_only
+from .live import NAMES, parts_of
 
 def passed_paths(env=None):
     """The paths a client may reach through the router, for this run.
@@ -69,6 +71,43 @@ DROP_HEADERS = {"connection", "keep-alive", "proxy-authenticate", "te", "trailer
                 "transfer-encoding", "upgrade", "content-length", "host"}
 
 
+def own_names(env=None):
+    """The names a browser may know this machine by. ROUTER_NAMES adds to
+    them, comma separated."""
+    env = os.environ if env is None else env
+    name = socket.gethostname().lower()
+    return ({"localhost", name, f"{name}.local"}
+            | {n.strip().lower() for n in env.get("ROUTER_NAMES", "").split(",")
+               if n.strip()})
+
+
+def is_own_page(headers, names):
+    """Whether the page that asks is the router's own: it came from the
+    address it asks, and that address is this machine's. Any site can point a
+    name of its own at this machine, and then its Origin and Host agree too."""
+    try:
+        page = urllib.parse.urlsplit(headers.get("Origin") or "")
+        name = page.hostname
+    except ValueError:
+        return False
+    if not name or page.netloc.lower() != (headers.get("Host") or "").lower():
+        return False
+    try:
+        return name in names or bool(ipaddress.ip_address(name))
+    except ValueError:
+        return False                           # neither ours nor an address
+
+
+def onward(headers, names):
+    """The client's headers a backend gets. The router's own page is no
+    stranger, so its Origin is left out: a backend knows only its own address
+    and would refuse it. Any other page's Origin stays, for the backend to
+    refuse."""
+    own = is_own_page(headers, names)
+    return {k: v for k, v in headers.items() if k.lower() not in DROP_HEADERS
+            and not (own and k.lower() == "origin")}
+
+
 # The dashboard, a static app. bin/router/web/handler.py -> bin/web:
 # this package's own web/ is the port, that one is the page.
 WEB = Path(__file__).resolve().parents[2] / "web"
@@ -76,10 +115,11 @@ WEB = Path(__file__).resolve().parents[2] / "web"
 
 MIME = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
         ".css": "text/css; charset=utf-8",  ".json": "application/json",
-        ".svg": "image/svg+xml", ".ico": "image/x-icon", ".map": "application/json"}
+        ".svg": "image/svg+xml", ".ico": "image/x-icon", ".map": "application/json",
+        ".woff2": "font/woff2"}
 
 
-ON_THE_PAGE = ("lib", "views", "components")   # directories the browser needs
+ON_THE_PAGE = ("lib", "views", "components", "fonts")   # directories the browser needs
 
 
 PAGE_FILES = ("index.html", "shell.js", "shell.css")
@@ -93,6 +133,13 @@ def on_the_page(rel):
         return True                       # a directory, answered by its index
     head = rel.split("/", 1)[0]
     return head in ON_THE_PAGE or rel in PAGE_FILES
+
+
+def is_a_view(rel):
+    """True for a path the page routes on (bin/web/shell.js): one word, where
+    a file has an extension or a directory in front."""
+    rel = rel.strip("/")
+    return bool(rel) and "/" not in rel and "." not in rel
 
 
 class ClientLeft(Gone, BrokenPipeError):
@@ -166,6 +213,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             rest = self.path[len("/router/"):].split("?")[0]
             if rest == "events":
                 return self._events()
+            if rest == "live":
+                return self._live()
             if rest == "stats":
                 return self._stats()
             if rest.startswith("drain/") or rest.startswith("resume/"):
@@ -326,6 +375,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def _static(self, rel):
         """Serve the dashboard from bin/web. Files are read per request, so
         editing the page needs no restart."""
+        if self.command == "GET" and is_a_view(rel):
+            rel = "index.html"
         if not on_the_page(rel):
             return self._error(404, f"no such file: {rel}")
         base = WEB.resolve()
@@ -357,7 +408,26 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _events(self):
-        """Push the pool status when it changes. The client's EventSource
+        """Push the whole status when it changes, as unnamed events."""
+        self._push(lambda: {None: self._models().status()})
+
+    def _live(self):
+        """Push the status in named parts (web/live.py), each when it changes.
+        ?parts=now,turns asks for those alone."""
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+        asked = query.get("parts", [",".join(NAMES)])[0].split(",")
+        unknown = [name for name in asked if name not in NAMES]
+        if unknown:
+            return self._error(400, f"no part {unknown[0]!r}: one of {', '.join(NAMES)}")
+
+        def read():
+            parts = parts_of(self._models().status())
+            return {name: parts[name] for name in asked}
+        self._push(read)
+
+    def _push(self, read):
+        """Send read()'s {event name: value} as server-sent events, once a
+        second, each only when it changed. The client's EventSource
         reconnects by itself."""
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
@@ -365,14 +435,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_header("Connection", "close")
         self.end_headers()
         self.close_connection = True
-        previous = None
+        sent = {}
         try:
             while True:
-                payload = json.dumps(self._models().status())
-                if payload != previous:
-                    self.wfile.write(f"data: {payload}\n\n".encode())
-                    self.wfile.flush()
-                    previous = payload
+                for name, value in read().items():
+                    payload = json.dumps(value)
+                    if sent.get(name) != payload:
+                        event = f"event: {name}\n" if name else ""
+                        self.wfile.write(f"{event}data: {payload}\n\n".encode())
+                        sent[name] = payload
+                self.wfile.flush()
                 time.sleep(1.0)
         except (BrokenPipeError, ConnectionResetError, OSError):
             pass                                   # the viewer closed the tab
@@ -798,8 +870,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if self.gone:
                 raise ClientLeft()
 
-        headers = {k: v for k, v in self.headers.items()
-                   if k.lower() not in DROP_HEADERS}
+        headers = onward(self.headers, self.server.names)
         # llama-server 404s on a trailing slash, which a base url ending in
         # /v1 joined with /models produces.
         path, sep, query = self.path.partition("?")

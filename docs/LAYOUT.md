@@ -43,7 +43,10 @@ separate question, and stays at f16.
 
 **`--agent` limits CORS to localhost**, unless `--cors-origins` is set
 (`common/arg.cpp:935`). This affects browser origins only. API clients send no
-`Origin` header.
+`Origin` header. The router leaves out the `Origin` of its own page, so the
+dashboard can chat. It passes on every other `Origin`, and the backend refuses it.
+A page counts as its own only under an IP address or a name of this machine
+(`own_names`). Any site can point another name at this machine.
 
 ## Linux, on any two-socket machine
 

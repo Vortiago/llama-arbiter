@@ -20,11 +20,18 @@ This router gives a cache to every conversation, not only to the ones that fit:
 On the machine these defaults came from, 4 slots serve 47 conversations. The
 prefilling backends reuse 95.6% of all prompt tokens.
 
-![The flow view: a turn moving left to right from arriving, through reading on three cpu backends, to parked on disk, to generating on the gpu, above a strip of every conversation's cache on disk and the shelf of saved system prompts.](docs/flow.png)
+![The dashboard's Now view: a gate with the model on the card in its middle, the turns that wait on its left, the models on its right, and the running turn below.](docs/dashboard.png)
 
-The **flow** view of the dashboard. A turn moves from left to right. Below it,
-the page shows every cache on disk against its budget, and the saved openings
-that a new session starts from.
+The dashboard's **Now** view. The gate is the graphics card: one model can be on
+it at a time. Its chevrons lock one by one while a swap runs, and each falling
+mark is one token written.
+
+The **Flow** view shows one turn at a time on its way through the gate: its
+cache loads from the disk, the new part of the prompt is read, the reply is
+written, and the conversation is saved. Below it, a time axis shows what each of
+the last turns waited, read and wrote.
+
+![The dashboard's Flow view: marks rise from a conversation's file into the prompt on the left, a gate stands in the middle, and the reply has its place on the right. The time axis is below.](docs/flow.png)
 
     ./start-all.sh      start the backends and the router
     ./stop-all.sh       stop them
@@ -104,7 +111,7 @@ words and one token rather than another reading of the state.
 `router.questions` says what each one cost, by the backend's own count, which
 is the number to look at rather than any figure written here.
 
-Try them on the dashboard's **try it out** page first.
+Try them on the dashboard's **Ask** view first (`/router/ask`).
 
 Two things to know before sending a large state:
 
@@ -287,6 +294,10 @@ a short list of endpoints that a client asks about itself, and it refuses the
 rest. `PASS_THROUGH` adds to that list. Do not put a backend on a public
 address.
 
+A page may chat only when it is the router's own dashboard. Open the dashboard
+by an IP address, by `localhost`, or by the machine's host name. For any other
+name, put the name in `ROUTER_NAMES`, comma separated.
+
 ### On a Mac
 
 An Apple silicon Mac runs one backend, on its GPU. It has one memory and no
@@ -429,9 +440,14 @@ one pool per model, the default model's files in `RUN/slots`.
   4. writes the new model into `RUN/card-loaded`.
 - A swap that fails swaps back. The requests that waited for it get 503.
 - `/v1/models` gives each model `status.value`: `loaded` or `unloaded`.
-- The dashboard header names the loaded model, the requests waiting for
-  another model, and a swap in progress. The "models" view shows each model
-  over time, from the event log (`GET /router/stats?range=hour|day|week|month`).
+- The dashboard's **Now** view shows the model on the card, the requests that
+  wait for another one, and how far a swap is. **Reserve** there is `POST
+  /router/hold/<model>`. The **Stats** view shows each model over time, from
+  the event log (`GET /router/stats?range=hour|day|week|month`).
+- `GET /router/live` streams the status in parts, each as a named event when
+  it changes: `now`, `turns`, `machine`, `history`, `caches`, `settings`.
+  `?parts=now,turns` asks for those alone. `/router/events` streams the whole
+  status in one event.
 - The event log has a `swap` event per swap. A `sample` event names its
   model and how many of its backends were up.
 
@@ -514,8 +530,8 @@ lists what those tests found.
   that re-reads its weights from disk stays in D state, at a tenth of its
   speed.
 
-The dashboard builds Claude Code and OpenCode configuration files under **client
-setup**. It uses the address that you reached the dashboard on.
+The dashboard builds Claude Code and OpenCode configuration files under
+**Settings**. It uses the address that you reached the dashboard on.
 
 `bin/router/` is the router, and its docstrings are the reference. Start at
 `__init__.py`: it lists the modules in the order a turn meets them.

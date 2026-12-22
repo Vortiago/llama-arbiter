@@ -1,0 +1,13 @@
+@layer components;
+@scope (.ask) {
+  :scope { align-items: start; }
+  h1 { font-size: 19px; line-height: 1.3; }
+  .kind { display: grid; gap: 6px; justify-items: start; }
+  .answer { min-height: 420px; gap: 16px; }
+  .word { font-size: clamp(40px, 9cqi, 64px); line-height: 1.05; color: var(--reply); overflow-wrap: anywhere; }
+  .cursor { display: inline-block; width: .4em; height: .72em; margin-inline-start: .12em; background: var(--reply); }
+  .phase { color: var(--prompt); }
+  .odds { display: grid; gap: 4px; }
+  .odds:first-child { --fill: var(--reply); }
+  [data-kind="score"] .odds:first-child { --fill: var(--dim); }
+}

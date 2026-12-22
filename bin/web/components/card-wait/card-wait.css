@@ -1,0 +1,6 @@
+@layer components;
+@scope (.card-wait) {
+  :scope { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; }
+  .unlit { stroke: var(--dim); opacity: .55; }
+  .lit { stroke: var(--gate); }
+}

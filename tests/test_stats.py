@@ -140,6 +140,14 @@ class Stats(unittest.TestCase):
                     request(NOW + 3)])
         self.assertEqual(self.hour("alpha")["totals"]["clients"], {"curl": 2, "other": 1})
 
+    def test_counts_what_each_request_started_from(self):
+        """The caches view: how many turns read their whole prompt again."""
+        self.write([dict(request(NOW + 1), started="cold"),
+                    dict(request(NOW + 2), started="recalled"),
+                    dict(request(NOW + 3), started="recalled"), request(NOW + 4)])
+        self.assertEqual(self.hour("alpha")["totals"]["starts"],
+                         {"cold": 1, "recalled": 2, "other": 1})
+
     def test_last_used_is_the_newest_request_even_before_the_range(self):
         self.write([request(NOW - 5 * HOUR, "beta")])
         beta = self.hour("beta")

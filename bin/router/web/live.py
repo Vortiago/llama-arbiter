@@ -1,0 +1,43 @@
+"""The router's status in parts, for the dashboard's live stream.
+
+A status of four models is about 70 KB, and nine tenths of it is cache files
+and history. A part goes out only when it changes, so a turn that writes sends
+the few KB about that turn."""
+
+TURNS = ("recent_requests", "recent_files", "cache_choices")
+FILES = ("disk", "openings")
+NAMES = ("now", "turns", "machine", "history", "caches", "settings")
+
+
+def _without(row, *keys):
+    return {k: v for k, v in row.items() if k not in keys}
+
+
+def _files_of(row):
+    """What one model keeps, without the disks' free space: that changes when
+    the files do not."""
+    kept = {k: row[k] for k in FILES if k in row}
+    if "disk" in kept:
+        kept["disk"] = _without(kept["disk"], "mounts")
+    return kept
+
+
+def parts_of(status):
+    """The status as {part: its fields}. A field no part names is in `now`, so
+    a new one reaches the dashboard."""
+    models = status.get("models")
+    backends = status.get("backends") or []
+    now = _without(status, *TURNS, *FILES, "machine", "history", "models", "backends")
+    now["backends"] = [_without(be, "config") for be in backends]
+    caches = _files_of(status)
+    mounts = {"": (status.get("disk") or {}).get("mounts") or []}
+    if models is not None:
+        now["models"] = [_without(m, *FILES) for m in models]
+        caches = {"models": [dict(_files_of(m), name=m["name"]) for m in models]}
+        mounts = {m["name"]: (m.get("disk") or {}).get("mounts") or [] for m in models}
+    return {"now": now,
+            "turns": {k: status[k] for k in TURNS if k in status},
+            "machine": dict(status.get("machine") or {}, mounts=mounts),
+            "history": status.get("history") or {},
+            "caches": caches,
+            "settings": {be["name"]: be.get("config") or {} for be in backends}}

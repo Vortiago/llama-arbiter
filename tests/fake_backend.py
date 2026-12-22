@@ -554,6 +554,9 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         path = path.rstrip("/") or "/"
         length = int(self.headers.get("Content-Length") or 0)
         raw = self.rfile.read(length) if length else b""
+        origin = self.headers.get("Origin")
+        if origin and origin.split("://")[-1] != self.headers.get("Host"):
+            return self._foreign()
         with be.lock:
             be.requests.append({"method": self.command, "path": path,
                                 "query": f"?{query}" if query else "",
@@ -579,6 +582,16 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(payload)
 
     do_POST = do_DELETE = do_GET
+
+    def _foreign(self):
+        """With --agent, llama-server refuses a page from any other address."""
+        payload = json.dumps({"error": {"code": 403, "type": "permission_error",
+            "message": "Cross-origin request not allowed (see --cors-origins)"}}).encode()
+        self.send_response(403)
+        self.send_header("Content-Type", JSON)
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
 
     def _client_gone(self):
         """Whether the client has ended the connection, as llama.cpp asks.

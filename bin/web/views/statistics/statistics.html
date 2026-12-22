@@ -1,0 +1,71 @@
+<template id="tpl-stats">
+<div class="stats page">
+  <div class="top">
+    <div class="stack title">
+      <h1 data-slot="turns">&nbsp;</h1>
+      <p class="dim" data-slot="summary">&nbsp;</p>
+    </div>
+    <div data-slot="ranges"></div>
+  </div>
+  <p class="bad wrap" data-slot="error" role="alert" hidden></p>
+  <section class="stack">
+    <div class="ends"><h2>Models</h2><span class="dim small">p10 to p90, median marked</span></div>
+    <div class="cards" data-slot="models"></div>
+  </section>
+  <section class="cut stack" data-slot="timeline">
+    <div class="top">
+      <div class="ends"><h2>Timeline</h2><output class="dim" data-slot="readout"></output></div>
+      <div data-slot="measures"></div>
+    </div>
+    <div class="stack" data-slot="lanes"></div>
+    <div class="lane">
+      <label class="dim small" for="stats-scrub">Time</label>
+      <div>
+        <input id="stats-scrub" type="range" min="0" data-slot="scrub">
+        <div class="ends dim axis"><span data-slot="from"></span><span data-slot="middle"></span><span data-slot="to"></span></div>
+      </div>
+    </div>
+  </section>
+  <section class="cut stack" data-slot="swapPanel">
+    <div class="ends"><h2>Swap time</h2><span class="dim small">median marked</span></div>
+    <div class="stack" data-slot="swaps"></div>
+    <div class="lane"><span></span><div class="ends dim axis"><span>0 s</span><span data-slot="swapHalf"></span><span data-slot="swapTop"></span></div></div>
+    <div class="stack failed" data-slot="failed"></div>
+  </section>
+</div>
+</template>
+
+<template id="tpl-stats-lane">
+<div class="lane">
+  <div><div class="ends"><span class="wrap" data-slot="name"></span><span class="num" data-slot="value"></span></div><span class="amber" data-slot="address"></span></div>
+  <svg class="bars" preserveAspectRatio="none" role="img" data-slot="chart"><path class="cursor" data-slot="cursor"/><path data-slot="bars"/></svg>
+</div>
+</template>
+
+<template id="tpl-stats-model">
+<article class="cut card">
+  <div class="ends"><h3 class="wrap" data-slot="name"></h3><span class="tone" data-slot="state"></span></div>
+  <span class="tone" data-slot="address"></span>
+  <div class="figures">
+    <div class="write" data-slot="gen"><strong class="num" data-slot="says"></strong><span>Write tok/s</span><div class="track" aria-hidden="true" data-slot="spread"><i class="most"></i><i class="middle"></i></div><span class="dim small" data-slot="between"></span></div>
+    <div class="read" data-slot="pre"><strong class="num" data-slot="says"></strong><span>Read tok/s</span><div class="track" aria-hidden="true" data-slot="spread"><i class="most"></i><i class="middle"></i></div><span class="dim small" data-slot="between"></span></div>
+    <div><strong class="num" data-slot="turns"></strong><span>Turns</span><span class="dim small" data-slot="written"></span></div>
+    <div><strong class="num" data-slot="share"></strong><span>Card time</span><span class="dim small" data-slot="time"></span></div>
+  </div>
+  <dl class="small">
+    <dt>Cached</dt><dd data-slot="cached"></dd>
+    <dt>Read</dt><dd data-slot="read"></dd>
+    <dt>Last used</dt><dd data-slot="used"></dd>
+    <dt>Clients</dt><dd class="wrap" data-slot="clients"></dd>
+  </dl>
+</article>
+</template>
+
+<template id="tpl-stats-swaps">
+<div class="lane">
+  <div class="ends"><span class="wrap" data-slot="name"></span><span class="num" data-slot="middle"></span></div>
+  <div class="dots" role="img" data-slot="dots"></div>
+</div>
+</template>
+<template id="tpl-stats-dot"><i></i></template>
+<template id="tpl-stats-failed"><p class="bad wrap"></p></template>

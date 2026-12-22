@@ -1,0 +1,74 @@
+<template id="tpl-now">
+<div class="now">
+  <section class="say stack">
+    <h1 data-slot="word"></h1>
+    <p class="bad wrap" data-slot="reason" hidden></p>
+    <div class="cut" data-slot="waiting"></div>
+  </section>
+  <section class="portal" aria-label="The card" data-slot="gate"></section>
+  <section class="models">
+    <h2>Models</h2>
+    <div data-slot="models"></div>
+  </section>
+  <section class="cut turns stack">
+    <h2>Running</h2>
+    <div class="list" data-slot="running"></div>
+    <p class="dim none">None</p>
+  </section>
+  <section class="machine" aria-label="Machine" data-slot="machine"></section>
+  <section class="cut log stack">
+    <h2>Finished</h2>
+    <p class="dim" data-slot="noFinished">None</p>
+    <div class="scroll" data-slot="finished" hidden>
+      <table>
+        <thead><tr><th scope="col">Time</th><th scope="col">Conversation</th><th scope="col">Start</th><th scope="col" class="end">Cached</th><th scope="col" class="end">Read</th><th scope="col" class="end">Written</th><th scope="col" class="end">Waited</th><th scope="col" class="end">Took</th></tr></thead>
+        <tbody data-slot="finishedRows"></tbody>
+      </table>
+    </div>
+  </section>
+</div>
+</template>
+
+<template id="tpl-now-model">
+<details class="model" name="model">
+  <summary>
+    <span class="wrap" data-slot="name"></span><span class="tone end" data-slot="state"></span>
+    <span class="tone" data-slot="address"></span><span class="dim small end" data-slot="queue"></span>
+  </summary>
+  <div class="more">
+    <span><span class="dim">Context</span> <span data-slot="ctx"></span></span>
+    <span data-slot="swapPart"><span class="dim">Swap</span> <span data-slot="swap"></span></span>
+    <span class="tipped" data-slot="reserve"><button type="button" class="btn main" data-slot="reserveButton">Reserve</button><span class="tip" role="tooltip">Only this model runs for 30 min. The others wait.</span></span>
+    <span class="tipped" data-slot="release" hidden><button type="button" class="btn main" data-slot="releaseButton">Release</button><span class="tip" role="tooltip">Lets the other models run again.</span></span>
+    <output class="bad wrap" data-slot="said"></output>
+  </div>
+</details>
+</template>
+
+<template id="tpl-now-turn">
+<div class="turn">
+  <div class="stack">
+    <div class="ends"><span>Prompt <span class="mono dim" data-slot="conv"></span></span><span class="num" data-slot="total"></span></div>
+    <div class="bands" aria-hidden="true"><i class="cached"></i><i class="read"></i></div>
+    <div class="facts dim small"><span class="key cached" data-slot="cached"></span><span class="key read" data-slot="read"></span><span data-slot="left"></span><span data-slot="readRate"></span><span data-slot="timeLeft"></span></div>
+  </div>
+  <div class="stack">
+    <div class="ends"><span>Reply</span><span class="num" data-slot="written"></span></div>
+    <div class="bands" aria-hidden="true" data-slot="bar"><i class="written"></i></div>
+    <div class="facts dim small"><span data-slot="writeRate"></span><span data-slot="accept"></span></div>
+  </div>
+</div>
+</template>
+
+<template id="tpl-now-gauge">
+<div class="cut gauge">
+  <div class="ends"><h2 data-slot="name"></h2><span class="num value" data-slot="value"></span></div>
+  <svg viewBox="0 0 240 44" preserveAspectRatio="none" role="img" data-slot="chart"><path data-slot="line"/><path class="write" data-slot="second"/></svg>
+  <p class="dim small" data-slot="note"></p>
+  <p class="facts dim small" data-slot="ways"><span class="key read">Read <span data-slot="read"></span></span><span class="key write">Write <span data-slot="write"></span></span></p>
+</div>
+</template>
+
+<template id="tpl-now-finished">
+<tr><td data-slot="at"></td><th scope="row" class="mono" data-slot="conv"></th><td data-slot="started"></td><td class="end" data-slot="cached"></td><td class="end" data-slot="read"></td><td class="end" data-slot="written"></td><td class="end" data-slot="waited"></td><td class="end" data-slot="took"></td></tr>
+</template>

@@ -5,7 +5,10 @@ import io
 import os
 import socket
 import sys
+import threading
 import unittest
+import urllib.error
+import urllib.request
 
 import router
 
@@ -82,7 +85,8 @@ class OnlyTheDashboardIsServed(unittest.TestCase):
     def test_the_page_and_its_parts_are_served(self):
         for path in ("index.html", "shell.js", "shell.css",
                      "lib/render.js", "views/registry.js",
-                     "views/overview/overview.html", "components/x.js"):
+                     "views/now/now.html", "components/x.js",
+                     "fonts/chakra-petch-600.woff2"):
             self.assertTrue(router.on_the_page(path), path)
 
     def test_the_toolchain_is_not(self):
@@ -94,6 +98,53 @@ class OnlyTheDashboardIsServed(unittest.TestCase):
 
     def test_a_directory_asks_for_its_index(self):
         self.assertTrue(router.on_the_page(""))
+
+
+class AViewHasItsOwnAddress(unittest.TestCase):
+    """The page routes on the path: /router/caches is its caches view. A
+    bookmark or a reload asks the router for that path, and no file is there."""
+
+    def setUp(self):
+        server = router.Server(("127.0.0.1", 0), router.Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.root = f"http://127.0.0.1:{server.server_address[1]}/router/"
+
+    def ask(self, path, method="GET"):
+        request = urllib.request.Request(self.root + path, method=method)
+        try:
+            with urllib.request.urlopen(request, timeout=10) as reply:
+                return reply.status, reply.headers["Content-Type"], reply.read()
+        except urllib.error.HTTPError as err:
+            with err:
+                return err.code, err.headers["Content-Type"], err.read()
+
+    def test_a_view_path_gets_the_page(self):
+        page = self.ask("")
+        self.assertEqual(page[0], 200)
+        for path in ("caches", "caches/", "caches?range=week"):
+            self.assertEqual(self.ask(path), page, path)
+
+    def test_a_missing_file_is_still_missing(self):
+        """A broken import that got a page of html would hide the fault."""
+        for path in ("nope.js", "lib/nope", "views/nope.js"):
+            self.assertEqual(self.ask(path)[0], 404, path)
+
+    def test_a_post_to_a_name_that_is_not_there_is_refused(self):
+        self.assertEqual(self.ask("relaese", "POST")[0], 404)
+
+    def test_the_font_says_what_it_is(self):
+        self.assertEqual(self.ask("fonts/chakra-petch-600.woff2")[:2], (200, "font/woff2"))
+
+
+class TheNamesOfThisMachine(unittest.TestCase):
+    def test_router_names_adds_to_them(self):
+        own = router.own_names({})
+        self.assertIn("localhost", own)
+        self.assertEqual(router.own_names({"ROUTER_NAMES": "Box.example, gate"}) - own,
+                         {"box.example", "gate"})
+        self.assertNotIn("", own)
 
 
 class TheRightPingForTheProtocol(unittest.TestCase):

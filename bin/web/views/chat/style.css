@@ -1,0 +1,19 @@
+@layer components;
+@scope (.chat) {
+  :scope { display: flex; flex-direction: column; gap: 20px; max-width: 920px; min-height: calc(100dvh - 150px); margin-inline: auto; padding-block-end: 0; }
+  h1 { font-size: 19px; line-height: 1.3; }
+  .setup { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
+  .pick { flex: 1 1 260px; min-width: 0; }
+  .thread, .messages { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+  .thread { flex: 1; }
+  .messages:empty, .phase:empty { display: none; }
+  .phase { color: var(--reply); }
+  article { display: flex; flex-direction: column; align-items: start; gap: 6px; min-width: 0; }
+  article p { max-width: 100%; font-size: 16px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; text-wrap: wrap; }
+  article[data-role="user"] { align-items: end; }
+  article[data-role="user"] p { padding: 10px 16px; background: var(--well); }
+  article .small:empty { display: none; }
+  .tail { font-family: var(--mono); color: var(--reply); }
+  .compose { position: sticky; inset-block-end: 0; display: flex; align-items: end; gap: 12px; padding-block: 12px 20px; background: var(--panel); }
+  .compose textarea { flex: 1; field-sizing: content; max-height: 40dvh; }
+}

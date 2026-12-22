@@ -1,0 +1,49 @@
+<template id="tpl-caches">
+<div class="caches page">
+  <h1 data-slot="title">&nbsp;</h1>
+  <section class="cut stack">
+    <div class="ends"><h2>Copies</h2><output class="dim" data-slot="picked"></output></div>
+    <div class="stack" data-slot="copies"></div>
+    <div class="lane"><span></span><div class="ends dim axis"><span>oldest</span><span data-slot="copyBudget"></span></div></div>
+  </section>
+  <section class="cut stack">
+    <div class="ends"><h2>Openings</h2><span class="dim" data-slot="openingBudget"></span></div>
+    <div class="racks" data-slot="racks"></div>
+  </section>
+  <div class="two">
+    <section class="cut stack">
+      <div class="ends"><h2>Turn starts</h2><span class="dim small">7 days</span></div>
+      <p class="dim" data-slot="noStarts">None</p>
+      <div class="stack" data-slot="starts"></div>
+    </section>
+    <section class="cut stack">
+      <h2>Disks</h2>
+      <div class="stack" data-slot="disks"></div>
+    </section>
+  </div>
+</div>
+</template>
+
+<template id="tpl-caches-copies">
+<div class="lane">
+  <div><div class="wrap" data-slot="name"></div><div class="dim small" data-slot="says"></div></div>
+  <div class="strip" role="group" data-slot="strip"></div>
+</div>
+</template>
+<template id="tpl-caches-copy"><button type="button" tabindex="-1"></button></template>
+
+<template id="tpl-caches-rack">
+<div class="rack">
+  <div class="crystals" role="img" data-slot="crystals"></div>
+  <span class="wrap" data-slot="name"></span>
+  <span class="dim small" data-slot="says"></span>
+</div>
+</template>
+<template id="tpl-caches-crystal"><i></i></template>
+
+<template id="tpl-caches-meter">
+<div class="measure">
+  <div class="ends"><span class="wrap" data-slot="name"></span><span class="num" data-slot="says"></span></div>
+  <div class="meter" aria-hidden="true"><i></i></div>
+</div>
+</template>

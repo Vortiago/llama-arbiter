@@ -5,6 +5,7 @@ import threading, time
 from ...backend.poll import accepted_positions, counters, slot_state, stats
 from ...sizing import VISION
 from ...store.backendlog import CacheWatch, read_config, read_vision
+from ..disks import Disks
 from ..machine import History, Machine
 from .rates import Rates
 from .samples import Samples
@@ -37,7 +38,9 @@ class Watch:
             for be in pool.backends}
         self.history = History(pool.tuning.history_keep, pool.tuning.history_step,
                                pool.tuning.stall_rate)
-        self.machine = Machine(gpu_poll=pool.tuning.gpu_poll)
+        self.machine = Machine(
+            gpu_poll=pool.tuning.gpu_poll,
+            disks=Disks((pool.store.slots, pool.store.blocks)))
         self.rates = Rates(pool)
         self.samples = Samples(pool, self.machine)
         self.mounts = []          # disk usage, refreshed every mount_poll

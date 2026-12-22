@@ -1,0 +1,14 @@
+<template id="tpl-waiting-list">
+<div class="waiting-list">
+  <h2>Waiting</h2>
+  <div class="rows" data-slot="rows"></div>
+  <p class="dim none">None</p>
+</div>
+</template>
+
+<template id="tpl-waiting-list-row">
+<div class="row">
+  <div class="ends"><span class="mono" data-slot="what"></span><span class="num" data-slot="waited"></span></div>
+  <div class="ends dim small"><span data-slot="size"></span><span data-slot="why"></span></div>
+</div>
+</template>

@@ -1,0 +1,32 @@
+@layer components;
+@scope (.gate) {
+  :scope { position: relative; width: 100%; max-width: 500px; margin-inline: auto; aspect-ratio: 1; }
+  .horizon { position: absolute; inset: 18.75%; border-radius: 50%; overflow: hidden; background: radial-gradient(circle, transparent 38%, color-mix(in oklch, var(--prompt), transparent 72%) 100%), var(--well); }
+  :scope[data-mode="swap"] .horizon, :scope[data-mode="down"] .horizon { background: var(--deep); }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; color: var(--reply); font-family: var(--mono); }
+  svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; fill: none; }
+  .outer { stroke: var(--panel); stroke-width: 38; }
+  .inner { stroke: var(--well); stroke-width: 34; }
+  .edge { stroke: var(--line); stroke-width: 2; }
+  .arc { stroke: var(--tone); stroke-width: 4; stroke-dasharray: var(--arc, 0) 100; transform: rotate(-90deg); transform-origin: center; }
+  .ring { stroke: var(--dim); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; transform: rotate(var(--ring, 0deg)); transform-origin: center; transition: transform var(--spin, .8s) cubic-bezier(.45, .05, .3, 1); }
+  .unlit { fill: var(--well); stroke: var(--line); stroke-width: 2; stroke-linejoin: round; }
+  .lit { fill: var(--gate); stroke: var(--gate); stroke-width: 2; stroke-linejoin: round; }
+  .face { position: absolute; inset: 27%; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; background: radial-gradient(circle, var(--well) 42%, transparent 71%); }
+  .figure { font-size: clamp(38px, 12cqi, 58px); line-height: 1; }
+  .name { margin-block-start: 8px; line-height: 1.25; }
+  /* Seen from the side: what goes in is behind it, what comes out is before it. */
+  :scope.tilted { transform-style: preserve-3d; transform: perspective(1200px) rotateY(48deg); }
+  :scope.tilted .face { display: none; }
+  :scope.tilted .horizon { transform: translateZ(-14px); }
+  :scope.tilted .locks { transform: translateZ(9px); }
+  .rim { transform: translateZ(var(--z)); }
+  .rim circle { stroke: var(--line); stroke-width: 74; }
+  .rim:first-child circle { stroke: var(--deep); }
+  .burst { position: absolute; inset: 0; border-radius: 50%; opacity: 0; background: radial-gradient(circle, var(--flash) 0 18%, var(--prompt) 55%, transparent 72%); animation: burst .9s cubic-bezier(.2, .7, .2, 1); }
+}
+@keyframes burst {
+  from { transform: scale(.1); opacity: 1; }
+  60% { opacity: .9; }
+  to { transform: scale(1.25); opacity: 0; }
+}
