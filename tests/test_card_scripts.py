@@ -472,6 +472,22 @@ class Lifecycle(unittest.TestCase):
         self.assertFalse(old.exists())
         self.assertTrue(self.ram.exists())
 
+    def test_a_restart_reads_no_other_models_files(self):
+        # place_copies read every file under MODELS, Qwen3.8's, for any row
+        # with a NODE: a restart of Bonsai read Qwen3.8's weights. The row's
+        # own prime places its own files.
+        other = self.root / "models" / "Q8_0" / "other.gguf"
+        other.parent.mkdir(parents=True)
+        other.write_text("weights")
+        log = self.root / "numactl.log"
+        numactl = self.root / "fake" / "numactl"
+        numactl.write_text(f'#!/bin/bash\necho "$*" >> "{log}"\n')
+        numactl.chmod(0o755)
+        done = self.lib("restart_backend a0 1 lives.sh NODE=0",
+                        MODELS=str(self.root / "models"), PLACE_COPIES="1")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertNotIn("other.gguf", log.read_text() if log.exists() else "")
+
     def test_a_restart_on_a_port_something_else_holds_places_nothing(self):
         # Placing reads the whole model: minutes, for a start that is refused.
         pid, port = StopBackend.listener(self, "not-a-backend")
