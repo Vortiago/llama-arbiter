@@ -1804,6 +1804,39 @@ class ARefusalReachesAStreamAsAnEvent(EndToEnd):
         self.assertEqual(names, ["message_start", "error"], names)
 
 
+class OnlyTheRoutersOwnPageMayAsk(EndToEnd):
+    """A browser names the page that asks, in Origin. llama-server knows only
+    its own address, so it refused the dashboard's chat. Its refusal is what
+    keeps another site's page away from a backend that runs with --agent."""
+
+    def ask(self, origin, path="/v1/chat/completions", **extra):
+        url = self.serve(self.pool([self.stub("gpu", 0)]))
+        request = urllib.request.Request(url + path, self.body("page", **extra), {
+            "Content-Type": "application/json", "Origin": origin or url})
+        try:
+            with urllib.request.urlopen(request, timeout=30) as reply:
+                return reply.status, reply.read().decode()
+        except urllib.error.HTTPError as err:
+            with err:
+                return err.code, err.read().decode()
+
+    def test_the_dashboard_can_chat(self):
+        status, said = self.ask(None, stream=True)
+        self.assertEqual(status, 200)
+        self.assertNotIn("Cross-origin", said)
+        self.assertIn("[DONE]", said)
+
+    def test_the_dashboard_can_ask_for_a_whole_reply(self):
+        self.assertEqual(self.ask(None)[0], 200)
+
+    def test_another_sites_page_is_still_refused(self):
+        for origin in ("http://elsewhere.example", "null"):
+            with self.subTest(origin=origin):
+                status, said = self.ask(origin)
+                self.assertEqual(status, 403)
+                self.assertIn("Cross-origin", said)
+
+
 class AWaitTooLongForAGeneratorIsOverloaded(EndToEnd):
     """A turn that waits out its patience for a generator is answered as
     overloaded, which a client sends again after a backoff. A 502 said the

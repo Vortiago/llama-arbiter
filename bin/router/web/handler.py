@@ -63,6 +63,17 @@ DROP_HEADERS = {"connection", "keep-alive", "proxy-authenticate", "te", "trailer
                 "transfer-encoding", "upgrade", "content-length", "host"}
 
 
+def onward(headers):
+    """The client's headers a backend gets. The router's own page is no
+    stranger, so its Origin is left out: a backend knows only its own address
+    and would refuse it. Any other page's Origin stays, for the backend to
+    refuse."""
+    page = urllib.parse.urlsplit(headers.get("Origin") or "").netloc.lower()
+    own = page and page == (headers.get("Host") or "").lower()
+    return {k: v for k, v in headers.items() if k.lower() not in DROP_HEADERS
+            and not (own and k.lower() == "origin")}
+
+
 # The dashboard, a static app. bin/router/web/handler.py -> bin/web:
 # this package's own web/ is the port, that one is the page.
 WEB = Path(__file__).resolve().parents[2] / "web"
@@ -790,8 +801,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if self.gone:
                 raise ClientLeft()
 
-        headers = {k: v for k, v in self.headers.items()
-                   if k.lower() not in DROP_HEADERS}
+        headers = onward(self.headers)
         # llama-server 404s on a trailing slash, which a base url ending in
         # /v1 joined with /models produces.
         path, sep, query = self.path.partition("?")
