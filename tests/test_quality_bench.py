@@ -255,6 +255,15 @@ class Run(unittest.TestCase):
         self.assertEqual([(r["id"], "error" in r) for r in got], [("a1", True), ("c1", False), ("a1", False)])
         self.assertEqual(len(stub.bodies), 3)
 
+    def test_a_blank_line_in_the_file_is_skipped_on_resume(self):
+        stub = Stub(good)
+        self.run_bench(stub)
+        with open(self.out, "a") as f:
+            f.write("\n")
+        self.run_bench(stub)
+        stub.close()
+        self.assertEqual(len(stub.bodies), 2)
+
     def test_a_reply_whose_scoring_fails_keeps_its_content(self):
         """The reply cost the model minutes: keep it, so `report` can score
         it again once the scorer is fixed, and do not ask again."""
