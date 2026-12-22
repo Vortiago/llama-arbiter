@@ -16,7 +16,7 @@ set -euo pipefail
 ROOT=${ROOT:-$(cd "$(dirname "$0")/.." && pwd)}
 # The router's environment holds what its own start was told: PRIME=0 there
 # made every swap skip the prime. The rows and the config decide here.
-unset PRIME PLACE_COPIES
+unset PRIME
 source "$ROOT/bin/common.sh"
 source "$ROOT/bin/run-lib.sh"
 old=$1 new=$2

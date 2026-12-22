@@ -311,7 +311,7 @@ patches compile for arm64.
 
 On macOS these change by themselves:
 
-- `NUMA_MODE`, `PRIME` and `PLACE_COPIES` start off. A value in
+- `NUMA_MODE` and `PRIME` start off. A value in
   `config.local.sh` still wins.
 - `THREADS` is the number of performance cores.
 - `stop-all.sh` and the port check find a process with `ps` and `lsof`, where

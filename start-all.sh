@@ -11,33 +11,6 @@ for name in $(backend_names) router; do
   alive "$name" && { echo "$name is already running. Run ./stop-all.sh first." >&2; exit 1; }
 done
 
-# The kernel places a page on first read and never moves it. A stale cache
-# keeps the weights on the wrong node.
-drop_cache() {
-  python3 - "$@" <<'PYEOF'
-import glob, os, sys
-count = 0
-for pattern in sys.argv[1:]:
-    for path in glob.glob(pattern):
-        fd = os.open(path, os.O_RDONLY)
-        try:
-            os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
-            count += 1
-        finally:
-            os.close(fd)
-print(f"  dropped cache for {count} model files")
-PYEOF
-}
-
-# Only to place the copies again: a swap or a quick restart (PLACE_COPIES=0)
-# starts in the placement the pages already have. Dropping them read Qwen3.8's
-# 350 GiB from disk again, a 7 minute start (11 Dec 2026).
-if [[ ${PLACE_COPIES:-1} == 1 ]]; then
-  echo "dropping stale page cache..."
-  drop_cache "$MODELS/*/*.gguf" "$MODELS2/*/*.gguf"
-  place_copies
-fi
-
 # Mirror copies in RAM that a crash left. Nothing runs now.
 drop_ram_copies
 
