@@ -1,0 +1,55 @@
+From 75a225f6a61fa45dee73b778b6c309c680dcfcbd Mon Sep 17 00:00:00 2001
+From: Vortiago <atle@havso.net>
+Date: Tue, 22 Dec 2026 13:37:49 +0100
+Subject: [PATCH] perf(ggml-cpu): E8M0 scales of the repacked MXFP4 gemv by
+ vector
+
+Eight table loads per block become one 8-byte load, a shuffle and integer ops with the same bits
+as GGML_E8M0_TO_FP32_HALF.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01NqzAHJXsGE4PcbK3NPrPXL
+---
+ ggml/src/ggml-cpu/arch/x86/repack.cpp | 22 +++++++++++-----------
+ 1 file changed, 11 insertions(+), 11 deletions(-)
+
+diff --git a/ggml/src/ggml-cpu/arch/x86/repack.cpp b/ggml/src/ggml-cpu/arch/x86/repack.cpp
+index 92f273de4..7b6da6b70 100644
+--- a/ggml/src/ggml-cpu/arch/x86/repack.cpp
++++ b/ggml/src/ggml-cpu/arch/x86/repack.cpp
+@@ -517,6 +517,15 @@ void ggml_quantize_mat_q8_K_4x8(const float * GGML_RESTRICT x, void * GGML_RESTR
+ 
+ #if defined(__AVX2__) || defined(__AVX512F__)
+ 
++// 0.5 * 2^(e - 127) of 8 E8M0 bytes, taken in the order 0,4,1,5,2,6,3,7; the same bits as GGML_E8M0_TO_FP32_HALF
++static inline __m256 e8m0_half_x8(const uint8_t * e) {
++    const __m128i order = _mm_setr_epi8(0, 4, 1, 5, 2, 6, 3, 7, -1, -1, -1, -1, -1, -1, -1, -1);
++    const __m256i x   = _mm256_cvtepu8_epi32(_mm_shuffle_epi8(_mm_loadl_epi64((const __m128i *) e), order));
++    const __m256i nrm = _mm256_slli_epi32(_mm256_sub_epi32(x, _mm256_set1_epi32(1)), 23);
++    const __m256i den = _mm256_sllv_epi32(_mm256_set1_epi32(0x00200000), x);
++    return _mm256_castsi256_ps(_mm256_blendv_epi8(nrm, den, _mm256_cmpgt_epi32(_mm256_set1_epi32(2), x)));
++}
++
+ #define GGML_REPACK_GEMV_PREFETCH 4096
+ 
+ // GEMV for 8x blocks of 32 4-bit quants with a single scale factor per block
+@@ -589,17 +598,8 @@ static void gemv_q4_b32_8x8_q8_0_lut_avx(int n, float * GGML_RESTRICT s, size_t
+                     const __m128i changemask = _mm_set_epi8(15, 14, 7, 6, 13, 12, 5, 4, 11, 10, 3, 2, 9, 8, 1, 0);
+                     col_scale_f32 = GGML_F32Cx8_REARRANGE_LOAD(b_ptr[b].d, changemask);
+                 } else if constexpr (std::is_same_v<block_tx8, block_mxfp4x8>) {
+-                    // Load 8 E8M0 exponents and convert to float via LUT
+-                    // Rearranged to match changemask order: 0,4,1,5,2,6,3,7
+-                    col_scale_f32 = _mm256_set_ps(
+-                        GGML_CPU_E8M0_TO_FP32_HALF(b_ptr[b].e[7]),
+-                        GGML_CPU_E8M0_TO_FP32_HALF(b_ptr[b].e[3]),
+-                        GGML_CPU_E8M0_TO_FP32_HALF(b_ptr[b].e[6]),
+-                        GGML_CPU_E8M0_TO_FP32_HALF(b_ptr[b].e[2]),
+-                        GGML_CPU_E8M0_TO_FP32_HALF(b_ptr[b].e[5]),
+-                        GGML_CPU_E8M0_TO_FP32_HALF(b_ptr[b].e[1]),
+-                        GGML_CPU_E8M0_TO_FP32_HALF(b_ptr[b].e[4]),
+-                        GGML_CPU_E8M0_TO_FP32_HALF(b_ptr[b].e[0]));
++                    // the 8 E8M0 exponents in changemask order 0,4,1,5,2,6,3,7, as GGML_E8M0_TO_FP32_HALF
++                    col_scale_f32 = e8m0_half_x8(b_ptr[b].e);
+                 }
+ 
+                 // Load and convert to FP32 scale from block_q8_0
