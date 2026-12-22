@@ -464,6 +464,11 @@ and `/mnt/nvme/qwen4-blocks`, the router in `run-router/`, `MODEL_SET` in
 
     python3 -m unittest discover -s tests -p "test_*.py"
 
+That runs the tests in `tests/` and the ones in `bin/router/`, which are beside
+the code they test. One file of those, from `bin/`:
+
+    python3 -m unittest router.pool.copies.test_recall
+
     cd bin/web && npm install       # once: typescript, for the type gate
     node tools/check.mjs
 

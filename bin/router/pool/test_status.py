@@ -1,0 +1,77 @@
+"""What the Pool reports to the dashboard."""
+import unittest
+from collections import OrderedDict
+from dataclasses import replace
+
+import router
+from router.testing import SANDBOX, make_pool, pin
+
+
+class DiskSummary(unittest.TestCase):
+    def test_copies_are_counted_in_bytes_against_the_budget(self):
+        pins = OrderedDict(a=pin("cpu", parked="a.park"), b=pin("cpu"), c=pin("gpu", parked="c.park"))
+        pins["a"]["bytes"] = 100
+        pins["c"]["bytes"] = 250
+        openings = {"x": "base-x.park", "y": "deep-y.park"}
+        got = router.disk_summary(pins, openings, {"x": 10, "y": 20},
+                                  tuning=SANDBOX.tuning)
+        self.assertEqual(got["copies"], {"count": 2, "bytes": 350, "budget": SANDBOX.tuning.park_budget})
+        # One budget, and the two kinds counted under it rather than each
+        # against a cap of its own.
+        self.assertEqual(got["openings"],
+                         {"count": 2, "bytes": 30, "budget": SANDBOX.tuning.block_budget})
+        self.assertEqual(got["bases"], {"count": 1})
+        self.assertEqual(got["deeps"], {"count": 1})
+
+
+class RecentRequests(unittest.TestCase):
+    def test_the_newest_comes_first_and_the_list_is_bounded(self):
+        pool = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0}], watch=False)
+        be = pool.backends[0]
+        for i in range(SANDBOX.tuning.recent_requests + 5):
+            pool.note_request(f"conv{i:04d}xx", be, "/v1/messages", 12.34, 1.0, "cold", 100)
+        rows = pool.status()["recent_requests"]
+        self.assertEqual(len(rows), SANDBOX.tuning.recent_requests)
+        self.assertEqual(rows[0]["conv"], f"conv{SANDBOX.tuning.recent_requests + 4:04d}"[:8])
+        self.assertEqual(rows[0]["started"], "cold")
+        self.assertEqual(rows[0]["took"], 12.3)
+
+    def test_the_decomposed_fields_ride_on_the_dashboard_row(self):
+        """The request event's numbers are the same ones the dashboard lists,
+        so a reader can open the log and match a row to it."""
+        pool = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0}], watch=False)
+        pool.note_request("c1", pool.backends[0], "/v1/chat/completions",
+                          5.0, 1.0, "cold", 100, serving="gpu", slot=2, node=1,
+                          build="b1", ctx=500, pre_ms=3.0, gen_ms=4.0, gen_n=7,
+                          tg=1750.0, draft_n=10, accept=60.0, recall_s=0.5,
+                          handoff_s=1.5, readers_on_node=1, waited_on="prefill",
+                          fingerprint="fp")
+        row = pool.status()["recent_requests"][0]
+        self.assertEqual(row["serving"], "gpu")
+        self.assertEqual((row["gen_n"], row["gen_ms"], row["tg"]), (7, 4.0, 1750.0))
+        self.assertEqual((row["draft_n"], row["accept"]), (10, 60.0))
+        self.assertEqual(row["waited_on"], "prefill")
+        self.assertEqual(row["fingerprint"], "fp")
+
+
+class TheDiskReportDrawsTheBudgetTheSweepsEnforce(unittest.TestCase):
+    """PARK_BUDGET_GB and BLOCK_BUDGET_GB are the operator's to set, and the
+    sweeps spend against them. A report drawn from the built-in defaults
+    instead shows a bar far over budget while the router evicts nothing."""
+
+    def setUp(self):
+        self.tuning = replace(SANDBOX.tuning,
+                              park_budget=1000 * 1024 ** 3,
+                              block_budget=500 * 1024 ** 3)
+
+    def test_the_copies_budget_is_the_pools_own(self):
+        pool = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0}],
+                         tuning=self.tuning, watch=False)
+        self.assertEqual(pool.status()["disk"]["copies"]["budget"],
+                         1000 * 1024 ** 3)
+
+    def test_the_openings_budget_is_the_pools_own(self):
+        pool = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0}],
+                         tuning=self.tuning, watch=False)
+        self.assertEqual(pool.status()["disk"]["openings"]["budget"],
+                         500 * 1024 ** 3)

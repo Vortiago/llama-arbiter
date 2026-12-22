@@ -191,7 +191,7 @@ class TheLogFollowsWhatThePoolDecided(unittest.TestCase):
         # Registered before anything else this setUp does, so a throw part way
         # through still restores the globals below and takes the directory
         # with it. The tearDown here restored the globals and left the
-        # directory; CacheWatching in test_migration.py removes its own.
+        # directory; CacheWatching in router/store removes its own.
         self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
         self.log = router.EventLog(directory=self.dir, on=True)
         self.old = SANDBOX.events

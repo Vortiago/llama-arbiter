@@ -1,8 +1,8 @@
 """End-to-end tests for the router.
 
-test_migration.py replaces every HTTP call with a stub. These drive the real
-Pool, and the real Handler where that is the only way in, against stub backends
-on real sockets, so the threads, the timing and the files are real.
+The tests beside the code replace every HTTP call with a stub. These drive the
+real Pool, and the real Handler where that is the only way in, against stub
+backends on real sockets, so the threads, the timing and the files are real.
 
 Offline and deterministic: every slow step in the stub is measured in
 milliseconds, so the file runs in a few seconds.

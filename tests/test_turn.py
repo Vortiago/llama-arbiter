@@ -24,7 +24,7 @@ import router
 
 class SANDBOX:
     """What this file's turns are wired to. See the same class in
-    test_migration.py: a Pool is handed its store, so nothing here can reach
+    router/testing.py: a Pool is handed its store, so nothing here can reach
     the checkout's own run/slots."""
 
     store = router.Store(tempfile.mkdtemp(prefix="router-turn-"))
