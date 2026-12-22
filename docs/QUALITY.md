@@ -83,11 +83,11 @@ Then run:
 The run writes one JSON line per task run: `id`, `set`, `category`, `kind`,
 `rep`, `model`, `sampling`, `effort`, `max_tokens`, `quant`, `score`,
 `finish`, `wall_s`, `queue_ms`, `swap_ms`, `wait_ms`, `model_s`,
-`prompt_ms`, `predicted_ms`, `prompt_tokens`, `completion_tokens`,
-`reasoning_tokens` (when the server reports them apart; llama-server does
-not, and its `completion_tokens` include the thinking), `reasoning_len`
-(characters of thinking), `content`, `usage` and `timings`. A request that
-fails writes a row with `error`.
+`reasoning_len` (characters of thinking), `content`, and the server's
+`usage` and `timings` as it sent them. llama-server's
+`usage.completion_tokens` include the thinking. A request that fails
+writes a row with `error`. Rows of older runs also hold copies of some
+`usage` and `timings` fields; nothing reads them.
 
 The time fields:
 
@@ -100,12 +100,13 @@ The time fields:
   its model's turn on the card, and for a slot. `wait_ms` is the sum. `null`
   without the router.
 - `model_s`: `wall_s` less `wait_ms`. `null` without the router.
-- `prompt_ms`, `predicted_ms`: the server's own prompt and generate time,
-  from `timings` in the reply. Through the router the reply is a second
-  request: the router reads the prompt in a request of its own first. So
-  `prompt_ms` leaves most of the prompt out, and `model_s` is the better
-  time. Run the same command again to resume: it
-skips every task run that has a row without an error, and retries the rest.
+- `timings.prompt_ms`, `timings.predicted_ms`: the server's own prompt
+  and generate time. Through the router the reply is a second request: the
+  router reads the prompt in a request of its own first. So `prompt_ms`
+  leaves most of the prompt out, and `model_s` is the better time.
+
+Run the same command again to resume: it skips every task run that has a
+row without an error, and retries the rest.
 
 The scorecard:
 

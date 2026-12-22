@@ -197,7 +197,8 @@ class Run(unittest.TestCase):
             self.assertEqual((r["set"], r["model"]), ("t", "m"))
             self.assertIn("wall_s", r)
             self.assertEqual(r["timings"], {"predicted_per_second": 20.0})
-            self.assertEqual((r["completion_tokens"], r["prompt_tokens"], r["reasoning_tokens"]), (7, 3, 2))
+            self.assertEqual(r["usage"], {"completion_tokens": 7, "prompt_tokens": 3,
+                                          "completion_tokens_details": {"reasoning_tokens": 2}})
 
     def test_the_routers_wait_and_the_servers_timings_go_into_the_row(self):
         stub = Stub(good, headers={"X-Router-Queue-Ms": "1500", "X-Router-Swap-Ms": "40000",
@@ -207,7 +208,7 @@ class Run(unittest.TestCase):
         stub.close()
         r = rows(self.out)[0]
         self.assertEqual((r["queue_ms"], r["swap_ms"], r["wait_ms"]), (1500, 40000, 41500))
-        self.assertEqual((r["prompt_ms"], r["predicted_ms"]), (250.5, 9000.0))
+        self.assertEqual(r["timings"], {"prompt_ms": 250.5, "predicted_ms": 9000.0})
         self.assertAlmostEqual(r["model_s"], r["wall_s"] - 41.5, delta=0.11)
 
     def test_without_the_routers_headers_there_is_no_model_time(self):
@@ -216,7 +217,6 @@ class Run(unittest.TestCase):
         stub.close()
         r = rows(self.out)[0]
         self.assertEqual((r["queue_ms"], r["swap_ms"], r["wait_ms"], r["model_s"]), (None,) * 4)
-        self.assertEqual((r["prompt_ms"], r["predicted_ms"]), (None, None))
 
     def test_the_request_carries_model_sampling_and_max_tokens(self):
         stub = Stub(good)
@@ -444,11 +444,6 @@ class Report(unittest.TestCase):
     def test_old_rows_without_settings_show_a_dash(self):
         self.assertEqual(bench.model_settings([row("m", "a", 0, 1.0)]),
                          [{"model": "m", "max_tokens": "-", "sampling": "-", "effort": "-", "quant": "-"}])
-
-    def test_tokens_come_from_the_row_or_its_usage(self):
-        self.assertEqual(bench.output_tokens({"completion_tokens": 7, "usage": {"completion_tokens": 9}}), 7)
-        self.assertEqual(bench.output_tokens({"usage": {"completion_tokens": 9}}), 9)
-        self.assertIsNone(bench.output_tokens({}))
 
     def test_rescore_uses_the_current_rules(self):
         tasks = {t["id"]: t for t in bench.load_tasks(task_dir(ANSWER_TASK))}

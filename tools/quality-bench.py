@@ -100,16 +100,11 @@ def chat(url, model, prompt, sampling, max_tokens, timeout, effort=None):
         waits = router_wait(resp.headers)
     wall = time.time() - t
     msg = r["choices"][0]["message"]
-    usage = r.get("usage") or {}
-    timings = r.get("timings") or {}
     return {"content": msg.get("content") or "", "reasoning_len": len(msg.get("reasoning_content") or ""),
             "finish": r["choices"][0].get("finish_reason"), "wall_s": round(wall, 1),
             **waits,
             "model_s": None if waits["wait_ms"] is None else round(wall - waits["wait_ms"] / 1000, 1),
-            "prompt_ms": timings.get("prompt_ms"), "predicted_ms": timings.get("predicted_ms"),
-            "prompt_tokens": usage.get("prompt_tokens"), "completion_tokens": usage.get("completion_tokens"),
-            "reasoning_tokens": (usage.get("completion_tokens_details") or {}).get("reasoning_tokens"),
-            "usage": usage, "timings": r.get("timings")}
+            "usage": r.get("usage") or {}, "timings": r.get("timings")}
 
 
 def router_wait(headers):
@@ -315,13 +310,6 @@ def rescore(rows, tasks):
     return out
 
 
-def output_tokens(r):
-    """Completion tokens, thinking included, of a row."""
-    if r.get("completion_tokens") is not None:
-        return r["completion_tokens"]
-    return (r.get("usage") or {}).get("completion_tokens")
-
-
 def task_seconds(r):
     """(seconds, from wall time) of a row: model_s when the router reported
     its wait, else wall_s, which includes any wait. None without either."""
@@ -366,7 +354,7 @@ def summarize(rows, by="category"):
         per_run = [statistics.mean(r["score"] for r in ok if r["rep"] == k) for k in reps]
         times = [x for x in map(task_seconds, ok) if x is not None]
         secs = [x[0] for x in times]
-        out = [x for x in map(output_tokens, ok) if x is not None]
+        out = [r["usage"]["completion_tokens"] for r in ok if r.get("usage")]
         gen_tps, draft_acc = speed(ok)
         lines.append({"model": model, "set": set_, "group": group, "by": by,
                       "mean": statistics.mean(r["score"] for r in ok) if ok else None,
