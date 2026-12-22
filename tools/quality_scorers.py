@@ -16,6 +16,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 
 # A user, network, mount, IPC and PID namespace. Every mount is read-only
 # except the run's own directory.
@@ -265,8 +266,8 @@ def mutate(source, old, new):
 
 
 def score_mutants(sc, text):
-    """The share of mutants the reply's tests kill. 0 when the tests find
-    nothing to run or fail on the correct source."""
+    """The share of mutants the reply's tests kill, 8 mutants at a time. 0
+    when the tests find nothing to run or fail on the correct source."""
     tests = code_block(text)
     if tests is None:
         return 0.0
@@ -274,11 +275,12 @@ def score_mutants(sc, text):
     base = run_sandboxed(MUTANT_RUNNER, [sc["source"], tests], timeout)
     if not base or base[0] == 0 or base[1] != 0:
         return 0.0
-    killed = 0
-    for old, new in sc["mutants"]:
-        m = run_sandboxed(MUTANT_RUNNER, [mutate(sc["source"], old, new), tests], timeout)
-        killed += bool(m and m[1] > 0)
-    return killed / len(sc["mutants"])
+
+    def killed(mutant):
+        m = run_sandboxed(MUTANT_RUNNER, [mutate(sc["source"], *mutant), tests], timeout)
+        return bool(m and m[1] > 0)
+    with ThreadPoolExecutor(8) as ex:
+        return sum(ex.map(killed, sc["mutants"])) / len(sc["mutants"])
 
 
 def words(text):

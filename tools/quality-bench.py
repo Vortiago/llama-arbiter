@@ -27,6 +27,7 @@ import time
 import tomllib
 import urllib.request
 from collections import Counter, defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -279,17 +280,19 @@ def model_settings(rows):
 
 
 def rescore(rows, tasks):
-    """Rows scored again by the current rules, with set, category and kind
-    from the task files. Rows of tasks that no longer exist are dropped."""
-    out = []
+    """Rows scored again by the current rules, 8 at a time, with set,
+    category and kind from the task files. Rows of tasks that no longer
+    exist are dropped."""
     for r in rows:
-        t = tasks.get(r["id"])
-        if t is None:
+        if r["id"] not in tasks:
             print(f"no task {r['id']}: row dropped", file=sys.stderr)
-            continue
+
+    def one(r):
+        t = tasks[r["id"]]
         score = r["score"] if r.get("error") else Q.score(t["scoring"], r.get("content") or "")
-        out.append(dict(r, score=score, set=t["set"], category=t["category"], kind=t["kind"]))
-    return out
+        return dict(r, score=score, set=t["set"], category=t["category"], kind=t["kind"])
+    with ThreadPoolExecutor(8) as ex:
+        return list(ex.map(one, [r for r in rows if r["id"] in tasks]))
 
 
 def task_seconds(r):
