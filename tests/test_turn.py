@@ -45,7 +45,7 @@ class FakeClient:
 
     kind = "test"
     facts = {}
-    reply_facts = None
+    timings = usage = reply_facts = system_fingerprint = None
     went = "closed its end"
 
     def __init__(self, alive=True):

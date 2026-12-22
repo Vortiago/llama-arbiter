@@ -12,10 +12,12 @@ class Splice:
     """A backend's stream, rewritten one whole event at a time.
 
     feed() holds back a partial event, so that half a `data:` line never
-    reaches the client. What a whole one becomes is _one()'s business."""
+    reaches the client. What a whole one becomes is _one()'s business.
+    `began` says that one carried data. A comment is only a keep-alive."""
 
     def __init__(self):
         self.rest = b""
+        self.began = False
 
     def feed(self, chunk):
         """What to pass on for this piece of the backend's stream."""
@@ -26,6 +28,7 @@ class Splice:
             if not end:
                 break
             event, self.rest = self.rest[:end.end()], self.rest[end.end():]
+            self.began = self.began or b"data:" in event
             out.append(self._one(event))
         return b"".join(out)
 
