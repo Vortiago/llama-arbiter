@@ -1,0 +1,101 @@
+From a01f49b7c5c3a16e146afa3f4abe1f9aedc2df7d Mon Sep 17 00:00:00 2001
+From: Vortiago <atle@havso.net>
+Date: Tue, 22 Dec 2026 15:37:13 +0100
+Subject: [PATCH] tests: the Ministral 3 parser names its user, tool and system
+ turns (fails: no delimiters)
+
+The Ministral 3 parser (Ministral 3, NemoChonk) sets no message delimiters, so the server finds no
+user message in a prompt and places no checkpoint there. A recurrent model then keeps only the two
+checkpoints near the end of each prompt. A next prompt that drops more than n_batch tokens of the
+tail goes back to the start of the prompt.
+
+The test renders a system turn, a user turn, a tool call, its result, an assistant reply and a
+second user turn with the Ministral 3 and the NemoChonk template. It wants [INST], [TOOL_RESULTS]
+and [SYSTEM_PROMPT] as the delimiters of the user, tool and system turns, each found in the prompt
+once for each turn.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01NqzAHJXsGE4PcbK3NPrPXL
+---
+ tests/test-chat.cpp | 61 +++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 61 insertions(+)
+
+diff --git a/tests/test-chat.cpp b/tests/test-chat.cpp
+index ced03a00b..5aa035da3 100644
+--- a/tests/test-chat.cpp
++++ b/tests/test-chat.cpp
+@@ -9761,6 +9761,66 @@ static void test_chat_session() {
+     }
+ }
+ 
++// The Ministral 3 parser, which NemoChonk uses too, names the start of each user, tool and
++// system turn. The server finds the user messages of a prompt by these and places a context
++// checkpoint at the last one. Without them a recurrent model has only the checkpoints near the
++// end of its prompt.
++static void test_ministral_3_message_delimiters() {
++    LOG_DBG("%s\n", __func__);
++
++    common_chat_msg system_msg;
++    system_msg.role    = "system";
++    system_msg.content = "You are a helpful assistant.";
++
++    common_chat_msg tool_msg;
++    tool_msg.role         = "tool";
++    tool_msg.tool_name    = "special_function";
++    tool_msg.tool_call_id = "call0";
++    tool_msg.content      = "Sunny";
++
++    common_chat_msg user_followup;
++    user_followup.role    = "user";
++    user_followup.content = "Follow up";
++
++    for (const char * path : { "models/templates/mistralai-Ministral-3-14B-Reasoning-2512.jinja",
++                               "models/templates/mistralai-NemoChonk.jinja" }) {
++        auto tmpls = read_templates(path);
++
++        common_chat_templates_inputs inputs;
++        // the Ministral 3 template wants an assistant reply between a tool result and the next user turn
++        inputs.messages = { system_msg, message_user,
++                            simple_assist_msg("", "", "special_function", "{\"arg1\": 1}", "call0"),
++                            tool_msg, simple_assist_msg("It is sunny."), user_followup };
++        inputs.tools    = { special_function_tool };
++        const auto params = common_chat_templates_apply(tmpls.get(), inputs);
++
++        const auto delimiter = [&](common_chat_role role) {
++            for (const auto & d : params.message_delimiters.delimiters) {
++                if (d.role == role) {
++                    return d.delimiter;
++                }
++            }
++            return std::string();
++        };
++        assert_equals(std::string("[INST]"),          delimiter(COMMON_CHAT_ROLE_USER));
++        assert_equals(std::string("[TOOL_RESULTS]"),  delimiter(COMMON_CHAT_ROLE_TOOL));
++        assert_equals(std::string("[SYSTEM_PROMPT]"), delimiter(COMMON_CHAT_ROLE_SYSTEM));
++
++        // each one starts the turns of its role in the prompt, and nothing else
++        const std::string prompt = params.prompt.str();
++        const auto count = [&](const std::string & s) {
++            size_t n = 0;
++            for (size_t at = prompt.find(s); at != std::string::npos; at = prompt.find(s, at + s.size())) {
++                n++;
++            }
++            return n;
++        };
++        assert_equals<size_t>(2, count("[INST]"));
++        assert_equals<size_t>(1, count("[TOOL_RESULTS]"));
++        assert_equals<size_t>(1, count("[SYSTEM_PROMPT]"));
++    }
++}
++
+ // Qwen4 writes "<think>" + reasoning + "</think>" + content with no separators
+ static void test_qwen4_chat_session() {
+     LOG_DBG("%s\n", __func__);
+@@ -10162,6 +10222,7 @@ int main(int argc, char ** argv) {
+         test_reasoning_effort_caps();
+         test_prompt_parts();
+         test_chat_session();
++        test_ministral_3_message_delimiters();
+         test_qwen4_chat_session();
+         test_chat_json_depth();
+         test_reasoning_budget_tokens_per_request();
