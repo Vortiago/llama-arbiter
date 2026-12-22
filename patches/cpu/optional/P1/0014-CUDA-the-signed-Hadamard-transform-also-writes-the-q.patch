@@ -1,4 +1,4 @@
-From 5866bf8521a6c37ab1481d8cabf916f03347bf40 Mon Sep 17 00:00:00 2001
+From a4e71ba1da2e49b9d30a04a944a72c3000aaeda9 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Thu, 17 Dec 2026 01:19:23 +0100
 Subject: [PATCH] CUDA: the signed Hadamard transform also writes the q8_1 src1

@@ -1,4 +1,4 @@
-From 4482c217b47d88445c91615ffa806b2c54198af5 Mon Sep 17 00:00:00 2001
+From d155b14898188fe5c115cd391d165e34c14f3f48 Mon Sep 17 00:00:00 2001
 From: Chris Swenor <647451+cswenor@users.noreply.github.com>
 Date: Tue, 15 Dec 2026 00:53:49 -0400
 Subject: [PATCH] CUDA: fuse the gated norm and the CONT of the attention

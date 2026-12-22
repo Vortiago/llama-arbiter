@@ -1,4 +1,4 @@
-From 4e06dccfdf0c685288846ec21d2bd724c53fc0fa Mon Sep 17 00:00:00 2001
+From ff5a4b943bdf1e0720ce393be78ae54b5e08705c Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Sat, 12 Dec 2026 00:02:17 +0100
 Subject: [PATCH] cuda: PTQ1_0 mat-vec runs every matrix of an mmvq multi group

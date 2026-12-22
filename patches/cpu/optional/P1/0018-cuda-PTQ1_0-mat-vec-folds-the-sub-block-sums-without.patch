@@ -1,4 +1,4 @@
-From ec7e3191e809f308be30f8a3109745225276093a Mon Sep 17 00:00:00 2001
+From 3fb39a3639d2d6c722c2dfcb2e9295746a2b20be Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Thu, 17 Dec 2026 08:35:03 +0100
 Subject: [PATCH] cuda: PTQ1_0 mat-vec folds the sub-block sums without I2F

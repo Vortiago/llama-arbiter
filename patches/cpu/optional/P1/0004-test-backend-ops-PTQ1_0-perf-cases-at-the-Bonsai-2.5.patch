@@ -1,4 +1,4 @@
-From facc9b92bd787fe47d8a142502722828c7af57b6 Mon Sep 17 00:00:00 2001
+From dee37a7daad1d1406431e34db1035bb00690e178 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Wed, 16 Dec 2026 22:49:52 +0100
 Subject: [PATCH] test-backend-ops: PTQ1_0 perf cases at the Bonsai 2.5 27B
