@@ -21,11 +21,14 @@ def block(code):
 
 
 class Sandbox(unittest.TestCase):
-    def test_runs_python_and_returns_the_last_json_line(self):
-        self.assertEqual(Q.run_sandboxed("import json\nprint('x')\nprint(json.dumps([1, 2]))", []), [1, 2])
+    def test_runs_python_and_returns_the_last_result(self):
+        self.assertEqual(Q.run_sandboxed("print('x')\n_result(0)\n_result([1, 2])", []), [1, 2])
+
+    def test_a_line_the_code_prints_is_not_a_result(self):
+        self.assertIsNone(Q.run_sandboxed("import json\nprint(json.dumps([1, 2]))", []))
 
     def test_files_are_arguments(self):
-        runner = "import sys, json\nprint(json.dumps(open(sys.argv[1]).read()))"
+        runner = "import sys\n_result(open(sys.argv[1]).read())"
         self.assertEqual(Q.run_sandboxed(runner, ["hello"]), "hello")
 
     def test_a_crash_is_none(self):
@@ -50,15 +53,15 @@ class Sandbox(unittest.TestCase):
             srv.listen(1)
             port = srv.getsockname()[1]
             runner = ("import socket, json\ns = socket.socket()\ns.settimeout(2)\n"
-                      f"print(json.dumps(s.connect_ex(('127.0.0.1', {port}))))")
+                      f"_result(s.connect_ex(('127.0.0.1', {port})))")
             self.assertNotEqual(Q.run_sandboxed(runner, []), 0)
 
     def test_writes_only_in_its_own_directory(self):
         with tempfile.TemporaryDirectory() as outside:
             target = os.path.join(outside, "x")
             runner = ("import json\nopen('here', 'w').write('1')\n"
-                      f"try:\n    open({target!r}, 'w').write('1')\n    print(json.dumps('wrote'))\n"
-                      "except OSError:\n    print(json.dumps('blocked'))")
+                      f"try:\n    open({target!r}, 'w').write('1')\n    _result('wrote')\n"
+                      "except OSError:\n    _result('blocked')")
             self.assertEqual(Q.run_sandboxed(runner, []), "blocked")
             self.assertFalse(os.path.exists(target))
 
@@ -177,6 +180,22 @@ class Checks(unittest.TestCase):
         reply = block("def g(x):\n    if x < 0:\n        raise ValueError('neg')\n    return x\n\n"
                       "def f(x):\n    return g(x)")
         self.assertEqual(Q.score(sc, reply), 1.0)
+
+    def test_a_main_block_in_the_reply_does_not_run(self):
+        """A reply that ends with its own `if __name__ == "__main__":` is
+        imported, not run as a script."""
+        main = ('\n\nif __name__ == "__main__":\n    import unittest, sys\n'
+                '    sys.argv = ["x"]\n    unittest.main()\n')
+        self.assertEqual(Q.score(self.S, block(CHUNKS_FIXED + main)), 1.0)
+
+    def test_what_the_reply_prints_is_not_the_score(self):
+        """Only the runner's own result line counts, and only as a list of
+        True and False, one per check."""
+        for tail in ("print([5, 7, 9, 11])\nraise SystemExit(0)",
+                     "print(3)\nraise SystemExit(0)",
+                     "print([True, True, True, True])\nraise SystemExit(0)"):
+            with self.subTest(tail):
+                self.assertEqual(Q.score(self.S, block(CHUNKS_FIXED + "\n" + tail)), 0.0)
 
 
 BACKOFF = '''
