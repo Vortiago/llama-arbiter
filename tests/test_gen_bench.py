@@ -170,13 +170,14 @@ class Sampling(unittest.TestCase):
     def test_greedy_ignores_the_overrides(self):
         self.assertEqual(gen_bench.sampling(0.0, {"top_p": 1.0, "temperature": 0.7}), {"temperature": 0.0})
 
-    def test_temp_1_without_overrides_is_the_backends_defaults(self):
-        self.assertEqual(gen_bench.sampling(1.0, {}),
-                         {"temperature": 1.0, "top_p": 0.95, "top_k": 20, "min_p": 0.0})
+    def test_temp_1_without_overrides_leaves_the_rest_to_the_backend(self):
+        """A backend's defaults are its row's sampling. Sent from here, Qwen's
+        top-p, top-k and min-p measured Nano at Qwen's sampling."""
+        self.assertEqual(gen_bench.sampling(1.0, {}), {"temperature": 1.0})
 
-    def test_overrides_replace_the_temp_1_defaults(self):
-        self.assertEqual(gen_bench.sampling(1.0, {"top_p": 1.0, "top_k": 0, "min_p": 0.005}),
-                         {"temperature": 1.0, "top_p": 1.0, "top_k": 0, "min_p": 0.005})
+    def test_temp_1_sends_only_the_overrides_given(self):
+        self.assertEqual(gen_bench.sampling(1.0, {"min_p": 0.005}),
+                         {"temperature": 1.0, "min_p": 0.005})
 
     def test_the_args_give_only_the_overrides_set(self):
         import argparse
@@ -196,7 +197,7 @@ class Sampling(unittest.TestCase):
         finally:
             gen_bench.post = real
         self.assertEqual(sent[0]["min_p"], 0.005)
-        self.assertEqual(sent[0]["top_p"], 0.95)
+        self.assertNotIn("top_p", sent[0])
 
 
 if __name__ == "__main__":
