@@ -21,6 +21,7 @@ The modules, in the order a turn meets them:
     identity        what names this conversation
     protocol.body   its cuts, its system prompt, its shape
     pool.pool       the slot, the pin, the park and the handoff
+    pool.openings   the opening a new conversation starts from
     store.files     what that leaves on disk
     backend.link    the one way to a backend
     transport       how any of it reaches a backend

@@ -5,19 +5,19 @@ from collections import Counter, OrderedDict, deque
 from dataclasses import dataclass, field
 from ..backends import by_place, generates, prefills
 from ..identity import copy_is_current, last_used, short_key, worth_keeping
-from ..protocol.body import (common_prefix, deepest_shared, head_of,
-                             lead_key, shared_start, start_key, template_route)
+from ..protocol.body import deepest_shared
 from ..settings import Tuning
 from ..sizing import VISION
 from ..store.backendlog import CacheWatch, read_config, read_vision
 from ..store.events import EventLog
-from ..store.files import adopt_files, opening_key, shelf_of, trim_openings
+from ..store.files import adopt_files, shelf_of
 from ..transport import Gone, Overloaded, Rejected, reader_released
 from ..backend.link import LOOK_TIMEOUT, Link
 from ..backend.poll import (accepted_positions, counters, read_rate,
                             slot_state, stats)
 from .turn import Turn
 from .machine import Flow, History, Machine
+from .openings import Openings
 
 def disk_summary(pins, openings, opening_bytes, tuning):
     """What the two slot directories hold against their budgets.
@@ -63,7 +63,13 @@ class Place:
 
 
 class Pool:
-    """Track free slots. Keep each conversation on one backend."""
+    """Track free slots. Keep each conversation on one backend.
+
+    A job with state of its own is a part of the Pool, in its own module. A
+    part is handed this Pool and has no lock: `cv` is the one lock, and one
+    hold of it may cross from a part to the Pool and back. A part looks up
+    `cv`, `tuning`, `link`, `events` and `store` here at each use, because
+    any of them can be replaced on a live Pool."""
 
     # Not running totals, so since_reset leaves them alone. The first five
     # are llama-server's own `gauges` (server-task.cpp). n_tokens_max sits
@@ -126,9 +132,7 @@ class Pool:
         # once corrupt all three: seen once as one conversation recalled onto
         # two backends ninety seconds apart.
         self.turns = {}
-        # Opening key -> its file, least recently used first.
-        self.openings = OrderedDict()
-        self.opening_bytes = {}        # the same keys, and what each takes
+        self.openings = Openings(self)
         # (backend, slot) -> the cuts that slot holds.
         self.holds = {}
         # (backend, slot) -> deepest message index held. -1: system prompt.
@@ -140,12 +144,6 @@ class Pool:
         # Counters at the last reset, per backend.
         self.rates_from = {}
         self.rates_since = None
-        # Openings being read now. A session that needs one waits for it.
-        self.building = {}
-        # Deep opening key -> (base key, characters of the message it holds).
-        self.starts = {}
-        # Base key -> the last few messages that came after it.
-        self.heads = {}
         self.waiting = 0          # requests with no free slot yet
         self.waiters = {}         # ticket -> the waiting request
         # The carried turns waiting for a generator slot, first come first,
@@ -178,7 +176,6 @@ class Pool:
         # are charged to this, the earlier poll's phase, as History charges
         # its own `state`.
         self.sample_slots = {}
-        self.loads = {}           # opening key -> times a request loaded it
         self.mounts = []          # disk usage, refreshed every mount_poll
         self.mounts_at = 0.0
         # The park worker starts on the first park, so tests start no thread.
@@ -206,17 +203,7 @@ class Pool:
         remove = remove or self.store.drop
         if names is None:
             names = self.store.parked_names()
-        # The order and load count each opening earned last run. Without it
-        # the only order is the file mtime, which link_block sets once. An
-        # opening the file does not name sorts at the back, by mtime.
-        remembered = [row for row in self.store.read_openings()
-                      if isinstance(row, dict) and row.get("key")]
-        was = {row["key"]: rank for rank, row in enumerate(remembered)}
-        self.loads.update({row["key"]: row.get("loads") or 0
-                           for row in remembered})
-        starts = {row["key"]: (row["base"], row["chars"]) for row in remembered
-                  if row.get("base") and isinstance(row.get("chars"), int)}
-        names.sort(key=lambda n: was.get(opening_key(n), len(was)))
+        starts = self.openings.read_last_run(names)
         kept = self.store.read_pins()
         # Both fields: a row without a conv raised KeyError at startup.
         by_file = {row["file"]: row for row in kept
@@ -226,8 +213,7 @@ class Pool:
                                                     tuning=self.tuning,
                                                     deep=set(starts))
         with self.cv:
-            self.openings, self.opening_bytes = openings, sizes
-            self.starts = {key: starts[key] for key in openings if key in starts}
+            self.openings.adopt(openings, sizes, starts)
             for name in parked:
                 row = by_file[name]
                 self.pins[row["conv"]] = {
@@ -254,7 +240,7 @@ class Pool:
             keeping = sum(1 for p in self.pins.values() if p.get("parked"))
         for name in spent:
             remove(name)
-        self.save_openings()      # trimmed, so write it
+        self.openings.save_openings()      # trimmed, so write it
         if spent:
             # Or the map still vouches for files this start has deleted,
             # until whenever the next turn happens to park.
@@ -1250,6 +1236,13 @@ class Pool:
             record = self.pins.get(conv)
             return bool(record) and record["slot"] is not None
 
+    def has_cache(self, conv):
+        """True when this conversation has a cache of its own, in a slot or
+        on disk. Held under the lock."""
+        record = self.pins.get(conv)
+        return bool(record) and (bool(record.get("parked"))
+                                 or record["slot"] is not None)
+
     def pin_slot(self, conv):
         """The slot this conversation's cache is in now, or None. Held under
         the lock: hand_off moves it between a read and the reply."""
@@ -1516,225 +1509,6 @@ class Pool:
         print(f"[router] {short_key(conv)} forgot its copy: the backend "
               f"refused the file", flush=True)
 
-    def warm_prefix(self, conv, cuts, messages, system, tools, be, slot,
-                    path, alive=None, template=None):
-        """Load the opening this request shares into a slot on this backend,
-        or read and save the one nobody has yet. Returns True when an
-        opening was loaded."""
-        with self.cv:
-            record = self.pins.get(conv)
-            if record and (record.get("parked") or record["slot"] is not None):
-                return False       # its own cache is better
-            saved = self.openings
-            stored = deepest_shared(cuts, saved) if cuts else None
-
-            # The first cut is a system prompt by construction. A short one
-            # is no cut, and then there is no base.
-            base = cuts[0] if cuts else None
-            unsaved = base is not None and base[1] not in saved
-            # Nobody has this opening: one request reads it, the others wait.
-            plan = None
-            if stored:
-                plan = ("load", stored[1], saved[stored[1]], slot)
-            elif unsaved:
-                if base[1] in self.building:
-                    plan = ("wait", base[1], None, None)
-                else:
-                    plan = ("read", base[1], None, slot)
-            # Deeper than the system prompt, into the first user message: a
-            # start that message shares with an earlier one.
-            start = None
-            lead = head_of(messages)
-            if lead and not unsaved and (stored is None or stored == base):
-                index, head = lead
-                anchor = lead_key(system, tools, messages[:index], template)
-                found = self._stored_start(anchor, head)
-                if found:
-                    plan = ("load", found, saved[found], slot)
-                else:
-                    text = shared_start(head, self.heads.get(anchor, ()),
-                                        self.tuning.system_min_chars)
-                    key = text and start_key(anchor, text)
-                    if key and key not in self.building:
-                        # The base opening ends where the start begins, so
-                        # it is loaded first and only the start is read.
-                        under = base if base and base[0] == index - 1 else None
-                        start = (key, text, anchor, index, under)
-                        plan = ("start", key, None, slot)
-                kept = self.heads.setdefault(anchor, deque(maxlen=8))
-                if head not in kept:
-                    kept.append(head)
-            if not cuts:
-                if plan is None:
-                    return False
-                if plan[0] == "start":
-                    self.building[plan[1]] = time.time()
-            if cuts:
-                # Measurement only, both of these: how deep a fork could have
-                # started. `shared` needs the parent to hold a slot, so the rate
-                # it shows is a floor. A parked copy restores as an opening does.
-                seen = set().union(*self.holds.values()) if self.holds else set()
-                shared = deepest_shared(cuts, seen)
-                copied, copied_from = None, None
-                for other, other_pin in self.pins.items():
-                    if other == conv or not other_pin.get("parked"):
-                        continue
-                    hit = deepest_shared(cuts, other_pin.get("holds") or ())
-                    if hit and hit[1] != base[1] and (copied is None
-                                                      or hit[0] > copied[0]):
-                        copied, copied_from = hit, other
-
-                self.choices[conv] = {"cuts": len(cuts),
-                                      "stored": stored[0] if stored else None,
-                                      "shared": shared[0] if shared else None,
-                                      "copied": copied[0] if copied else None,
-                                      "held": len(seen)}
-                self.choices.move_to_end(conv)
-                while len(self.choices) > self.tuning.recent_requests:
-                    self.choices.popitem(last=False)
-
-                # A request sharing more than the base opening has branched off
-                # somebody's session. The pins say whose slot holds the deep cut.
-                if shared and shared[1] != base[1]:
-                    holder = next((c for c, p in self.pins.items()
-                                   if shared[1] in self.holds.get(
-                                       (p["backend"], p["slot"]), ())), None)
-                    if holder and holder != conv \
-                            and self.forked.get(conv) != (holder, shared[0]):
-                        self.forked[conv] = (holder, shared[0])
-                        # Assigning an existing key does not move it. Without
-                        # this the dedupe above wrote the same fork twice.
-                        self.forked.move_to_end(conv)
-                        while len(self.forked) > self.tuning.recent_requests:
-                            self.forked.popitem(last=False)
-                        self.events.write("fork", conv=short_key(conv),
-                                     parent=short_key(holder), depth=shared[0],
-                                     cuts=len(cuts))
-                # The cut keys, so an offline report can match them to copies.
-                self.events.write("choice", conv=short_key(conv),
-                             base=short_key(base[1]),
-                             stored=stored[0] if stored else None,
-                             stored_key=short_key(stored[1]) if stored else None,
-                             shelf=shelf_of(saved[stored[1]]) if stored else None,
-                             shared=shared[0] if shared else None,
-                             shared_key=short_key(shared[1]) if shared else None,
-                             copied=copied[0] if copied else None,
-                             copied_key=short_key(copied[1]) if copied else None,
-                             copied_from=short_key(copied_from) if copied else None,
-                             cuts_deep=cuts[-1][0] if cuts else None,
-                             plan=plan[0] if plan else None)
-
-                if plan is None:
-                    return False
-                # Next to the finally that pops it, so nothing that raises
-                # can sit between. A key left behind makes every later
-                # conversation with this system prompt wait build_patience
-                # for nothing.
-                if plan[0] in ("read", "start"):
-                    self.building[plan[1]] = time.time()
-
-        if plan[0] == "load":
-            return self._load_prefix(plan[1], plan[2], be, plan[3])
-        if plan[0] == "wait":
-            return self._wait_for_opening(plan[1], be, slot, alive)
-        if plan[0] == "start":
-            try:
-                return self._read_start(start, messages, system, tools,
-                                        be, slot, path, alive, template)
-            finally:
-                with self.cv:
-                    self.building.pop(plan[1], None)
-                    self.cv.notify_all()
-        try:
-            return self._read_prefix(base, messages, system, tools, be,
-                                     plan[3], path, alive, template)
-        finally:
-            with self.cv:
-                self.building.pop(plan[1], None)
-                self.cv.notify_all()
-
-    def _stored_start(self, anchor, head):
-        """The deepest saved opening that runs under this lead into a message
-        starting as this one does. Held under the lock."""
-        best = None
-        for key, (lead, chars) in self.starts.items():
-            if (lead == anchor and key in self.openings and len(head) >= chars
-                    and start_key(lead, head[:chars]) == key
-                    and (best is None or chars > self.starts[best][1])):
-                best = key
-        return best
-
-    def _read_start(self, start, messages, system, tools, be, slot, path,
-                    alive, template):
-        """Read on into the start the message shares, from the system prompt's
-        opening where there is one, and keep that as a deep opening. The
-        request was going to read those tokens anyway, so it pays only the
-        save. False only when the base would not load and nothing was read."""
-        key, text, anchor, index, under = start
-        if under and not self._load_prefix(under[1], self.openings.get(under[1]),
-                                           be, slot):
-            return False
-        name = f"deep-{key}.park"
-        began = time.time()
-        self.store.link_block(name)
-        try:
-            block = self._render_block(system, tools, messages[:index],
-                                       be, self.link, path, alive, template,
-                                       start=text)
-            read = self.link.prefill(be, block, slot, alive,
-                                     self.tuning.read_timeout) or {}
-            answer = self.link.save(be, slot, name) or {}
-        except Exception as err:
-            print(f"[router] opening {key[:8]} failed to save on "
-                  f"{be['name']}: {err}", flush=True)
-            self.store.drop(name)
-            self.events.write("build", key=short_key(key), shelf="deep",
-                              backend=be["name"], slot=slot, ok=False,
-                              error=str(err)[:120],
-                              secs=round(time.time() - began, 1))
-            return bool(under)
-        written = self.store.size(name) or (answer.get("n_written") or 0)
-        with self.cv:
-            self.openings[key] = name
-            self.openings.move_to_end(key)
-            self.opening_bytes[key] = written
-            self.starts[key] = (anchor, len(text))
-            self.note_file("kept opening", key, be, slot, written)
-            dropped = trim_openings(self.openings, self.opening_bytes,
-                                    keep=set(self.building),
-                                    budget=self.tuning.block_budget)
-            for gone in dropped:
-                self.starts.pop(opening_key(gone), None)
-        self.store.settle(name)
-        for extra in dropped:
-            self.store.drop(extra)
-        self.save_openings()
-        timing = read.get("timings") or {}
-        self.events.write("build", key=short_key(key), shelf="deep",
-                          backend=be["name"], slot=slot, ok=True,
-                          secs=round(time.time() - began, 1), bytes=written,
-                          chars=len(text), prompt_n=timing.get("prompt_n"),
-                          cache_n=timing.get("cache_n"))
-        print(f"[router] read and kept opening {key[:8]} on {be['name']} "
-              f"slot {slot}: {len(text)} characters into the message",
-              flush=True)
-        return True
-
-    def _wait_for_opening(self, key, be, slot, alive=None):
-        """Wait for another request to save the opening, then load it.
-        Measured: five sessions starting together read 92,000 tokens where
-        24,000 would do, and the last finished after seventeen minutes."""
-        deadline = time.time() + self.tuning.build_patience
-        with self.cv:
-            while key in self.building and time.time() < deadline:
-                if alive is not None and not alive():
-                    return False    # this wait holds a prefill slot
-                self.cv.wait(1.0)
-            name = self.openings.get(key)
-            if not name:
-                return False        # it failed or timed out, so read it here
-        return self._load_prefix(key, name, be, slot)
-
     def park_all(self, timeout=None, only=None, budget=None):
         """Copy live caches to disk, so a stop does not throw them away. `only`
         names one backend, for a drain. A conversation mid-turn is skipped:
@@ -1778,19 +1552,6 @@ class Pool:
                 if self._save_park(conv, be, slot, timeout=each):
                     parked += 1
         return parked
-
-    def save_openings(self):
-        """Write down what each opening has earned, for the next run: the
-        shelf order and the load counts."""
-        with self.cv:
-            rows = [dict({"key": key, "file": name,
-                          "loads": self.loads.get(key, 0)},
-                         **({"base": self.starts[key][0],
-                             "chars": self.starts[key][1]}
-                            if key in self.starts else {}))
-                    for key, name in self.openings.items()]
-        self.store.write_openings(rows)
-        return len(rows)
 
     def save_pins(self):
         """Write down whose cache each copy holds, for the next run."""
@@ -2440,6 +2201,65 @@ class Pool:
             self.holds[(be["name"], record["slot"])] = {key for _, key in cuts}
             self.holds_depth[(be["name"], record["slot"])] = max(i for i, _ in cuts)
 
+    def note_choice(self, conv, cuts, stored, shelf, plan):
+        """Record what a new conversation could have started from, beside
+        what it starts from: `stored`, the deepest opening kept for it, on
+        `shelf`, and the `plan` warm_prefix made. Held under the lock."""
+        base = cuts[0]
+        # Measurement only, both of these: how deep a fork could have
+        # started. `shared` needs the parent to hold a slot, so the rate
+        # it shows is a floor. A parked copy restores as an opening does.
+        seen = set().union(*self.holds.values()) if self.holds else set()
+        shared = deepest_shared(cuts, seen)
+        copied, copied_from = None, None
+        for other, other_pin in self.pins.items():
+            if other == conv or not other_pin.get("parked"):
+                continue
+            hit = deepest_shared(cuts, other_pin.get("holds") or ())
+            if hit and hit[1] != base[1] and (copied is None
+                                              or hit[0] > copied[0]):
+                copied, copied_from = hit, other
+
+        self.choices[conv] = {"cuts": len(cuts),
+                              "stored": stored[0] if stored else None,
+                              "shared": shared[0] if shared else None,
+                              "copied": copied[0] if copied else None,
+                              "held": len(seen)}
+        self.choices.move_to_end(conv)
+        while len(self.choices) > self.tuning.recent_requests:
+            self.choices.popitem(last=False)
+
+        # A request sharing more than the base opening has branched off
+        # somebody's session. The pins say whose slot holds the deep cut.
+        if shared and shared[1] != base[1]:
+            holder = next((c for c, p in self.pins.items()
+                           if shared[1] in self.holds.get(
+                               (p["backend"], p["slot"]), ())), None)
+            if holder and holder != conv \
+                    and self.forked.get(conv) != (holder, shared[0]):
+                self.forked[conv] = (holder, shared[0])
+                # Assigning an existing key does not move it. Without
+                # this the dedupe above wrote the same fork twice.
+                self.forked.move_to_end(conv)
+                while len(self.forked) > self.tuning.recent_requests:
+                    self.forked.popitem(last=False)
+                self.events.write("fork", conv=short_key(conv),
+                             parent=short_key(holder), depth=shared[0],
+                             cuts=len(cuts))
+        # The cut keys, so an offline report can match them to copies.
+        self.events.write("choice", conv=short_key(conv),
+                     base=short_key(base[1]),
+                     stored=stored[0] if stored else None,
+                     stored_key=short_key(stored[1]) if stored else None,
+                     shelf=shelf,
+                     shared=shared[0] if shared else None,
+                     shared_key=short_key(shared[1]) if shared else None,
+                     copied=copied[0] if copied else None,
+                     copied_key=short_key(copied[1]) if copied else None,
+                     copied_from=short_key(copied_from) if copied else None,
+                     cuts_deep=cuts[-1][0] if cuts else None,
+                     plan=plan)
+
     def forget_stale_park(self, conv, cuts, remove=None):
         """Drop a copy whose opening the client has changed since. llama.cpp
         restores the state, finds no checkpoint before the point where the
@@ -2470,160 +2290,6 @@ class Pool:
         self.save_pins()
         return True
 
-    def _load_prefix(self, key, name, be, slot):
-        """Put a saved opening back into a slot."""
-        began = time.time()
-        try:
-            self.link.restore(be, slot, name)
-        except Exception as err:
-            print(f"[router] opening {key[:8]} failed to load on "
-                  f"{be['name']}: {err}", flush=True)
-            self.events.write("load", key=short_key(key), backend=be["name"],
-                         slot=slot, ok=False, error=str(err)[:120])
-            if isinstance(err, Rejected):
-                self._drop_opening(key, name)
-            return False
-        self.store.settle(name)
-        # Sized: the dashboard draws each file event over its byte count.
-        read = self.store.size(name)
-        with self.cv:
-            shelf = None
-            if key in self.openings:
-                self.openings.move_to_end(key)  # in use, so keep it longest
-                shelf = shelf_of(self.openings[key])
-            self.loads[key] = self.loads.get(key, 0) + 1
-            self.note_file("loaded opening", key, be, slot, read)
-            loads = self.loads[key]
-        self.save_openings()      # a load earns an opening its place
-        self.events.write("load", key=short_key(key), shelf=shelf,
-                     backend=be["name"], slot=slot, ok=True,
-                     bytes=read, secs=round(time.time() - began, 2),
-                     loads=loads)
-        print(f"[router] loaded opening {key[:8]} onto {be['name']} "
-              f"slot {slot}", flush=True)
-        return True
-
-    def _drop_opening(self, key, name):
-        """The backend refused the file, so no backend will load it: one
-        saved by another llama.cpp state version, for one. The next request
-        reads the opening again and keeps a new copy."""
-        with self.cv:
-            if self.openings.get(key) != name:
-                return            # another request has dropped or replaced it
-            del self.openings[key]
-            self.opening_bytes.pop(key, None)
-            self.starts.pop(key, None)
-        self.store.drop(name)
-        self.save_openings()
-        print(f"[router] dropped opening {key[:8]}: the backend refused "
-              f"its file", flush=True)
-
-    def _read_prefix(self, cut, messages, system, tools, be, slot, path,
-                     alive, template=None):
-        """Read one opening into a slot, then keep a copy of the slot."""
-        index, key = cut
-        name = f"base-{key}.park"
-        began = time.time()
-        self.store.link_block(name)   # so the save lands on the faster disk
-        try:
-            block = self._render_block(system, tools, messages[:index + 1],
-                                       be, self.link, path, alive, template)
-            # The zero-token reply's timings: tokens processed and cached.
-            read = self.link.prefill(be, block, slot, alive,
-                                     self.tuning.read_timeout) or {}
-            answer = self.link.save(be, slot, name) or {}
-        except Exception as err:
-            print(f"[router] opening {key[:8]} failed to save on "
-                  f"{be['name']}: {err}", flush=True)
-            self.store.drop(name)  # take back the link made before the read
-            self.events.write("build", key=short_key(key), shelf="base",
-                         backend=be["name"], slot=slot, ok=False,
-                         error=str(err)[:120],
-                         secs=round(time.time() - began, 1))
-            return False
-        # From the disk, as _save_park: unpatched backends under-report.
-        written = self.store.size(name) or (answer.get("n_written") or 0)
-        if written < self.tuning.park_floor:
-            self.store.drop(name)  # the slot had already changed hands
-            self.events.write("build", key=short_key(key), shelf="base",
-                         backend=be["name"], slot=slot, ok=False,
-                         error="slot changed hands",
-                         secs=round(time.time() - began, 1))
-            return False
-
-        with self.cv:
-            self.openings[key] = name
-            self.openings.move_to_end(key)      # just read, so the newest
-            self.opening_bytes[key] = written
-            self.note_file("kept opening", key, be, slot, written)
-            # `building` has no file to count yet.
-            dropped = trim_openings(self.openings, self.opening_bytes,
-                                    keep=set(self.building),
-                                    budget=self.tuning.block_budget)
-        self.store.settle(name)
-        for extra in dropped:
-            self.store.drop(extra)
-        self.save_openings()
-        timing = read.get("timings") or {}
-        self.events.write("build", key=short_key(key), shelf="base",
-                     backend=be["name"], slot=slot, ok=True,
-                     secs=round(time.time() - began, 1),
-                     bytes=written,
-                     prompt_n=timing.get("prompt_n"),
-                     cache_n=timing.get("cache_n"))
-        print(f"[router] read and kept opening {key[:8]} on {be['name']} "
-              f"slot {slot}", flush=True)
-        return True
-
-    @staticmethod
-    def _render_block(system, tools, head, be, link, path, alive,
-                      template=None, start=None):
-        """One opening, as the backend's own template renders it: what two
-        renderings that differ only after the opening share. /apply-template
-        refuses anthropic tool_use and tool_result blocks, so an opening from
-        /v1/messages goes through the anthropic route."""
-        route = template_route(path)
-        extra = {"tools": tools} if tools else {}
-        # The request's template options. They can change the top of the
-        # prompt: this model's template writes a reasoning line into the
-        # system prompt unless thinking is off.
-        if template:
-            extra["chat_template_kwargs"] = template
-        # The anthropic route takes the system prompt in its own field, where
-        # llama.cpp normalises it: server-chat.cpp
-        # normalize_anthropic_billing_header rewrites Claude Code's cch=<hash>
-        # to cch=fffff. Sent as a message it went through untouched, and the
-        # saved block parted from every real turn about fifteen tokens in.
-        opening = list(head)
-        if system:
-            if route.startswith("/v1/messages"):
-                extra["system"] = system
-            else:
-                opening = [{"role": "system", "content": system}] + opening
-        if start is not None:
-            # Into a user message: rendered with a mark after the shared
-            # start, and cut at the mark.
-            mark = "\u2063\u2063mark\u2063\u2063"
-            said = link.render(be, route, dict(extra, messages=opening + [
-                {"role": "user", "content": start + mark}]), alive)
-            return said["prompt"].split(mark)[0]
-        def said(more):
-            return link.render(be, route, dict(extra, messages=opening + more),
-                               alive)["prompt"]
-
-        # What every rendering the template accepts shares: a user turn next,
-        # and no turn next. Some templates refuse no turn ("No user query
-        # found in messages"); no real request takes it then, so the bound
-        # is another user turn, apart only in its text.
-        turn = said([{"role": "user", "content": "x"}])
-        try:
-            other = said([])
-        except Overloaded:
-            raise
-        except Rejected:
-            other = said([{"role": "user", "content": "y"}])
-        return common_prefix(turn, other)
-
     def status(self):
         """Report what the backends are doing. `busy` is what this router
         admitted. `active` is what the backend says: they differ when
@@ -2652,15 +2318,7 @@ class Pool:
                                  else be["busy"])
                 rows.append(row)
 
-            # Sizes from opening_bytes, not a stat each, under the lock.
-            def shelf(which, kind):
-                return [{"name": key[:8], "file": name, "kind": kind,
-                         "bytes": self.opening_bytes.get(key, 0),
-                         "loads": self.loads.get(key, 0)}
-                        for key, name in self.openings.items()
-                        if shelf_of(name) == which]
-            openings = {"bases": shelf("base", "system prompt"),
-                        "deeps": shelf("deep", "shared history")}
+            openings = self.openings.report()
             # `slot` is set only while the slot still holds the cache, or
             # three copies naming one single-slot backend look like three
             # caches in one slot. `parked_at` is the park_budget sweep order.
@@ -2674,8 +2332,8 @@ class Pool:
                        "slot": p.get("slot"), "parked_at": p.get("parked_at"),
                        "used": last_used(p), "doomed": conv in doomed}
                       for conv, p in self.pins.items() if p.get("parked")]
-            disk = disk_summary(self.pins, self.openings,
-                                self.opening_bytes, self.tuning)
+            disk = disk_summary(self.pins, self.openings.files,
+                                self.openings.sizes, self.tuning)
             disk["files"] = openings["bases"] + openings["deeps"] + copies
             disk["mounts"] = mounts
             machine = self.machine.report(self.backends)
@@ -2695,7 +2353,7 @@ class Pool:
                         if not place.holding),
                     "waiting_detail": self._waiting_detail(now),
                     "pinned_conversations": len(self.pins),
-                    "saved_prompts": len(self.openings),
+                    "saved_prompts": len(self.openings.files),
                     "recent_files": list(self.recent),
                     "recent_requests": list(self.recent_requests),
                     "history": self.history.snapshot(),

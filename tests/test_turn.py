@@ -451,7 +451,7 @@ class ACopyBeatsAnOpening(unittest.TestCase):
         body = with_system("rules " * 500)
         cuts = router.prompt_cuts(router.fields_of(body))[0]
         self.assertTrue(cuts, "the fixture needs a cut to share")
-        pool.openings[cuts[0][1]] = "base-x.park"
+        pool.openings.files[cuts[0][1]] = "base-x.park"
         pool.pins["c1"] = parked_copy()
 
         pool.turn(router.Ask("/v1/chat/completions", body, "c1"), FakeClient())
@@ -463,7 +463,7 @@ class ACopyBeatsAnOpening(unittest.TestCase):
         pool = one_backend()
         body = with_system("rules " * 500)
         cuts = router.prompt_cuts(router.fields_of(body))[0]
-        pool.openings[cuts[0][1]] = "base-x.park"
+        pool.openings.files[cuts[0][1]] = "base-x.park"
 
         pool.turn(router.Ask("/v1/chat/completions", body, "c1"), FakeClient())
 
@@ -482,7 +482,7 @@ class AWaitForAnOpeningWatchesTheClient(unittest.TestCase):
                                           build_patience=patience))
         body = with_system("You follow these rules. " * 400)
         base = router.prompt_cuts(router.fields_of(body), pool.tuning)[0][0]
-        pool.building[base[1]] = time.time()   # another turn is reading it
+        pool.openings.building[base[1]] = time.time()   # another turn is reading it
 
         began = time.monotonic()
         pool.turn(router.Ask("/v1/chat/completions", body, "c1"),

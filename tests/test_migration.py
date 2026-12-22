@@ -123,7 +123,7 @@ class AnOpeningIsRenderedByItsOwnProtocol(unittest.TestCase):
                 asked.append(route)
                 return {"prompt": "rendered"}
 
-        pool._render_block("rules", [], [{"role": "user", "content": "hi"}],
+        pool.openings._render_block("rules", [], [{"role": "user", "content": "hi"}],
                            pool.backends[0], Rendering(), "/v1/messages",
                            lambda: True)
         self.assertEqual(set(asked), {"/v1/messages/apply-template"})
@@ -154,7 +154,7 @@ class AnOpeningIsWhatEveryNextTurnShares(unittest.TestCase):
             def render(inner, be, route, payload, alive, timeout=None):
                 return {"prompt": template(payload["messages"])}
 
-        return pool._render_block("rules", [], head, pool.backends[0],
+        return pool.openings._render_block("rules", [], head, pool.backends[0],
                                   Rendering(), "/v1/chat/completions",
                                   lambda: True)
 
@@ -193,7 +193,7 @@ class AnOpeningRendersWithTheRequestsTemplateOptions(unittest.TestCase):
                 sent.append(payload.get("chat_template_kwargs"))
                 return {"prompt": "rendered"}
 
-        pool._render_block("rules", [], [{"role": "user", "content": "hi"}],
+        pool.openings._render_block("rules", [], [{"role": "user", "content": "hi"}],
                            pool.backends[0], Rendering(),
                            "/v1/chat/completions", lambda: True,
                            template=self.KWARGS)
@@ -357,7 +357,7 @@ class OneSessionReadsTheOpeningForAll(unittest.TestCase):
         self.pool.link = link
         cuts, messages, system, tools = router.prompt_cuts(
             self.body(opening, first))
-        return self.pool.warm_prefix(conv, cuts, messages, system, tools,
+        return self.pool.openings.warm_prefix(conv, cuts, messages, system, tools,
                                      self.be, slot, "/v1/messages")
 
     def test_only_one_of_them_reads_it(self):
@@ -676,7 +676,7 @@ class ToolsBelongToTheOpening(unittest.TestCase):
                 sent.append(payload)
                 return {"prompt": "rendered"}
 
-        pool._render_block("rules", self.TOOLS,
+        pool.openings._render_block("rules", self.TOOLS,
                            [{"role": "user", "content": "hi"}],
                            pool.backends[0], Rendering(), "/v1/messages",
                            lambda: True)
@@ -2337,12 +2337,12 @@ class ASlotFileLeavesThePageCache(unittest.TestCase):
         self.assertEqual(self.store.settled, [("c.park", ["restore"])])
 
     def test_an_opening_load_settles_its_file(self):
-        self.assertTrue(self.pool._load_prefix("k" * 16, "base-k.park",
+        self.assertTrue(self.pool.openings._load_prefix("k" * 16, "base-k.park",
                                                self.cpu, 0))
         self.assertEqual(self.store.settled, [("base-k.park", ["restore"])])
 
     def test_an_opening_build_settles_its_file(self):
-        self.assertTrue(self.pool._read_prefix(
+        self.assertTrue(self.pool.openings._read_prefix(
             (0, "k" * 16), [{"role": "user", "content": "hi"}], "rules", [],
             self.cpu, 0, "/v1/messages", lambda: True))
         self.assertEqual([name for name, _ in self.store.settled],
@@ -2351,7 +2351,7 @@ class ASlotFileLeavesThePageCache(unittest.TestCase):
 
     def test_a_deep_opening_build_settles_its_file(self):
         start = ("d" * 16, "the shared start", "k" * 16, 0, None)
-        self.assertTrue(self.pool._read_start(
+        self.assertTrue(self.pool.openings._read_start(
             start, [{"role": "user", "content": "the shared start, then"}],
             "rules", [], self.cpu, 0, "/v1/messages", lambda: True, None))
         self.assertEqual([name for name, _ in self.store.settled],
@@ -2562,7 +2562,7 @@ class PrefixCase:
         """Slot 1 is the free one. The request path decides it once and hands
         it to everything that puts something in a slot."""
         self.pool.link = link
-        return self.pool.warm_prefix(
+        return self.pool.openings.warm_prefix(
             conv, self.CUTS[:1] if cuts is None else cuts, self.TALK,
             system, [], self.cpu, slot, "/v1/chat/completions", alive=alive)
 
@@ -2608,7 +2608,7 @@ class TheSharedStartOfAMessage(PrefixCase, unittest.TestCase):
         self.pool.link = link
         cuts, messages, system, tools = router.prompt_cuts(
             {"messages": self.messages(case)})
-        loaded = self.pool.warm_prefix(conv, cuts, messages, system, tools,
+        loaded = self.pool.openings.warm_prefix(conv, cuts, messages, system, tools,
                                        self.cpu, 1, "/v1/chat/completions")
         return loaded, link
 
@@ -2617,7 +2617,7 @@ class TheSharedStartOfAMessage(PrefixCase, unittest.TestCase):
         cuts, _, _, _ = router.prompt_cuts(
             {"messages": self.messages("x")})
         self.base = cuts[0][1]
-        self.pool.openings[self.base] = f"base-{self.base}.park"
+        self.pool.openings.files[self.base] = f"base-{self.base}.park"
 
     def test_the_first_request_has_nothing_to_share_with(self):
         loaded, link = self.ask("one", "case one")
@@ -2654,11 +2654,11 @@ class TheSharedStartOfAMessage(PrefixCase, unittest.TestCase):
         name = made.files("save")[0]
         (SANDBOX.store.slots / name).write_bytes(b"x")
         (SANDBOX.store.slots / f"base-{self.base}.park").write_bytes(b"x")
-        self.pool.save_openings()
+        self.pool.openings.save_openings()
         again = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0}],
                           store=SANDBOX.store, watch=False)
         again.adopt(remove=lambda name: None)
-        self.assertIn(name, again.openings.values())
+        self.assertIn(name, again.openings.files.values())
         self.pool, self.cpu = again, again.backends[0]
         self.cpu.update(up=True, slots=3, n_ctx=150000, slots_detail=[])
         _, link = self.ask("four", "case four")
@@ -2699,11 +2699,11 @@ class TheSharedStartAfterAShortSystemPrompt(TheSharedStartOfAMessage):
         _, made = self.ask("two", "case two")
         name = made.files("save")[0]
         (SANDBOX.store.slots / name).write_bytes(b"x")
-        self.pool.save_openings()
+        self.pool.openings.save_openings()
         again = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0}],
                           store=SANDBOX.store, watch=False)
         again.adopt(remove=lambda name: None)
-        self.assertIn(name, again.openings.values())
+        self.assertIn(name, again.openings.files.values())
         self.pool, self.cpu = again, again.backends[0]
         self.cpu.update(up=True, slots=3, n_ctx=150000, slots_detail=[])
         _, link = self.ask("four", "case four")
@@ -2717,7 +2717,7 @@ class TheSharedStartAfterAShortSystemPrompt(TheSharedStartOfAMessage):
         self.pool.pins["five"] = pin("cpu", slot=None, inflight=True)
         cuts, messages, system, tools = router.prompt_cuts(
             {"messages": self.messages("case five")})
-        self.pool.warm_prefix("five", cuts, messages, system, tools,
+        self.pool.openings.warm_prefix("five", cuts, messages, system, tools,
                               self.cpu, 1, "/v1/chat/completions",
                               template={"enable_thinking": False})
         self.assertNotIn(made.files("save")[0], self.pool.link.files())
@@ -2733,8 +2733,8 @@ class WarmPrefix(PrefixCase, unittest.TestCase):
     result instead of reading the same tokens again."""
 
     def test_loads_the_deepest_saved_opening(self):
-        self.pool.openings["k1"] = "base-k1.park"
-        self.pool.openings["k2"] = "deep-k2.park"
+        self.pool.openings.files["k1"] = "base-k1.park"
+        self.pool.openings.files["k2"] = "deep-k2.park"
         post = linked(self.pool, self.talker())
         self.assertTrue(self.warm(post, cuts=self.CUTS))
         self.assertEqual(self.paths(post), ["restore"])
@@ -2754,12 +2754,12 @@ class WarmPrefix(PrefixCase, unittest.TestCase):
         """A llama.cpp of another state version refuses every file the old
         one saved. Kept, the opening failed to load on every request, and
         nobody read a new one, because the router still had it."""
-        self.pool.openings["k1"] = "base-k1.park"
+        self.pool.openings.files["k1"] = "base-k1.park"
         (SANDBOX.store.slots / "base-k1.park").write_bytes(b"old")
         post = self.refusing(router.Rejected(
             "400 on /slots/1?action=restore: invalid slot save file"))
         self.assertFalse(self.warm(post))
-        self.assertNotIn("k1", self.pool.openings)
+        self.assertNotIn("k1", self.pool.openings.files)
         self.assertFalse((SANDBOX.store.slots / "base-k1.park").exists())
 
         post = linked(self.pool, self.talker())
@@ -2769,13 +2769,13 @@ class WarmPrefix(PrefixCase, unittest.TestCase):
 
     def test_an_opening_on_a_backend_that_is_down_is_kept(self):
         """No answer is not a refusal: the backend may be restarting."""
-        self.pool.openings["k1"] = "base-k1.park"
+        self.pool.openings.files["k1"] = "base-k1.park"
         post = self.refusing(ConnectionRefusedError("connection refused"))
         self.assertFalse(self.warm(post))
-        self.assertIn("k1", self.pool.openings)
+        self.assertIn("k1", self.pool.openings.files)
 
     def test_reads_nothing_when_the_opening_is_already_on_the_shelf(self):
-        self.pool.openings["k1"] = "base-k1.park"
+        self.pool.openings.files["k1"] = "base-k1.park"
         post = linked(self.pool, self.talker())
         self.assertTrue(self.warm(post))
         self.assertEqual(self.paths(post), ["restore"])
@@ -2784,7 +2784,7 @@ class WarmPrefix(PrefixCase, unittest.TestCase):
         """In memory it is lost on the restart that needs it most. Nothing
         else writes this file often enough: a build happens once per opening,
         so without a write here the count and the order are a week stale."""
-        self.pool.openings["k1"] = "base-k1.park"
+        self.pool.openings.files["k1"] = "base-k1.park"
         self.assertTrue(self.warm(self.talker()))
         self.assertEqual(SANDBOX.store.read_openings(),
                          [{"key": "k1", "file": "base-k1.park", "loads": 1}])
@@ -2796,7 +2796,7 @@ class WarmPrefix(PrefixCase, unittest.TestCase):
         self.assertTrue(self.warm(post, system="rules"))
         self.assertEqual(self.paths(post),
                          ["render", "render", "prefill", "save"])
-        self.assertIn("k1", self.pool.openings)
+        self.assertIn("k1", self.pool.openings.files)
 
     def test_the_read_of_an_opening_watches_the_client(self):
         """Reading an opening is the longest call the router makes: tens of
@@ -2822,13 +2822,13 @@ class WarmPrefix(PrefixCase, unittest.TestCase):
         self.cpu["busy"] = 3
         post = linked(self.pool, self.talker())
         self.assertTrue(self.warm(post, system="rules"))
-        self.assertIn("k1", self.pool.openings)
+        self.assertIn("k1", self.pool.openings.files)
 
     def test_it_measures_the_deeper_cut_and_reads_only_the_opening(self):
         """A deeper cut was built 0 times and loaded 0 times in 51 hours of
         real traffic. It is still found, because it is what the choice event
         measures the fork question with, but nothing reads it."""
-        self.pool.openings["k1"] = "base-k1.park"
+        self.pool.openings.files["k1"] = "base-k1.park"
         self.pool.holds[("cpu", 0)] = {"k1", "k2"}
         post = linked(self.pool, self.talker())
         self.warm(post, cuts=self.CUTS)
@@ -2871,8 +2871,8 @@ class WarmPrefix(PrefixCase, unittest.TestCase):
         self.assertEqual(post.calls, [])
 
     def test_a_failed_load_is_not_fatal(self):
-        self.pool.openings["k1"] = "base-k1.park"
-        self.pool.openings["k2"] = "deep-k2.park"
+        self.pool.openings.files["k1"] = "base-k1.park"
+        self.pool.openings.files["k2"] = "deep-k2.park"
         self.assertFalse(self.warm(self.talker(fail_on="restore"),
                                    cuts=self.CUTS))
 
@@ -2891,10 +2891,10 @@ class WarmPrefix(PrefixCase, unittest.TestCase):
         The opening loaded has to be the one at the FRONT. Loading the one
         already last asserted the order it had been given, and passed with
         _load_prefix's move_to_end deleted."""
-        self.pool.openings["k0"] = "base-k0.park"
-        self.pool.openings["k1"] = "base-k1.park"
+        self.pool.openings.files["k0"] = "base-k0.park"
+        self.pool.openings.files["k1"] = "base-k1.park"
         self.warm(self.talker(), cuts=[(0, "k0")])
-        self.assertEqual(list(self.pool.openings), ["k1", "k0"])
+        self.assertEqual(list(self.pool.openings.files), ["k1", "k0"])
 
 
 class ABackendThatAnswersNoIsNotDown(unittest.TestCase):
@@ -3008,7 +3008,7 @@ class AdoptFiles(unittest.TestCase):
         removed = []
         pool.adopt(["base-k1.park", "base-k2.park", "old.park"],
                    remove=removed.append)
-        self.assertEqual(pool.openings,
+        self.assertEqual(pool.openings.files,
                          OrderedDict(k1="base-k1.park", k2="base-k2.park"))
         self.assertEqual(removed, ["old.park"])
 
@@ -3062,7 +3062,7 @@ class BlockOnTheFasterDisk(unittest.TestCase):
         pool = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0}],
                            watch=False)
         pool.adopt()
-        self.assertEqual(pool.openings, OrderedDict())
+        self.assertEqual(pool.openings.files, OrderedDict())
         self.assertFalse((self.slots / "base-k1.park").is_symlink())
 
 
@@ -3443,8 +3443,8 @@ class ComeBackAfterRestart(unittest.TestCase):
             openings=[{"key": "old", "file": "base-old.park", "loads": 0},
                       {"key": "busy", "file": "base-busy.park", "loads": 41}],
             names=["base-busy.park", "base-old.park"])   # built the other way
-        self.assertEqual(list(pool.openings), ["old", "busy"])
-        self.assertEqual(pool.loads["busy"], 41)
+        self.assertEqual(list(pool.openings.files), ["old", "busy"])
+        self.assertEqual(pool.openings.loads["busy"], 41)
 
     def test_an_opening_it_was_never_told_about_keeps_its_place(self):
         """Last, by the mtime it came in with: nothing says it is unused, so
@@ -3452,13 +3452,13 @@ class ComeBackAfterRestart(unittest.TestCase):
         pool = self.restarted(
             openings=[{"key": "known", "file": "base-known.park", "loads": 3}],
             names=["base-known.park", "base-new.park"])
-        self.assertEqual(list(pool.openings), ["known", "new"])
+        self.assertEqual(list(pool.openings.files), ["known", "new"])
 
     def test_a_shelf_file_it_cannot_parse_is_simply_ignored(self):
         pool = self.restarted(openings="not a list",
                               names=["base-a.park", "base-b.park"])
-        self.assertEqual(list(pool.openings), ["a", "b"])
-        self.assertEqual(pool.loads, {})
+        self.assertEqual(list(pool.openings.files), ["a", "b"])
+        self.assertEqual(pool.openings.loads, {})
 
     def restarted(self, openings, names):
         """A pool adopting `names` with `openings` left by the last run."""
@@ -3476,8 +3476,8 @@ class ComeBackAfterRestart(unittest.TestCase):
 
     def test_it_writes_down_what_the_openings_earned(self):
         pool = self.restarted(openings=[], names=["base-a.park"])
-        pool.loads["a"] = 7
-        pool.save_openings()
+        pool.openings.loads["a"] = 7
+        pool.openings.save_openings()
         self.assertEqual(
             SANDBOX.store.read_openings(),
             [{"key": "a", "file": "base-a.park", "loads": 7}])
@@ -4458,11 +4458,11 @@ class ACopyIsNoUseWhenTheOpeningChanges(unittest.TestCase):
         """warm_prefix returns early for a conversation that has a copy, so
         dropping the copy is what puts it back on the path that loads one."""
         self.park("tools-v1")
-        self.pool.openings["tools-v2"] = "base-tools-v2.park"
+        self.pool.openings.files["tools-v2"] = "base-tools-v2.park"
         post = FakeLink(written=SANDBOX.tuning.park_floor + 1)
 
         self.drop("tools-v2")
-        loaded = with_link(self.pool, post).warm_prefix(
+        loaded = with_link(self.pool, post).openings.warm_prefix(
             "a", self.cuts("tools-v2"), [], "sys", [],
             self.pool.backends[0], 0, "/v1/messages")
         self.assertTrue(loaded, "no opening was loaded for the changed tools")
@@ -7006,10 +7006,10 @@ class WhatTheCachesDecided(unittest.TestCase):
 
     def test_it_records_why_an_opening_was_not_cut_deeper(self):
         """The interesting case: a request shares only the system prompt."""
-        self.pool.openings["k1"] = "base-k1.park"
+        self.pool.openings.files["k1"] = "base-k1.park"
         self.pool.pins["new"] = pin("cpu1_1", slot=None, inflight=True)
         post = linked(self.pool, FakeLink())
-        self.pool.warm_prefix("new", [(0, "k1"), (1, "k2")], [], "", [],
+        self.pool.openings.warm_prefix("new", [(0, "k1"), (1, "k2")], [], "", [],
                               self.cpu, 1, "/v1/chat/completions")
         chose = self.pool.choices.get("new")
         self.assertEqual(chose["cuts"], 2)
@@ -7017,7 +7017,7 @@ class WhatTheCachesDecided(unittest.TestCase):
         self.assertIsNone(chose["shared"], "nothing else held a deeper cut")
 
     def test_it_records_a_deeper_cut_when_a_slot_holds_one(self):
-        self.pool.openings["k1"] = "base-k1.park"
+        self.pool.openings.files["k1"] = "base-k1.park"
         self.pool.holds[("cpu1_1", 0)] = {"k1", "k2"}
         self.pool.pins["new"] = pin("cpu1_1", slot=None, inflight=True)
         # The plan here is "load", which restores through the link. Without a
@@ -7025,7 +7025,7 @@ class WhatTheCachesDecided(unittest.TestCase):
         # _load_prefix's except, so the case passed while asking a live
         # backend to overwrite one of its slots.
         linked(self.pool, FakeLink())
-        self.pool.warm_prefix("new", [(0, "k1"), (1, "k2")], [{}, {}], "", [],
+        self.pool.openings.warm_prefix("new", [(0, "k1"), (1, "k2")], [{}, {}], "", [],
                               self.cpu, 1, "/v1/chat/completions")
         self.assertEqual(self.pool.choices["new"]["shared"], 1)
 

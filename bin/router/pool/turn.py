@@ -302,11 +302,10 @@ class Turn:
             recalled = pool.recall(conv, be, slot)
             recall_s = time.time() - started_recall
             loaded = (not recalled
-                      and pool.warm_prefix(conv, cuts, messages, system, tools,
-                                           be, slot, ask.path,
-                                           alive=client.alive,
-                                           template=(asked or {}).get(
-                                               "chat_template_kwargs")))
+                      and pool.openings.warm_prefix(
+                          conv, cuts, messages, system, tools, be, slot,
+                          ask.path, alive=client.alive,
+                          template=(asked or {}).get("chat_template_kwargs")))
             # A second copy of the system prompt when it came in parts. The
             # read below runs for tens of minutes.
             system = None
