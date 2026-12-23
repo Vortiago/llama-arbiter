@@ -180,14 +180,15 @@ extended without a re-read, and `id_slot` on `/v1/messages` (#28554), so that
 the router can name a slot.
 
 The CPU speed patches in `patches/cpu/` make the CPU backend faster. The
-router does not need them. They come in two tiers:
+router does not need them. They come in two tiers. Both apply by default:
 
-- **Core** applies by default: X1, X3, I4A, I4B, M3, W1, W2, K3, U4 and K1.
+- **Core**: X1, X3, I4A, I4B, M3, W1, W2, K3, U4 and K1.
   Each gives the same output bits as the base, except U4, whose batch-1 decode
   attention sums in another order.
-- **Optional** applies only when `CPU_OPTIONAL` names it: I1, a SIMD sigmoid,
-  and Q1, a partial sort for the MoE router. Each moves the output a little,
-  with no measurable loss in perplexity.
+- **Optional**, which `CPU_OPTIONAL` can leave out: I1, a SIMD sigmoid, Q1, a
+  partial sort for the MoE router, and P1, which Bonsai's PTQ1_0 file needs.
+  I1 and Q1 each move the output a little, with no measurable loss in
+  perplexity.
 
 The machine is a 32-core EPYC with no GPU. There, core plus I1 and Q1 read an
 8k prompt at 59.4 to 60.9 tok/s, against 44.0 without the patches. After a restore of a saved
@@ -195,8 +196,8 @@ The machine is a 32-core EPYC with no GPU. There, core plus I1 and Q1 read an
 19.8. `patches/README.md` says what each
 patch does, what it gains, and whether its output is exact.
 
-To clone llama.cpp, check out that commit, apply the server patches and the
-core CPU patches, and build the server, run:
+To clone llama.cpp, check out that commit, apply all the patches, and build
+the server, run:
 
     tools/get-llama.sh
 
@@ -205,7 +206,8 @@ A machine with an nvidia card needs no further configuration for it. The CPU
 patches change the CPU backend, which a CUDA build compiles too, so a CUDA
 build takes them as well. These variables change what the script does:
 
-- `CPU_OPTIONAL="I1 Q1"` also applies the optional CPU sets it names.
+- `CPU_OPTIONAL="I1 Q1"` applies only the optional sets it names. An empty
+  `CPU_OPTIONAL` applies none.
 - `BUILD=0` stops before cmake.
 - `CUDA=0` and `CMAKE_ARGS` build it another way.
 - `LLAMA_REF=<commit>` checks out another commit. An empty `LLAMA_REF` keeps

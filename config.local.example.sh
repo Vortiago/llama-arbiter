@@ -18,7 +18,7 @@
 # builds under the checkout. patches/README.md says what the patches do and why.
 # SERVER_MTP=/opt/llama.cpp/build/bin/llama-server
 # A new build can go in its own directory while the old one keeps serving:
-# DIR=$PWD/llama.cpp-<release> CPU_OPTIONAL="I1 Q1" tools/get-llama.sh builds
+# DIR=$PWD/llama.cpp-<release> tools/get-llama.sh builds all of
 # patches/ on the pin in patches/llama-ref. Point SERVER_MTP at it, and keep
 # the one before it for a rollback. A slot file saved on ee4671584 restores
 # on dd3417bdc, and the other way round.
@@ -416,6 +416,17 @@
 # level, so its table entry maps the rest:
 #   "mistral5-nano-mtp": {"effort_map": "medium=high,xhigh=max,max=max"}
 # prime reads the LLAMA_ARG_SHARD files too, so a swap reads all 59.9 GB.
+#
+# A build with core/0065 to 0102 needs these settings in the rows too. Every
+# row says them itself, also where the value is the default of qwen-mtp.sh.
+# The builds before it ignore GGML_MOE_AHEAD.
+#   gpu_q38, gpu_q4      GGML_MOE_AHEAD=8
+#   gpu_bonsai, gpu_nano GGML_MOE_AHEAD=0   (measured without it: Bonsai has
+#                        no experts, and the read-ahead does not know Nano's)
+#   gpu_nano             the draft head of the 32768 most used tokens, as the
+#                        last file of LLAMA_ARG_SHARD:
+#                        ...,/mnt/nvme/nano/d2t-32k-NemoChonk-Nano.gguf
+#                        tools/gguf-d2t-shard.py makes it (tools/README.md).
 # Page cache, all four models' files: Qwen3.8 135.4 GB (shard 3 is read
 # lazily and not counted), Qwen4 61.0, Nano 59.9, Bonsai 7.2: 263.5 GB of
 # 404 GB, beside about 22.5 GB of other use. With Qwen3.8 loaded its

@@ -15,7 +15,8 @@ BIN = Path(__file__).resolve().parent.parent / "bin"
 
 # `nice` with no argument prints the niceness on Linux and nothing on macOS: ask ps then.
 FAKE_SERVER = ('#!/bin/sh\nn=$(nice 2>/dev/null); [ -n "$n" ] || n=$(ps -o ni= -p $$ | tr -d " ")\n'
-               'echo "nice=$n $* kv_rows_disable=${LLAMA_KV_ROWS_DISABLE-unset}"\n')
+               'echo "nice=$n $* kv_rows_disable=${LLAMA_KV_ROWS_DISABLE-unset}"'
+               ' "moe_ahead=${GGML_MOE_AHEAD-unset}"\n')
 
 
 def niceness_after(increment):
@@ -275,6 +276,23 @@ class KvRows(unittest.TestCase):
         code, out, _ = launch("qwen-mtp.sh")
         self.assertEqual(code, 0)
         self.assertIn("kv_rows_disable=unset", out)
+
+
+class ReadAhead(unittest.TestCase):
+    """The CPU reads the likely experts of the next layer while the card computes."""
+
+    def test_the_gpu_backend_reads_8_experts_ahead(self):
+        code, out, _ = launch("qwen-mtp.sh")
+        self.assertEqual(code, 0)
+        self.assertIn("moe_ahead=8", out)
+
+    def test_a_row_turns_it_off(self):
+        _, out, _ = launch("qwen-mtp.sh", GGML_MOE_AHEAD="0")
+        self.assertIn("moe_ahead=0", out)
+
+    def test_a_cpu_reader_has_no_card_to_wait_for(self):
+        _, out, _ = launch("qwen-mtp-cpu.sh", NODE="0")
+        self.assertIn("moe_ahead=unset", out)
 
 
 # A file that exists: launch() refuses a model that is not there.

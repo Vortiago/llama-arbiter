@@ -11,6 +11,12 @@ source "$(dirname "$0")/common.sh"
 # uploaded. A card on a faster link may want this back at 32.
 export GGML_OP_OFFLOAD_MIN_BATCH=${GGML_OP_OFFLOAD_MIN_BATCH:-1000000}
 
+# While the card computes, the second hardware thread of each core reads the 8
+# experts that the next layer will probably use into the L2 cache (core/0095).
+# Only a mixture-of-experts model with its experts in RAM does this, and only on
+# a CPU with two threads a core. 0 turns it off.
+export GGML_MOE_AHEAD=${GGML_MOE_AHEAD-8}
+
 MODEL=${MODEL:-$MODEL_Q8}
 SERVER=$SERVER_MTP
 ALIAS=${ALIAS:-qwen3.8-flash-next-mtp}

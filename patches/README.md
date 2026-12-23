@@ -11,12 +11,13 @@ series on `ee4671584` at `eb04539`, and the series on `8e1642198` at
 - The server patches in this directory change `llama-server`. One of them
   is required.
 - The speed patches in `cpu/` make Qwen3.8-Flash-Next faster on the CPU
-  backend; from `core/0019` on, some change the scheduler and the CUDA backend. None of them is required. `cpu/core/` applies by default, and each
-  set in `cpu/optional/` applies only when `CPU_OPTIONAL` names it.
+  backend; from `core/0019` on, some change the scheduler and the CUDA backend. None of them is required. `cpu/core/` and every
+  set in `cpu/optional/` apply by default. `CPU_OPTIONAL` names fewer sets,
+  or none when it is empty.
 
 `tools/get-llama.sh` checks out that commit and applies the server patches in
 name order. It then applies `cpu/core/` in number order, and then the optional
-sets that `CPU_OPTIONAL` names. To apply one server patch by hand, run
+sets in name order. To apply one server patch by hand, run
 `git apply <name>.patch` from inside that checkout. A CPU patch applies only on
 top of the one before it, and an optional set applies only on top of core.
 
@@ -275,9 +276,10 @@ on, not from rel8; `docs/GPU-FOLLOWUPS.md` has rel8's own A/B.
   same temp-0 replies (run/exp/bonsai-opt/e2e/batch7-r*). 0023 and the
   grouping rule of 0021 also run for Q8_0 models.
   Since 17 Dec 2026 koishi builds one tree, `CPU_OPTIONAL="I1 P1 Q1"`, for
-  every model.
+  every model. Since 23 Dec 2026 `get-llama.sh` applies all three sets by
+  default.
 
-To build with both optional sets, run:
+To build without P1, run:
 
     CPU_OPTIONAL="I1 Q1" tools/get-llama.sh
 
@@ -453,8 +455,8 @@ state width apart from `n_embd_out`), #35001 (merged `qkv_gate` and
     rows the memory of the gate and up rows, and a thread wrote over rows
     that another thread still read. The patch here keeps them apart, and
     `test-cpu-moe-ffn` has the case (111 cases failed before).
-- `get-llama.sh BUILD=0` on a fresh clone gives the trees above, with and
-  without `CPU_OPTIONAL="I1 P1 Q1"`.
+- `get-llama.sh BUILD=0` on a fresh clone gives the trees above, with
+  `CPU_OPTIONAL="I1 P1 Q1"` and without a set.
 
 ### Moved to e14727229
 
@@ -723,7 +725,7 @@ and 12.2% on tg128, so a smaller single-run change is not a result.
 | `core/0087` | | The graphs of up to 8 shapes of small ubatches (at most 8 tokens) are kept. Before, each change of shape built and allocated the graph again. After #31156. | see below | no op changes (`test-llama-archs --graph-reuse`) |
 | `core/0088` to `0090` | | Upstream #35176 (orangedude27, open): nemochonk tells flash attention how many cells the indexer keeps, so the card reads only these cells. 0089 holds test cases. 0090 adds a constant in `src/llama-graph.cpp`, `N_KV_MAX_ROWS`, off by default. Set it to 4 and build again if `test-backend-ops -o FLASH_ATTN_EXT` fails on your card: #35232 reports wrong results of the kernel for wide batches. | see below | the same cells; the order of the sums can differ |
 | `core/0091` to `0094` | | The replay rollback has room for the longest draft of all drafters. An n-gram draft of up to 16 tokens no longer saves and restores the whole recurrent state. A step copies and a slot file holds only the pending tokens in use. 0093 is a test. A file that this build writes does not load in an older build. The router then reads that conversation again. | see below | the logits after a rollback stay within the NMSE limit of `test-llama-context` (draft_depth, draft_state, draft_window) |
-| `core/0095`, `0096` | | `GGML_MOE_AHEAD=N` (default 0, off): while the card computes, the second hardware thread of each core reads the N experts that the next op will probably use into its L2 cache. 0096 predicts them from the experts of the op before. The idea is from Niko1221/Strata#6550. | recorded routing trace of a 512-expert model: 6.9 of 8 experts read ahead are used, 5.3 without 0096 | bit-exact (`test-moe-ahead`) |
+| `core/0095`, `0096` | | `GGML_MOE_AHEAD=N` (off in the build; `bin/qwen-mtp.sh` sets 8): while the card computes, the second hardware thread of each core reads the N experts that the next op will probably use into its L2 cache. 0096 predicts them from the experts of the op before. The idea is from Niko1221/Strata#6550. | recorded routing trace of a 512-expert model: 6.9 of 8 experts read ahead are used, 5.3 without 0096 | bit-exact (`test-moe-ahead`) |
 | `core/0097`, `0098` | | A request with tools, a grammar or a reasoning budget keeps its samplers on the card. The CPU checks the picked token, and samples again from the raw logits when the token does not fit. After #31672. | see below, the column with tools | the same tokens with and without backend sampling (`test-tool-sampling`) |
 | `core/0099` | | The down rows of an expert in the fused MoE op wait only for the gate and up rows of that expert, not for all threads. | see below | bit-exact (`test-cpu-moe-ffn`) |
 | `core/0100` | | The threads of a node take the rows of a repacked MUL_MAT_ID expert from one counter. Before, the same threads always got more rows. | see below | bit-exact (`test-repack-mmid-mxfp4`) |

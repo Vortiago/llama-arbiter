@@ -5,7 +5,7 @@ server the rest of this repository is a router for.
 
 | file | purpose |
 |---|---|
-| `get-llama.sh` | Clone llama.cpp at the commit in `patches/llama-ref`, apply `patches/`, `patches/cpu/core/` and the optional CPU sets that `CPU_OPTIONAL` names, build `llama-server`. Safe to re-run. |
+| `get-llama.sh` | Clone llama.cpp at the commit in `patches/llama-ref`, apply `patches/`, `patches/cpu/core/` and every set in `patches/cpu/optional/` (`CPU_OPTIONAL` names fewer), build `llama-server`. Safe to re-run. |
 | `export-cpu-patches.sh` | Write `patches/cpu/` again from a llama.cpp branch: core, and one directory for each optional set. |
 | `perf-ab.py` | Measure one llama.cpp build at a time for an A/B, and compare the results. |
 | `depth-bench.py` | Generate speed at long context, one test backend or two in an A/B: restores a saved slot at each depth (default 4k to 64k), asks a fixed question, and reports each generate step part in ms per step at each depth and its growth per 1000 tokens. The backends need their own `--slot-save-path`, never `run/slots`. |
@@ -101,10 +101,12 @@ label is then shown by context depth.
 
 ## The CPU speed patches
 
-`get-llama.sh` applies the core CPU patches by default. To add optional sets,
-name them in `CPU_OPTIONAL`, separated by spaces:
+`get-llama.sh` applies the core CPU patches and every optional set by default.
+To apply only some sets, name them in `CPU_OPTIONAL`, separated by spaces. For
+core alone, make it empty:
 
     CPU_OPTIONAL="I1 Q1" tools/get-llama.sh
+    CPU_OPTIONAL= tools/get-llama.sh
 
 The script applies the sets in name order, whatever order `CPU_OPTIONAL` gives.
 A name with no directory in `patches/cpu/optional/` stops the script. The
