@@ -253,7 +253,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def _bench_runs(self):
         """The bench runs of card holds, for the bench view (store/benches.py)."""
-        return self._send(200, json.dumps({"runs": read_runs(self.server.benches)}).encode())
+        try:
+            runs = read_runs(self.server.benches)
+        except Exception as e:      # tools/gen-bench.py or depth-bench.py, mid-edit
+            return self._error(500, f"the bench runs did not read: {type(e).__name__}: {e}")
+        return self._send(200, json.dumps({"runs": runs}).encode())
 
     def _models(self):
         """The models behind this port. A server given only `pool` serves

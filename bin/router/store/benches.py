@@ -25,7 +25,7 @@ cache: on 23 Dec 2026 that lifted Flash's edit prompt from 8.6 to
 of each bench are gen-bench's own, so the page and its summary agree.
 """
 
-import importlib.util, json, re
+import functools, importlib.util, json, re
 from pathlib import Path
 
 # A flag, as opposed to a value such as -1.
@@ -38,16 +38,17 @@ CARD = re.compile(r"^(\S+) start: (\d+) MiB", re.M)
 
 
 
+@functools.cache
 def tool(name):
-    """A script of tools/ as a module, as tools/depth-bench.py loads gen-bench."""
+    """A script of tools/ as a module, as tools/depth-bench.py loads gen-bench.
+    It loads at the first request for bench runs, not when the router starts:
+    people edit these scripts, and one that does not load must not stop the
+    router. A script that fails to load is tried again at the next request."""
     spec = importlib.util.spec_from_file_location(
         name, Path(__file__).resolve().parents[3] / "tools" / f"{name.replace('_', '-')}.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
-
-
-gen_bench, depth_bench = tool("gen_bench"), tool("depth_bench")
 
 
 def read_runs(root, home=None):
@@ -141,7 +142,7 @@ def benches_of(folder, name):
     depth-bench per depth and temperature."""
     gen = [r for r in read_rows(folder / f"gen-{name}.jsonl") if r.get("rep") == 0]
     real = [as_gen_row(r) for r in read_rows(folder / f"real-{name}.jsonl")]
-    depth = [r for r in depth_bench.kept(read_rows(folder / f"depth-{name}.jsonl"))
+    depth = [r for r in tool("depth_bench").kept(read_rows(folder / f"depth-{name}.jsonl"))
              if r.get("rep") == 0]
     benches = [bench("gen", rows, temp=temp, prefill=prefill_of(rows))
                for (temp,), rows in grouped(gen, "temp")]
@@ -186,12 +187,13 @@ def prefill_of(rows):
     """The rate of reading the largest prompt of the rows."""
     largest = max(r["prompt_tokens"] for r in rows)
     return {"tokens": largest,
-            "tps": gen_bench.median([r["prompt_tps"] for r in rows if r["prompt_tokens"] == largest])}
+            "tps": tool("gen_bench").median([r["prompt_tps"] for r in rows if r["prompt_tokens"] == largest])}
 
 
 def bench(kind, rows, temp=None, depth=None, prefill=None):
     """gen-bench's step breakdown of the rows, pooled over their prompts, the
     share of drafted tokens accepted, and the tok/s of each prompt."""
+    gen_bench = tool("gen_bench")
     step = next(iter(gen_bench.breakdown(rows).values()), {})
     # Draft counts are null with no draft.
     drafted = {key: sum(r.get(key) or 0 for r in rows) for key in ("draft_n", "draft_n_accepted")}
