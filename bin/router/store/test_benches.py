@@ -85,7 +85,7 @@ class Runs(unittest.TestCase):
         other = ["/elsewhere/v3/llama-server"] + BASE["args"][1:]
         run = self.one([("a", BASE["args"], BASE["env"]), ("b", other, BASE["env"])])
         self.assertEqual([(c["model"], c["build"]) for c in run["configs"]],
-                         [("model-a", "llama.cpp-a"), ("model-a", "/elsewhere/v3")])
+                         [("model-a", "llama.cpp-a/build/bin"), ("model-a", "/elsewhere/v3")])
 
     def test_a_config_without_an_alias_is_named_by_its_model_file(self):
         args = [a for a in BASE["args"] if a not in ("--alias", "model-a")]
@@ -115,7 +115,7 @@ class Runs(unittest.TestCase):
         (folder / "run.log").write_text("")
         config = read_runs(exp)[0]["configs"][0]
         self.assertEqual((config["build"], config["changes"]),
-                         ("llama.cpp-b", ["LD_LIBRARY_PATH=run/v3"]))
+                         ("llama.cpp-b/build/bin", ["LD_LIBRARY_PATH=run/v3"]))
 
     def test_the_same_command_as_the_base_changes_nothing(self):
         self.assertEqual(self.one([("a", BASE["args"], BASE["env"])])["configs"][0]["changes"], [])
