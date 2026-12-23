@@ -129,6 +129,7 @@ if __name__ == "__main__":
     if POOL.events.on:
         server.stats = ModelStats(POOL.events, list(MODELS.pools), MODELS.default)
         server.stats.read_in_background()
+    server.benches = run_dir(os.environ) / "exp"
     server.passed = passed_paths()
     server.names = own_names()
     server.control_key = os.environ.get("ROUTER_CONTROL_KEY")
