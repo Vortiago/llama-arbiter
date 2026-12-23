@@ -13,8 +13,9 @@ server the rest of this repository is a router for.
 | `gencap.py` | The `gencap` and `gencap-list` tests of `perf-ab.py`: K backends with S slots restore a depth state, C streams generate at once, and readers read beside them. `gencap` measures one cell. `gencap-list` measures a list of cells, round 1 of every cell before round 2. `gencap_cell.py`, `gencap_readers.py`, `gencap_pinning.py` and `gencap_memory.py` hold its parts. |
 | `gencap-example.cells` | An example cell list for `gencap-list`, with a comment on its syntax. |
 | `quality-bench.py` | Model quality: send the fixed tasks in `quality-tasks/` to an OpenAI-compatible endpoint, score each reply, and write a scorecard (`report`). `quality_scorers.py` holds the scoring rules and the sandbox that runs code from replies. See docs/QUALITY.md. |
-| `slot-token-counts.py` | Count the tokens in saved slot files, most frequent first: the input of `gguf-add-d2t.py`. |
+| `slot-token-counts.py` | Count the tokens in saved slot files, most frequent first: the input of `gguf-add-d2t.py` and `gguf-d2t-shard.py`. |
 | `gguf-add-d2t.py` | Copy a qwen35 MTP GGUF and add a draft head cut to the most used tokens (`d2t`), so each MTP draft step reads a smaller output head. Needs P1 0003 to load. |
+| `gguf-d2t-shard.py` | Write only the cut draft head and its token list (`d2t`) as a small GGUF shard, for `--shard`. The model file stays as downloaded. For Qwen4 (`core/0052`) and Nano (`core/0065`). |
 | `setup-nvme.sh` | Partition and format the NVMe disk. Run once, as root. Erases the disk. |
 | `numa-ab.sh`    | Compare NUMA settings. |
 | `qwen.sh`       | The old non-MTP backend. Slower. Kept for reference. |

@@ -1,6 +1,7 @@
 """The draft-vocabulary trim: tools/slot-token-counts.py counts the tokens of
-saved slot files, and tools/gguf-add-d2t.py writes a copy of an MTP GGUF
-with a d2t tensor and a draft head cut from output.weight.
+saved slot files, tools/gguf-add-d2t.py writes a copy of an MTP GGUF with a
+d2t tensor and a draft head cut from output.weight, and
+tools/gguf-d2t-shard.py writes only these two tensors, as a shard.
 """
 import struct
 import subprocess
@@ -98,6 +99,39 @@ class AddD2t(unittest.TestCase):
         kv, _, _ = self.run_tool([(5, 1)], 2, [("prism.hadamard.weight_names", 9, ["output.weight"])])
         self.assertEqual(kv["prism.hadamard.weight_names"],
                          ["output.weight", "blk.1.nextn.shared_head_head.weight"])
+
+
+class D2tShard(unittest.TestCase):
+
+    def run_tool(self, counts, n_draft, check=True):
+        d = Path(tempfile.mkdtemp())
+        write_gguf(d / "model.gguf", 256, 300)
+        for i, c in enumerate(counts):
+            (d / f"counts{i}.txt").write_text("".join(f"{t} {n}\n" for t, n in c))
+        before = (d / "model.gguf").read_bytes()
+        r = subprocess.run([sys.executable, TOOLS / "gguf-d2t-shard.py", d / "model.gguf", d / "shard.gguf",
+                            str(n_draft), "1", *(d / f"counts{i}.txt" for i in range(len(counts)))],
+                           check=check, capture_output=True, text=True)
+        self.assertEqual((d / "model.gguf").read_bytes(), before)
+        return r if not check else read_gguf(d / "shard.gguf")
+
+    def test_the_shard_holds_only_the_map_and_the_rows_of_its_tokens(self):
+        kv, tensors, data = self.run_tool([[(299, 9), (7, 5)]], 4)
+        self.assertEqual((kv, set(tensors)), ({}, {"d2t", "blk.1.nextn.shared_head_head.weight"}))
+        self.assertEqual(tensors["d2t"][:2], ([4], I32))
+        self.assertEqual(struct.unpack("<4i", data("d2t", 16)), (0, 1, 7, 299))
+        self.assertEqual(tensors["blk.1.nextn.shared_head_head.weight"][:2], ([256, 4], PTQ1_0))
+        head = data("blk.1.nextn.shared_head_head.weight", 4 * 56)
+        self.assertEqual([head[i * 56] for i in range(4)], [0, 1, 7, 299 % 256])
+
+    def test_counts_of_several_files_are_added(self):
+        _, _, data = self.run_tool([[(10, 5), (20, 4)], [(30, 3), (20, 4)]], 2)
+        self.assertEqual(struct.unpack("<2i", data("d2t", 8)), (10, 20))
+
+    def test_more_draft_tokens_than_the_vocabulary_has_is_an_error(self):
+        r = self.run_tool([[(1, 1)]], 301, check=False)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("300", r.stderr)
 
 
 class SlotTokenCounts(unittest.TestCase):
