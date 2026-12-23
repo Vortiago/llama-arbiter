@@ -56,6 +56,13 @@ def depth_row(depth, temp, rep, tps, kept=True, **more):
     return json.dumps(line)
 
 
+def untraced(line):
+    """A bench line from a build without the gen_* step trace (core/0043):
+    the server's own tok/s, and no step parts."""
+    return json.dumps({key: value for key, value in json.loads(line).items()
+                       if key == "gen_tps" or not key.startswith("gen_")})
+
+
 class Runs(unittest.TestCase):
     """A run is a folder RUN/exp/<experiment>/e2e/<run>/ with a run.log. The
     hold script writes base.json (the command it benches against), one
@@ -250,6 +257,29 @@ class Runs(unittest.TestCase):
         """gen-bench writes null draft counts for a server with no draft."""
         (bench,) = self.bench([row("code", 0.0, 0, 10.0, draft_n=None, draft_n_accepted=None)])
         self.assertIsNone(bench["acceptance"])
+
+    def test_a_bench_without_the_step_trace_still_has_its_tok_s(self):
+        """With no step parts, tok/s is the median of the server's own, as
+        gen-bench's summary gives it then. A depth bench has no other."""
+        files = {"gen-a.jsonl": [untraced(row(p, 0.0, 0, tps)) for p, tps
+                                 in (("code", 10.0), ("prose", 30.0), ("json", 14.0))],
+                 "depth-a.jsonl": [untraced(depth_row(4096, 1.0, 0, 20.0))]}
+        gen, deep = self.one([("a", BASE["args"], BASE["env"])], files=files)["configs"][0]["benches"]
+        self.assertEqual([(b["bench"], b["tps"], b["ms_step"], b["tok_step"], b["parts"]) for b in (gen, deep)],
+                         [("gen", 14.0, None, None, {}), ("depth", 20.0, None, None, {})])
+
+    def test_a_row_without_its_numbers_leaves_out_only_those(self):
+        """gen-bench and real-bench write null for a number the server did
+        not give. The prefill is that of the rows that have one."""
+        files = {"gen-a.jsonl": [row("code", 0.0, 0, None, tokens=None, prompt_tps=None),
+                                 row("edit", 0.0, 0, 12.0, tokens=60)],
+                 "gen-b.jsonl": [row("code", 0.0, 0, 10.0, tokens=None, prompt_tps=None)],
+                 "real-a.jsonl": [json.dumps({"task": "c01"})]}
+        run = self.one([("a", BASE["args"], BASE["env"]), ("b", BASE["args"], BASE["env"])], files=files)
+        (gen, real), (other,) = (c["benches"] for c in run["configs"])
+        self.assertEqual((gen["prefill"], gen["prompts"]), ({"tokens": 60, "tps": 100.0}, [["code", None], ["edit", 12.0]]))
+        self.assertEqual((real["tps"], real["prefill"], real["prompts"]), (None, None, [["c01", None]]))
+        self.assertIsNone(other["prefill"])
 
     def test_a_half_written_line_is_left_out(self):
         """A hold that is still running is still writing its gen file."""
