@@ -103,9 +103,11 @@ class AddD2t(unittest.TestCase):
 
 class D2tShard(unittest.TestCase):
 
-    def run_tool(self, counts, n_draft, check=True):
+    def run_tool(self, counts, n_draft, check=True, extra_kv=(), cut=0):
         d = Path(tempfile.mkdtemp())
-        write_gguf(d / "model.gguf", 256, 300)
+        write_gguf(d / "model.gguf", 256, 300, extra_kv)
+        if cut:
+            (d / "model.gguf").write_bytes((d / "model.gguf").read_bytes()[:-cut])
         for i, c in enumerate(counts):
             (d / f"counts{i}.txt").write_text("".join(f"{t} {n}\n" for t, n in c))
         before = (d / "model.gguf").read_bytes()
@@ -129,9 +131,23 @@ class D2tShard(unittest.TestCase):
         self.assertEqual(struct.unpack("<2i", data("d2t", 8)), (10, 20))
 
     def test_more_draft_tokens_than_the_vocabulary_has_is_an_error(self):
-        r = self.run_tool([[(1, 1)]], 301, check=False)
+        self.assert_stops(self.run_tool([[(1, 1)]], 301, check=False), "300")
+
+    def test_a_folded_output_is_an_error(self):
+        r = self.run_tool([[(1, 1)]], 2, check=False,
+                          extra_kv=[("prism.hadamard.weight_names", 9, ["blk.0.ffn_up.weight", "output.weight"])])
+        self.assert_stops(r, "gguf-add-d2t.py")
+
+    def test_no_counted_token_is_an_error(self):
+        for counts in ([], [[]], [[(300, 5)]]):
+            self.assert_stops(self.run_tool(counts, 2, check=False), "no counted token")
+
+    def test_a_model_file_that_ends_too_early_is_an_error(self):
+        self.assert_stops(self.run_tool([[(299, 1)]], 2, check=False, cut=60), "model.gguf")
+
+    def assert_stops(self, r, message):
         self.assertNotEqual(r.returncode, 0)
-        self.assertIn("300", r.stderr)
+        self.assertIn(message, r.stderr)
 
 
 class SlotTokenCounts(unittest.TestCase):

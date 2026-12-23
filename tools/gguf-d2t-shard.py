@@ -36,11 +36,14 @@ def read_header(path):
     assert f.read(4) == b"GGUF"
     u("I")
     nt, nkv = u("Q"), u("Q")
-    align = 32
+    align, folded = 32, []
     for _ in range(nkv):
         k, t = rstr(), u("I")
         if k == "general.alignment":
             align = u("I")
+        elif k == "prism.hadamard.weight_names":
+            u("I")
+            folded = [rstr() for _ in range(u("Q"))]
         else:
             skip(t)
     tensors = {}
@@ -49,7 +52,7 @@ def read_header(path):
         dims = [u("Q") for _ in range(u("I"))]
         tensors[name] = (dims, u("I"), u("Q"))
     data = (f.tell() + align - 1) // align * align
-    return f, tensors, data
+    return f, tensors, data, folded
 
 
 def main():
@@ -60,7 +63,9 @@ def main():
             tid, c = line.split()
             counts[int(tid)] += int(c)
 
-    f, tensors, data = read_header(src)
+    f, tensors, data, folded = read_header(src)
+    if "output.weight" in folded:
+        sys.exit(f"the rows of output.weight in {src} are folded: use gguf-add-d2t.py, a shard cannot say that its head is")
     dims, ty, off = tensors["output.weight"]
     n_embd, n_vocab = dims
     el, by = BLOCK[ty]
@@ -69,6 +74,8 @@ def main():
         sys.exit(f"expected at most {n_vocab} draft tokens, got {n_draft}")
 
     ids = [t for t, _ in counts.most_common() if 0 <= t < n_vocab][:n_draft]
+    if not ids:
+        sys.exit(f"no counted token is in the vocabulary of {n_vocab}: check the counts files")
     have = set(ids)
     t = 0
     while len(ids) < n_draft:
@@ -82,7 +89,10 @@ def main():
     head = bytearray()
     for i in ids:
         f.seek(data + off + i * row)
-        head += f.read(row)
+        b = f.read(row)
+        if len(b) != row:
+            sys.exit(f"{src} ends inside output.weight, at token {i}")
+        head += b
     d2t = struct.pack(f"<{n_draft}i", *ids)
 
     align = 32
