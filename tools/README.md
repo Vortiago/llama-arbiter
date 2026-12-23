@@ -55,9 +55,8 @@ Some requests for the model under test get a 503:
 
 - `/v1/messages/count_tokens`, `/tokenize`, `/props` and `/health` do not wait
   in the router. They get a 503 while the live server is down.
-- When the first start of the live server fails, `bin/restart-backend.sh` puts
-  the backend back in service. The chats that wait then get a 503. The check
-  tries the start two more times.
+- When three starts of the live server fail, the check puts the backend back in
+  service and prints the command to start it. The chats that wait get a 503.
 
 Ctrl-C, Ctrl-\\ and `kill` are safe: the live server comes back first. A closed
 terminal is safe too. `kill -9` is not safe. After it, run

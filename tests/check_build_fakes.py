@@ -105,15 +105,16 @@ def fake_root(test):
 RESTART = """#!/bin/bash
 root=$(cd "$(dirname "$0")/.." && pwd)
 [[ -n ${1:-} ]] || { echo "usage: $0 a|b" >&2; exit 2; }
+resume() { [[ ${KEEP_DRAINED:-0} == 1 ]] || curl -s -X POST "$ROUTER/router/resume/$1"; }
 echo "restart $1" >> "$root/events"
 [[ -e $root/slow ]] && sleep 1
 if [[ -s $root/failures ]]; then
-  sed -i 1d "$root/failures"; curl -s -X POST "$ROUTER/router/resume/$1"; exit 1
+  sed -i 1d "$root/failures"; resume "$1"; exit 1
 fi
 nohup "$root/live/llama-server" --port "$(cat "$root/port")" > "$root/live.log" 2>&1 &
 echo $! > "$root/live.pid"
 until curl -sf "http://127.0.0.1:$(cat "$root/port")/health"; do sleep 0.05; done
-curl -s -X POST "$ROUTER/router/resume/$1"
+resume "$1"
 """
 
 

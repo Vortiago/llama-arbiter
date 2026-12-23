@@ -232,24 +232,24 @@ class Hold:
             raise SystemExit(128 + self.noted)
 
     def _bring_back(self):
-        up = False
         try:
-            up = self.stopped and self._start_live()
+            if self.stopped:
+                self._start_live()
         finally:
-            # The start script resumes the row too. A row that stays drained keeps its clients waiting for ever.
-            if self.drained and not up:
+            # A row that stays drained keeps its clients waiting for ever.
+            if self.drained:
                 self.router.post_until(f"/router/resume/{self.name}", lambda state: not any(
                     row["draining"] for row in state["backends"] if row["name"] == self.name))
 
     def _start_live(self):
-        """Is the live server up again? No, when the card has another model now."""
+        """Up to three tries. The row stays drained between them, so its chats wait."""
         for _ in range(3):
             if self._moved():
                 self.say(f"the card has another model now, {self.name} is not started")
-                return False
+                return
             try:
                 if self._restart():
-                    return True
+                    return
             except Exception as why:    # noqa: BLE001 - the next try can still work
                 self.say(f"{self.name}: {type(why).__name__}: {why}")
         raise CardError(f"the live server is down. Start it: bin/restart-backend.sh {self.name}")
@@ -266,8 +266,8 @@ class Hold:
         key = {k: os.environ[k] for k in ("ROUTER_CONTROL_KEY",) if k in os.environ}
         # Its own session: Ctrl-C goes to every process of the terminal's group.
         done = subprocess.run([self.card.root / "bin" / "restart-backend.sh", self.name], start_new_session=True,
-                              env=clean_env(ROUTER=self.router.url, **key), cwd=self.card.root, text=True,
-                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                              env=clean_env(ROUTER=self.router.url, KEEP_DRAINED="1", **key), cwd=self.card.root,
+                              text=True, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         self.say(" / ".join(done.stdout.strip().splitlines()[-2:]))
         return done.returncode == 0 and any(healthy(self.port) for _ in range(3))
 

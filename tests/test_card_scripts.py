@@ -540,6 +540,13 @@ class RestartBackend(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(said, ["drain/a0"])
 
+    def test_keep_drained_leaves_a_backend_that_stays_down_drained(self):
+        """The caller tries the start again. In service and down between two
+        tries, the turns that wait got a 503."""
+        code, said = self.restart(KEEP_DRAINED="1")
+        self.assertEqual(code, 1)
+        self.assertEqual(said, ["drain/a0"])
+
     def test_a_backend_that_came_up_is_put_back_in_service(self):
         code, said = self.restart("lives.sh", HEALTH="0")
         self.assertEqual(code, 0)

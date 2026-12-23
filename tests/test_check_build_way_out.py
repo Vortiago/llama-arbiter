@@ -83,6 +83,14 @@ class TheWayOut(CardCase):
         self.assertEqual(self.events().count("restart a"), 2)
         self.assert_live_again(before)
 
+    def test_a_row_stays_drained_between_two_tries(self):
+        """In service and down, the router answers its chats with a 503."""
+        (self.root / "failures").write_text("1\n")
+        with self.the_card().hold("a", 3600):
+            pass
+        events = self.events()
+        self.assertGreater(events.index("resume a"), len(events) - 1 - events[::-1].index("restart a"))
+
     def test_a_restart_that_raises_is_tried_again(self):
         before, tries = self.live_pid(), []
         real = card.Hold._restart
