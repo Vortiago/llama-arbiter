@@ -1,0 +1,1017 @@
+From c1e65b6e91d7c23da16e57d1f9ac90a0d513ecb9 Mon Sep 17 00:00:00 2001
+From: Vortiago <atle@havso.net>
+Date: Wed, 23 Dec 2026 04:34:48 +0100
+Subject: [PATCH] ggml-cpu: read the likely experts of the next MoE op ahead
+ between two graphs
+
+With the experts in RAM and the other layers on a device, the CPU threads wait in every layer while the
+device computes. GGML_MOE_AHEAD=N uses that time: one reader for each thread, on the second hardware
+thread of its core, prefetches gate and up rows of the N experts that the next op used most in its last
+steps. They stay in the L2 cache of the core, and the next op gives these rows to the same thread. The
+start of any CPU graph stops the readers. Thread 0, which runs the device, has no reader. Each reader
+uses the weight copy on the NUMA node of its thread.
+
+The default 0 changes nothing. The results are bit-exact: only the thread that computes a block of rows
+changes. moe_ahead_read and moe_ahead_hits in GGML_OP_STATS count the experts read ahead and used.
+
+The idea is from Niko1221/Strata#6550 (STRATA_L3_PF), which reads whole experts and runs the next router.
+
+One reader makes the plan of a step. A late reader of an older step cannot take it over, and a reader that
+loses the exchange tries again, so a step always gets a plan.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01NqzAHK84KvA1sCn6cW48Vk
+---
+ ggml/include/ggml-stats.h             |   4 +
+ ggml/src/ggml-cpu/CMakeLists.txt      |   3 +
+ ggml/src/ggml-cpu/ggml-cpu-impl.h     |   3 +
+ ggml/src/ggml-cpu/ggml-cpu.c          | 160 +++++++++----
+ ggml/src/ggml-cpu/moe-ahead-predict.h |  37 +++
+ ggml/src/ggml-cpu/moe-ahead.cpp       | 323 ++++++++++++++++++++++++++
+ ggml/src/ggml-cpu/moe-ahead.h         |  48 ++++
+ ggml/src/ggml-stats.cpp               |   6 +-
+ tests/CMakeLists.txt                  |   2 +
+ tests/test-moe-ahead.cpp              | 191 +++++++++++++++
+ 10 files changed, 734 insertions(+), 43 deletions(-)
+ create mode 100644 ggml/src/ggml-cpu/moe-ahead-predict.h
+ create mode 100644 ggml/src/ggml-cpu/moe-ahead.cpp
+ create mode 100644 ggml/src/ggml-cpu/moe-ahead.h
+ create mode 100644 tests/test-moe-ahead.cpp
+
+diff --git a/ggml/include/ggml-stats.h b/ggml/include/ggml-stats.h
+index 68de56a80..b5b113f37 100644
+--- a/ggml/include/ggml-stats.h
++++ b/ggml/include/ggml-stats.h
+@@ -39,6 +39,10 @@ struct ggml_op_stats {
+     uint64_t sched_gate_opens;         // host_gate_open() released the gate
+     uint64_t sched_gate_wait_us;       // wall time in host_gate_wait() calls that waited
+ 
++    // CPU backend: moe-ahead.cpp
++    uint64_t moe_ahead_read;           // experts read ahead for a MoE op
++    uint64_t moe_ahead_hits;           // of these, the experts that the op used
++
+     // CUDA backend: ggml-cuda.cu / common.cuh
+     uint64_t cuda_h2d_bytes;           // set_tensor_async (and 2d)
+     uint64_t cuda_d2h_bytes;           // get_tensor_async (and 2d)
+diff --git a/ggml/src/ggml-cpu/CMakeLists.txt b/ggml/src/ggml-cpu/CMakeLists.txt
+index 5069c81c3..bd7fee528 100644
+--- a/ggml/src/ggml-cpu/CMakeLists.txt
++++ b/ggml/src/ggml-cpu/CMakeLists.txt
+@@ -33,6 +33,9 @@ function(ggml_add_cpu_backend_variant_impl tag_name)
+         ggml-cpu/repack.h
+         ggml-cpu/hbm.cpp
+         ggml-cpu/hbm.h
++        ggml-cpu/moe-ahead.cpp
++        ggml-cpu/moe-ahead.h
++        ggml-cpu/moe-ahead-predict.h
+         ggml-cpu/quants.c
+         ggml-cpu/quants.h
+         ggml-cpu/traits.cpp
+diff --git a/ggml/src/ggml-cpu/ggml-cpu-impl.h b/ggml/src/ggml-cpu/ggml-cpu-impl.h
+index 81d7172ca..1a640653b 100644
+--- a/ggml/src/ggml-cpu/ggml-cpu-impl.h
++++ b/ggml/src/ggml-cpu/ggml-cpu-impl.h
+@@ -551,6 +551,9 @@ bool ggml_numa_spans_nodes(void);
+ // node ith % n where n = ggml_numa_n_groups(nth), and group k is the threads on node k. 1 otherwise.
+ int ggml_numa_n_groups(int nth);
+ 
++// p, or the address of the same byte in the copy on a node (ggml_numa_mirror_set). -1: p
++const char * ggml_numa_local_node(const char * p, int node);
++
+ #ifdef __cplusplus
+ }
+ #endif
+diff --git a/ggml/src/ggml-cpu/ggml-cpu.c b/ggml/src/ggml-cpu/ggml-cpu.c
+index b5568fd0c..8ca2f485a 100644
+--- a/ggml/src/ggml-cpu/ggml-cpu.c
++++ b/ggml/src/ggml-cpu/ggml-cpu.c
+@@ -4,6 +4,7 @@
+ #include "ggml-backend-impl.h"
+ #include "ggml-backend.h"
+ #include "traits.h"
++#include "moe-ahead.h"
+ #include "ggml-cpu-impl.h"
+ #include "ggml-impl.h"
+ #include "quants.h"
+@@ -823,10 +824,8 @@ void ggml_numa_mirror_clear(const void * base, size_t size) {
+     ggml_critical_section_end();
+ }
+ 
+-// p, or the address of the same byte in the copy local to this thread's node
+-static inline const char * ggml_numa_local(const char * p) {
++const char * ggml_numa_local_node(const char * p, int node) {
+ #if defined(__gnu_linux__)
+-    const int node = ggml_numa_thread_node;
+     if (node < 0) {
+         return p;
+     }
+@@ -837,10 +836,21 @@ static inline const char * ggml_numa_local(const char * p) {
+             return m->copy + (p - m->base);
+         }
+     }
++#else
++    UNUSED(node);
+ #endif
+     return p;
+ }
+ 
++// p, or the address of the same byte in the copy local to this thread's node
++static inline const char * ggml_numa_local(const char * p) {
++#if defined(__gnu_linux__)
++    return ggml_numa_local_node(p, ggml_numa_thread_node);
++#else
++    return p;
++#endif
++}
++
+ // The threads of a graph as groups, one per node: GGML_NUMA_STRATEGY_DISTRIBUTE puts thread
+ // ith on node ith % n_nodes. One group otherwise.
+ int ggml_numa_n_groups(int nth) {
+@@ -2442,7 +2452,7 @@ static void ggml_compute_forward_mul_mat_id(
+ //   1. each thread quantizes all of src1 for up and gate into its own copy; one thread
+ //      groups the routed rows by expert;                                          barrier
+ //   2. per block of rows of one expert: gate and up rows, SWIGLU of the block, and the
+-//      block quantized for down;                                                 barrier
++//      block quantized for down; first the blocks that were read ahead (moe-ahead.h);  barrier
+ //   3. down.
+ // Each output is the same vec_dot over the same quantized rows as in the unfused ops, the
+ // SWIGLU blocks start at multiples of 16 (the widest fixed SIMD step of ggml_vec_swiglu_f32),
+@@ -2473,26 +2483,58 @@ static size_t ggml_moe_ffn_wsize(const struct ggml_tensor * gate, const struct g
+            ggml_row_size(vdt_dn, ggml_nelements(glu)) + CACHE_LINE_SIZE +
+            n_as*sizeof(int64_t) + CACHE_LINE_SIZE +
+            n_as*ids->ne[0]*ids->ne[1]*sizeof(struct mmid_row_mapping) + CACHE_LINE_SIZE +
+-           (n_as + 1)*sizeof(int32_t) + CACHE_LINE_SIZE +
++           (2*n_as + 1)*sizeof(int32_t) + 2*CACHE_LINE_SIZE +
++           (GGML_MOE_AHEAD_MAX + 1 + GGML_NUMA_MAX_NODES + 1)*sizeof(int32_t) + CACHE_LINE_SIZE +
+            2*GGML_NUMA_MAX_NODES*CACHE_LINE_SIZE + CACHE_LINE_SIZE;
+ }
+ 
+-// unit u of n_active experts with nb blocks of blk rows each: the rows of that block for all
+-// routed rows of the expert, through one_chunk
+-static void ggml_moe_ffn_run_unit(
+-        struct ggml_tensor * dst, const int32_t * active, int64_t nb, int64_t blk, int64_t u,
++// rows [r0, r1) of expert cur_a for all its routed rows, through one_chunk
++static void ggml_moe_ffn_run_rows(
++        struct ggml_tensor * dst, int32_t cur_a, int64_t r0, int64_t r1,
+         const int64_t * counts, const struct mmid_row_mapping * matrix_rows, const void * wdata, size_t row_size) {
+     const struct ggml_tensor * src0 = dst->src[0];
+ 
+-    const int32_t cur_a = active[u / nb];
+-    const int64_t r0    = (u % nb)*blk;
+-    const int64_t r1    = MIN(r0 + blk, src0->ne[1]);
+-
+     ggml_compute_forward_mul_mat_id_one_chunk(dst, src0, dst->src[1], dst->src[2], cur_a,
+         r0, r1, 0, counts[cur_a], ggml_numa_local((const char *) src0->data + cur_a*src0->nb[2]),
+         matrix_rows, row_size, true, wdata);
+ }
+ 
++struct ggml_moe_ffn_gate_up_params {
++    struct ggml_tensor * up;
++    struct ggml_tensor * gate;
++    struct ggml_tensor * glu;
++    const int64_t * counts;
++    const struct mmid_row_mapping * matrix_rows;
++    const char * wx;
++    size_t row_ug;
++    char * wg;
++    size_t row_dn;
++    ggml_from_float_t from_float_dn;
++    enum ggml_type vdt_dn;
++};
++
++// rows [r0, r1) of expert cur_a: gate, up, the SWIGLU of the two, and its quantization for down
++static void ggml_moe_ffn_gate_up(const struct ggml_moe_ffn_gate_up_params * p, int32_t cur_a, int64_t r0, int64_t r1) {
++    const struct ggml_tensor * up   = p->up;
++    const struct ggml_tensor * gate = p->gate;
++    const struct ggml_tensor * glu  = p->glu;
++    const struct mmid_row_mapping * matrix_rows = p->matrix_rows;
++    const struct ggml_tensor * ids  = gate->src[2];
++
++    ggml_moe_ffn_run_rows(p->gate, cur_a, r0, r1, p->counts, matrix_rows, p->wx, p->row_ug);
++    ggml_moe_ffn_run_rows(p->up,   cur_a, r0, r1, p->counts, matrix_rows, p->wx, p->row_ug);
++
++    for (int64_t j = 0; j < p->counts[cur_a]; ++j) {
++        const struct mmid_row_mapping m = MMID_MATRIX_ROW(cur_a, j);
++        const float * g = (const float *) ((const char *) gate->data + m.i1*gate->nb[1] + m.i2*gate->nb[2]);
++        const float * v = (const float *) ((const char *) up->data   + m.i1*up->nb[1]   + m.i2*up->nb[2]);
++        float       * y = (float *)       ((char *)       glu->data  + m.i1*glu->nb[1]  + m.i2*glu->nb[2]);
++
++        ggml_vec_swiglu_f32((int) (r1 - r0), y + r0, g + r0, v + r0);
++        p->from_float_dn(y + r0, p->wg + (m.i1 + m.i2*glu->ne[1])*p->row_dn + ggml_row_size(p->vdt_dn, r0), r1 - r0);
++    }
++}
++
+ static void ggml_compute_forward_moe_ffn(
+         const struct ggml_compute_params * params,
+         struct ggml_tensor * up,
+@@ -2526,11 +2568,16 @@ static void ggml_compute_forward_moe_ffn(
+     struct mmid_row_mapping * matrix_rows =
+         incr_ptr_aligned(&wdata_cur, n_as*ids->ne[0]*ids->ne[1]*sizeof(struct mmid_row_mapping), CACHE_LINE_SIZE);
+     int32_t * active = incr_ptr_aligned(&wdata_cur, (n_as + 1)*sizeof(int32_t), CACHE_LINE_SIZE);
++    // the active experts that were not read ahead
++    int32_t * rest = incr_ptr_aligned(&wdata_cur, n_as*sizeof(int32_t), CACHE_LINE_SIZE);
++    // the experts that were read ahead, and their number; then the first unit of step 2 of each group
++    int32_t * ahead = incr_ptr_aligned(&wdata_cur, (GGML_MOE_AHEAD_MAX + 1 + GGML_NUMA_MAX_NODES + 1)*sizeof(int32_t), CACHE_LINE_SIZE);
++    int32_t * first_ug = ahead + GGML_MOE_AHEAD_MAX + 1;
+     // the next unit of steps 2 and 3 for each group of threads, one cache line each
+     char (*next_unit)[CACHE_LINE_SIZE] = incr_ptr_aligned(&wdata_cur, 2*GGML_NUMA_MAX_NODES*CACHE_LINE_SIZE, CACHE_LINE_SIZE);
+ 
+-    // The threads work in groups, one per node (ggml_numa_n_groups). Group grp takes the units
+-    // [n*grp/ng, n*(grp+1)/ng) of a step from its own counter, so no counter moves between nodes.
++    // The threads work in groups, one per node (ggml_numa_n_groups). Each group takes a range of the
++    // units of a step from its own counter, so no counter moves between nodes.
+     const int ng   = ggml_numa_n_groups(nth);
+     const int grp  = ith % ng;
+     const int ig   = ith / ng;
+@@ -2539,6 +2586,7 @@ static void ggml_compute_forward_moe_ffn(
+     const int64_t nb_ug  = (gate->ne[0] + blk_ug - 1)/blk_ug;
+     const int64_t blk_dn = 256;
+     const int64_t nb_dn  = (down->src[0]->ne[1] + blk_dn - 1)/blk_dn;
++    const int64_t slice  = MAX(32, ggml_blck_size(vdt_dn)); // rows of an expert that one thread reads ahead
+ 
+     GGML_ASSERT(params->wsize >= (size_t) ((char *) wdata_cur - (char *) params->wdata));
+ 
+@@ -2576,10 +2624,36 @@ static void ggml_compute_forward_moe_ffn(
+         }
+         active[n_as] = n;
+ 
++        const int n_ahead = ggml_moe_ahead_begin(gate->src[0], up->src[0], slice, active, n, nth, ng, ahead);
++        ahead[GGML_MOE_AHEAD_MAX] = n_ahead;
++        int32_t n_rest = n;
++        memcpy(rest, active, n*sizeof(int32_t));
++        for (int i = 0; i < n_ahead; ++i) {
++            if (counts[ahead[i]] > 0) {
++                int32_t j = 0;
++                while (rest[j] != ahead[i]) {
++                    j++;
++                }
++                memmove(rest + j, rest + j + 1, (--n_rest - j)*sizeof(int32_t));
++            }
++        }
++
++        // Share out the rest so that the groups end together: an expert that was read ahead takes about
++        // half the time of another one.
++        const int64_t load = 2*n_rest + (n - n_rest);
++        int64_t       done = 0; // units of the experts that the groups before this one read ahead
++        for (int k = 0; k < ng; ++k) {
++            first_ug[k] = (int32_t) MAX(k > 0 ? first_ug[k - 1] : 0, MIN(n_rest*nb_ug, (load*nb_ug*k/ng - done)/2));
++            for (int i = k; i < n_ahead; i += ng) {
++                done += counts[ahead[i]] > 0 ? nb_ug : 0;
++            }
++        }
++        first_ug[ng] = (int32_t) (n_rest*nb_ug);
++
+         // every thread starts at unit ig of its group
+         for (int k = 0; k < ng; ++k) {
+             const int nthk = (nth - k + ng - 1)/ng;
+-            atomic_store_explicit((atomic_int *) next_unit[k],                       (int) (n*nb_ug*k/ng) + nthk, memory_order_relaxed);
++            atomic_store_explicit((atomic_int *) next_unit[k],                       first_ug[k] + nthk,          memory_order_relaxed);
+             atomic_store_explicit((atomic_int *) next_unit[GGML_NUMA_MAX_NODES + k], (int) (n*nb_dn*k/ng) + nthk, memory_order_relaxed);
+         }
+     }
+@@ -2590,34 +2664,31 @@ static void ggml_compute_forward_moe_ffn(
+ 
+     const int64_t n_active = active[n_as];
+ 
+-    // 2. gate, up, SWIGLU and down's quantization. The units are (expert, block of rows) in
+-    // expert order, taken from a counter, so a thread that runs late hands its share to the others.
++    // 2. gate, up, SWIGLU and down's quantization. First the slices that this thread's reader took
++    // into the cache. Then units of (expert, block of rows) in expert order, taken from a counter, so
++    // a thread that runs late hands its share to the others.
+     {
+-        const int64_t blk = blk_ug;
+-        const int64_t nc  = gate->ne[0];
+-        const int64_t nb  = nb_ug;
+-        const size_t  bsz = ggml_type_size(vdt_dn);
+-        const int64_t bln = ggml_blck_size(vdt_dn);
+-
+-        for (int64_t u = n_active*nb*grp/ng + ig; u < n_active*nb*(grp + 1)/ng;
+-                u = atomic_fetch_add_explicit((atomic_int *) next_unit[grp], 1, memory_order_relaxed)) {
+-            ggml_moe_ffn_run_unit(gate, active, nb, blk, u, counts, matrix_rows, wx, row_ug);
+-            ggml_moe_ffn_run_unit(up,   active, nb, blk, u, counts, matrix_rows, wx, row_ug);
++        const struct ggml_moe_ffn_gate_up_params gu = {
++            up, gate, glu, counts, matrix_rows, wx, row_ug, wg, row_dn, from_float_dn, vdt_dn,
++        };
++        const int64_t nc = gate->ne[0];
+ 
+-            const int32_t cur_a = active[u / nb];
+-            const int64_t r0    = (u % nb)*blk;
+-            const int64_t r1    = MIN(r0 + blk, nc);
+-
+-            for (int64_t j = 0; j < counts[cur_a]; ++j) {
+-                const struct mmid_row_mapping m = MMID_MATRIX_ROW(cur_a, j);
+-                const float * g = (const float *) ((const char *) gate->data + m.i1*gate->nb[1] + m.i2*gate->nb[2]);
+-                const float * v = (const float *) ((const char *) up->data   + m.i1*up->nb[1]   + m.i2*up->nb[2]);
+-                float       * y = (float *)       ((char *)       glu->data  + m.i1*glu->nb[1]  + m.i2*glu->nb[2]);
+-
+-                ggml_vec_swiglu_f32((int) (r1 - r0), y + r0, g + r0, v + r0);
+-                from_float_dn(y + r0, wg + (m.i1 + m.i2*glu->ne[1])*row_dn + (r0/bln)*bsz, r1 - r0);
++        for (int i = grp; i < ahead[GGML_MOE_AHEAD_MAX]; i += ng) {
++            if (counts[ahead[i]] == 0) {
++                continue;
++            }
++            for (int64_t r0 = 0; r0 < nc; r0 += slice) {
++                if (ggml_moe_ahead_owner(i, r0/slice, nth, ng) == ith) {
++                    ggml_moe_ffn_gate_up(&gu, ahead[i], r0, MIN(r0 + slice, nc));
++                }
+             }
+         }
++
++        for (int64_t u = first_ug[grp] + ig; u < first_ug[grp + 1];
++                u = atomic_fetch_add_explicit((atomic_int *) next_unit[grp], 1, memory_order_relaxed)) {
++            const int64_t r0 = (u % nb_ug)*blk_ug;
++            ggml_moe_ffn_gate_up(&gu, rest[u / nb_ug], r0, MIN(r0 + blk_ug, nc));
++        }
+     }
+ 
+     ggml_barrier(params->threadpool);
+@@ -2629,7 +2700,8 @@ static void ggml_compute_forward_moe_ffn(
+ 
+         for (int64_t u = n_active*nb*grp/ng + ig; u < n_active*nb*(grp + 1)/ng;
+                 u = atomic_fetch_add_explicit((atomic_int *) next_unit[GGML_NUMA_MAX_NODES + grp], 1, memory_order_relaxed)) {
+-            ggml_moe_ffn_run_unit(down, active, nb, blk, u, counts, matrix_rows, wg, row_dn);
++            const int64_t r0 = (u % nb)*blk;
++            ggml_moe_ffn_run_rows(down, active[u / nb], r0, MIN(r0 + blk, down->ne[0]), counts, matrix_rows, wg, row_dn);
+         }
+     }
+ }
+@@ -4528,6 +4600,11 @@ static thread_ret_t ggml_graph_compute_thread(void * data) {
+     GGML_PRINT_DEBUG("thread #%d compute-done cplan %p last-graph %d\n", state->ith, (const void *)cplan, state->last_graph);
+ #endif
+ 
++    // before the barrier, so that only the last thread to arrive adds the time of its wake-up call
++#if defined(__gnu_linux__)
++    ggml_moe_ahead_start(state->ith, ggml_numa_thread_node);
++#endif
++
+     ggml_barrier(state->threadpool);
+ 
+ #ifdef GGML_USE_CPU_RISCV64_SPACEMIT
+@@ -4754,6 +4831,7 @@ struct ggml_threadpool * ggml_threadpool_new(struct ggml_threadpool_params * tpp
+ 
+ enum ggml_status ggml_graph_compute(struct ggml_cgraph * cgraph, struct ggml_cplan * cplan) {
+     ggml_cpu_init();
++    ggml_moe_ahead_stop();
+ 
+     GGML_ASSERT(cplan);
+     GGML_ASSERT(cplan->n_threads > 0);
+diff --git a/ggml/src/ggml-cpu/moe-ahead-predict.h b/ggml/src/ggml-cpu/moe-ahead-predict.h
+new file mode 100644
+index 000000000..f7a1cac18
+--- /dev/null
++++ b/ggml/src/ggml-cpu/moe-ahead-predict.h
+@@ -0,0 +1,37 @@
++#pragma once
++
++#include <cstdint>
++#include <vector>
++
++// Which experts will the next op of a layer use? Experts that it used in the last steps come first.
++struct ggml_moe_predictor {
++    std::vector<float> recent; // [n_expert], uses, each step counts 0.8 of the next one
++
++    explicit ggml_moe_predictor(int n_expert) : recent(n_expert, 0.0f) {}
++
++    // the k experts with the highest score, best first
++    int top(int k, int32_t * out) const {
++        const std::vector<float> & score = recent;
++        int n = 0;
++        for (int e = 0; e < (int) score.size(); ++e) {
++            if (score[e] <= 0.0f || (n == k && score[e] <= score[out[n - 1]])) {
++                continue;
++            }
++            int i = n < k ? n++ : n - 1;
++            for (; i > 0 && score[out[i - 1]] < score[e]; --i) {
++                out[i] = out[i - 1];
++            }
++            out[i] = e;
++        }
++        return n;
++    }
++
++    void learn(const int32_t * used, int n_used) {
++        for (float & r : recent) {
++            r *= 0.8f;
++        }
++        for (int i = 0; i < n_used; ++i) {
++            recent[used[i]] += 1.0f;
++        }
++    }
++};
+diff --git a/ggml/src/ggml-cpu/moe-ahead.cpp b/ggml/src/ggml-cpu/moe-ahead.cpp
+new file mode 100644
+index 000000000..3abd07271
+--- /dev/null
++++ b/ggml/src/ggml-cpu/moe-ahead.cpp
+@@ -0,0 +1,323 @@
++#include "moe-ahead.h"
++
++#include "ggml-cpu-impl.h"
++#include "ggml-stats.h"
++
++#if defined(__gnu_linux__)
++
++#include "moe-ahead-predict.h"
++
++#include <linux/futex.h>
++#include <pthread.h>
++#include <sched.h>
++#include <sys/syscall.h>
++#include <unistd.h>
++
++#include <algorithm>
++#include <atomic>
++#include <climits>
++#include <cstdio>
++#include <cstdlib>
++#include <memory>
++#include <thread>
++#include <vector>
++
++namespace {
++
++// the weights of one op, and what is known about its experts
++struct site {
++    const char * gate, * up;
++    size_t       nb1, nb2; // bytes of a row and of an expert
++    int64_t      n_rows, slice_rows;
++
++    site *               next = nullptr; // the op that ran after this one
++    std::vector<int32_t> used;           // the experts of the last run
++    ggml_moe_predictor   predictor;
++
++    explicit site(int n_expert) : predictor(n_expert) {}
++};
++
++struct alignas(64) reader {
++    std::atomic<int> go{0};     // futex: changes when there is work
++    std::atomic<int> epoch{0};  // the work is valid while this is the epoch of the state
++    std::atomic<int> cpu{-1};   // where to run
++    std::atomic<int> node{-1};  // the NUMA node of the thread it reads for
++};
++
++// Never freed: the readers run until the process ends.
++struct state {
++    int              n_ahead = 0;
++    int              n_cores = 0;
++    std::vector<int> sibling; // [cpu] the other hardware thread of its core, or -1
++
++    alignas(64) std::atomic<int> epoch{1};     // changes when a graph starts
++    alignas(64) std::atomic<int> armed{0};     // the epoch of the graph that had an op
++    alignas(64) std::atomic<int> planner{0};   // the epoch that a reader makes the plan for, never an older one again
++    std::atomic<int>             planned{0};   // the epoch whose plan is complete
++
++    // the plan, read without the lock
++    std::atomic<const site *> target{nullptr};
++    std::atomic<int>          nth{0}, ng{0}, n{0};
++    std::atomic<int32_t>      expert[GGML_MOE_AHEAD_MAX] = {};
++
++    std::atomic_flag                   lock = ATOMIC_FLAG_INIT; // sites, last and the writes of the plan
++    std::vector<std::unique_ptr<site>> sites;
++    site *                             last = nullptr;
++
++    std::unique_ptr<reader[]> readers;
++    int                       n_readers = 0;
++};
++
++int read_sibling(int cpu) {
++    char path[128];
++    snprintf(path, sizeof(path), "/sys/devices/system/cpu/cpu%d/topology/thread_siblings_list", cpu);
++    FILE * f = fopen(path, "r");
++    if (!f) {
++        return -1;
++    }
++    int a = -1;
++    int b = -1;
++    const int n = fscanf(f, "%d%*[,-]%d", &a, &b);
++    fclose(f);
++    return n == 2 ? (a == cpu ? b : a) : -1;
++}
++
++state * make_state() {
++    const char * env = getenv("GGML_MOE_AHEAD");
++    const int n_ahead = env ? std::min(atoi(env), GGML_MOE_AHEAD_MAX) : 0;
++    if (n_ahead <= 0) {
++        return nullptr;
++    }
++    state * s = new state;
++    s->n_ahead = n_ahead;
++    const int n_cpus = (int) sysconf(_SC_NPROCESSORS_CONF);
++    for (int c = 0; c < n_cpus; ++c) {
++        s->sibling.push_back(read_sibling(c));
++        s->n_cores += s->sibling[c] > c;
++    }
++    return s;
++}
++
++state * get_state() {
++    static state * s = make_state();
++    return s;
++}
++
++void futex(std::atomic<int> & word, int op, int value) {
++    syscall(SYS_futex, &word, op, value, nullptr, nullptr, 0);
++}
++
++// Predict the op after the last one, publish the plan, then learn from the last op.
++// Returns false when the lock is taken.
++bool make_plan(state & s, int epoch) {
++    if (s.lock.test_and_set(std::memory_order_acquire)) {
++        return false;
++    }
++    if (s.epoch.load(std::memory_order_relaxed) == epoch && s.last != nullptr) {
++        site & last = *s.last;
++        int32_t expert[GGML_MOE_AHEAD_MAX];
++        const int n = last.next ? last.next->predictor.top(s.n_ahead, expert) : 0;
++        s.target.store(last.next, std::memory_order_relaxed);
++        s.n.store(n, std::memory_order_relaxed);
++        for (int i = 0; i < n; ++i) {
++            s.expert[i].store(expert[i], std::memory_order_relaxed);
++        }
++        s.planned.store(epoch, std::memory_order_release);
++
++        last.predictor.learn(last.used.data(), (int) last.used.size());
++    }
++    s.lock.clear(std::memory_order_release);
++    return true;
++}
++
++void read_plan(const state & s, int ith, int node, int epoch) {
++    const site * t   = s.target.load(std::memory_order_relaxed);
++    const int    nth = s.nth.load(std::memory_order_relaxed);
++    const int    ng  = s.ng.load(std::memory_order_relaxed);
++    const int    n   = s.n.load(std::memory_order_relaxed);
++    if (t == nullptr) {
++        return;
++    }
++
++    for (int i = ith % ng; i < n; i += ng) {
++        const size_t offs = s.expert[i].load(std::memory_order_relaxed)*t->nb2;
++        for (int64_t r0 = 0; r0 < t->n_rows; r0 += t->slice_rows) {
++            if (ggml_moe_ahead_owner(i, r0/t->slice_rows, nth, ng) != ith) {
++                continue;
++            }
++            const size_t size = std::min(t->slice_rows, t->n_rows - r0)*t->nb1;
++            for (const char * w : { t->gate, t->up }) {
++                const char * p = ggml_numa_local_node(w + offs + r0*t->nb1, node);
++                for (size_t b = 0; b < size; b += 64) {
++                    if (b % 4096 == 0 && s.epoch.load(std::memory_order_relaxed) != epoch) {
++                        return;
++                    }
++                    __builtin_prefetch(p + b, 0, 2);
++                }
++            }
++        }
++    }
++}
++
++void run_reader(state & s, int ith) {
++    reader & r = s.readers[ith];
++    int seen = 0;
++    int cpu  = -1;
++    while (true) {
++        while (r.go.load(std::memory_order_acquire) == seen) {
++            futex(r.go, FUTEX_WAIT_PRIVATE, seen);
++        }
++        seen = r.go.load(std::memory_order_acquire);
++
++        const int want = r.cpu.load(std::memory_order_relaxed);
++        if (want != cpu) {
++            cpu_set_t set;
++            CPU_ZERO(&set);
++            CPU_SET(want, &set);
++            if (pthread_setaffinity_np(pthread_self(), sizeof(set), &set) != 0) {
++                continue;
++            }
++            cpu = want;
++        }
++
++        const int epoch = r.epoch.load(std::memory_order_relaxed);
++        int planner = s.planner.load(std::memory_order_relaxed);
++        // the epoch wraps, so compare the distance. The exchange can fail against a late reader of an older epoch.
++        bool plans = false;
++        while (!plans && (int) ((unsigned) epoch - (unsigned) planner) > 0) {
++            plans = s.planner.compare_exchange_strong(planner, epoch);
++        }
++        while (s.planned.load(std::memory_order_acquire) != epoch && s.epoch.load(std::memory_order_relaxed) == epoch) {
++            // the planner of the epoch before can still have the lock: try again
++            if (!plans || !make_plan(s, epoch)) {
++                std::this_thread::yield();
++            }
++        }
++        if (s.epoch.load(std::memory_order_relaxed) == epoch) {
++            read_plan(s, ith, r.node.load(std::memory_order_relaxed), epoch);
++        }
++    }
++}
++
++site * find_site(state & s, const ggml_tensor * gate, const ggml_tensor * up, int64_t slice_rows) {
++    const auto matches = [&](const site * t) {
++        return t->gate == gate->data && t->up == up->data && t->nb1 == gate->nb[1] && t->nb2 == gate->nb[2] &&
++               t->n_rows == gate->ne[1] && t->slice_rows == slice_rows && (int64_t) t->predictor.recent.size() == gate->ne[2];
++    };
++    if (s.last && s.last->next && matches(s.last->next)) {
++        return s.last->next;
++    }
++    for (const auto & t : s.sites) {
++        if (matches(t.get())) {
++            return t.get();
++        }
++    }
++    s.sites.push_back(std::make_unique<site>((int) gate->ne[2]));
++    site * t = s.sites.back().get();
++    t->gate       = (const char *) gate->data;
++    t->up         = (const char *) up->data;
++    t->nb1        = gate->nb[1];
++    t->nb2        = gate->nb[2];
++    t->n_rows     = gate->ne[1];
++    t->slice_rows = slice_rows;
++    return t;
++}
++
++} // namespace
++
++void ggml_moe_ahead_stop(void) {
++    if (state * s = get_state()) {
++        s->epoch.fetch_add(1, std::memory_order_relaxed);
++    }
++}
++
++int ggml_moe_ahead_begin(const struct ggml_tensor * gate, const struct ggml_tensor * up, int64_t slice_rows,
++        const int32_t * used, int n_used, int nth, int ng, int32_t * plan) {
++    state * s = get_state();
++    // each reader needs a hardware thread of its own, and each group a thread that has a reader
++    if (s == nullptr || nth > s->n_cores || nth < 2*ng || gate->nb[1] != up->nb[1] || gate->nb[2] != up->nb[2]) {
++        return 0;
++    }
++    if (s->lock.test_and_set(std::memory_order_acquire)) {
++        return 0;
++    }
++
++    site * t = find_site(*s, gate, up, slice_rows);
++    int n = 0;
++    if (s->target.load(std::memory_order_relaxed) == t && s->nth.load(std::memory_order_relaxed) == nth &&
++            s->ng.load(std::memory_order_relaxed) == ng) {
++        n = s->n.load(std::memory_order_relaxed);
++        for (int i = 0; i < n; ++i) {
++            plan[i] = s->expert[i].load(std::memory_order_relaxed);
++        }
++        GGML_OP_STATS_ADD(moe_ahead_read, n);
++        GGML_OP_STATS_ADD(moe_ahead_hits, std::count_if(plan, plan + n, [&](int32_t e) {
++            return std::find(used, used + n_used, e) != used + n_used; }));
++    }
++    s->n.store(0, std::memory_order_relaxed);
++    s->nth.store(nth, std::memory_order_relaxed);
++    s->ng.store(ng, std::memory_order_relaxed);
++
++    if (s->last) {
++        s->last->next = t;
++    }
++    s->last = t;
++    t->used.assign(used, used + n_used);
++
++    if (s->n_readers == 0) {
++        s->n_readers = s->n_cores;
++        s->readers.reset(new reader[s->n_readers]);
++        for (int i = 1; i < s->n_readers; ++i) {
++            std::thread(run_reader, std::ref(*s), i).detach();
++        }
++    }
++    s->armed.store(s->epoch.load(std::memory_order_relaxed), std::memory_order_relaxed);
++    s->lock.clear(std::memory_order_release);
++    return n;
++}
++
++void ggml_moe_ahead_start(int ith, int node) {
++    state * s = get_state();
++    if (s == nullptr || ith == 0) {
++        return;
++    }
++    const int epoch = s->epoch.load(std::memory_order_relaxed);
++    if (s->armed.load(std::memory_order_relaxed) != epoch || ith >= s->n_readers) {
++        return;
++    }
++    const int cpu = sched_getcpu();
++    const int sib = cpu >= 0 && cpu < (int) s->sibling.size() ? s->sibling[cpu] : -1;
++    if (sib < 0) {
++        return;
++    }
++    reader & r = s->readers[ith];
++    r.cpu.store(sib, std::memory_order_relaxed);
++    r.node.store(node, std::memory_order_relaxed);
++    r.epoch.store(epoch, std::memory_order_relaxed);
++    r.go.fetch_add(1, std::memory_order_release);
++    futex(r.go, FUTEX_WAKE_PRIVATE, 1);
++}
++
++#else
++
++void ggml_moe_ahead_stop(void) {}
++
++int ggml_moe_ahead_begin(const struct ggml_tensor * gate, const struct ggml_tensor * up, int64_t slice_rows,
++        const int32_t * used, int n_used, int nth, int ng, int32_t * plan) {
++    GGML_UNUSED(gate);
++    GGML_UNUSED(up);
++    GGML_UNUSED(slice_rows);
++    GGML_UNUSED(used);
++    GGML_UNUSED(n_used);
++    GGML_UNUSED(nth);
++    GGML_UNUSED(ng);
++    GGML_UNUSED(plan);
++    return 0;
++}
++
++void ggml_moe_ahead_start(int ith, int node) {
++    GGML_UNUSED(ith);
++    GGML_UNUSED(node);
++}
++
++#endif
+diff --git a/ggml/src/ggml-cpu/moe-ahead.h b/ggml/src/ggml-cpu/moe-ahead.h
+new file mode 100644
+index 000000000..f496c6f7f
+--- /dev/null
++++ b/ggml/src/ggml-cpu/moe-ahead.h
+@@ -0,0 +1,48 @@
++#pragma once
++
++#include "ggml.h"
++
++// Read-ahead of MoE experts between two CPU graphs.
++//
++// With the experts in RAM and the other layers on a device, the CPU gets one small graph a layer, the
++// fused MoE FFN op, and its threads wait while the device computes. In that time one reader for each
++// thread, on the other hardware thread of the same core, reads gate and up rows of the experts that the
++// next op will probably use into the L2 cache of the core. The next op gives those rows to the threads
++// that have them (ggml_moe_ahead_owner). down is not read: the op reads the gate and up rows of the
++// other experts before down, and they push it out of L2.
++//
++// The readers only prefetch, so the results do not change. The start of a graph stops them.
++//
++// GGML_MOE_AHEAD=N reads N experts, 0 (the default) none. Linux only, and only with a free second
++// hardware thread on each core.
++
++#define GGML_MOE_AHEAD_MAX 32
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++// The thread that reads, and then computes, slice s of expert i of the plan. Expert i belongs to the
++// threads of group i % ng (ggml_numa_n_groups), without thread 0, which goes on to run the device.
++static inline int ggml_moe_ahead_owner(int i, int64_t s, int nth, int ng) {
++    const int k     = i % ng;
++    const int first = k == 0 ? 1 : 0;
++    const int n     = (nth - k + ng - 1)/ng - first;
++    return k + ng*(first + (int) ((s + (i/ng)*3) % n));
++}
++
++// a graph starts: stop the readers
++void ggml_moe_ahead_stop(void);
++
++// Thread 0 at the start of an op: which experts it uses. Fills plan with the experts that were read
++// ahead for these weights, in slices of slice_rows rows, and returns their number.
++int ggml_moe_ahead_begin(const struct ggml_tensor * gate, const struct ggml_tensor * up, int64_t slice_rows,
++        const int32_t * used, int n_used, int nth, int ng, int32_t * plan);
++
++// Thread ith at the end of a graph: start its reader, when the graph had such an op. node is the NUMA
++// node of the thread, or -1.
++void ggml_moe_ahead_start(int ith, int node);
++
++#ifdef __cplusplus
++}
++#endif
+diff --git a/ggml/src/ggml-stats.cpp b/ggml/src/ggml-stats.cpp
+index f0aad8cf9..b2d740896 100644
+--- a/ggml/src/ggml-stats.cpp
++++ b/ggml/src/ggml-stats.cpp
+@@ -47,7 +47,7 @@ void ggml_op_stats_print(const char * tag) {
+             " input_copies=%" PRIu64 " copy_bytes=%" PRIu64 " expert_copy_bytes=%" PRIu64
+             " sched_syncs=%" PRIu64 " sched_sync_us=%" PRIu64 " late_eligible=%" PRIu64
+             " late_splits=%" PRIu64 " sched_gate_waits=%" PRIu64 " sched_gate_opens=%" PRIu64
+-            " sched_gate_wait_us=%" PRIu64 "\n",
++            " sched_gate_wait_us=%" PRIu64 " moe_ahead_read=%" PRIu64 " moe_ahead_hits=%" PRIu64 "\n",
+             tag,
+             s->sched_graphs        - p->sched_graphs,
+             s->sched_splits        - p->sched_splits,
+@@ -60,7 +60,9 @@ void ggml_op_stats_print(const char * tag) {
+             s->sched_late_splits   - p->sched_late_splits,
+             s->sched_gate_waits    - p->sched_gate_waits,
+             s->sched_gate_opens    - p->sched_gate_opens,
+-            s->sched_gate_wait_us  - p->sched_gate_wait_us);
++            s->sched_gate_wait_us  - p->sched_gate_wait_us,
++            s->moe_ahead_read      - p->moe_ahead_read,
++            s->moe_ahead_hits      - p->moe_ahead_hits);
+ 
+     GGML_LOG_INFO("ggml_op_stats: tag=%s cuda_h2d_bytes=%" PRIu64 " cuda_d2h_bytes=%" PRIu64
+             " cuda_d2d_bytes=%" PRIu64 " cuda_ops=%" PRIu64 " cuda_sync_waited=%" PRIu64
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+index b8321f0cf..3beb9de7c 100644
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -198,6 +198,8 @@ if (NOT WIN32 OR NOT BUILD_SHARED_LIBS)
+     llama_build_and_test(test-cpu-moe-ffn.cpp  LABEL behavior)
+     llama_build_and_test(test-cpu-tanh.cpp  LABEL behavior)
+     llama_build_and_test(test-cpu-elementwise-run.cpp  LABEL behavior)
++    llama_build_and_test(test-moe-ahead.cpp  LABEL behavior)
++    target_include_directories(test-moe-ahead PRIVATE ${PROJECT_SOURCE_DIR}/ggml/src/ggml-cpu)
+     llama_build_and_test(test-repack-numa.cpp  LABEL behavior)
+     llama_build_and_test(test-numa-affinity.cpp  LABEL behavior)
+     llama_build_and_test(test-repack-mmid-mxfp4.cpp  LABEL behavior)
+diff --git a/tests/test-moe-ahead.cpp b/tests/test-moe-ahead.cpp
+new file mode 100644
+index 000000000..76bd31d47
+--- /dev/null
++++ b/tests/test-moe-ahead.cpp
+@@ -0,0 +1,191 @@
++// The read-ahead of MoE experts between two CPU graphs (ggml/src/ggml-cpu/moe-ahead.h): the op that uses
++// the plan is bit-exact with the ops one by one, and each slice has one owner, never thread 0.
++#include "ggml.h"
++#include "ggml-cpu.h"
++#include "ggml-stats.h"
++#include "moe-ahead.h"
++#include "moe-ahead-predict.h"
++
++#include <algorithm>
++#include <chrono>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <ctime>
++#include <random>
++#include <thread>
++#include <vector>
++
++#define CHECK(c) do { if (!(c)) { fprintf(stderr, "%s:%d: CHECK(%s) failed\n", __FILE__, __LINE__, #c); exit(1); } } while (0)
++
++static void test_owner() {
++    for (int ng : { 1, 2 }) {
++        for (int nth = 2*ng; nth <= 40; nth++) {
++            for (int i = 0; i < 12; i++) {
++                for (int64_t s = 0; s < 80; s++) {
++                    const int t = ggml_moe_ahead_owner(i, s, nth, ng);
++                    CHECK(t > 0 && t < nth && t % ng == i % ng);
++                }
++            }
++        }
++    }
++}
++
++static void test_predictor() {
++    ggml_moe_predictor p(16);
++    int32_t top[4];
++    CHECK(p.top(4, top) == 0);
++
++    const std::vector<std::vector<int32_t>> steps = { { 1, 5, 9 }, { 1, 5, 7 }, { 1, 7, 3 } };
++    for (const auto & used : steps) {
++        p.learn(used.data(), (int) used.size());
++    }
++    // used in each step; in the last two; in the first two; in the last one
++    CHECK(p.top(4, top) == 4);
++    CHECK(top[0] == 1 && top[1] == 7 && top[2] == 5 && top[3] == 3);
++}
++
++// the readers need a second hardware thread on the core
++static bool has_siblings() {
++    FILE * f = fopen("/sys/devices/system/cpu/cpu0/topology/thread_siblings_list", "r");
++    if (!f) {
++        return false;
++    }
++    int a, b;
++    const int n = fscanf(f, "%d%*[,-]%d", &a, &b);
++    fclose(f);
++    return n == 2;
++}
++
++struct experts {
++    ggml_tensor * gate, * up, * down;
++};
++
++struct shape {
++    int n_embd, n_ff, n_as, n_used, n_tok;
++};
++
++static std::vector<float> run(const experts & e, const shape & s, const std::vector<int32_t> & route, int n_threads, bool one_by_one, uint32_t seed) {
++    ggml_init_params ip = { size_t(16) << 20, nullptr, false };
++    ggml_context * ctx = ggml_init(ip);
++    CHECK(ctx);
++
++    std::mt19937 rng(seed);
++    std::normal_distribution<float> d(0.0f, 1.0f);
++    ggml_tensor * x = ggml_new_tensor_3d(ctx, GGML_TYPE_F32, s.n_embd, 1, s.n_tok);
++    for (int64_t i = 0; i < ggml_nelements(x); i++) {
++        ((float *) x->data)[i] = d(rng);
++    }
++    ggml_tensor * ids = ggml_new_tensor_2d(ctx, GGML_TYPE_I32, s.n_used, s.n_tok);
++    memcpy(ids->data, route.data(), ggml_nbytes(ids));
++
++    ggml_tensor * gate = ggml_mul_mat_id(ctx, e.gate, x, ids);
++    ggml_tensor * up   = ggml_mul_mat_id(ctx, e.up, x, ids);
++    ggml_tensor * glu  = ggml_swiglu_split(ctx, gate, up);
++    ggml_tensor * down = ggml_mul_mat_id(ctx, e.down, glu, ids);
++
++    ggml_cgraph * gf = ggml_new_graph(ctx);
++    ggml_build_forward_expand(gf, down);
++    if (one_by_one) {
++        // a second use of the SWIGLU output: the ops are not fused
++        ggml_build_forward_expand(gf, ggml_scale(ctx, glu, 1.0f));
++    }
++    CHECK(ggml_graph_compute_with_ctx(ctx, gf, n_threads) == GGML_STATUS_SUCCESS);
++
++    std::vector<float> out(ggml_nelements(down));
++    memcpy(out.data(), down->data, ggml_nbytes(down));
++    ggml_free(ctx);
++    return out;
++}
++
++// some layers, one graph each, with a wait after each graph as when a device computes the rest
++static void test_op(const shape & s, int n_threads) {
++    const int n_layer = 3;
++    std::mt19937 rng(s.n_embd + n_threads);
++
++    const size_t row = ggml_row_size(GGML_TYPE_Q8_0, s.n_embd)*s.n_ff + ggml_row_size(GGML_TYPE_Q8_0, s.n_ff)*s.n_embd;
++    ggml_init_params ip = { size_t(2)*n_layer*s.n_as*row + (size_t(1) << 20), nullptr, false };
++    ggml_context * ctx = ggml_init(ip);
++    CHECK(ctx);
++    std::vector<experts> layers(n_layer);
++    for (experts & e : layers) {
++        e.gate = ggml_new_tensor_3d(ctx, GGML_TYPE_Q8_0, s.n_embd, s.n_ff, s.n_as);
++        e.up   = ggml_new_tensor_3d(ctx, GGML_TYPE_Q8_0, s.n_embd, s.n_ff, s.n_as);
++        e.down = ggml_new_tensor_3d(ctx, GGML_TYPE_Q8_0, s.n_ff, s.n_embd, s.n_as);
++        std::normal_distribution<float> d(0.0f, 0.02f);
++        for (ggml_tensor * t : { e.gate, e.up, e.down }) {
++            std::vector<float> f(ggml_nelements(t));
++            for (float & v : f) {
++                v = d(rng);
++            }
++            ggml_quantize_chunk(t->type, f.data(), t->data, 0, ggml_nrows(t), t->ne[0], nullptr);
++        }
++    }
++
++    // each token keeps most of its experts from one step to the next
++    std::vector<std::vector<int32_t>> routes(n_layer, std::vector<int32_t>(s.n_used*s.n_tok));
++    for (auto & r : routes) {
++        for (int i = 0; i < (int) r.size(); i++) {
++            r[i] = (i % s.n_used + 3*(i/s.n_used)) % s.n_as;
++        }
++    }
++
++    ggml_op_stats_reset();
++    for (int step = 0; step < 12; step++) {
++        for (int l = 0; l < n_layer; l++) {
++            int32_t * tok = routes[l].data() + s.n_used*(rng() % s.n_tok);
++            const int32_t e = rng() % s.n_as;
++            if (std::find(tok, tok + s.n_used, e) == tok + s.n_used) {
++                tok[rng() % s.n_used] = e;
++            }
++
++            const uint32_t seed = 100*step + l;
++            const std::vector<float> ref = run(layers[l], s, routes[l], n_threads, true, seed);
++            // the plan is for the op after the last fused one, so graphs without such an op do not disturb it
++            const std::vector<float> out = run(layers[l], s, routes[l], n_threads, false, seed);
++            CHECK(out.size() == ref.size());
++            CHECK(memcmp(out.data(), ref.data(), out.size()*sizeof(float)) == 0);
++            std::this_thread::sleep_for(std::chrono::milliseconds(2));
++        }
++    }
++    printf("n_embd %d, %d threads: %d experts read ahead, %d of them used\n", s.n_embd, n_threads,
++        (int) g_ggml_op_stats.moe_ahead_read, (int) g_ggml_op_stats.moe_ahead_hits);
++    CHECK(g_ggml_op_stats.moe_ahead_hits > 0 || !has_siblings());
++    CHECK(g_ggml_op_stats.moe_ahead_hits <= g_ggml_op_stats.moe_ahead_read);
++    ggml_free(ctx);
++}
++
++// after the last graph the readers wait without using the CPU
++static void test_idle() {
++    std::this_thread::sleep_for(std::chrono::milliseconds(100)); // the threads of the graph stop spinning
++    const clock_t t0 = clock();
++    std::this_thread::sleep_for(std::chrono::milliseconds(100));
++    const double busy_ms = 1000.0*(clock() - t0)/CLOCKS_PER_SEC;
++    printf("%.1f ms of CPU time in 100 ms without a graph\n", busy_ms);
++    CHECK(busy_ms < 20);
++}
++
++int main() {
++#ifdef _WIN32
++    return 0;
++#else
++    setenv("GGML_MOE_AHEAD", "6", 0);
++    setenv("GGML_OP_STATS", "1", 1);
++
++    test_owner();
++    test_predictor();
++
++    for (int numa = 0; numa < 2; numa++) {
++        for (int n_threads : { 4, 7 }) {
++            test_op({ 256, 96,  16, 3, 4 }, n_threads);
++            test_idle();
++            test_op({ 320, 160, 24, 4, 1 }, n_threads);
++            test_idle();
++        }
++        // the threads in groups, one per node, when there are several
++        ggml_numa_init(GGML_NUMA_STRATEGY_DISTRIBUTE);
++    }
++    printf("test-moe-ahead: OK\n");
++    return 0;
++#endif
++}

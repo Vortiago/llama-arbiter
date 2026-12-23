@@ -1,0 +1,321 @@
+From 0cc6d1721af572fc8c43781ed1a33eab75a2c703 Mon Sep 17 00:00:00 2001
+From: Vortiago <atle@havso.net>
+Date: Tue, 22 Dec 2026 23:18:11 +0100
+Subject: [PATCH] ggml-cpu: a thread sets its NUMA mask only when the mask
+ changes
+
+With --numa each thread set its CPU mask at the start of every graph, so
+on every CPU split of a decode. sched_setaffinity takes a lock that all
+threads share, so 36 threads at once wait for each other. A thread now
+keeps the mask of its last graph and sets it only for another node.
+ggml_thread_apply_affinity forgets it, because its mask replaces the one
+of the node. The calling thread still clears its mask after each graph,
+so it sets it again in the next.
+
+The placement is the same. A small graph on 36 threads (2x Xeon Gold
+6150, --numa distribute) takes 41 us in place of 58 us.
+
+test-numa-affinity reads the mask of every thread inside graphs with
+different thread counts, with a second backend and a second calling
+thread in between, and with a threadpool that has its own CPU mask. Only
+its last check fails before this change: a repeated graph on 6 threads
+set 7 masks, now 2 (the calling thread's set and clear).
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01NqzAHK84KvA1sCn6cW48Vk
+---
+ ggml/src/ggml-cpu/ggml-cpu.c |  40 ++++----
+ tests/CMakeLists.txt         |   1 +
+ tests/test-numa-affinity.cpp | 186 +++++++++++++++++++++++++++++++++++
+ 3 files changed, 210 insertions(+), 17 deletions(-)
+ create mode 100644 tests/test-numa-affinity.cpp
+
+diff --git a/ggml/src/ggml-cpu/ggml-cpu.c b/ggml/src/ggml-cpu/ggml-cpu.c
+index 2b860d513..3abdb1976 100644
+--- a/ggml/src/ggml-cpu/ggml-cpu.c
++++ b/ggml/src/ggml-cpu/ggml-cpu.c
+@@ -789,7 +789,8 @@ static struct ggml_numa_mirror g_numa_mirrors[GGML_NUMA_MAX_MIRRORS];
+ static atomic_int              g_numa_n_mirrors; // slots in use or freed, a prefix of g_numa_mirrors
+ 
+ #if defined(__gnu_linux__)
+-// the node of this thread's CPUs, or -1 when they are on several nodes or it is not known
++// the node of the CPU mask that set_numa_thread_affinity put on this thread, or -1 when that mask
++// spans several nodes or the thread does not have it
+ static __thread int ggml_numa_thread_node = -1;
+ #endif
+ 
+@@ -3055,15 +3056,11 @@ static void ggml_compute_forward(struct ggml_compute_params * params, struct ggm
+ // Android's libc implementation "bionic" does not support setting affinity
+ #if defined(__gnu_linux__)
+ static void set_numa_thread_affinity(int thread_n) {
+-    ggml_numa_thread_node = -1;
+-
+     if (!ggml_is_numa()) {
+         return;
+     }
+ 
+     int node_num;
+-    int rv;
+-    size_t setsize = CPU_ALLOC_SIZE(g_state.numa.total_cpus);
+ 
+     switch(g_state.numa.numa_strategy) {
+         case GGML_NUMA_STRATEGY_DISTRIBUTE:
+@@ -3076,26 +3073,31 @@ static void set_numa_thread_affinity(int thread_n) {
+             break;
+         case GGML_NUMA_STRATEGY_NUMACTL:
+             // use the cpuset that numactl gave us
+-            rv = pthread_setaffinity_np(pthread_self(), setsize, &g_state.numa.cpuset);
+-            if (rv) {
+-                fprintf(stderr, "warning: pthread_setaffinity_np() failed: %s\n",strerror(rv));
+-            } else {
+-                ggml_numa_thread_node = g_state.numa.used_node;
+-            }
+-            return;
++            node_num = g_state.numa.used_node;
++            break;
+         default:
+             return;
+     }
+ 
+-    struct ggml_numa_node * node = &g_state.numa.nodes[node_num];
++    // the thread still has the mask from an earlier graph
++    if (node_num >= 0 && ggml_numa_thread_node == node_num) {
++        return;
++    }
++    ggml_numa_thread_node = -1;
+ 
++    size_t setsize = CPU_ALLOC_SIZE(g_state.numa.total_cpus);
+     cpu_set_t * cpus = CPU_ALLOC(g_state.numa.total_cpus);
+-    CPU_ZERO_S(setsize, cpus);
+-    for (size_t i = 0; i < node->n_cpus; ++i) {
+-        CPU_SET_S(node->cpus[i], setsize, cpus);
++    if (g_state.numa.numa_strategy == GGML_NUMA_STRATEGY_NUMACTL) {
++        memcpy(cpus, &g_state.numa.cpuset, setsize);
++    } else {
++        const struct ggml_numa_node * node = &g_state.numa.nodes[node_num];
++        CPU_ZERO_S(setsize, cpus);
++        for (size_t i = 0; i < node->n_cpus; ++i) {
++            CPU_SET_S(node->cpus[i], setsize, cpus);
++        }
+     }
+ 
+-    rv = pthread_setaffinity_np(pthread_self(), setsize, cpus);
++    int rv = pthread_setaffinity_np(pthread_self(), setsize, cpus);
+     if (rv) {
+             fprintf(stderr, "warning: pthread_setaffinity_np() failed: %s\n", strerror(rv));
+     } else {
+@@ -3533,6 +3535,10 @@ static bool ggml_thread_apply_priority(int32_t prio) {
+ // TODO: this may not work on BSD, to be verified
+ 
+ static bool ggml_thread_apply_affinity(const bool * mask) {
++#if defined(__gnu_linux__)
++    ggml_numa_thread_node = -1; // this mask replaces the one of the node
++#endif
++
+     cpu_set_t cpuset;
+     int err;
+ 
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+index d7df6c7bc..fcf3d50df 100644
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -196,6 +196,7 @@ if (NOT WIN32 OR NOT BUILD_SHARED_LIBS)
+     llama_build_and_test(test-cpu-tanh.cpp  LABEL behavior)
+     llama_build_and_test(test-cpu-elementwise-run.cpp  LABEL behavior)
+     llama_build_and_test(test-repack-numa.cpp  LABEL behavior)
++    llama_build_and_test(test-numa-affinity.cpp  LABEL behavior)
+     llama_build_and_test(test-repack-mmid-mxfp4.cpp  LABEL behavior)
+     llama_build_and_test(test-kv-cache.cpp LABEL behavior)
+     target_include_directories(test-kv-cache PRIVATE ${PROJECT_SOURCE_DIR}/src)
+diff --git a/tests/test-numa-affinity.cpp b/tests/test-numa-affinity.cpp
+new file mode 100644
+index 000000000..3365753b5
+--- /dev/null
++++ b/tests/test-numa-affinity.cpp
+@@ -0,0 +1,186 @@
++// The NUMA placement of the CPU backend's threads with --numa distribute: thread ith runs on the CPUs
++// of node ith % n_nodes during a graph, and the calling thread may run on every CPU after it.
++// 1. The placement holds for graphs with different thread counts, with a second caller in between,
++//    when a thread gets another index, and with a threadpool that has its own CPU mask.
++// 2. A thread that already has its mask does not set it again.
++// Skips on a machine with one node.
++#include "ggml.h"
++#include "ggml-backend.h"
++#include "ggml-cpu.h"
++
++#include <cstdio>
++
++#if !defined(__gnu_linux__)
++int main() {
++    printf("test-numa-affinity: skipped (not Linux)\n");
++    return 0;
++}
++#else
++
++#include <dlfcn.h>
++#include <pthread.h>
++#include <sched.h>
++#include <sys/syscall.h>
++#include <unistd.h>
++
++#include <atomic>
++#include <cerrno>
++#include <cstdlib>
++#include <cstring>
++#include <thread>
++#include <vector>
++
++#define CHECK(c) do { if (!(c)) { fprintf(stderr, "%s:%d: CHECK(%s) failed\n", __FILE__, __LINE__, #c); exit(1); } } while (0)
++
++// in place of the libc one: counts the calls of the backend
++static std::atomic<int> n_set_calls;
++
++extern "C" int pthread_setaffinity_np(pthread_t thread, size_t size, const cpu_set_t * set) noexcept {
++    CHECK(pthread_equal(thread, pthread_self()));
++    n_set_calls++;
++    return syscall(SYS_sched_setaffinity, 0, size, set) == 0 ? 0 : errno;
++}
++
++// in place of the OpenMP one: OpenMP gives a thread the same index in every graph, and with a shift
++// it gets another one, on another node
++static std::atomic<int> index_shift;
++
++extern "C" int omp_get_thread_num(void) {
++    static int (*const thread_num)(void)  = (int (*)(void)) dlsym(RTLD_NEXT, "omp_get_thread_num");
++    static int (*const num_threads)(void) = (int (*)(void)) dlsym(RTLD_NEXT, "omp_get_num_threads");
++    CHECK(thread_num && num_threads);
++    return (thread_num() + index_shift) % num_threads();
++}
++
++static std::vector<cpu_set_t> node_cpus;
++static cpu_set_t              all_cpus;
++
++static void read_nodes() {
++    CPU_ZERO(&all_cpus);
++    for (int n = 0; ; n++) {
++        char path[96];
++        snprintf(path, sizeof(path), "/sys/devices/system/node/node%d", n);
++        if (access(path, F_OK) != 0) {
++            break;
++        }
++        cpu_set_t set;
++        CPU_ZERO(&set);
++        for (int c = 0; c < CPU_SETSIZE; c++) {
++            snprintf(path, sizeof(path), "/sys/devices/system/node/node%d/cpu%d", n, c);
++            if (access(path, F_OK) == 0) {
++                CPU_SET(c, &set);
++                CPU_SET(c, &all_cpus);
++            }
++        }
++        node_cpus.push_back(set);
++    }
++}
++
++static cpu_set_t this_thread_cpus() {
++    cpu_set_t set;
++    CPU_ZERO(&set);
++    CHECK(pthread_getaffinity_np(pthread_self(), sizeof(set), &set) == 0);
++    return set;
++}
++
++struct seen {
++    std::vector<cpu_set_t> cpus;
++    std::atomic<int>       nth;
++};
++
++static void record(ggml_tensor * dst, const ggml_tensor * a, int ith, int nth, void * userdata) {
++    seen * s = (seen *) userdata;
++    s->cpus[ith] = this_thread_cpus();
++    s->nth = nth;
++    (void) dst;
++    (void) a;
++}
++
++// one graph; checks the CPUs of each of its threads and of the calling thread after it, and returns the calls that set a mask
++static int run(ggml_backend_t be, int n_threads) {
++    ggml_backend_cpu_set_n_threads(be, n_threads);
++    ggml_init_params ip = { 8*ggml_tensor_overhead() + ggml_graph_overhead(), nullptr, true };
++    ggml_context * ctx = ggml_init(ip);
++    seen s;
++    s.cpus.resize(n_threads);
++    s.nth = 0;
++    ggml_tensor * a = ggml_new_tensor_1d(ctx, GGML_TYPE_F32, 16);
++    ggml_tensor * b = ggml_map_custom1(ctx, a, record, GGML_N_TASKS_MAX, &s);
++    ggml_cgraph * gf = ggml_new_graph(ctx);
++    ggml_build_forward_expand(gf, b);
++    ggml_backend_buffer_t buf = ggml_backend_alloc_ctx_tensors(ctx, be);
++    CHECK(buf);
++
++    const int before = n_set_calls;
++    CHECK(ggml_backend_graph_compute(be, gf) == GGML_STATUS_SUCCESS);
++    const int calls = n_set_calls - before;
++
++    CHECK(s.nth == n_threads);
++    for (int i = 0; i < n_threads; i++) {
++        if (!CPU_EQUAL(&s.cpus[i], &node_cpus[i % node_cpus.size()])) {
++            fprintf(stderr, "thread %d of %d does not run on the CPUs of node %d\n", i, n_threads, (int) (i % node_cpus.size()));
++            exit(1);
++        }
++    }
++    const cpu_set_t after = this_thread_cpus();
++    CHECK(CPU_EQUAL(&after, &all_cpus));
++
++    ggml_backend_buffer_free(buf);
++    ggml_free(ctx);
++    return calls;
++}
++
++int main() {
++    read_nodes();
++    ggml_numa_init(GGML_NUMA_STRATEGY_DISTRIBUTE);
++    if (!ggml_is_numa() || node_cpus.size() < 2) {
++        printf("test-numa-affinity: skipped (one NUMA node)\n");
++        return 0;
++    }
++
++    ggml_backend_t be  = ggml_backend_cpu_init();
++    ggml_backend_t be2 = ggml_backend_cpu_init();
++    CHECK(be && be2);
++
++    // 1. placement, whatever ran before
++    for (int n_threads : { 6, 6, 3, 6, 1, 2, 7, 7, 5, 8 }) {
++        run(be, n_threads);
++        run(be2, 4);
++        run(be, n_threads);
++        std::thread([&] { run(be2, 3); run(be2, 5); run(be2, 5); }).join();
++        run(be, n_threads);
++    }
++
++    // the same threads with other indices
++    for (int shift : { 1, 2, 5, 0, 3, 0 }) {
++        index_shift = shift;
++        run(be, 6);
++        run(be, 6);
++    }
++
++    // a threadpool with its own CPU mask puts it on the threads at the start of a graph
++    ggml_threadpool_params tpp = ggml_threadpool_params_default(6);
++    tpp.cpumask[1] = tpp.cpumask[2] = true;
++    ggml_threadpool_t tp = ggml_threadpool_new(&tpp);
++    CHECK(tp);
++    run(be, 6);
++    ggml_backend_cpu_set_threadpool(be2, tp);
++    for (int i = 0; i < 3; i++) {
++        run(be2, 6);
++        run(be, 6);
++    }
++    ggml_backend_cpu_set_threadpool(be2, nullptr);
++    ggml_threadpool_free(tp);
++
++    // 2. in a repeated graph only the calling thread sets its mask, and clears it at the end
++    run(be, 6);
++    const int calls = run(be, 6);
++    printf("a repeated graph on 6 threads sets %d masks\n", calls);
++    CHECK(calls == 2);
++
++    ggml_backend_free(be);
++    ggml_backend_free(be2);
++    printf("test-numa-affinity: OK\n");
++    return 0;
++}
++#endif

@@ -11,12 +11,13 @@ series on `ee4671584` at `eb04539`, and the series on `8e1642198` at
 - The server patches in this directory change `llama-server`. One of them
   is required.
 - The speed patches in `cpu/` make Qwen3.8-Flash-Next faster on the CPU
-  backend; from `core/0019` on, some change the scheduler and the CUDA backend. None of them is required. `cpu/core/` applies by default, and each
-  set in `cpu/optional/` applies only when `CPU_OPTIONAL` names it.
+  backend; from `core/0019` on, some change the scheduler and the CUDA backend. None of them is required. `cpu/core/` and every
+  set in `cpu/optional/` apply by default. `CPU_OPTIONAL` names fewer sets,
+  or none when it is empty.
 
 `tools/get-llama.sh` checks out that commit and applies the server patches in
 name order. It then applies `cpu/core/` in number order, and then the optional
-sets that `CPU_OPTIONAL` names. To apply one server patch by hand, run
+sets in name order. To apply one server patch by hand, run
 `git apply <name>.patch` from inside that checkout. A CPU patch applies only on
 top of the one before it, and an optional set applies only on top of core.
 
@@ -213,8 +214,9 @@ The patches come in two tiers. On `94c8dd337` they were branch `rel/9.1` in
 changes. The measurements in the table are from the base each patch was made
 on, not from rel8; `docs/GPU-FOLLOWUPS.md` has rel8's own A/B.
 
-- **Core**, in `cpu/core/`, is 64 patches. It applies by default. Every
-  change in it gives the same bits as the base, except U4 and core/0064.
+- **Core**, in `cpu/core/`, is 102 patches. It applies by default. Every
+  change in it gives the same bits as the base, except U4, core/0064 and
+  some of core/0065 to 0102. The last column of the table says which.
   U4 changes the order in which batch-1 decode attention sums, so its output
   is numerically close, not the same. core/0064 changes no op, but the
   server now ends a prompt batch at some user turns of a Nano prompt, so
@@ -274,17 +276,23 @@ on, not from rel8; `docs/GPU-FOLLOWUPS.md` has rel8's own A/B.
   same temp-0 replies (run/exp/bonsai-opt/e2e/batch7-r*). 0023 and the
   grouping rule of 0021 also run for Q8_0 models.
   Since 17 Dec 2026 koishi builds one tree, `CPU_OPTIONAL="I1 P1 Q1"`, for
-  every model.
+  every model. Since 23 Dec 2026 `get-llama.sh` applies all three sets by
+  default.
 
-To build with both optional sets, run:
+To build without P1, run:
 
     CPU_OPTIONAL="I1 Q1" tools/get-llama.sh
 
 On `28c8a81a9` the server patches and core give tree
-`39437596e378d2670ade35ae277d11b86caba584`; with I1 and Q1,
-`5c7315fd5a78c886d8b0523cf8ecc57bb84c5ce0`; with I1, P1 and Q1,
-`d8ecfc613a41e7609f9345590d50614235e41ca7`, the tree of branch
-`nano-delim` (`04e3778f1`). Without `core/0063` and `0064`, I1 P1 Q1 gives
+`afbe7b4055c038a27cb3386c2a78cdeca2a27bb5`; with I1 and Q1,
+`eb062a4619596c27b4e019b60309388bc9ed6a19`; with I1, P1 and Q1,
+`39a0bec4a799449b7bb3d2fd5e302b5ebb721446`.
+
+The series before `core/0065`, at `5a02a2b` in git history, gives
+`39437596` for core, `5c7315fd` with I1 and Q1, and `d8ecfc61` with I1, P1
+and Q1, the tree of branch `nano-delim` (`04e3778f1`). I1 of today does not
+apply to it, because it needs core/0066.
+In that series, without `core/0063` and `0064`, I1 P1 Q1 gives
 `433f1aa0`, the tree of `nano-core59` (`d373f3cf4`). Without `core/0059` to
 `0064`, it gives `ad2993fa`, the tree of Nano's build `exp-nano-rsr` (branch
 `nano-rsr`, `220115f5a`). Without `core/0053` to `0064`, it gives `ff41f608`. On `e14727229`, koishi's one
@@ -431,6 +439,24 @@ state width apart from `n_embd_out`), #35001 (merged `qkv_gate` and
   of P1/0001 and P1/0017 and the note in P1/0001 were set by hand again.
 - `git am` of core, I1, P1 and Q1 on the base commit (`28c8a81a9` plus the
   server patches) gives `d8ecfc61`, the tree of `nano-delim`.
+
+- `core/0065` to `0102` are new (23 Dec 2026). The table below has a row for
+  each of them.
+  - They are one line of commits: core first, then I1, P1 and Q1. The
+    optional sets are therefore made again on the new core. I1/0001 uses the
+    row function that core/0066 adds. P1/0023 holds the part of the
+    core/0091 test that needs P1.
+  - `core/0074` to `0078` and `0088` have their upstream authors in their
+    `From:` lines, set by hand, as P1/0001 and P1/0017 have. An export writes the
+    author of this repository there.
+  - `core/0074` (#35314) and `0075` (#34386) are merged upstream after our
+    pin. Drop both when the pin moves.
+  - An earlier form of core/0099 was wrong: the allocator can give the down
+    rows the memory of the gate and up rows, and a thread wrote over rows
+    that another thread still read. The patch here keeps them apart, and
+    `test-cpu-moe-ffn` has the case (111 cases failed before).
+- `get-llama.sh BUILD=0` on a fresh clone gives the trees above, with
+  `CPU_OPTIONAL="I1 P1 Q1"` and without a set.
 
 ### Moved to e14727229
 
@@ -684,6 +710,26 @@ and 12.2% on tg128, so a smaller single-run change is not a result.
 | `core/0056`, `0058` | | The CPU sampler leaves out a candidate with a -inf logit, a token the backend samplers dropped. With top-k 0 and min-p on the backend, the CPU dist got all 262144 tokens. 0056 is its test. | see 0055: about 13 ms a step on gpu_nano (4.4 ms a row) | the same pick: such a token has probability 0. `test-backend-sampler` |
 | `core/0059` to `0062` | | The repacked 8x8 gemv prefetches 4 KiB ahead (0060) and reads the MXFP4 E8M0 scales by vector (0061). MUL_MAT_ID reads a repacked MXFP4 expert's rows once for up to 4 tokens (0062). 0059 is their test. | koishi gpu_nano, hold h9, step ms c01/r01/q01: 58.05/59.56/59.18 to 55.91/57.07/56.65 (the base again after: 58.25/59.34/58.71), gen 38.75/36.00/36.59 to 40.23/37.57/38.23 tok/s, prefill +26-28%. 0060 and 0061 alone: 56.04/57.19/56.84. Measured on `exp-nano-mxfp4`, which also holds a plain-layout kernel that the repack buffer does not run | the same tokens at seed 4242. `test-repack-mmid-mxfp4`: each token's outputs equal those of the token alone, bit for bit, and those of the plain buffer within NMSE 1e-10 |
 | `core/0063`, `0064` | | The Ministral 3 parser (Ministral 3, NemoChonk) names its user, tool and system turns (`[INST]`, `[TOOL_RESULTS]`, `[SYSTEM_PROMPT]`), so the server places context checkpoints at the user turns of a Nano prompt. Before, a next prompt that dropped more than n_batch tokens of the tail was read again from the start. 0063 is its test. | not measured yet. Before it, one gpu_nano conversation read 164k to 199k tokens again each turn | no op changes; a prompt read ends a batch at those user turns. `test-chat`, `test-chat-peg-parser`, `test-chat-auto-parser` and `test-chat-template` pass |
+| `core/0065` | | nemochonk: the MTP draft reads a head of only the most used tokens (`d2t`), from its own shard (`--shard`, `LLAMA_ARG_SHARD`), as core/0052 does for qwen4exp. `tools/gguf-d2t-shard.py` writes the shard. Without it the graph is as before. | see "All of core/0065 to 0102" below | changes only which tokens the draft proposes. `test-llama-archs --mtp-d2t`: the mapped ids match the full head, all others are -inf |
+| `core/0066` to `0068` | | Nano's expert activation (scale, tanh, scale, relu, sqr) is one pass over the data with one barrier, not five passes. tanh runs 16 values at a time with AVX-512. With `--numa` a thread sets its CPU mask only when the mask changes, not at the start of every graph. | micro-benchmark, 36 threads: 30 rows of 4096: 131 to 14 us; 5120 rows: 18.2-19.0 to 3.1-3.2 ms. A small graph with `--numa distribute`: 58 to 41 us | bit-exact. tanh is correctly rounded: the same as tanhf of glibc 2.41 for all 2^32 inputs. An older libm can differ in the last bit |
+| `core/0069` to `0071` | | A MUL_MAT_ID of a split prefill ubatch: all threads zero the rows that the card computes (thread 0 did it alone), the input rows of these slots are not converted (as #35105), and each thread converts whole rows (from #29308). | not measured one by one | bit-exact (`test-cpu-mmid-skip`) |
+| `core/0072` | | The repacked MXFP4 MUL_MAT_ID kernel takes two instructions for each 32-byte product, not five. It reads an expert's rows once for up to 8 routed rows, not 4. | see below | bit-exact (`test-repack-mmid-mxfp4`) |
+| `core/0073` | | A row that is sampled on the CPU becomes an array of only what the first sampler keeps, when that is a top-k of at most 128 or a min-p. Before, it was an array of every token. | see below | the same bytes (`test-sampler-candidates`, `test-common-sampler-candidates`) |
+| `core/0074` | | Upstream #35314 (KI3P): a CUDA kernel for matrix products with a very small K. Merged upstream after our pin. Drop it when the pin has it. | see below | not compared bit for bit with cuBLAS, which ran these products before. The NMSE limits of the MUL_MAT tests hold |
+| `core/0075` | | Upstream #34386 (itsdestin): the fused conv state of the delta net runs a prompt ubatch in groups of 64 tokens. Before, it took at most 32 tokens. Merged upstream after our pin. Drop it when the pin has it. | see below | the same operations in the same order for each token. `test-backend-ops` SSM_CONV compares with the CPU, within its NMSE limit |
+| `core/0076` | | Upstream #35124 (Sifr-Dev, open): the gated delta net kernel reads 4 rows with one load. We added asserts for the alignment it needs, and test cases. | see below | not bit-exact: it adds up the rows in another order. The NMSE limits of the GATED_DELTA_NET tests hold |
+| `core/0077` to `0079` | | Upstream #34166 (BaderA, open): the restore of a slot file reads the next MiB while the last one uploads. Upstream #34252 (ibondarenko1, open): context checkpoints use page-locked memory again, up to `--ctx-checkpoints-pinned` MiB. 0079 is ours: the pool also reuses blocks when the state size changes, and keeps at most 16 free pageable blocks. | not measured one by one | the same state and logits (`test-state-upload`) |
+| `core/0080`, `0081`, `0101` | | The card computes the part of a layer that does not need the CPU split, while the CPU split runs. Before, it waited. 0081 builds Nano's routed experts before the mixer, so the mixer and the shared expert run beside the experts. 0101 fixes 0080 for a CPU output that the card reads twice. | see below | the same bits (`test-backend-sched-gate`, `test-llama-archs --host-gate`) |
+| `core/0082` to `0084` | | Less work for each decode at long contexts: the first mask row looks only at the cells near the batch, the k-pool lists stay between decodes, and the drafters read the prompt in place. | micro-benchmark at 260k cells: mask 604 to 42 us, k-pool lists 531 to 115 us, prompt copy 399 to below 1 us | the same values (`test-kv-mask`, `test-kpool-inputs`) |
+| `core/0085`, `0086` | | The MTP draft decodes the last verify batch together with its next token: one decode less a round. 0085 also fixes the row that the masked `h_nextn` extraction reads. | see below | the same drafts; the draft logits within 1e-4, because the batch shape changes the rounding (`test-llama-archs --mtp`) |
+| `core/0087` | | The graphs of up to 8 shapes of small ubatches (at most 8 tokens) are kept. Before, each change of shape built and allocated the graph again. After #31156. | see below | no op changes (`test-llama-archs --graph-reuse`) |
+| `core/0088` to `0090` | | Upstream #35176 (orangedude27, open): nemochonk tells flash attention how many cells the indexer keeps, so the card reads only these cells. 0089 holds test cases. 0090 adds a constant in `src/llama-graph.cpp`, `N_KV_MAX_ROWS`, off by default. Set it to 4 and build again if `test-backend-ops -o FLASH_ATTN_EXT` fails on your card: #35232 reports wrong results of the kernel for wide batches. | see below | the same cells; the order of the sums can differ |
+| `core/0091` to `0094` | | The replay rollback has room for the longest draft of all drafters. An n-gram draft of up to 16 tokens no longer saves and restores the whole recurrent state. A step copies and a slot file holds only the pending tokens in use. 0093 is a test. A file that this build writes does not load in an older build. The router then reads that conversation again. | see below | the logits after a rollback stay within the NMSE limit of `test-llama-context` (draft_depth, draft_state, draft_window) |
+| `core/0095`, `0096` | | `GGML_MOE_AHEAD=N` (off in the build; `bin/qwen-mtp.sh` sets 8): while the card computes, the second hardware thread of each core reads the N experts that the next op will probably use into its L2 cache. 0096 predicts them from the experts of the op before. The idea is from Niko1221/Strata#6550. | recorded routing trace of a 512-expert model: 6.9 of 8 experts read ahead are used, 5.3 without 0096 | bit-exact (`test-moe-ahead`) |
+| `core/0097`, `0098` | | A request with tools, a grammar or a reasoning budget keeps its samplers on the card. The CPU checks the picked token, and samples again from the raw logits when the token does not fit. After #31672. | see below, the column with tools | the same tokens with and without backend sampling (`test-tool-sampling`) |
+| `core/0099` | | The down rows of an expert in the fused MoE op wait only for the gate and up rows of that expert, not for all threads. | see below | bit-exact (`test-cpu-moe-ffn`) |
+| `core/0100` | | The threads of a node take the rows of a repacked MUL_MAT_ID expert from one counter. Before, the same threads always got more rows. | see below | bit-exact (`test-repack-mmid-mxfp4`) |
+| `core/0102` | | The backend logit bias adds up the biases of a token that is listed twice, and ignores a token outside the vocabulary. The CPU version does both. | a fix | changes the pick only for a request with such a bias (`test-sampling`) |
 | `optional/I1/0001, 0002` | I1 | A SIMD sigmoid, which the gated `dsv4_hc_pre` now uses row by row. | *paired* on stack2: pp512 +2.4%, 8k prefill +1.7% | at most 1.2e-7 per op. KLD 0.020, same top token 96.0%, PPL ratio 0.9972 ± 0.0037 at 512 |
 | `optional/Q1/0001, 0002` | Q1 | `ggml_argsort_top_k` passes k as a hint, and the CPU kernel sorts only the top k of a row. The MoE router sorted 512 ids to read 10. | *paired* on stack2: generate +0.9 to +3.2%, tg128 +1.3% | bit-exact (1047 cases). KLD 0.002, same top token 99.5%, PPL ratio 0.9984 ± 0.0015 at 512 |
 
@@ -707,3 +753,94 @@ At 128k depth, stack3 (stack4 without K3, U4 and K1) read 22.4 and 22.7
 tok/s. Stack2 has a KLD of 0, and stack4 has the KLD of stack3 at both
 contexts. On this test, I1 and Q1 therefore account for all of it. Core alone has not
 been built and measured yet.
+
+### All of core/0065 to 0102
+
+Measured on koishi on 23 Dec 2026 with exactly these patches, against the
+build before them (I1 P1 Q1 on both), with production sampling. Each model ran
+both builds in one card hold, one after the other. One round is one draft and
+one verify step. The time of a round shows what the patches do. The tok/s also
+depend on how many draft tokens the model accepts, and the two builds write
+different texts.
+
+Time of a round in ms, for two real tasks (c01 and q01) with a context of
+less than 8,000 tokens, without and with tools in the request:
+
+| model | c01 | q01 | c01, tools | q01, tools | rounds a second |
+|---|---|---|---|---|---|
+| Mistral 5 Nano | 56.9 to 31.3 | 57.8 to 31.4 | 64.5 to 32.9 | 61.5 to 31.9 | +82 to +96% |
+| Qwen4-35B-A3B | 35.6 to 29.8 | 35.6 to 30.0 | 38.6 to 30.0 | 38.8 to 31.7 | +19 to +29% |
+| Qwen3.8-Flash-Next | 68.9 to 61.7 | 71.1 to 63.9 | 88.0 to 65.7 | 74.9 to 62.5 | +11 to +34% |
+| Bonsai 2.5 27B | 24.6 to 24.1 | 26.3 to 24.8 | 30.2 to 26.9 | 26.8 to 24.9 | +2 to +12% |
+
+Generated tok/s of the same runs:
+
+| model | c01 | q01 | c01, tools | q01, tools |
+|---|---|---|---|---|
+| Mistral 5 Nano | 40.0 to 67.7 | 39.0 to 68.7 | 41.9 to 74.1 | 36.1 to 69.0 |
+| Qwen4-35B-A3B | 96.4 to 114.0 | 76.9 to 85.8 | 93.4 to 120.2 | 68.5 to 91.4 |
+| Qwen3.8-Flash-Next | 42.7 to 53.9 | 36.0 to 41.2 | 41.2 to 51.8 | 33.1 to 40.0 |
+| Bonsai 2.5 27B | 97.5 to 91.1 | 85.5 to 94.7 | 100.5 to 116.8 | 92.1 to 99.1 |
+
+At a context of 32k tokens, two short answers for each build:
+
+| model | time of a round, ms | tok/s | tokens a round | prefill of the 32k tokens, tok/s |
+|---|---|---|---|---|
+| Mistral 5 Nano | 62.0 to 35.0 | 33.6 to 69.6 | 2.1 to 2.4 | 273 to 586 |
+| Qwen4-35B-A3B | 44.2 to 40.7 | 67.5 to 97.1 | 3.0 to 4.0 | 482 to 505 |
+| Qwen3.8-Flash-Next | 80.0 to 67.3 | 32.2 to 35.4 | 2.6 to 2.4 | 222 to 249 |
+| Bonsai 2.5 27B | 40.3 to 35.2 | 74.5 to 86.9 | 3.0 to 3.1 | 657 to 657 |
+
+- Bonsai is slower in c01 because the model accepted fewer drafts in the new
+  text (0.60 against 0.70). A round is not slower.
+- Most of the gain of Qwen4 in tok/s at 32k is luck with the drafts. The
+  patches give the 8% in the time of a round.
+- Two prefill rounds of one build differed by up to 6%, so the prefill of
+  Bonsai and Qwen4 at 32k is the same as before.
+- Settings that these numbers use: `GGML_MOE_AHEAD=8` for Qwen3.8 and Qwen4,
+  and for Nano the shard from `tools/gguf-d2t-shard.py` (32768 tokens) in
+  `LLAMA_ARG_SHARD`.
+- A slot file that the build before saved loads in the new build, for all four
+  models. The follow-up read only its 15 or 16 new tokens.
+
+Token scores against the build before them, with exactly these patches. The
+reference is the build before at batch 512. "Rounding" is the build before with
+another batch size: 256 at context 8192, and 3 at context 2048. A batch of 3
+has the shape of a draft check. PPL is the perplexity:
+
+| model | context, batch | KLD, new build | KLD, rounding | same top token, new and rounding | PPL, new and rounding |
+|---|---|---|---|---|---|
+| Qwen3.8-Flash-Next | 8192, 512 | 0.0000 | 0.0175 | 100% and 95.4% | 3.039 and 3.044 |
+| | 2048, 3 | 0.0290 | 0.0303 | 91.8% and 91.9% | 6.549 and 6.531 |
+| Qwen4-35B-A3B | 8192, 512 | 0.0000 | 0.0117 | 100% and 96.4% | 3.063 and 3.064 |
+| | 2048, 3 | 0.0181 | 0.0183 | 93.9% and 93.6% | 6.259 and 6.306 |
+| Bonsai 2.5 27B | 8192, 512 | 0.0000 | 0.0001 | 100% and 99.6% | 3.750 and 3.749 |
+| | 2048, 3 | 0.0002 | 0.0001 | 99.5% and 99.5% | 8.028 and 8.028 |
+| Mistral 5 Nano | 8192, 512 | 0.0011 | 0.0010 | 98.9% and 98.9% | 3.192 and 3.191 |
+| | 2048, 3 | 0.0015 | 0.0015 | 98.4% and 98.2% | 7.306 and 7.305 |
+
+The new build differs from the build before as much as rounding does, or less.
+
+48 tool calls and 51 quality tasks, new build and the build before:
+
+| model | valid tool calls | right tool calls | 51 tasks, mean |
+|---|---|---|---|
+| Qwen3.8-Flash-Next | 48 and 48 | 37 and 36 | not run |
+| Qwen4-35B-A3B | 48 and 48 | 42 and 43 | 91.9% and 91.9% |
+| Bonsai 2.5 27B | 48 and 48 | 42 and 43 | 94.0% and 92.9% |
+| Mistral 5 Nano | 48 and 48 | 41 and 41 | 95.8% and not run |
+
+- One run of 51 tasks shows only a difference of more than about 4 to 6
+  points. The tasks of Qwen4 ran before the last small fixes.
+- Qwen4: the three tasks that write tests (t01 to t03) passed 2 of 12 runs
+  against 5 of 12. 36 fresh runs on each build did not repeat that: 10
+  against 11.
+- Nano: the seven tasks that lost points ran three more times on each build.
+  Six of them scored 89% on both. The seventh, a count in a long file, was
+  right in 2 of 4 runs against 3 of 3 (p 0.29).
+- The kernels and the state tests also pass on the card with these patches.
+  `test-checkpoint-memory` and `test-state-upload` use a fake card. Run them
+  with `CUDA_VISIBLE_DEVICES=`: with a real card in sight they fail.
+- `test-llama-context` fails one check (draft_depth) for the small
+  `kimi-k31-moe` test model on the card, also without the rollback that it
+  tests. No model here has that architecture.

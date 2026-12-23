@@ -1,0 +1,469 @@
+From 89938b169ac40a2d82a09cca13742d18a2355ea2 Mon Sep 17 00:00:00 2001
+From: Vortiago <atle@havso.net>
+Date: Wed, 23 Dec 2026 05:53:02 +0100
+Subject: [PATCH] common : backend sampling for requests with a grammar or a
+ reasoning budget
+
+A request with tools has a lazy grammar and a reasoning budget sampler, and
+each of them turned backend sampling off. Now the chain stays on the backend.
+The CPU checks the picked token against the grammar once the grammar is
+active, and samples again from the raw logits if the token does not fit. While
+the reasoning budget forces its end sequence, the CPU samples from the raw
+logits at once. Both happen per row, so the grammar can trigger and the budget
+can start to force in the middle of a verify batch.
+
+A sample from raw logits applies the samplers of the chain one by one: a chain
+that is set on a context leaves out the samplers that run on the backend.
+
+The new test runs the same tool requests with and without backend sampling and
+compares every token, for matching and for rejection acceptance.
+
+Port of the mechanism of llama.cpp PR 31672.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01NqzAHK84KvA1sCn6cW48Vk
+---
+ common/sampling.cpp          | 109 ++++++++----------
+ tests/test-tool-sampling.cpp | 215 ++++++++++++++++++++++++++++++++++-
+ 2 files changed, 259 insertions(+), 65 deletions(-)
+
+diff --git a/common/sampling.cpp b/common/sampling.cpp
+index 2ff9d71b8..988600bfa 100644
+--- a/common/sampling.cpp
++++ b/common/sampling.cpp
+@@ -110,19 +110,24 @@ struct ring_buffer {
+     std::vector<T> data;
+ };
+ 
+-// the candidates of output row idx: what the backend part of the sampler chain left, or the raw logits
++// the raw logits of output row idx, from before the backend part of the sampler chain
+ // chain is what samples from them next, nullptr if something else needs every token first
++static llama_token_data_array fill_candidates_raw(
++        struct llama_context * ctx, int idx, const struct llama_sampler * chain, std::vector<llama_token_data> & cur) {
++    const int n_vocab = llama_vocab_n_tokens(llama_model_get_vocab(llama_get_model(ctx)));
++
++    const auto * logits = llama_get_logits_ith(ctx, idx);
++    GGML_ASSERT(logits != nullptr);
++    return llama_sampler_candidates(chain, logits, n_vocab, cur);
++}
++
++// the candidates of output row idx: what the backend part of the sampler chain left, or the raw logits
+ static llama_token_data_array fill_candidates(
+         struct llama_context * ctx, int idx, const struct llama_sampler * chain, std::vector<llama_token_data> & cur) {
+     const float *       sampled_probs  = llama_get_sampled_probs_ith     (ctx, idx);
+     const float *       sampled_logits = llama_get_sampled_logits_ith    (ctx, idx);
+     const llama_token * sampled_ids    = llama_get_sampled_candidates_ith(ctx, idx);
+ 
+-    const llama_model * model = llama_get_model(ctx);
+-    const llama_vocab * vocab = llama_model_get_vocab(model);
+-
+-    const int n_vocab = llama_vocab_n_tokens(vocab);
+-
+     if (sampled_probs) {
+         const uint32_t sampled_probs_count = llama_get_sampled_probs_count_ith(ctx, idx);
+         // a -inf logit (a token the backend samplers dropped) can not be picked: leave it out
+@@ -141,9 +146,7 @@ static llama_token_data_array fill_candidates(
+             }
+         }
+     } else {
+-        const auto * logits = llama_get_logits_ith(ctx, idx);
+-        GGML_ASSERT(logits != nullptr);
+-        return llama_sampler_candidates(chain, logits, n_vocab, cur);
++        return fill_candidates_raw(ctx, idx, chain, cur);
+     }
+ 
+     return { cur.data(), cur.size(), -1, false };
+@@ -171,11 +174,16 @@ struct common_sampler {
+         llama_sampler_reset(chain);
+     }
+ 
+-    // every_token: the logits change before the chain runs
++    // every_token: the caller reads the candidates that the chain drops
+     void set_logits(struct llama_context * ctx, int idx, bool every_token) {
+         cur_p = fill_candidates(ctx, idx, every_token ? nullptr : chain, cur);
+     }
+ 
++    // the logits change before the chain runs: start from every raw logit
++    void set_logits_raw(struct llama_context * ctx, int idx) {
++        cur_p = fill_candidates_raw(ctx, idx, nullptr, cur);
++    }
++
+     common_time_meas tm() {
+         return common_time_meas(t_total_us, params.no_perf);
+     }
+@@ -443,18 +451,6 @@ struct common_sampler * common_sampler_init(
+         llama_sampler_chain_add(chain, smpl);
+     }
+ 
+-    if (grmr && params.backend_sampling) {
+-        LOG_WRN("%s: backend sampling is not compatible with grammar, disabling\n", __func__);
+-
+-        params.backend_sampling = false;
+-    }
+-
+-    if (rbudget && params.backend_sampling) {
+-        LOG_WRN("%s: backend sampling is not compatible with reasoning budget, disabling\n", __func__);
+-
+-        params.backend_sampling = false;
+-    }
+-
+     auto * result = new common_sampler {
+         /* .params  = */ params,
+         /* .grmr    = */ grmr,
+@@ -497,6 +493,16 @@ static bool grammar_should_apply(struct common_sampler * gsmpl) {
+     return true;
+ }
+ 
++// check a single token against the grammar, without changing the grammar state
++static bool grammar_accepts(struct llama_sampler * grmr, llama_token id) {
++    llama_token_data       single_token_data       = { id, 1.0f, 0.0f };
++    llama_token_data_array single_token_data_array = { &single_token_data, 1, -1, false };
++
++    llama_sampler_apply(grmr, &single_token_data_array);
++
++    return single_token_data_array.data[0].logit != -INFINITY;
++}
++
+ void common_sampler_accept(struct common_sampler * gsmpl, llama_token token, bool is_generated) {
+     if (!gsmpl) {
+         return;
+@@ -644,71 +650,50 @@ llama_token common_sampler_sample(struct common_sampler * gsmpl, struct llama_co
+     auto & chain = gsmpl->chain;
+     auto & cur_p = gsmpl->cur_p; // initialized by set_logits
+ 
+-    const bool forcing = common_reasoning_budget_get_state(rbudget) == REASONING_BUDGET_FORCING;
++    // the backend part of the chain ran without the grammar and without the token that the reasoning budget forces
++    const bool constrain_first = common_reasoning_budget_get_state(rbudget) == REASONING_BUDGET_FORCING ||
++        (grammar_first && grammar_should_apply(gsmpl));
+ 
+-    gsmpl->set_logits(ctx, idx, forcing || (grammar_first && grammar_should_apply(gsmpl)) || gsmpl->params.n_probs > 0);
++    if (!constrain_first) {
++        gsmpl->set_logits(ctx, idx, /*every_token*/ gsmpl->params.n_probs > 0);
+ 
+-    // Check if a backend sampler has already sampled a token in which case we
+-    // return that token id directly.
+-    {
++        // Check if a backend sampler has already sampled a token
+         id = llama_get_sampled_token_ith(ctx, idx);
+ 
+         if (id != LLAMA_TOKEN_NULL) {
+             LOG_DBG("%s: Backend sampler selected token: '%d'. Will not run any CPU samplers\n", __func__, id);
+ 
+-            GGML_ASSERT(!gsmpl->grmr    && "using grammar in combination with backend sampling is not supported");
+-            GGML_ASSERT(!gsmpl->rbudget && "using reasoning budget in combination with backend sampling is not supported");
+-
+             for (size_t i = 0; i < cur_p.size; ++i) {
+                 if (cur_p.data[i].id == id) {
+                     cur_p.selected = i;
+                     break;
+                 }
+             }
++        } else {
++            llama_sampler_apply(chain, &cur_p);
+ 
+-            return id;
++            id = cur_p.data[cur_p.selected].id;
+         }
+-    }
+-
+-    // apply reasoning budget first
+-    llama_sampler_apply(rbudget, &cur_p);
+-
+-    if (grammar_first && grammar_should_apply(gsmpl)) {
+-        llama_sampler_apply(grmr, &cur_p);
+-    }
+-
+-    llama_sampler_apply(chain, &cur_p);
+ 
+-    id = cur_p.data[cur_p.selected].id;
+-
+-    if (grammar_first || !grammar_should_apply(gsmpl)) {
+-        return id;
+-    }
+-
+-    // check if it the sampled token fits the grammar (grammar-based rejection sampling)
+-    {
+-        llama_token_data       single_token_data       = { id, 1.0f, 0.0f };
+-        llama_token_data_array single_token_data_array = { &single_token_data, 1, -1, false };
+-
+-        llama_sampler_apply(grmr, &single_token_data_array);
+-
+-        const bool is_valid = single_token_data_array.data[0].logit != -INFINITY;
+-        if (is_valid) {
++        // check if the sampled token fits the grammar (grammar-based rejection sampling)
++        if (!grammar_should_apply(gsmpl) || grammar_accepts(grmr, id)) {
+             return id;
+         }
+     }
+ 
+-    // resampling:
+-    // if the token is not valid, sample again, but first apply the grammar sampler and then the sampling chain
+-    gsmpl->set_logits(ctx, idx, true);
++    // sample from the full logits: first apply the reasoning budget and the grammar, then every sampler of the chain
++    // (applying the chain itself leaves out the samplers that run on the backend)
++    gsmpl->set_logits_raw(ctx, idx);
+ 
+-    llama_sampler_apply(rbudget,  &cur_p);
++    llama_sampler_apply(rbudget, &cur_p);
+ 
+     if (grammar_should_apply(gsmpl)) {
+-        llama_sampler_apply(grmr,  &cur_p);
++        llama_sampler_apply(grmr, &cur_p);
+     }
+ 
+-    llama_sampler_apply(chain, &cur_p);
++    for (int i = 0; i < llama_sampler_chain_n(chain); ++i) {
++        llama_sampler_apply(llama_sampler_chain_get(chain, i), &cur_p);
++    }
+ 
+     GGML_ASSERT(cur_p.selected != -1 && "no selected token during sampling - check your sampling configuration");
+ 
+diff --git a/tests/test-tool-sampling.cpp b/tests/test-tool-sampling.cpp
+index dfe3ad9c6..906259fd0 100644
+--- a/tests/test-tool-sampling.cpp
++++ b/tests/test-tool-sampling.cpp
+@@ -1,11 +1,13 @@
+-// Backend sampling keeps the raw logits of an output readable: the CPU samples from them when it can not use the token of
+-// the backend. A draft context that shares the compute buffers runs before the target samples, so raw logits that stay in
+-// those buffers are overwritten.
++// A request with tools has a lazy grammar and a reasoning budget sampler. The sampler chain stays on the backend for it:
++// every token must be the one that the CPU picks from the raw logits with the same seed. The runs below verify drafts, so
++// that the grammar triggers and the budget starts to force inside a batch, and a draft context that shares the compute
++// buffers runs before the target samples, so that raw logits that stay in those buffers are overwritten.
+ 
+ #include "common.h"
+ #include "ggml-cpp.h"
+ #include "gguf.h"
+ #include "llama-cpp.h"
++#include "sampling.h"
+ 
+ #include <algorithm>
+ #include <cstdio>
+@@ -20,6 +22,7 @@
+ 
+ static const int n_vocab = 256;
+ static const int n_draft = 3;
++static const int n_gen   = 96;
+ 
+ static void set_tensor_data(ggml_tensor * tensor, void * /*userdata*/) {
+     std::mt19937 gen(std::hash<std::string>{}(tensor->name));
+@@ -144,6 +147,210 @@ static void test_raw_logits(llama_model * model) {
+     printf("raw logits: OK\n");
+ }
+ 
++// thinking first (the template opened it), at most 12 tokens of it, then text until a tool call starts with a token of
++// 20..2f, then decimal digits only: about 2 of 3 tokens do not fit
++static common_params_sampling tool_params(const llama_vocab * vocab) {
++    common_params_sampling sp;
++    sp.grammar      = { COMMON_GRAMMAR_TYPE_TOOL_CALLS, "root ::= \"2\" [0-9a-f] [0-9]+" };
++    sp.grammar_lazy = true;
++    for (llama_token t = 0x20; t < 0x30; ++t) {
++        common_grammar_trigger trigger;
++        trigger.type  = COMMON_GRAMMAR_TRIGGER_TYPE_TOKEN;
++        trigger.token = t;
++        sp.grammar_triggers.push_back(trigger);
++    }
++    sp.generation_prompt       = "think";
++    sp.reasoning_budget_start  = common_tokenize(vocab, sp.generation_prompt, false, true);
++    sp.reasoning_budget_end    = { { 0x40 }, { 0x41 }, { 0x42 }, { 0x43 } };
++    sp.reasoning_budget_forced = { 0xa0, 0xa1, 0x40 };
++    sp.reasoning_budget_tokens = 12;
++    return sp;
++}
++
++struct run_stats {
++    int n_tokens      = 0;
++    int n_accepted    = 0;
++    int n_trigger_mid = 0; // the grammar triggered, and a later row of the same batch was sampled
++    int n_force_mid   = 0; // the budget started to force, not at the first row of a batch
++    int n_outside     = 0; // tokens that were not a candidate of the backend: taken from the raw logits
++};
++
++static bool is_candidate(llama_context * ctx, int idx, llama_token id) {
++    const float *       logits = llama_get_sampled_logits_ith(ctx, idx);
++    const llama_token * ids    = llama_get_sampled_candidates_ith(ctx, idx);
++    for (uint32_t i = 0; i < llama_get_sampled_logits_count_ith(ctx, idx); ++i) {
++        if (ids[i] == id && logits[i] != -INFINITY) {
++            return true;
++        }
++    }
++    return false;
++}
++
++static void run(llama_context * ctx_cpu, llama_context * ctx_bs, llama_context * ctx_dft,
++        const common_params_sampling & sp, bool rejection, run_stats & stats) {
++    const llama_model * model = llama_get_model(ctx_cpu);
++
++    const llama_tokens prompt = { 1, 2, 3 };
++
++    auto params_cpu = sp;
++    auto params_bs  = sp;
++    params_bs.backend_sampling = true;
++    common_sampler_ptr smpl_cpu(common_sampler_init(model, params_cpu));
++    common_sampler_ptr smpl_bs (common_sampler_init(model, params_bs));
++    assert(params_bs.backend_sampling && "tools must not turn backend sampling off");
++    assert(llama_set_sampler(ctx_bs, 0, common_sampler_get(smpl_bs.get())));
++
++    // decode on both, run the draft context, then sample
++    const auto step = [&](const llama_tokens & tokens, int pos, int n_outputs, const llama_tokens & draft,
++            const std::vector<std::vector<llama_token_data>> & draft_q) {
++        decode(ctx_cpu, tokens, pos, n_outputs);
++        decode(ctx_bs,  tokens, pos, n_outputs);
++
++        llama_memory_clear(llama_get_memory(ctx_dft), true);
++        decode(ctx_dft, { 7, 8, 9, 10 }, 0, 1);
++        assert(is_candidate(ctx_dft, 3, llama_get_sampled_candidates_ith(ctx_dft, 3)[0]));
++
++        std::vector<int> idxs;
++        for (int i = 0; i < n_outputs; ++i) {
++            idxs.push_back(tokens.size() - n_outputs + i);
++        }
++
++        const bool forced = common_sampler_reasoning_budget_hit(smpl_bs.get());
++
++        const auto sample = [&](common_sampler * smpl, llama_context * ctx) {
++            return rejection && !draft.empty() ?
++                common_sampler_sample_and_accept_n_rejection(smpl, ctx, idxs, draft, draft_q) :
++                common_sampler_sample_and_accept_n(smpl, ctx, idxs, draft);
++        };
++        const llama_tokens ids_cpu = sample(smpl_cpu.get(), ctx_cpu);
++        const llama_tokens ids_bs  = sample(smpl_bs.get(),  ctx_bs);
++        assert(ids_cpu == ids_bs);
++
++        for (int idx : idxs) {
++            const float * row_cpu = llama_get_logits_ith(ctx_cpu, idx);
++            const float * row_bs  = llama_get_logits_ith(ctx_bs,  idx);
++            assert(row_cpu && row_bs && memcmp(row_cpu, row_bs, n_vocab*sizeof(float)) == 0);
++        }
++
++        stats.n_tokens   += ids_bs.size();
++        stats.n_accepted += ids_bs.size() - 1;
++        for (size_t i = 0; i < ids_bs.size(); ++i) {
++            stats.n_outside += !is_candidate(ctx_bs, idxs[i], ids_bs[i]);
++        }
++        if (!forced && common_sampler_reasoning_budget_hit(smpl_bs.get())) {
++            stats.n_force_mid += ids_bs[0] != sp.reasoning_budget_forced[0];
++        }
++        return ids_bs;
++    };
++
++    std::mt19937 rng(sp.seed);
++
++    llama_memory_clear(llama_get_memory(ctx_cpu), true);
++    llama_memory_clear(llama_get_memory(ctx_bs),  true);
++
++    llama_tokens out  = step(prompt, 0, 1, {}, {});
++    bool         tool = false;
++
++    while ((int) out.size() < n_gen) {
++        const int n_past = prompt.size() + out.size() - 1;
++
++        // draft what a copy of the CPU sampler picks, sometimes another token
++        // the low probability makes acceptance by rejection likely too
++        llama_tokens draft;
++        std::vector<std::vector<llama_token_data>> draft_q;
++        common_sampler_ptr smpl_dft(common_sampler_clone(smpl_cpu.get()));
++        for (llama_token id = out.back(); (int) draft.size() < n_draft; ) {
++            decode(ctx_cpu, { id }, n_past + draft.size(), 1);
++            id = common_sampler_sample(smpl_dft.get(), ctx_cpu, -1);
++            common_sampler_accept(smpl_dft.get(), id, true);
++            draft.push_back(rng() % 6 == 0 ? rng() % n_vocab : id);
++            draft_q.push_back({ { draft.back(), 0.0f, 0.05f }, { (draft.back() + 1) % n_vocab, 0.0f, 0.95f } });
++        }
++        llama_memory_seq_rm(llama_get_memory(ctx_cpu), 0, n_past, -1);
++
++        llama_tokens tokens = { out.back() };
++        tokens.insert(tokens.end(), draft.begin(), draft.end());
++
++        const llama_tokens ids = step(tokens, n_past, n_draft + 1, draft, draft_q);
++
++        // the thought is over when an end token was sampled, then the first trigger token starts the tool call
++        for (size_t i = 0; i < ids.size() && !tool; ++i) {
++            const auto is_end = [](llama_token t) { return t >= 0x40 && t < 0x44; };
++            const bool done   = std::any_of(out.begin(), out.end(), is_end) || std::any_of(ids.begin(), ids.begin() + i, is_end);
++            tool = done && ids[i] >= 0x20 && ids[i] < 0x30;
++            stats.n_trigger_mid += tool && i + 1 < ids.size();
++        }
++
++        out.insert(out.end(), ids.begin(), ids.end());
++
++        for (llama_context * ctx : { ctx_cpu, ctx_bs }) {
++            llama_memory_seq_rm(llama_get_memory(ctx), 0, prompt.size() + out.size() - 1, -1);
++        }
++    }
++
++    // an exhausted budget must have forced the end of the thought
++    if (common_sampler_reasoning_budget_hit(smpl_bs.get())) {
++        const auto & forced = sp.reasoning_budget_forced;
++        assert(std::search(out.begin(), out.end(), forced.begin(), forced.end()) != out.end());
++    }
++
++    llama_set_sampler(ctx_bs, 0, nullptr);
++}
++
++static void test_tools(llama_model * model) {
++    struct {
++        const char * name;
++        std::vector<common_sampler_type> samplers;
++        float temp;
++    } chains[] = {
++        { "top-k, top-p, temp 1", { COMMON_SAMPLER_TYPE_TOP_K, COMMON_SAMPLER_TYPE_TOP_P, COMMON_SAMPLER_TYPE_TEMPERATURE }, 1.0f },
++        { "top-k, top-p, temp",   { COMMON_SAMPLER_TYPE_TOP_K, COMMON_SAMPLER_TYPE_TOP_P, COMMON_SAMPLER_TYPE_TEMPERATURE }, 0.6f },
++        { "min-p",                { COMMON_SAMPLER_TYPE_MIN_P, COMMON_SAMPLER_TYPE_TEMPERATURE },                            1.0f },
++        { "greedy",               { COMMON_SAMPLER_TYPE_TOP_K, COMMON_SAMPLER_TYPE_TEMPERATURE },                            0.0f },
++        // top-n-sigma has no backend version: it and the samplers after it run on the CPU
++        { "CPU suffix",           { COMMON_SAMPLER_TYPE_TOP_K, COMMON_SAMPLER_TYPE_TOP_N_SIGMA, COMMON_SAMPLER_TYPE_TEMPERATURE }, 1.0f },
++    };
++
++    // with ubatches of 2 tokens the outputs of a verify batch come from two graphs
++    for (uint32_t n_ubatch : { 512, 2 }) {
++        llama_context_ptr ctx_cpu = make_context(model, n_ubatch, 1);
++        llama_context_ptr ctx_bs  = make_context(model, n_ubatch, 1);
++        llama_context_ptr ctx_dft = make_context(model, 512, 1, ctx_bs.get());
++
++        const llama_sampler_ptr chain_dft = make_top_k(40);
++        assert(llama_set_sampler(ctx_dft.get(), 0, chain_dft.get()));
++
++        for (const auto & chain : chains) {
++            for (bool rejection : { false, true }) {
++                if (rejection && chain.temp == 0.0f) {
++                    continue; // a greedy request is verified by matching
++                }
++                run_stats stats;
++                for (uint32_t seed = 1; seed <= 24; ++seed) {
++                    common_params_sampling sp = tool_params(llama_model_get_vocab(model));
++                    sp.samplers    = chain.samplers;
++                    sp.temp        = chain.temp;
++                    sp.top_k       = 20;
++                    sp.top_p       = 0.95f;
++                    sp.min_p       = 0.05f;
++                    sp.top_n_sigma = 2.0f;
++                    sp.seed        = seed;
++                    run(ctx_cpu.get(), ctx_bs.get(), ctx_dft.get(), sp, rejection, stats);
++                }
++                printf("ubatch %3u, %-20s %s: %d tokens, %d accepted, trigger inside a batch %d, forcing inside a batch %d, from the raw logits %d\n",
++                        n_ubatch, chain.name, rejection ? "rejection" : "matching ", stats.n_tokens, stats.n_accepted,
++                        stats.n_trigger_mid, stats.n_force_mid, stats.n_outside);
++
++                // the runs must have hit the hard cases (a greedy run is the same for every seed)
++                assert(stats.n_accepted > 0 && stats.n_outside > 0);
++                assert(chain.temp == 0.0f || (stats.n_trigger_mid > 0 && stats.n_force_mid > 0));
++            }
++        }
++
++        llama_set_sampler(ctx_dft.get(), 0, nullptr);
++    }
++}
++
+ static bool shared_compute_buffers = false;
+ 
+ static void detect_shared_compute_buffers(ggml_log_level /*level*/, const char * text, void * /*user_data*/) {
+@@ -160,6 +367,8 @@ int main() {
+     test_raw_logits(model.get());
+     assert(shared_compute_buffers);
+ 
++    test_tools(model.get());
++
+     llama_backend_free();
+     return 0;
+ }

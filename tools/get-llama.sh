@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Fetch llama.cpp, apply the server patches in patches/, the core CPU speed
-# patches in patches/cpu/core/ and the optional sets that CPU_OPTIONAL names,
-# and build llama-server.
+# patches in patches/cpu/core/ and every optional set in patches/cpu/optional/,
+# and build llama-server. koishi builds it this way too.
 #
 #   tools/get-llama.sh                 clone, patch, build
-#   CPU_OPTIONAL="I1 Q1" tools/...     also the optional CPU sets I1 and Q1
+#   CPU_OPTIONAL="I1 Q1" tools/...     only the optional CPU sets I1 and Q1
+#   CPU_OPTIONAL= tools/...            no optional set
 #   BUILD=0 tools/get-llama.sh         clone and patch, stop before cmake
 #   LLAMA_REF=<commit> tools/...       another upstream commit than the pin
 #   LLAMA_REF= tools/get-llama.sh      keep the commit the checkout is on
@@ -75,14 +76,14 @@ shopt -u nullglob
 
 # The optional sets in name order, whatever order CPU_OPTIONAL gives:
 # export-cpu-patches.sh checks every combination in that order.
-read -ra wanted <<<"${CPU_OPTIONAL:-}"
-optional_sets=()
-(( ${#wanted[@]} == 0 )) || mapfile -t optional_sets < <(printf '%s\n' "${wanted[@]}" | sort -u)
 shopt -s nullglob
 known_sets=("$ROOT"/patches/cpu/optional/*/)
 shopt -u nullglob
 known_sets=("${known_sets[@]%/}")
 known_sets=("${known_sets[@]##*/}")
+read -ra wanted <<<"${CPU_OPTIONAL-${known_sets[*]}}"
+optional_sets=()
+(( ${#wanted[@]} == 0 )) || mapfile -t optional_sets < <(printf '%s\n' "${wanted[@]}" | sort -u)
 for set in "${optional_sets[@]}"; do
   compgen -G "$ROOT/patches/cpu/optional/$set/*.patch" >/dev/null ||
     die "expected an optional CPU set in CPU_OPTIONAL, got $set. patches/cpu/optional/ holds: ${known_sets[*]:-none}"

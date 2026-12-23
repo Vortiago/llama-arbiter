@@ -64,7 +64,12 @@ fi
 # a port something else holds.
 if ! restart_backend "$name" "$port" "$script" "${env[@]}"; then
   echo "$name did not come up. See $RUN/$name.log" >&2
-  echo "it is back in service and down: its turns get a 503" >&2
+  if [[ ${KEEP_DRAINED:-0} == 1 ]]; then
+    keep=1
+    echo "it is still drained: its turns wait. Start it, or resume it yourself" >&2
+  else
+    echo "it is back in service and down: its turns get a 503" >&2
+  fi
   exit 1
 fi
 

@@ -1,0 +1,383 @@
+From dece4b5fe68e3b4ee27ce3e34d3ee1be462f753a Mon Sep 17 00:00:00 2001
+From: Vortiago <atle@havso.net>
+Date: Tue, 22 Dec 2026 23:18:11 +0100
+Subject: [PATCH] ggml-cpu: a run of element-wise F32 ops is one pass
+
+Nano's expert activation is five ops (scale, tanh, scale, relu, sqr),
+each a pass over the tensor with a barrier after it. A run of SCALE, SQR,
+TANH, SIGMOID and RELU nodes, where each node is the only reader of the
+one before it, is now computed as one op: each thread takes blocks of 512
+values and puts each block through every op of the run. One barrier in
+place of five, and the data comes to the core once.
+
+The kernels and the scalar tails are those of the ops one by one, so the
+result is bit-exact. A run does not start where its last node is partly
+over its input. use_ref and GGML_CPU_DISABLE_FUSION=1 keep the ops apart.
+
+Activation alone, 36 threads on 2x Xeon Gold 6150, --numa distribute, us
+a layer (tanhf; vector tanh; vector tanh in one pass):
+   10 rows of 4096:   125;   27;    9
+   30 rows of 4096:   131;   32;   14
+  170 rows of 4096:   620-753; 115-120; 71-79
+ 5120 rows of 4096: 18200-19000; 7700-7900; 3100-3200
+
+test-cpu-elementwise-run fails before this change ("not computed in one
+pass"): it compares each run of three of the ops, and the expert
+activation at 1, 3 and 17 tokens, with the ops one by one.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01NqzAHK84KvA1sCn6cW48Vk
+---
+ ggml/src/ggml-cpu/ggml-cpu.c       |  30 ++++-
+ ggml/src/ggml-cpu/unary-ops.cpp    |  75 +++++++++++++
+ ggml/src/ggml-cpu/unary-ops.h      |   7 ++
+ tests/CMakeLists.txt               |   1 +
+ tests/test-cpu-elementwise-run.cpp | 171 +++++++++++++++++++++++++++++
+ 5 files changed, 283 insertions(+), 1 deletion(-)
+ create mode 100644 tests/test-cpu-elementwise-run.cpp
+
+diff --git a/ggml/src/ggml-cpu/ggml-cpu.c b/ggml/src/ggml-cpu/ggml-cpu.c
+index 9c99cfe64..2b860d513 100644
+--- a/ggml/src/ggml-cpu/ggml-cpu.c
++++ b/ggml/src/ggml-cpu/ggml-cpu.c
+@@ -4212,6 +4212,28 @@ static bool ggml_cpu_match_moe_weighted_reduction(
+     return true;
+ }
+ 
++// The number of nodes from node_n on that ggml_compute_forward_elementwise_run can compute in one pass, or 1
++static int ggml_cpu_elementwise_run_length(const struct ggml_cgraph * cgraph, int node_n) {
++    const struct ggml_tensor * first = cgraph->nodes[node_n];
++    if (!ggml_cpu_is_elementwise_f32(first)) {
++        return 1;
++    }
++
++    int n = 1;
++    for (; node_n + n < cgraph->n_nodes; n++) {
++        const struct ggml_tensor * node = cgraph->nodes[node_n + n];
++        if (node->src[0] != cgraph->nodes[node_n + n - 1] || !(node->flags & GGML_TENSOR_FLAG_COMPUTE) ||
++                !ggml_node_has_n_uses(cgraph, node_n + n - 1, 1) || !ggml_cpu_is_elementwise_f32(node)) {
++            break;
++        }
++    }
++
++    // the allocator can place the last node partly over the input, which the first op was the last to read
++    const struct ggml_tensor * src = first->src[0];
++    const struct ggml_tensor * dst = cgraph->nodes[node_n + n - 1];
++    return dst->data == src->data || !ggml_cpu_ranges_overlap(dst, src) ? n : 1;
++}
++
+ // Try to fuse the current node with subsequent nodes for better performance.
+ // Returns the number of nodes skipped by fusion (>=1), or 0 if no fusion was applied.
+ static bool ggml_cpu_disable_fusion = false;  // initialized once in ggml_cpu_init(), read-only afterwards
+@@ -4264,6 +4286,12 @@ static int ggml_cpu_try_fuse_ops(
+         }
+     }
+ 
++    const int n_run = ggml_cpu_elementwise_run_length(cgraph, node_n);
++    if (n_run > 1) {
++        ggml_compute_forward_elementwise_run(params, cgraph->nodes + node_n, n_run);
++        return n_run - 1;
++    }
++
+     return 0;
+ }
+ 
+@@ -4353,7 +4381,7 @@ static int ggml_cpu_serial_fusion_span(const struct ggml_cgraph * cgraph, int no
+         struct ggml_cpu_moe_weighted_reduction_match match;
+         return ggml_cpu_match_moe_weighted_reduction(cgraph, node_n, cplan, &match) ? match.node_count : 1;
+     }
+-    return 1;
++    return ggml_cpu_elementwise_run_length(cgraph, node_n);
+ }
+ 
+ // Every thread evaluates this for every node, so all threads agree on where the barriers are.
+diff --git a/ggml/src/ggml-cpu/unary-ops.cpp b/ggml/src/ggml-cpu/unary-ops.cpp
+index 2dc91955d..4f227130d 100644
+--- a/ggml/src/ggml-cpu/unary-ops.cpp
++++ b/ggml/src/ggml-cpu/unary-ops.cpp
+@@ -364,3 +364,78 @@ void ggml_compute_forward_xielu(const ggml_compute_params * params, ggml_tensor
+ 
+     unary_op_functor(params, dst, xielu_op_params);
+ }
++
++// The row kernels of the element-wise f32 ops, the same ones that the ops use one by one
++using elementwise_row_fn = void (*)(int n, float * y, const float * x, const ggml_tensor * node);
++
++static void row_scale(int n, float * y, const float * x, const ggml_tensor * node) {
++    const float s = ggml_get_op_params_f32(node, 0);
++    const float b = ggml_get_op_params_f32(node, 1);
++    if (b != 0.0f) {
++        ggml_vec_mad1_f32(n, y, x, s, b);
++        return;
++    }
++    for (int i = 0; i < n; i++) {
++        y[i] = x[i]*s;
++    }
++}
++
++template <float (*op)(float)>
++static void row_op(int n, float * y, const float * x, const ggml_tensor *) {
++    vec_unary_op<op>(n, y, x);
++}
++
++template <void (*vec)(int, float *, const float *)>
++static void row_vec(int n, float * y, const float * x, const ggml_tensor *) {
++    vec(n, y, x);
++}
++
++static elementwise_row_fn get_elementwise_row_fn(const ggml_tensor * node) {
++    switch (node->op) {
++        case GGML_OP_SCALE: return row_scale;
++        case GGML_OP_SQR:   return row_op<op_sqr>;
++        case GGML_OP_UNARY:
++            switch (ggml_get_unary_op(node)) {
++                case GGML_UNARY_OP_TANH:    return row_vec<ggml_vec_tanh_f32>;
++                case GGML_UNARY_OP_SIGMOID: return row_vec<ggml_vec_sigmoid_f32>;
++                case GGML_UNARY_OP_RELU:    return row_op<op_relu>;
++                default:                    return nullptr;
++            }
++        default: return nullptr;
++    }
++}
++
++bool ggml_cpu_is_elementwise_f32(const ggml_tensor * node) {
++    return get_elementwise_row_fn(node) != nullptr &&
++        node->type == GGML_TYPE_F32 && ggml_is_contiguous(node) &&
++        node->src[0]->type == GGML_TYPE_F32 && ggml_is_contiguous(node->src[0]);
++}
++
++void ggml_compute_forward_elementwise_run(const ggml_compute_params * params, ggml_tensor * const * nodes, int n_nodes) {
++    const ggml_tensor * src = nodes[0]->src[0];
++    ggml_tensor       * dst = nodes[n_nodes - 1];
++
++    // A block fits in L1. It is a multiple of the SIMD steps, so a kernel meets the same scalar tail of
++    // each row as in the ops one by one.
++    const int64_t block = 512;
++
++    const int64_t ne0            = dst->ne[0];
++    const int64_t blocks_per_row = (ne0 + block - 1)/block;
++    const int64_t n_blocks       = blocks_per_row*ggml_nrows(dst);
++
++    const int64_t ib0 = n_blocks*params->ith/params->nth;
++    const int64_t ib1 = n_blocks*(params->ith + 1)/params->nth;
++
++    for (int64_t ib = ib0; ib < ib1; ib++) {
++        const int64_t i0 = (ib % blocks_per_row)*block;
++        const int64_t i  = (ib / blocks_per_row)*ne0 + i0;
++        const int     n  = (int) MIN(block, ne0 - i0);
++
++        float       * y = (float *) dst->data + i;
++        const float * x = (const float *) src->data + i;
++        for (int k = 0; k < n_nodes; k++) {
++            get_elementwise_row_fn(nodes[k])(n, y, x, nodes[k]);
++            x = y;
++        }
++    }
++}
+diff --git a/ggml/src/ggml-cpu/unary-ops.h b/ggml/src/ggml-cpu/unary-ops.h
+index bcad5a3af..2a48d2847 100644
+--- a/ggml/src/ggml-cpu/unary-ops.h
++++ b/ggml/src/ggml-cpu/unary-ops.h
+@@ -30,6 +30,13 @@ void ggml_compute_forward_round(const struct ggml_compute_params * params, struc
+ void ggml_compute_forward_trunc(const struct ggml_compute_params * params, struct ggml_tensor * dst);
+ void ggml_compute_forward_xielu(const struct ggml_compute_params * params, struct ggml_tensor * dst);
+ 
++// true for an op that ggml_compute_forward_elementwise_run can compute
++bool ggml_cpu_is_elementwise_f32(const struct ggml_tensor * node);
++
++// nodes[0], ..., nodes[n_nodes - 1], where each node is the only reader of the one before it, in one pass.
++// Writes only the last node, whose data must be that of nodes[0]->src[0] or not overlap it.
++void ggml_compute_forward_elementwise_run(const struct ggml_compute_params * params, struct ggml_tensor * const * nodes, int n_nodes);
++
+ #ifdef __cplusplus
+ }
+ #endif
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+index ead3f106e..d7df6c7bc 100644
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -194,6 +194,7 @@ if (NOT WIN32 OR NOT BUILD_SHARED_LIBS)
+     llama_build_and_test(test-moe-split.cpp  LABEL behavior)
+     llama_build_and_test(test-cpu-moe-ffn.cpp  LABEL behavior)
+     llama_build_and_test(test-cpu-tanh.cpp  LABEL behavior)
++    llama_build_and_test(test-cpu-elementwise-run.cpp  LABEL behavior)
+     llama_build_and_test(test-repack-numa.cpp  LABEL behavior)
+     llama_build_and_test(test-repack-mmid-mxfp4.cpp  LABEL behavior)
+     llama_build_and_test(test-kv-cache.cpp LABEL behavior)
+diff --git a/tests/test-cpu-elementwise-run.cpp b/tests/test-cpu-elementwise-run.cpp
+new file mode 100644
+index 000000000..165b7ac29
+--- /dev/null
++++ b/tests/test-cpu-elementwise-run.cpp
+@@ -0,0 +1,171 @@
++// A run of element-wise f32 ops on the CPU backend, each the only reader of the one before it, is
++// computed in one pass, and gives the bits of the same ops computed one by one.
++#include "ggml.h"
++#include "ggml-cpu.h"
++
++#include <cmath>
++#include <cstdint>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <limits>
++#include <random>
++#include <string>
++#include <vector>
++
++#define CHECK(c) do { if (!(c)) { fprintf(stderr, "%s:%d: CHECK(%s) failed\n", __FILE__, __LINE__, #c); exit(1); } } while (0)
++
++enum step { SCALE, UNSCALE, SCALE_BIAS, TANH, SIGMOID, RELU, SQR, N_STEPS };
++
++static ggml_tensor * apply(ggml_context * ctx, ggml_tensor * x, step s) {
++    switch (s) {
++        case SCALE:      return ggml_scale(ctx, x, 1.0f/16.0f);
++        case UNSCALE:    return ggml_scale(ctx, x, 13.7f);
++        case SCALE_BIAS: return ggml_scale_bias(ctx, x, 0.3f, -0.1f);
++        case TANH:       return ggml_tanh(ctx, x);
++        case SIGMOID:    return ggml_sigmoid(ctx, x);
++        case RELU:       return ggml_relu(ctx, x);
++        case SQR:        return ggml_sqr(ctx, x);
++        case N_STEPS:    break;
++    }
++    abort();
++}
++
++static void fill(ggml_tensor * x, uint32_t seed) {
++    std::mt19937 rng(seed);
++    std::normal_distribution<float> d(0.0f, 40.0f);
++    float * p = (float *) x->data;
++    for (int64_t i = 0; i < ggml_nelements(x); i++) {
++        p[i] = d(rng);
++    }
++    const float special[] = { 0.0f, -0.0f, 1e-42f, -1e-42f, 144.17f, -144.17f, 1e30f, -1e30f, INFINITY, -INFINITY, std::numeric_limits<float>::quiet_NaN() };
++    for (float s : special) {
++        p[rng() % ggml_nelements(x)] = s;
++    }
++}
++
++struct shape { int64_t ne[3]; };
++
++enum layout { SEPARATE, SHARED, OVERLAP };
++
++// The last node of the run. one_by_one marks every node as an output, so none can be skipped.
++// layout: each node in its own memory, all nodes in the memory of x, or the last node partly over x.
++// n_skipped counts the nodes before the last whose memory was not written.
++static std::vector<float> run(const std::vector<step> & steps, shape s, int n_threads, bool one_by_one, layout lay, int * n_skipped) {
++    const int64_t n = s.ne[0]*s.ne[1]*s.ne[2];
++    ggml_init_params ip = { (steps.size() + 3)*(n*sizeof(float) + 1024) + (size_t(2) << 20), nullptr, false };
++    ggml_context * ctx = ggml_init(ip);
++    CHECK(ctx);
++    const int64_t shift = lay == OVERLAP ? 4 : 0;
++    ggml_tensor * mem = ggml_new_tensor_1d(ctx, GGML_TYPE_F32, n + shift);
++    ggml_tensor * x = ggml_new_tensor_3d(ctx, GGML_TYPE_F32, s.ne[0], s.ne[1], s.ne[2]);
++    x->data = mem->data;
++    fill(x, 7);
++
++    std::vector<ggml_tensor *> nodes;
++    ggml_tensor * cur = x;
++    for (step st : steps) {
++        cur = apply(ctx, cur, st);
++        if (lay == SHARED) {
++            cur->data = x->data;
++        } else {
++            memset(cur->data, 0xA5, ggml_nbytes(cur));
++        }
++        if (one_by_one) {
++            ggml_set_output(cur);
++        }
++        nodes.push_back(cur);
++    }
++    if (lay == OVERLAP) {
++        cur->data = (float *) mem->data + shift;
++    }
++
++    ggml_cgraph * gf = ggml_new_graph(ctx);
++    // the element-wise ops alone would run on one thread, an ADD brings in the others
++    ggml_tensor * one = ggml_new_tensor_1d(ctx, GGML_TYPE_F32, 1);
++    ggml_build_forward_expand(gf, ggml_add(ctx, one, one));
++    ggml_build_forward_expand(gf, cur);
++    CHECK(ggml_graph_n_nodes(gf) == (int) steps.size() + 1);
++    CHECK(ggml_graph_plan(gf, n_threads, nullptr).n_threads == n_threads);
++    CHECK(ggml_graph_compute_with_ctx(ctx, gf, n_threads) == GGML_STATUS_SUCCESS);
++
++    int skipped = 0;
++    for (size_t i = 0; i + 1 < nodes.size() && lay != SHARED; i++) {
++        bool untouched = true;
++        for (size_t b = 0; b < ggml_nbytes(nodes[i]) && untouched; b++) {
++            untouched = ((const uint8_t *) nodes[i]->data)[b] == 0xA5;
++        }
++        skipped += untouched;
++    }
++    if (n_skipped) {
++        *n_skipped = skipped;
++    }
++    std::vector<float> out((const float *) cur->data, (const float *) cur->data + n);
++    ggml_free(ctx);
++    return out;
++}
++
++static std::string name(const std::vector<step> & steps, shape s, int n_threads) {
++    static const char * names[N_STEPS] = { "scale", "unscale", "scale_bias", "tanh", "sigmoid", "relu", "sqr" };
++    std::string r;
++    for (step st : steps) {
++        r += std::string(names[st]) + " ";
++    }
++    return r + std::to_string(s.ne[0]) + "x" + std::to_string(s.ne[1]) + "x" + std::to_string(s.ne[2]) + ", " + std::to_string(n_threads) + " threads";
++}
++
++static int check_run(const std::vector<step> & steps, shape s, int n_threads) {
++    int skipped_ref, skipped_run, skipped_overlap;
++    const std::vector<float> ref     = run(steps, s, n_threads, true,  SEPARATE, &skipped_ref);
++    const std::vector<float> one     = run(steps, s, n_threads, false, SEPARATE, &skipped_run);
++    const std::vector<float> shared  = run(steps, s, n_threads, false, SHARED,   nullptr);
++    const std::vector<float> overlap = run(steps, s, n_threads, false, OVERLAP,  &skipped_overlap);
++    const size_t nb = ref.size()*sizeof(float);
++    int n_fail = 0;
++    const auto expect = [&](bool ok, const char * what) {
++        if (!ok) {
++            fprintf(stderr, "%s: %s\n", name(steps, s, n_threads).c_str(), what);
++            n_fail++;
++        }
++    };
++    CHECK(skipped_ref == 0);
++    expect(skipped_run == (int) steps.size() - 1, "not computed in one pass");
++    // the last node is over the input of the first, so the pass can only start at the second
++    expect(skipped_overlap == (int) steps.size() - 2, "the first op is not computed on its own before a write over its input");
++    expect(memcmp(one.data(),     ref.data(), nb) == 0, "one pass differs from the ops one by one");
++    expect(memcmp(shared.data(),  ref.data(), nb) == 0, "one pass in place differs from the ops one by one");
++    expect(memcmp(overlap.data(), ref.data(), nb) == 0, "the overlapping layout differs from the ops one by one");
++    return n_fail;
++}
++
++int main() {
++    int n_fail = 0;
++    // squared ReLU under a soft clamp, as build_relu_clamp and build_moe_ffn emit it: 1, 3 and 17 tokens of 10 experts
++    const std::vector<step> relu_clamp_sqr = { SCALE, TANH, UNSCALE, RELU, SQR };
++    for (int n_tok : { 1, 3, 17 }) {
++        for (int n_threads : { 1, 5, 13 }) {
++            n_fail += check_run(relu_clamp_sqr, { { 4096, 10, n_tok } }, n_threads);
++        }
++    }
++    // row sizes around the block and the SIMD width, and sizes that run on one thread
++    for (int64_t ne0 : { 1, 15, 33, 511, 512, 513, 1100 }) {
++        for (int n_threads : { 1, 4 }) {
++            n_fail += check_run(relu_clamp_sqr, { { ne0, 5, 3 } }, n_threads);
++            n_fail += check_run(relu_clamp_sqr, { { ne0, 40, 3 } }, n_threads);
++        }
++    }
++    // rows of more than one block with a scalar tail, which the SIMD sigmoid rounds in another way
++    for (int a = 0; a < N_STEPS; a++) {
++        for (int b = 0; b < N_STEPS; b++) {
++            for (int c = 0; c < N_STEPS; c++) {
++                n_fail += check_run({ (step) a, (step) b, (step) c }, { { 1055, 4, 5 } }, 3);
++            }
++        }
++    }
++    if (n_fail) {
++        fprintf(stderr, "test-cpu-elementwise-run: %d checks failed\n", n_fail);
++        return 1;
++    }
++    printf("test-cpu-elementwise-run: OK\n");
++    return 0;
++}

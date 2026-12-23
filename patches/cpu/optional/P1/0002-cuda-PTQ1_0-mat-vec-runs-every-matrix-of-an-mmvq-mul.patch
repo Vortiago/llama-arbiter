@@ -1,4 +1,4 @@
-From f01613710e05ac11a51286020fd28ddb87aa62d0 Mon Sep 17 00:00:00 2001
+From 51b920e10fe443d1a8116d4c9e26bf6a0ffcefb2 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Sat, 12 Dec 2026 00:02:17 +0100
 Subject: [PATCH] cuda: PTQ1_0 mat-vec runs every matrix of an mmvq multi group
@@ -50,10 +50,10 @@ index c6335892f..f33e88f16 100644
          }
  #endif // !defined(GGML_USE_HIP)
 diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
-index fae138d08..7e5fd91b4 100644
+index 790bddf0a..85818926f 100644
 --- a/tests/test-backend-ops.cpp
 +++ b/tests/test-backend-ops.cpp
-@@ -16406,7 +16406,7 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+@@ -16447,7 +16447,7 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
              test_cases.emplace_back(new test_mul_mat(type, GGML_TYPE_F32, 64,  n, 256,  {2, 1}, {1, 1}));
          }
      }

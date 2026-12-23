@@ -1,4 +1,4 @@
-From dbe1fab3ea0edd1c2ef04c3a22248bf80e11ac2f Mon Sep 17 00:00:00 2001
+From a1bf74bd8deb544376df91549fcc230515bcf641 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Thu, 17 Dec 2026 00:53:17 +0100
 Subject: [PATCH] CUDA: run two MMVF products of one activation as one launch
@@ -26,7 +26,7 @@ Claude-Session: https://claude.ai/code/session_01NqzAHJXsGE4PcbK3NPrPXL
  4 files changed, 158 insertions(+)
 
 diff --git a/ggml/src/ggml-cuda/fusion.cu b/ggml/src/ggml-cuda/fusion.cu
-index 91f8e1de4..c38b22a6f 100644
+index ca262f661..675fce30e 100644
 --- a/ggml/src/ggml-cuda/fusion.cu
 +++ b/ggml/src/ggml-cuda/fusion.cu
 @@ -215,6 +215,23 @@ static bool ggml_cuda_mul_mat_joins_mmvq(const ggml_tensor * first, const ggml_t
@@ -158,10 +158,10 @@ index 9bb394b78..0ed5283be 100644
      ggml_backend_cuda_context & ctx,
      const ggml_tensor * src0, const ggml_tensor * src1, ggml_tensor * dst, const char * src0_dd_i, const float * src1_ddf_i,
 diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
-index 8d9985816..634182384 100644
+index a2339715b..91eee2739 100644
 --- a/tests/test-backend-ops.cpp
 +++ b/tests/test-backend-ops.cpp
-@@ -7495,6 +7495,63 @@ struct test_mul_mat_hadamard_signed : public test_case {
+@@ -7510,6 +7510,63 @@ struct test_mul_mat_hadamard_signed : public test_case {
      }
  };
  
@@ -225,7 +225,7 @@ index 8d9985816..634182384 100644
  // FP4 W4A8 path (GGML_PREC_Q8 on src1 disallows 4-bit activations), or with prec = GGML_PREC_Q4 the W4A4 path requested by the graph
  struct test_mul_mat_w4a8 : public test_mul_mat {
      const ggml_prec prec;
-@@ -15643,6 +15700,15 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+@@ -15684,6 +15741,15 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
      }
      test_cases.emplace_back(new test_mul_mat_hadamard_signed(768, 256, 3));
      test_cases.emplace_back(new test_mul_mat_hadamard_signed(8192, 4096, 2));

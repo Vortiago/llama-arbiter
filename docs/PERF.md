@@ -24,10 +24,9 @@ and measure each one. Check upstream for work that overlaps.
 We therefore based the work on ggml-org master `8e1642198` (5 October 2026)
 plus our server patches, and built the CPU patches on top of that.
 
-The final stack is `perf/stack4`. `patches/cpu/` holds it in two tiers. Core
-applies by default: X1, X3, I4A, I4B, M3, W1, W2, K3, U4 and K1. Optional sets
-apply only when `CPU_OPTIONAL` names them: I1 and Q1. `patches/README.md`
-gives each patch with its tier.
+The final stack is `perf/stack4`. `patches/cpu/` holds it in two tiers.
+Core is X1, X3, I4A, I4B, M3, W1, W2, K3, U4 and K1. The optional sets are I1
+and Q1. `patches/README.md` gives each patch with its tier.
 
 | branch, in `/home/atle/local_llm/llama.cpp` | holds |
 |---|---|

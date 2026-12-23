@@ -359,7 +359,7 @@ below in order, before you test any item on this page.
 2. Build the extra targets in that tree:
    `cmake --build llama.cpp-mtp/build -j --target llama-bench llama-perplexity test-backend-ops`.
 3. Clone and patch a second tree for the reference (`B-main`):
-   `BUILD=0 DIR=$PWD/llama.cpp-main tools/get-llama.sh`.
+   `CPU_OPTIONAL= BUILD=0 DIR=$PWD/llama.cpp-main tools/get-llama.sh`.
 4. Remove the core CPU patches from it, last patch first:
    `for p in $(ls -r patches/cpu/core/*.patch); do git -C llama.cpp-main apply -R "$PWD/$p"; done`.
 5. Configure it: `cmake -S llama.cpp-main -B llama.cpp-main/build -DGGML_CUDA=ON`.

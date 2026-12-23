@@ -1,4 +1,4 @@
-From 26fb43c3de3f613861cabb091110253016eb4f33 Mon Sep 17 00:00:00 2001
+From cc28c9b356dcc23475376c2d67be7c785441a326 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Mon, 5 Oct 2026 13:41:14 +0200
 Subject: [PATCH] perf(ggml-cpu): vectorise the f32 sigmoid
@@ -28,66 +28,29 @@ scope is f32 only.
 Co-Authored-By: Claude <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01PSPFwkoM7cKXVVQWfzQpjs
 ---
- ggml/src/ggml-cpu/unary-ops.cpp | 30 +++++++++++++++
+ ggml/src/ggml-cpu/unary-ops.cpp |  5 +++
  ggml/src/ggml-cpu/vec.cpp       | 37 ++++++++++++++++++
  ggml/src/ggml-cpu/vec.h         | 66 ++++++++++++++++++++++++++++++++-
- 3 files changed, 132 insertions(+), 1 deletion(-)
+ 3 files changed, 107 insertions(+), 1 deletion(-)
 
 diff --git a/ggml/src/ggml-cpu/unary-ops.cpp b/ggml/src/ggml-cpu/unary-ops.cpp
-index f5d57d6f9..2b3a6a94b 100644
+index 4f227130d..b0376d805 100644
 --- a/ggml/src/ggml-cpu/unary-ops.cpp
 +++ b/ggml/src/ggml-cpu/unary-ops.cpp
-@@ -1,4 +1,5 @@
- #include "unary-ops.h"
-+#include "vec.h"
- 
- static inline float op_abs(float x) {
-     return fabsf(x);
-@@ -132,6 +133,30 @@ static void apply_unary_op(const ggml_compute_params * params, ggml_tensor * dst
-     }
- }
- 
-+static void apply_sigmoid_f32(const ggml_compute_params * params, ggml_tensor * dst) {
-+    const ggml_tensor * src0 = dst->src[0];
-+
-+    GGML_ASSERT(ggml_is_contiguous_rows(src0) && ggml_is_contiguous_rows(dst) && ggml_are_same_shape(src0, dst));
-+
-+    GGML_TENSOR_UNARY_OP_LOCALS
-+
-+    GGML_ASSERT( nb0 == sizeof(float));
-+    GGML_ASSERT(nb00 == sizeof(float));
-+
-+    const auto [ir0, ir1] = get_thread_range(params, src0);
-+
-+    for (int64_t ir = ir0; ir < ir1; ++ir) {
-+        const int64_t i03 = ir/(ne02*ne01);
-+        const int64_t i02 = (ir - i03*ne02*ne01)/ne01;
-+        const int64_t i01 = (ir - i03*ne02*ne01 - i02*ne01);
-+
-+        float       * dst_ptr  = (float *)       ((char *)       dst->data  + i03*nb3  + i02*nb2  + i01*nb1 );
-+        const float * src0_ptr = (const float *) ((const char *) src0->data + i03*nb03 + i02*nb02 + i01*nb01);
-+
-+        ggml_vec_sigmoid_f32(ne0, dst_ptr, src0_ptr);
-+    }
-+}
-+
- // TODO: Use the 'traits' lookup table (for type conversion fns), instead of a mass of 'if' conditions with long templates
- template <float (*op)(float)>
- static void unary_op(const ggml_compute_params * params, ggml_tensor * dst) {
-@@ -263,6 +288,11 @@ void ggml_compute_forward_relu(const ggml_compute_params * params, ggml_tensor *
+@@ -293,6 +293,11 @@ void ggml_compute_forward_relu(const ggml_compute_params * params, ggml_tensor *
  }
  
  void ggml_compute_forward_sigmoid(const ggml_compute_params * params, ggml_tensor * dst) {
 +    // use_ref keeps the scalar libm path, so a CPU-only test compares the SIMD path against it
 +    if (!params->use_ref && dst->src[0]->type == GGML_TYPE_F32 && dst->type == GGML_TYPE_F32) {
-+        apply_sigmoid_f32(params, dst);
++        apply_vec_f32<ggml_vec_sigmoid_f32>(params, dst);
 +        return;
 +    }
      unary_op<op_sigmoid>(params, dst);
  }
  
 diff --git a/ggml/src/ggml-cpu/vec.cpp b/ggml/src/ggml-cpu/vec.cpp
-index 8bd70673b..317b3d754 100644
+index cece8dcdd..7939f0a83 100644
 --- a/ggml/src/ggml-cpu/vec.cpp
 +++ b/ggml/src/ggml-cpu/vec.cpp
 @@ -533,6 +533,43 @@ void ggml_vec_silu_f32(const int n, float * y, const float * x) {
@@ -131,11 +94,11 @@ index 8bd70673b..317b3d754 100644
 +    }
 +}
 +
- void ggml_vec_swiglu_f32(const int n, float * y, const float * x, const float * g) {
+ void ggml_vec_tanh_f32(const int n, float * y, const float * x) {
      int i = 0;
  #if defined(__AVX512F__) && defined(__AVX512DQ__)
 diff --git a/ggml/src/ggml-cpu/vec.h b/ggml/src/ggml-cpu/vec.h
-index dbd690999..904426539 100644
+index 64e0d2478..2e17c6d62 100644
 --- a/ggml/src/ggml-cpu/vec.h
 +++ b/ggml/src/ggml-cpu/vec.h
 @@ -73,6 +73,7 @@ void ggml_vec_dot_f16(int n, float * GGML_RESTRICT s, size_t bs, ggml_fp16_t * G
@@ -143,9 +106,9 @@ index dbd690999..904426539 100644
  
  void ggml_vec_silu_f32(const int n, float * y, const float * x);
 +void ggml_vec_sigmoid_f32(const int n, float * y, const float * x);
+ void ggml_vec_tanh_f32(const int n, float * y, const float * x);
  ggml_float ggml_vec_cvar_f32(const int n, float * y, const float * x, const float mean); //it will also center y ( y = y - mean )
  ggml_float ggml_vec_soft_max_f32(const int n, float * y, const float * x, float max);
- ggml_float ggml_vec_log_soft_max_f32(const int n, float * y, const float * x, float max);
 @@ -1046,7 +1047,12 @@ inline static void ggml_vec_relu_f16 (const int n, ggml_fp16_t * y, const ggml_f
      }
  }
@@ -194,8 +157,8 @@ index dbd690999..904426539 100644
  #elif defined(__AVX512F__) && defined(__AVX512DQ__)
  
  // adapted from arm limited optimized routine
-@@ -1355,6 +1381,16 @@ inline static __m512 ggml_v_gelu_quick(__m512 x) {
-     return _mm512_div_ps(x, _mm512_add_ps(one, exp_cx));
+@@ -1385,6 +1411,16 @@ inline static __m512 ggml_v_tanh(__m512 x) {
+     return _mm512_insertf32x8(_mm512_castps256_ps512(lo), hi, 1);
  }
  
 +// computes sigmoid 1/(1+exp(-x)) in single precision vector
@@ -211,7 +174,7 @@ index dbd690999..904426539 100644
  #elif defined(__AVX2__) && defined(__FMA__)
  
  // adapted from arm limited optimized routine
-@@ -1417,6 +1453,16 @@ inline static __m256 ggml_v_gelu_quick(__m256 x) {
+@@ -1447,6 +1483,16 @@ inline static __m256 ggml_v_gelu_quick(__m256 x) {
      return _mm256_div_ps(x, _mm256_add_ps(one, exp_cx));
  }
  
@@ -228,7 +191,7 @@ index dbd690999..904426539 100644
  #elif defined(__SSE2__) // __AVX2__ / __ARM_NEON
  
  #if defined(__FMA__)
-@@ -1478,6 +1524,16 @@ inline static __m128 ggml_v_gelu_quick(__m128 x) {
+@@ -1508,6 +1554,16 @@ inline static __m128 ggml_v_gelu_quick(__m128 x) {
      return _mm_div_ps(x, _mm_add_ps(one, exp_cx));
  }
  
@@ -245,7 +208,7 @@ index dbd690999..904426539 100644
  #elif defined(__VXE__) || defined(__VXE2__)
  
  // adapted from arm limited optimized routine
-@@ -1583,6 +1639,14 @@ inline static vfloat32m2_t ggml_v_gelu_quick_m2(vfloat32m2_t x, int vl) {
+@@ -1613,6 +1669,14 @@ inline static vfloat32m2_t ggml_v_gelu_quick_m2(vfloat32m2_t x, int vl) {
      return __riscv_vfdiv_vv_f32m2(x, __riscv_vfadd_vf_f32m2(exp_cx, 1.0f, vl), vl);
  }
  

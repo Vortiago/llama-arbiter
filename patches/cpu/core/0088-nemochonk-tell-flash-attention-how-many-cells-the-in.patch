@@ -1,0 +1,196 @@
+From 1572d684822abca7778fbd19495bfc41f333c766 Mon Sep 17 00:00:00 2001
+From: orangedude27 <10267869+orangedude27@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 00:14:38 +0100
+Subject: [PATCH] nemochonk: tell flash attention how many cells the indexer
+ keeps
+
+The indexer mask leaves at most indexer_top_k cells visible in a row, but
+the attention op did not know it and read the whole cache. build_attn()
+now takes n_kv_max, so a backend with a sparse path reads only the visible
+cells. Port of ggml-org/llama.cpp#35176.
+
+test-llama-archs checks that the hint is set and that no mask row has more
+visible cells than the hint.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01NqzAHK84KvA1sCn6cW48Vk
+---
+ src/llama-graph.cpp        |   7 +--
+ src/llama-graph.h          |   3 +-
+ src/models/nemochonk.cpp   |   2 +-
+ tests/test-llama-archs.cpp | 102 ++++++++++++++++++++++++++++++++++++-
+ 4 files changed, 108 insertions(+), 6 deletions(-)
+
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+index 64bef7ce2..90c7cec11 100644
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -3665,7 +3665,8 @@ ggml_tensor * llm_graph_context::build_attn(
+         ggml_tensor * v_mla, // TODO: remove
+             float     kq_scale,
+             int       il,
+-        ggml_tensor * mask) const {
++        ggml_tensor * mask,
++            int64_t   n_kv_max) const {
+     GGML_ASSERT(v_mla == nullptr);
+ 
+     if (inp->self_k_rot[il]) {
+@@ -3711,9 +3712,9 @@ ggml_tensor * llm_graph_context::build_attn(
+     }
+ 
+     auto * kq_mask = mask ? mask : inp->self_attn_mask.raw;
+-    const auto & kv_rows = inp->self_attn_mask.rows;
++    auto * kv_rows = mask ? nullptr : inp->self_attn_mask.rows;
+ 
+-    ggml_tensor * cur = build_attn_mha(q, k, v, kq_mask, kv_rows, kq_b, nullptr, sinks, v_mla, 0, kq_scale, il,
++    ggml_tensor * cur = build_attn_mha(q, k, v, kq_mask, kv_rows, kq_b, nullptr, sinks, v_mla, n_kv_max, kq_scale, il,
+             mctx_cur->get_k_scale(il), mctx_cur->get_v_scale(il));
+     cb(cur, "kqv_out", il);
+ 
+diff --git a/src/llama-graph.h b/src/llama-graph.h
+index 151b48a90..6e85cf47a 100644
+--- a/src/llama-graph.h
++++ b/src/llama-graph.h
+@@ -1428,7 +1428,8 @@ struct llm_graph_context {
+             ggml_tensor * v_mla, // [n_embd_head_v_mla, n_embd_head_v, n_head_v] // TODO: remove
+                   float   kq_scale,
+                     int   il,
+-            ggml_tensor * mask = nullptr) const;
++            ggml_tensor * mask = nullptr,
++                int64_t   n_kv_max = 0) const;
+ 
+     llm_graph_input_attn_k  * build_attn_inp_k() const;
+ 
+diff --git a/src/models/nemochonk.cpp b/src/models/nemochonk.cpp
+index 1b3106127..2852369e7 100644
+--- a/src/models/nemochonk.cpp
++++ b/src/models/nemochonk.cpp
+@@ -326,7 +326,7 @@ ggml_tensor * llama_model_nemochonk::graph::build_mqa(llm_graph_input_mem_hybrid
+     auto * k = ggml_reshape_3d(ctx0, build_lora_mm(l.wk, x), n_embd_head_k, hparams.n_head_kv(il), n_tokens);
+     auto * v = ggml_reshape_3d(ctx0, build_lora_mm(l.wv, x), n_embd_head_v, hparams.n_head_kv(il), n_tokens);
+     auto * mask = build_indexer_mask(inp, x, il);
+-    return build_attn(inp->get_attn(), l.wo, nullptr, q, k, v, nullptr, nullptr, nullptr, 1.0f/sqrtf(n_embd_head_k), il, mask);
++    return build_attn(inp->get_attn(), l.wo, nullptr, q, k, v, nullptr, nullptr, nullptr, 1.0f/sqrtf(n_embd_head_k), il, mask, mask ? hparams.indexer_top_k : 0);
+ }
+ 
+ ggml_tensor * llama_model_nemochonk::graph::build_routed_experts(ggml_tensor * x, int il) {
+diff --git a/tests/test-llama-archs.cpp b/tests/test-llama-archs.cpp
+index a32a8ee6e..91189ebb2 100644
+--- a/tests/test-llama-archs.cpp
++++ b/tests/test-llama-archs.cpp
+@@ -3074,6 +3074,103 @@ static int test_mtp_d2t(const size_t seed, const float stdev, const int verbosit
+     llama_log_set(ud.log_old.callback, ud.log_old.user_data);
+     return all_ok ? 0 : 1;
+ }
++// silences the library below the chosen verbosity for the lifetime of the object
++struct log_filter {
++    ggml_log_callback callback;
++    void * user_data;
++    int verbosity;
++
++    log_filter(int verbosity) : verbosity(verbosity) {
++        llama_log_get(&callback, &user_data);
++        llama_log_set([](ggml_log_level level, const char * text, void * data) {
++            const log_filter * self = (const log_filter *) data;
++            if (common_log_get_verbosity(level) <= self->verbosity) {
++                self->callback(level, text, self->user_data);
++            }
++        }, this);
++    }
++    ~log_filter() {
++        llama_log_set(callback, user_data);
++    }
++};
++
++// flash attention may skip the masked cells only if the graph tells it how many cells a row sees at most (n_kv_max)
++struct attn_hint_check {
++    int32_t top_k;
++    int     n_small = 0; // masked attention ops of at most 4 rows
++    bool    ok      = true;
++};
++
++static bool attn_hint_cb(struct ggml_tensor * t, bool ask, void * user_data) {
++    if (ask || t->op != GGML_OP_FLASH_ATTN_EXT) {
++        return t->op == GGML_OP_FLASH_ATTN_EXT;
++    }
++    attn_hint_check & chk = *(attn_hint_check *) user_data;
++
++    const ggml_tensor * mask = t->src[3];
++    GGML_ASSERT(mask && mask->type == GGML_TYPE_F16 && ggml_is_contiguous(mask));
++    if (mask->ne[0] <= chk.top_k) {
++        return true;
++    }
++
++    std::vector<ggml_fp16_t> data(ggml_nelements(mask));
++    ggml_backend_tensor_get(mask, data.data(), 0, ggml_nbytes(mask));
++    int32_t n_live = 0;
++    for (int64_t i1 = 0; i1 < ggml_nrows(mask); i1++) {
++        const auto row = data.begin() + i1*mask->ne[0];
++        n_live = std::max(n_live, (int32_t) std::count_if(row, row + mask->ne[0], [](ggml_fp16_t v) {
++            return std::isfinite(ggml_fp16_to_fp32(v));
++        }));
++    }
++
++    const int32_t n_kv_max = ((const int32_t *) t->op_params)[4];
++    const bool    small    = t->src[0]->ne[1] <= 4;
++    chk.n_small += small;
++    if ((small && n_kv_max != chk.top_k) || (n_kv_max > 0 && n_live > n_kv_max)) {
++        LOG("%s: %s: %" PRId64 " rows, %" PRId64 " cells, at most %d live in a row, n_kv_max = %d\n", __func__,
++            t->name, t->src[0]->ne[1], mask->ne[0], n_live, n_kv_max);
++        chk.ok = false;
++    }
++    return true;
++}
++
++static int test_indexer_attn_hint(const std::string & arch_filter, const size_t seed, const float stdev, const int verbosity) {
++    const llm_arch arch = LLM_ARCH_NEMOCHONK;
++    if (!arch_matches(arch_filter, arch)) {
++        return 0;
++    }
++    log_filter filter(verbosity);
++
++    attn_hint_check chk;
++    chk.top_k = 16;
++
++    gguf_context_ptr gguf_ctx = get_gguf_ctx(arch, true);
++    gguf_set_val_u32(gguf_ctx.get(), llama_arch_kv_name(arch, LLM_KV_ATTENTION_INDEXER_TOP_K).c_str(), chk.top_k);
++    llama_model_ptr model = get_model(gguf_ctx.get(), nullptr, seed, stdev, {});
++
++    llama_context_params ctx_params = llama_context_default_params();
++    ctx_params.n_ctx             = 0;
++    ctx_params.n_ubatch          = 64;
++    ctx_params.n_threads         = 4;
++    ctx_params.n_threads_batch   = 4;
++    ctx_params.cb_eval           = attn_hint_cb;
++    ctx_params.cb_eval_user_data = &chk;
++    llama_context_ptr lctx(llama_init_from_model(model.get(), ctx_params));
++    if (!lctx) {
++        throw std::runtime_error("failed to create llama context");
++    }
++
++    const std::vector<llama_token> tokens = get_tokens(100, 128, seed);
++    uint32_t pos = 0;
++    for (const uint32_t n : { 80, 1, 3, 4, 12 }) {
++        decode_range(lctx.get(), tokens.data() + pos, n, pos, 0, true);
++        pos += n;
++    }
++
++    const bool ok = chk.ok && chk.n_small > 0;
++    LOG("Summary: indexer attention hint test %s\n", ok ? "passed" : "failed");
++    return ok ? 0 : 1;
++}
+ 
+ static bool add_rpc_devices(const std::string & endpoints) {
+     ggml_backend_reg_t rpc_reg = ggml_backend_reg_by_name("RPC");
+@@ -3238,7 +3335,10 @@ int main(int argc, char ** argv) {
+         if (mtp) {
+             return test_mtp(arch_filter, seed, stdev, verbosity);
+         }
+-        const int ret = test_backends(arch_filter, seed, stdev, verbosity, target_backend);
++        int ret = test_backends(arch_filter, seed, stdev, verbosity, target_backend);
++        if (target_backend == nullptr) {
++            ret |= test_indexer_attn_hint(arch_filter, seed, stdev, verbosity);
++        }
+         if (ret == 0 && arch_matches(arch_filter, LLM_ARCH_LLAMA4) && target_backend == nullptr) {
+             return test_llama4_rope_pattern(seed, stdev, verbosity);
+         }

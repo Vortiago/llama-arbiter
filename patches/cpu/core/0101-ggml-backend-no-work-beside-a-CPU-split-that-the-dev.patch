@@ -1,0 +1,208 @@
+From f7495565f0d27c7034fa406b7ebb68bcae4696e3 Mon Sep 17 00:00:00 2001
+From: Vortiago <atle@havso.net>
+Date: Wed, 23 Dec 2026 07:37:45 +0100
+Subject: [PATCH] ggml-backend: no work beside a CPU split that the device
+ split reads first
+
+A device split could end before the first node that reads the CPU split's
+output, so that the nodes before it run beside the CPU. The check started only
+after the split had a matrix product. A node that read the output before that,
+or was that first product, was not seen, and the split still ran beside the
+CPU: it read host memory that was not computed yet. This needs a CPU output
+that the device reads twice, such as a norm in host memory with its residual.
+Experts in host memory are read once and were right.
+
+Now each node of the split is checked. test-backend-sched-gate reads a CPU
+output twice in two shapes (4 of 8 runs gave other bits before), and
+test-llama-archs --host-gate also runs with attn_norm and ffn_norm in host
+memory.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01NqzAHK84KvA1sCn6cW48Vk
+---
+ ggml/src/ggml-backend.cpp         | 23 +++++++++++++++++------
+ tests/CMakeLists.txt              |  2 +-
+ tests/test-backend-sched-gate.cpp | 22 +++++++++++++++++++---
+ tests/test-llama-archs.cpp        | 20 +++++++++++++-------
+ 4 files changed, 50 insertions(+), 17 deletions(-)
+
+diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
+index 662819810..4d98b6863 100644
+--- a/ggml/src/ggml-backend.cpp
++++ b/ggml/src/ggml-backend.cpp
+@@ -1879,15 +1879,22 @@ void ggml_backend_sched_split_graph(ggml_backend_sched_t sched, struct ggml_cgra
+                 }
+             }
+ 
+-            // end the split at the first node that reads the outputs of the previous split, so that the nodes before it
+-            // can run at the same time as that split; without a matrix product they do not pay for one more split
+-            if (node_backend_id == cur_backend_id && !need_new_split && prev_can_wait && split_has_matmul) {
++            // true if the node reads the outputs of the previous split
++            const auto reads_prev = [&]() {
+                 const int prev_backend_id = sched->splits[i_split - 1].backend_id;
+-                for (int j = 0; j < GGML_MAX_SRC && !need_new_split; j++) {
++                for (int j = 0; j < GGML_MAX_SRC; j++) {
+                     struct ggml_tensor * src = node->src[j];
+-                    need_new_split = src != NULL && tensor_backend_id(src) == prev_backend_id &&
+-                        ggml_backend_sched_graph_writes(&prev_nodes, src);
++                    if (src != NULL && tensor_backend_id(src) == prev_backend_id && ggml_backend_sched_graph_writes(&prev_nodes, src)) {
++                        return true;
++                    }
+                 }
++                return false;
++            };
++
++            // end the split at the first node that reads the outputs of the previous split, so that the nodes before it
++            // can run at the same time as that split; without a matrix product they do not pay for one more split
++            if (node_backend_id == cur_backend_id && !need_new_split && prev_can_wait && split_has_matmul) {
++                need_new_split = reads_prev();
+                 split->beside_prev = need_new_split;
+             }
+ 
+@@ -1914,6 +1921,10 @@ void ggml_backend_sched_split_graph(ggml_backend_sched_t sched, struct ggml_cgra
+                 split->beside_prev = false;
+                 cur_backend_id = node_backend_id;
+             }
++            // the split reads the outputs of the previous split itself, so no later node may end it as beside_prev
++            if (prev_can_wait && reads_prev()) {
++                prev_can_wait = false;
++            }
+             split_has_nodes = true;
+             split_has_matmul |= node->op == GGML_OP_MUL_MAT || node->op == GGML_OP_MUL_MAT_ID;
+ 
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+index 16c53b9e7..656db4c31 100644
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -277,7 +277,7 @@ if (GGML_CPU AND (NOT WIN32 OR NOT BUILD_SHARED_LIBS))
+ endif()
+ 
+ llama_test(test-llama-archs NAME test-llama-archs-host-gate LABEL "main behavior backend"
+-    ARGS --host-gate -a "^(nemochonk|qwen4exp)$" -s 1)
++    ARGS --host-gate -a "^(nemochonk|qwen4exp|qwen3moe|deepseek2)$" -s 1)
+ 
+ set(MODEL_DIR "${CMAKE_CURRENT_BINARY_DIR}/test-models/")
+ file(MAKE_DIRECTORY "${MODEL_DIR}")
+diff --git a/tests/test-backend-sched-gate.cpp b/tests/test-backend-sched-gate.cpp
+index 67c22e003..45b4accf6 100644
+--- a/tests/test-backend-sched-gate.cpp
++++ b/tests/test-backend-sched-gate.cpp
+@@ -29,7 +29,9 @@
+ enum host_op { HOST_PLAIN, HOST_CUSTOM };
+ 
+ // the work of a layer that does not read the CPU's result
+-enum beside_work { BESIDE_NONE, BESIDE_CHEAP, BESIDE_MATMUL };
++// in the last two nothing can run beside the CPU op: the first node of the fake GPU reads the CPU's result, and so does
++// a node after a matmul (a norm and its residual, or two matmuls of one input such as gate and up)
++enum beside_work { BESIDE_NONE, BESIDE_CHEAP, BESIDE_MATMUL, READ_RESIDUAL, READ_TWO_MATMUL };
+ 
+ static int n_custom_closed = 0;
+ 
+@@ -85,8 +87,16 @@ static graph build(ggml_context * ctx, const weights & w, host_op host, beside_w
+                 m = gpu(ggml_add(ctx, m, g.late_in));
+             }
+             m = gpu(ggml_tanh(ctx, m));
++        } else if (beside == READ_RESIDUAL) {
++            m = gpu(ggml_mul_mat(ctx, w.beside[i], gpu(ggml_neg(ctx, c))));
++        } else if (beside == READ_TWO_MATMUL) {
++            m = gpu(ggml_mul_mat(ctx, w.beside[i], c));
++        }
++        if (beside == READ_TWO_MATMUL) {
++            h = gpu(ggml_add(ctx, m, gpu(ggml_mul_mat(ctx, w.main[i], c))));
++        } else {
++            h = gpu(ggml_add(ctx, m, c));
+         }
+-        h = gpu(ggml_add(ctx, m, c));
+         ggml_build_forward_expand(g.gf, h);
+     }
+     ggml_set_output(h);
+@@ -190,7 +200,7 @@ static result run(host_op host, beside_work beside, bool lazy, int n_decline = 0
+     res.n_sync_closed = st.n_sync_closed;
+     res.beside_host   = st.beside_host;
+ 
+-    static const char * beside_name[] = { "no", "cheap", "matmul" };
++    static const char * beside_name[] = { "no", "cheap", "matmul", "reread", "gateup" };
+     printf("%s CPU op, %6s work beside it, %s queue, %2d declined: %2d splits, %2d gated, %d weights beside the CPU op, "
+            "%d syncs and %d custom ops behind a closed gate, %s\n",
+            host == HOST_CUSTOM ? "custom" : " plain", beside_name[beside], lazy ? " lazy" : "eager", n_decline, res.n_splits, res.n_gated,
+@@ -248,6 +258,12 @@ int main() {
+         // no extra split where it gives nothing: too little work, or a CPU split that cannot wait
+         r = run(HOST_PLAIN, BESIDE_CHEAP, lazy);
+         check(r.same && r.n_sync_closed == 0 && r.n_splits == n_split && r.beside_host.empty(), "cheap work: no split of its own");
++        for (const beside_work beside : { READ_RESIDUAL, READ_TWO_MATMUL }) {
++            for (const int n_decline : { 0, 3*n_layer }) {
++                r = run(HOST_PLAIN, beside, lazy, n_decline);
++                check(r.same && r.n_sync_closed == 0 && r.n_splits == n_split && r.beside_host.empty(), "the CPU's result is read twice: nothing beside the CPU op");
++            }
++        }
+         r = run(HOST_CUSTOM, BESIDE_MATMUL, lazy);
+         check(r.same && r.n_sync_closed == 0 && r.n_splits == n_split && n_custom_closed == 0, "custom CPU op: no split beside it");
+     }
+diff --git a/tests/test-llama-archs.cpp b/tests/test-llama-archs.cpp
+index 9da9ec329..bf69781cb 100644
+--- a/tests/test-llama-archs.cpp
++++ b/tests/test-llama-archs.cpp
+@@ -1865,9 +1865,11 @@ static int test_backends(const std::string & arch_filter, const size_t seed, con
+ 
+ // Experts in RAM, the rest on a fake GPU with a host gate (fake-gate-device.h). The scheduler queues work beside
+ // and behind the CPU splits; the logits must have the same bits as when it computes one split after the other.
+-static int test_host_gate(const std::string & arch_filter, const size_t seed, const float stdev, const int verbosity) {
++// host_re: the weights in RAM. With other weights than the experts the device reads a CPU result more than once.
++static int test_host_gate(const std::string & arch_filter, const size_t seed, const float stdev, const int verbosity, const char * host_re) {
+     common_log_set_verbosity_thold(verbosity);
+     common_log_flush(common_log_main());
++    const bool experts = strcmp(host_re, LLM_FFN_EXPS_REGEX) == 0;
+ 
+     // the weights of these must be read while the CPU computes the experts of the same layer
+     const auto beside_want = [](const llm_arch arch) -> std::vector<std::string> {
+@@ -1883,8 +1885,8 @@ static int test_host_gate(const std::string & arch_filter, const size_t seed, co
+         }
+     };
+ 
+-    const llama_model_tensor_buft_override host_experts[] = {
+-        { LLM_FFN_EXPS_REGEX, ggml_backend_cpu_buffer_type() },
++    const llama_model_tensor_buft_override host_weights[] = {
++        { host_re, ggml_backend_cpu_buffer_type() },
+         { nullptr, nullptr },
+     };
+     const std::vector<llama_token> tokens = get_tokens(128, 128, seed);
+@@ -1897,7 +1899,7 @@ static int test_host_gate(const std::string & arch_filter, const size_t seed, co
+             continue;
+         }
+         gguf_context_ptr gguf_ctx = get_gguf_ctx(arch, true, 4);
+-        llama_model_ptr model     = get_model(gguf_ctx.get(), nullptr, seed, stdev, { fake_gate_device() }, LLAMA_SPLIT_MODE_LAYER, host_experts);
++        llama_model_ptr model     = get_model(gguf_ctx.get(), nullptr, seed, stdev, { fake_gate_device() }, LLAMA_SPLIT_MODE_LAYER, host_weights);
+         llama_model_ptr model_cpu = get_model(gguf_ctx.get(), nullptr, seed, stdev, {});
+ 
+         auto logits = [&](llama_model * model, bool one_by_one) {
+@@ -1922,7 +1924,7 @@ static int test_host_gate(const std::string & arch_filter, const size_t seed, co
+         const std::vector<float> logits_dev = logits(model.get(), false);
+ 
+         std::string missing;
+-        for (const std::string & name : beside_want(arch)) {
++        for (const std::string & name : experts ? beside_want(arch) : std::vector<std::string>()) {
+             missing += st.beside_host.count(name) ? "" : " " + name;
+         }
+         const double err  = nmse(logits_cpu, logits_dev);
+@@ -1932,7 +1934,7 @@ static int test_host_gate(const std::string & arch_filter, const size_t seed, co
+         const bool   drafts   = arch == LLM_ARCH_QWEN4EXP || arch == LLM_ARCH_GLM5_NEXT || arch == LLM_ARCH_NEMOCHONK;
+         const double err_back = drafts ? check_draft_rollback(model.get(), tokens, logits_cpu, 3) : 0.0;
+         const bool   ok   = same && err <= 1e-4 && err_back <= 1e-4 && missing.empty() && st.n_sync_closed == 0;
+-        LOG("%-20s %4d gated splits, %3d weights beside the experts, %s, NMSE to the CPU %.2e, after rejected drafts %.2e: %s%s%s\n", llama_arch_name(arch), n_gated,
++        LOG("%-20s %s in RAM: %4d gated splits, %3d weights beside the CPU splits, %s, NMSE to the CPU %.2e, after rejected drafts %.2e: %s%s%s\n", llama_arch_name(arch), experts ? "experts" : host_re, n_gated,
+             (int) st.beside_host.size(), same ? "same bits" : "DIFFERENT", err, err_back, ok ? "OK" : "FAIL", missing.empty() ? "" : ", not beside the experts:", missing.c_str());
+         n_tests++;
+         n_failed += !ok;
+@@ -3349,7 +3351,11 @@ int main(int argc, char ** argv) {
+             return test_mtp_d2t(seed, stdev, verbosity, target_backend);
+         }
+         if (host_gate) {
+-            return test_host_gate(arch_filter, seed, stdev, verbosity);
++            int res = 0;
++            for (const char * host_re : { LLM_FFN_EXPS_REGEX, "attn_norm\\.weight", "ffn_norm\\.weight" }) {
++                res |= test_host_gate(arch_filter, seed, stdev, verbosity, host_re);
++            }
++            return res;
+         }
+         if (graph_reuse) {
+             return test_graph_reuse(arch_filter, seed, stdev, verbosity);

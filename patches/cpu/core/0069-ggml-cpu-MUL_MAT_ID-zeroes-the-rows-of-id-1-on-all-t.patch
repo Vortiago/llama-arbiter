@@ -1,0 +1,296 @@
+From fa954cabaaca2d9b813ca86759eebe4d361a9e4a Mon Sep 17 00:00:00 2001
+From: Vortiago <atle@havso.net>
+Date: Wed, 23 Dec 2026 00:20:52 +0100
+Subject: [PATCH] ggml-cpu: MUL_MAT_ID zeroes the rows of id -1 on all threads
+
+Thread 0 zeroed the dst rows that another backend computes, before the
+first barrier, so the other threads waited for it. With the experts of a
+prefill ubatch split between card and CPU these are more than half of the
+rows. The threads now split the rows. The fused MoE FFN uses the same
+helper in place of its own loop. The results do not change.
+
+test-cpu-mmid-skip: the rows are zero and the other rows keep their bits;
+on Linux the first write to each page of dst shows the thread that zeroed
+it (before: one of 8 threads zeroed 126 of 126 rows).
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01NqzAHK84KvA1sCn6cW48Vk
+---
+ ggml/src/ggml-cpu/ggml-cpu.c |  32 +++---
+ tests/CMakeLists.txt         |   1 +
+ tests/test-cpu-mmid-skip.cpp | 183 +++++++++++++++++++++++++++++++++++
+ 3 files changed, 205 insertions(+), 11 deletions(-)
+ create mode 100644 tests/test-cpu-mmid-skip.cpp
+
+diff --git a/ggml/src/ggml-cpu/ggml-cpu.c b/ggml/src/ggml-cpu/ggml-cpu.c
+index 3abdb1976..e77c3b62b 100644
+--- a/ggml/src/ggml-cpu/ggml-cpu.c
++++ b/ggml/src/ggml-cpu/ggml-cpu.c
+@@ -2145,6 +2145,23 @@ static int64_t ggml_mmid_flat_chunks_per_expert(int64_t n_small, int nth) {
+     return nth / a;
+ }
+ 
++// The dst rows of a negative id are zero: another backend computes them. The threads split the rows.
++static void ggml_mmid_zero_skipped_rows(const struct ggml_compute_params * params, struct ggml_tensor * dst) {
++    const struct ggml_tensor * ids = dst->src[2];
++
++    const int64_t n_ids  = ids->ne[0];
++    const int64_t nr     = n_ids*ids->ne[1];
++    const int64_t ir_end = nr*(params->ith + 1)/params->nth;
++
++    for (int64_t ir = nr*params->ith/params->nth; ir < ir_end; ++ir) {
++        const int64_t id   = ir % n_ids;
++        const int64_t iid1 = ir / n_ids;
++        if (*(const int32_t *) ((const char *) ids->data + iid1*ids->nb[1] + id*ids->nb[0]) < 0) {
++            memset((char *) dst->data + id*dst->nb[1] + iid1*dst->nb[2], 0, dst->ne[0]*dst->nb[0]);
++        }
++    }
++}
++
+ static void ggml_compute_forward_mul_mat_id(
+         const struct ggml_compute_params * params,
+               struct ggml_tensor * dst) {
+@@ -2261,7 +2278,6 @@ static void ggml_compute_forward_mul_mat_id(
+                 GGML_ASSERT(i02 == -1 || (i02 >= 0 && i02 < n_as));
+ 
+                 if (i02 == -1) {
+-                    memset((char *) dst->data + id*nb1 + iid1*nb2, 0, ne0*nb0);
+                     continue;
+                 }
+ 
+@@ -2271,6 +2287,8 @@ static void ggml_compute_forward_mul_mat_id(
+         }
+     }
+ 
++    ggml_mmid_zero_skipped_rows(params, dst);
++
+     // reset current_chunk
+     for (int cur_a = ith; cur_a < n_as; cur_a += nth) {
+         atomic_int * current_chunk_ctr = (atomic_int *)(atomic_current_chunk + cur_a);
+@@ -2527,7 +2545,7 @@ static void ggml_compute_forward_moe_ffn(
+         for (int64_t iid1 = 0; iid1 < ids->ne[1]; ++iid1) {
+             for (int id = 0; id < n_ids; ++id) {
+                 const int32_t i02 = *(const int32_t *) ((const char *) ids->data + iid1*ids->nb[1] + id*ids->nb[0]);
+-                // a negative id: another backend computes this row (see the zeroing below)
++                // a negative id: another backend computes this row (ggml_mmid_zero_skipped_rows)
+                 if (i02 < 0) {
+                     continue;
+                 }
+@@ -2553,15 +2571,7 @@ static void ggml_compute_forward_moe_ffn(
+         }
+     }
+ 
+-    // the down row of a negative id is zero, as in mul_mat_id
+-    for (int64_t iid1 = ith; iid1 < ids->ne[1]; iid1 += nth) {
+-        for (int id = 0; id < n_ids; ++id) {
+-            const int32_t i02 = *(const int32_t *) ((const char *) ids->data + iid1*ids->nb[1] + id*ids->nb[0]);
+-            if (i02 < 0) {
+-                memset((char *) down->data + id*down->nb[1] + iid1*down->nb[2], 0, down->ne[0]*sizeof(float));
+-            }
+-        }
+-    }
++    ggml_mmid_zero_skipped_rows(params, down);
+ 
+     ggml_barrier(params->threadpool);
+ 
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+index fcf3d50df..a8bf3a344 100644
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -198,6 +198,7 @@ if (NOT WIN32 OR NOT BUILD_SHARED_LIBS)
+     llama_build_and_test(test-repack-numa.cpp  LABEL behavior)
+     llama_build_and_test(test-numa-affinity.cpp  LABEL behavior)
+     llama_build_and_test(test-repack-mmid-mxfp4.cpp  LABEL behavior)
++    llama_build_and_test(test-cpu-mmid-skip.cpp  LABEL behavior)
+     llama_build_and_test(test-kv-cache.cpp LABEL behavior)
+     target_include_directories(test-kv-cache PRIVATE ${PROJECT_SOURCE_DIR}/src)
+     llama_build_and_test(test-chat.cpp  LABEL behavior  WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
+diff --git a/tests/test-cpu-mmid-skip.cpp b/tests/test-cpu-mmid-skip.cpp
+new file mode 100644
+index 000000000..af2c64dcb
+--- /dev/null
++++ b/tests/test-cpu-mmid-skip.cpp
+@@ -0,0 +1,183 @@
++// MUL_MAT_ID on the CPU with id -1 (a row that another backend computes):
++// 1. the row is zero, and the other rows are the same, bit for bit, as without any -1;
++// 2. the threads share the zeroing (Linux: the first write to each page of dst tells the thread).
++#include "ggml.h"
++#include "ggml-cpu.h"
++
++#include <algorithm>
++#include <atomic>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <map>
++#include <random>
++#include <vector>
++
++#if defined(__linux__)
++#include <signal.h>
++#include <sys/mman.h>
++#include <sys/syscall.h>
++#include <unistd.h>
++#endif
++
++#define CHECK(c) do { if (!(c)) { fprintf(stderr, "%s:%d: CHECK(%s) failed\n", __FILE__, __LINE__, #c); exit(1); } } while (0)
++
++// a dst row is one 4 KiB page
++static const int N_OUT  = 1024;
++static const int N_IN   = 512;
++static const int N_AS   = 16;
++static const int N_USED = 8;
++
++// dst_data: memory for the result, or null
++static std::vector<float> run(ggml_type type, const std::vector<uint8_t> & w, const std::vector<float> & x, const std::vector<int32_t> & ids,
++        bool shared_x, int n_tok, int n_threads, void * dst_data) {
++    ggml_init_params ip = { 16*ggml_tensor_overhead() + ggml_graph_overhead(), nullptr, true };
++    ggml_context * ctx = ggml_init(ip);
++    CHECK(ctx);
++    ggml_tensor * wt = ggml_new_tensor_3d(ctx, type, N_IN, N_OUT, N_AS);
++    ggml_tensor * xt = ggml_new_tensor_3d(ctx, GGML_TYPE_F32, N_IN, shared_x ? 1 : N_USED, n_tok);
++    ggml_tensor * it = ggml_new_tensor_2d(ctx, GGML_TYPE_I32, N_USED, n_tok);
++    ggml_tensor * y  = ggml_mul_mat_id(ctx, wt, xt, it);
++
++    std::vector<float> out(ggml_nelements(y), 7.0f);
++    wt->data = const_cast<uint8_t *>(w.data());
++    xt->data = const_cast<float *>(x.data());
++    it->data = const_cast<int32_t *>(ids.data());
++    y->data  = dst_data ? dst_data : out.data();
++
++    ggml_cgraph * gf = ggml_new_graph(ctx);
++    ggml_build_forward_expand(gf, y);
++    ggml_cplan plan = ggml_graph_plan(gf, n_threads, nullptr);
++    std::vector<uint8_t> work(plan.work_size + 64);
++    plan.work_data = (uint8_t *) GGML_PAD((uintptr_t) work.data(), 64);
++    CHECK(ggml_graph_compute(gf, &plan) == GGML_STATUS_SUCCESS);
++    if (dst_data) {
++        memcpy(out.data(), dst_data, ggml_nbytes(y));
++    }
++    ggml_free(ctx);
++    return out;
++}
++
++#if defined(__linux__)
++static char *           g_pages;
++static size_t           g_n_pages;
++static const size_t     g_page = N_OUT*sizeof(float);
++static std::atomic<int> g_writer[4096];
++
++static void on_segv(int sig, siginfo_t * info, void *) {
++    const uintptr_t a = (uintptr_t) info->si_addr;
++    const uintptr_t b = (uintptr_t) g_pages;
++    if (a < b || a >= b + g_n_pages*g_page) {
++        signal(sig, SIG_DFL);
++        return;
++    }
++    const size_t p = (a - b)/g_page;
++    int none = 0;
++    g_writer[p].compare_exchange_strong(none, (int) syscall(SYS_gettid));
++    mprotect(g_pages + p*g_page, g_page, PROT_READ | PROT_WRITE);
++}
++
++// the largest number of -1 rows that one thread zeroed
++static int max_zeroed_by_one_thread(const std::vector<uint8_t> & w, const std::vector<float> & x, const std::vector<int32_t> & ids, int n_tok, int n_threads) {
++    g_n_pages = size_t(N_USED)*n_tok;
++    CHECK(g_n_pages <= sizeof(g_writer)/sizeof(g_writer[0]));
++    g_pages = (char *) mmap(nullptr, g_n_pages*g_page, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
++    CHECK(g_pages != MAP_FAILED);
++    for (size_t p = 0; p < g_n_pages; p++) {
++        g_writer[p] = 0;
++    }
++    struct sigaction sa = {}, old;
++    sa.sa_sigaction = on_segv;
++    sa.sa_flags     = SA_SIGINFO | SA_NODEFER;
++    CHECK(sigaction(SIGSEGV, &sa, &old) == 0);
++    run(GGML_TYPE_Q8_0, w, x, ids, true, n_tok, n_threads, g_pages);
++    CHECK(sigaction(SIGSEGV, &old, nullptr) == 0);
++    munmap(g_pages, g_n_pages*g_page);
++
++    std::map<int, int> n_rows;
++    int n_max = 0;
++    for (size_t p = 0; p < g_n_pages; p++) {
++        if (ids[p] == -1) {
++            n_max = std::max(n_max, ++n_rows[g_writer[p]]);
++        }
++    }
++    return n_max;
++}
++#endif
++
++int main() {
++    const int n_threads_max = 8;
++    int n_fail = 0;
++
++    std::mt19937 rng(42);
++    std::normal_distribution<float> nd(0.0f, 1.0f);
++    std::vector<float> wf(size_t(N_IN)*N_OUT*N_AS);
++    for (float & v : wf) {
++        v = nd(rng);
++    }
++
++    for (const ggml_type type : { GGML_TYPE_Q8_0, GGML_TYPE_Q4_K }) {
++        std::vector<uint8_t> w(ggml_row_size(type, N_IN)*N_OUT*N_AS);
++        ggml_quantize_chunk(type, wf.data(), w.data(), 0, int64_t(N_OUT)*N_AS, N_IN, nullptr);
++
++        for (const int n_tok : { 1, 3, 40 }) {
++            // distinct experts per token; then the experts below 6 go to the other backend, and token 0 whole
++            std::vector<int32_t> all(size_t(N_USED)*n_tok), perm(N_AS);
++            for (int t = 0; t < n_tok; t++) {
++                for (int a = 0; a < N_AS; a++) {
++                    perm[a] = a;
++                }
++                std::shuffle(perm.begin(), perm.end(), rng);
++                std::copy(perm.begin(), perm.begin() + N_USED, all.begin() + size_t(t)*N_USED);
++            }
++            std::vector<int32_t> ids = all;
++            int n_skip = 0;
++            for (size_t i = 0; i < ids.size(); i++) {
++                if (ids[i] < 6 || (i < (size_t) N_USED && n_tok > 1)) {
++                    ids[i] = -1;
++                    n_skip++;
++                }
++            }
++
++            for (const bool shared_x : { true, false }) {
++                std::vector<float> x(size_t(N_IN)*(shared_x ? 1 : N_USED)*n_tok);
++                for (float & v : x) {
++                    v = nd(rng);
++                }
++                const std::vector<float> ref = run(type, w, x, all, shared_x, n_tok, 1, nullptr);
++
++                for (const int n_threads : { 1, 3, n_threads_max }) {
++                    const std::vector<float> out = run(type, w, x, ids, shared_x, n_tok, n_threads, nullptr);
++
++                    const std::vector<float> zero(N_OUT, 0.0f);
++                    int n_bad = 0;
++                    for (size_t i = 0; i < ids.size(); i++) {
++                        const float * expect = ids[i] == -1 ? zero.data() : ref.data() + i*N_OUT;
++                        n_bad += memcmp(out.data() + i*N_OUT, expect, N_OUT*sizeof(float)) != 0;
++                    }
++                    if (n_bad) {
++                        fprintf(stderr, "%s, %d tokens, %d threads, shared x %d: %d of %zu rows are wrong\n",
++                                ggml_type_name(type), n_tok, n_threads, shared_x, n_bad, ids.size());
++                        n_fail++;
++                    }
++                }
++
++#if defined(__linux__)
++                if (type == GGML_TYPE_Q8_0 && shared_x && n_tok == 40 && sysconf(_SC_PAGESIZE) == (long) g_page) {
++                    const int n_max = max_zeroed_by_one_thread(w, x, ids, n_tok, n_threads_max);
++                    if (n_max > n_skip/2) {
++                        fprintf(stderr, "one of %d threads zeroed %d of %d rows\n", n_threads_max, n_max, n_skip);
++                        n_fail++;
++                    }
++                }
++#endif
++            }
++        }
++    }
++
++    if (n_fail) {
++        return 1;
++    }
++    printf("test-cpu-mmid-skip: OK\n");
++    return 0;
++}

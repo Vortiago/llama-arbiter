@@ -1,0 +1,252 @@
+From dcba214dc849b8a0c910eaa4970bcdfe8901eb2b Mon Sep 17 00:00:00 2001
+From: Vortiago <atle@havso.net>
+Date: Tue, 22 Dec 2026 23:17:56 +0100
+Subject: [PATCH] ggml-cpu: AVX-512 tanh for F32, correctly rounded
+
+The F32 TANH op called tanhf for each value. The new row kernel uses the
+method and the coefficients of CORE-MATH tanhf in double precision, 16
+values at a time. glibc 2.41 has the same method, so the result is the
+same bit for bit: 0 of all 2^32 inputs differ from its tanhf.
+
+One thread, 4096 values, Xeon Gold 6150, glibc 2.41: 71.4 us with tanhf,
+4.8 us with the kernel. An expm1 kernel in single precision takes 2.3 us,
+but it differs from tanhf for 168 million inputs (at most 3 ulp).
+
+Builds without AVX-512, F16, BF16 and use_ref keep tanhf.
+
+test-cpu-tanh checks 4.2 million inputs over all exponents against the
+rounded double result.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01NqzAHK84KvA1sCn6cW48Vk
+---
+ ggml/src/ggml-cpu/unary-ops.cpp | 31 +++++++++++++++-
+ ggml/src/ggml-cpu/vec.cpp       | 12 ++++++
+ ggml/src/ggml-cpu/vec.h         | 32 +++++++++++++++-
+ tests/CMakeLists.txt            |  1 +
+ tests/test-cpu-tanh.cpp         | 66 +++++++++++++++++++++++++++++++++
+ 5 files changed, 140 insertions(+), 2 deletions(-)
+ create mode 100644 tests/test-cpu-tanh.cpp
+
+diff --git a/ggml/src/ggml-cpu/unary-ops.cpp b/ggml/src/ggml-cpu/unary-ops.cpp
+index f5d57d6f9..2dc91955d 100644
+--- a/ggml/src/ggml-cpu/unary-ops.cpp
++++ b/ggml/src/ggml-cpu/unary-ops.cpp
+@@ -1,4 +1,5 @@
+ #include "unary-ops.h"
++#include "vec.h"
+ 
+ static inline float op_abs(float x) {
+     return fabsf(x);
+@@ -132,6 +133,31 @@ static void apply_unary_op(const ggml_compute_params * params, ggml_tensor * dst
+     }
+ }
+ 
++template <void (*vec)(int, float *, const float *)>
++static void apply_vec_f32(const ggml_compute_params * params, ggml_tensor * dst) {
++    const ggml_tensor * src0 = dst->src[0];
++
++    GGML_ASSERT(ggml_is_contiguous_rows(src0) && ggml_is_contiguous_rows(dst) && ggml_are_same_shape(src0, dst));
++
++    GGML_TENSOR_UNARY_OP_LOCALS
++
++    GGML_ASSERT( nb0 == sizeof(float));
++    GGML_ASSERT(nb00 == sizeof(float));
++
++    const auto [ir0, ir1] = get_thread_range(params, src0);
++
++    for (int64_t ir = ir0; ir < ir1; ++ir) {
++        const int64_t i03 = ir/(ne02*ne01);
++        const int64_t i02 = (ir - i03*ne02*ne01)/ne01;
++        const int64_t i01 = (ir - i03*ne02*ne01 - i02*ne01);
++
++        float       * dst_ptr  = (float *)       ((char *)       dst->data  + i03*nb3  + i02*nb2  + i01*nb1 );
++        const float * src0_ptr = (const float *) ((const char *) src0->data + i03*nb03 + i02*nb02 + i01*nb01);
++
++        vec(ne0, dst_ptr, src0_ptr);
++    }
++}
++
+ // TODO: Use the 'traits' lookup table (for type conversion fns), instead of a mass of 'if' conditions with long templates
+ template <float (*op)(float)>
+ static void unary_op(const ggml_compute_params * params, ggml_tensor * dst) {
+@@ -251,6 +277,10 @@ void ggml_compute_forward_step(const ggml_compute_params * params, ggml_tensor *
+ }
+ 
+ void ggml_compute_forward_tanh(const ggml_compute_params * params, ggml_tensor * dst) {
++    if (!params->use_ref && dst->src[0]->type == GGML_TYPE_F32 && dst->type == GGML_TYPE_F32) {
++        apply_vec_f32<ggml_vec_tanh_f32>(params, dst);
++        return;
++    }
+     unary_op<op_tanh>(params, dst);
+ }
+ 
+@@ -334,4 +364,3 @@ void ggml_compute_forward_xielu(const ggml_compute_params * params, ggml_tensor
+ 
+     unary_op_functor(params, dst, xielu_op_params);
+ }
+-
+diff --git a/ggml/src/ggml-cpu/vec.cpp b/ggml/src/ggml-cpu/vec.cpp
+index 8bd70673b..cece8dcdd 100644
+--- a/ggml/src/ggml-cpu/vec.cpp
++++ b/ggml/src/ggml-cpu/vec.cpp
+@@ -533,6 +533,18 @@ void ggml_vec_silu_f32(const int n, float * y, const float * x) {
+     }
+ }
+ 
++void ggml_vec_tanh_f32(const int n, float * y, const float * x) {
++    int i = 0;
++#if defined(__AVX512F__) && defined(__AVX512DQ__)
++    for (; i + 15 < n; i += 16) {
++        _mm512_storeu_ps(y + i, ggml_v_tanh(_mm512_loadu_ps(x + i)));
++    }
++#endif
++    for (; i < n; ++i) {
++        y[i] = tanhf(x[i]);
++    }
++}
++
+ void ggml_vec_swiglu_f32(const int n, float * y, const float * x, const float * g) {
+     int i = 0;
+ #if defined(__AVX512F__) && defined(__AVX512DQ__)
+diff --git a/ggml/src/ggml-cpu/vec.h b/ggml/src/ggml-cpu/vec.h
+index dbd690999..64e0d2478 100644
+--- a/ggml/src/ggml-cpu/vec.h
++++ b/ggml/src/ggml-cpu/vec.h
+@@ -73,6 +73,7 @@ void ggml_vec_dot_f16(int n, float * GGML_RESTRICT s, size_t bs, ggml_fp16_t * G
+ void ggml_vec_dot_f16_f32(int n, float * GGML_RESTRICT s, size_t bs, const ggml_fp16_t * GGML_RESTRICT x, size_t bx, const float * GGML_RESTRICT y, size_t by, int nrc);
+ 
+ void ggml_vec_silu_f32(const int n, float * y, const float * x);
++void ggml_vec_tanh_f32(const int n, float * y, const float * x);
+ ggml_float ggml_vec_cvar_f32(const int n, float * y, const float * x, const float mean); //it will also center y ( y = y - mean )
+ ggml_float ggml_vec_soft_max_f32(const int n, float * y, const float * x, float max);
+ ggml_float ggml_vec_log_soft_max_f32(const int n, float * y, const float * x, float max);
+@@ -1025,7 +1026,6 @@ inline static void ggml_vec_step_f16 (const int n, ggml_fp16_t * y, const ggml_f
+         y[i] = GGML_CPU_FP32_TO_FP16((GGML_CPU_FP16_TO_FP32(x[i]) > 0.f) ? 1.f : 0.f);
+     }
+ }
+-inline static void ggml_vec_tanh_f32 (const int n, float * y, const float * x) { for (int i = 0; i < n; ++i) y[i] = tanhf(x[i]);  }
+ inline static void ggml_vec_tanh_f16 (const int n, ggml_fp16_t * y, const ggml_fp16_t * x) {
+     for (int i = 0; i < n; ++i) {
+         y[i] = GGML_CPU_FP32_TO_FP16(tanhf(GGML_CPU_FP16_TO_FP32(x[i])));
+@@ -1355,6 +1355,36 @@ inline static __m512 ggml_v_gelu_quick(__m512 x) {
+     return _mm512_div_ps(x, _mm512_add_ps(one, exp_cx));
+ }
+ 
++// The method and the coefficients of CORE-MATH tanhf (glibc 2.41 has it too), for |x| < 9.02:
++// Copyright (c) 2022-2024 Alexei Sibidanov, MIT license
++inline static __m256 ggml_v_tanh_half(__m256 x) {
++    const __m512d z  = _mm512_cvtps_pd(x);
++    const __m512d z2 = _mm512_mul_pd(z, z);
++    const __m512d z4 = _mm512_mul_pd(z2, z2);
++    const __m512d z8 = _mm512_mul_pd(z4, z4);
++    const __m512d n0 = _mm512_fmadd_pd(z2, _mm512_set1_pd(0x1.30877b8b72d33p-3),  _mm512_set1_pd(0x1p+0));
++    const __m512d n2 = _mm512_fmadd_pd(z2, _mm512_set1_pd(0x1.4101377abb729p-14), _mm512_set1_pd(0x1.694aa09ae9e5ep-8));
++    const __m512d n4 = _mm512_fmadd_pd(z2, _mm512_set1_pd(0x1.2533756e546f7p-30), _mm512_set1_pd(0x1.e0392b1db0018p-22));
++    const __m512d n6 = _mm512_fmadd_pd(z2, _mm512_set1_pd(0x1.b06be534182dep-54), _mm512_set1_pd(0x1.d62e5abe6ae8ap-41));
++    const __m512d d0 = _mm512_fmadd_pd(z2, _mm512_set1_pd(0x1.ed99131b0ebeap-2),  _mm512_set1_pd(0x1p+0));
++    const __m512d d2 = _mm512_fmadd_pd(z2, _mm512_set1_pd(0x1.7cbdaca0e9fccp-11), _mm512_set1_pd(0x1.0d27ed6c95a69p-5));
++    const __m512d d4 = _mm512_fmadd_pd(z2, _mm512_set1_pd(0x1.a6f707c5c71abp-26), _mm512_set1_pd(0x1.b4e60b892578ep-18));
++    const __m512d d6 = _mm512_fmadd_pd(z2, _mm512_set1_pd(0x1.ca8230677aa01p-47), _mm512_set1_pd(0x1.35a8b6e2cd94cp-35));
++    const __m512d n  = _mm512_fmadd_pd(z8, _mm512_fmadd_pd(z4, n6, n4), _mm512_fmadd_pd(z4, n2, n0));
++    const __m512d d  = _mm512_fmadd_pd(z8, _mm512_fmadd_pd(z4, d6, d4), _mm512_fmadd_pd(z4, d2, d0));
++    return _mm512_cvtpd_ps(_mm512_div_pd(_mm512_mul_pd(z, n), d));
++}
++
++// computes tanh in single precision vector, correctly rounded for every input
++inline static __m512 ggml_v_tanh(__m512 x) {
++    // from this value on tanh rounds to 1; min and max return x when it is NaN
++    const __m512 limit = _mm512_set1_ps(0x1.205968p+3f);
++    x = _mm512_max_ps(_mm512_set1_ps(-0x1.205968p+3f), _mm512_min_ps(limit, x));
++    const __m256 lo = ggml_v_tanh_half(_mm512_castps512_ps256(x));
++    const __m256 hi = ggml_v_tanh_half(_mm512_extractf32x8_ps(x, 1));
++    return _mm512_insertf32x8(_mm512_castps256_ps512(lo), hi, 1);
++}
++
+ #elif defined(__AVX2__) && defined(__FMA__)
+ 
+ // adapted from arm limited optimized routine
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+index 4b6e1697a..ead3f106e 100644
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -193,6 +193,7 @@ if (NOT WIN32 OR NOT BUILD_SHARED_LIBS)
+     llama_build_and_test(test-batch-alloc.cpp  LABEL behavior  LINK llama)
+     llama_build_and_test(test-moe-split.cpp  LABEL behavior)
+     llama_build_and_test(test-cpu-moe-ffn.cpp  LABEL behavior)
++    llama_build_and_test(test-cpu-tanh.cpp  LABEL behavior)
+     llama_build_and_test(test-repack-numa.cpp  LABEL behavior)
+     llama_build_and_test(test-repack-mmid-mxfp4.cpp  LABEL behavior)
+     llama_build_and_test(test-kv-cache.cpp LABEL behavior)
+diff --git a/tests/test-cpu-tanh.cpp b/tests/test-cpu-tanh.cpp
+new file mode 100644
+index 000000000..383946ebf
+--- /dev/null
++++ b/tests/test-cpu-tanh.cpp
+@@ -0,0 +1,66 @@
++// The F32 tanh of the CPU backend is correctly rounded where it is vectorised (AVX-512).
++#include "ggml.h"
++#include "ggml-cpu.h"
++
++#include <cmath>
++#include <cstdint>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <vector>
++
++#define CHECK(c) do { if (!(c)) { fprintf(stderr, "%s:%d: CHECK(%s) failed\n", __FILE__, __LINE__, #c); exit(1); } } while (0)
++
++static int32_t bits(float f) {
++    int32_t i;
++    memcpy(&i, &f, sizeof(i));
++    return i;
++}
++
++int main() {
++    std::vector<float> in;
++    // every 1021st bit pattern: all exponents, both signs, inf and NaN
++    for (uint64_t u = 0; u < (uint64_t(1) << 32); u += 1021) {
++        const uint32_t u32 = (uint32_t) u;
++        float f;
++        memcpy(&f, &u32, sizeof(f));
++        in.push_back(f);
++    }
++    // the inputs around the last one that does not round to 1
++    for (int i = -40; i <= 40; i++) {
++        const uint32_t u = 0x41102cb3u + i;
++        float f;
++        memcpy(&f, &u, sizeof(f));
++        in.push_back(f);
++        in.push_back(-f);
++    }
++    in.push_back(INFINITY);
++    in.push_back(-INFINITY);
++    in.resize(in.size()/16*16 + 16, 0.5f);
++
++    ggml_init_params ip = { 2*in.size()*sizeof(float) + (size_t(1) << 20), nullptr, false };
++    ggml_context * ctx = ggml_init(ip);
++    ggml_tensor * x = ggml_new_tensor_1d(ctx, GGML_TYPE_F32, in.size());
++    memcpy(x->data, in.data(), ggml_nbytes(x));
++    ggml_tensor * y = ggml_tanh(ctx, x);
++    ggml_cgraph * gf = ggml_new_graph(ctx);
++    ggml_build_forward_expand(gf, y);
++    CHECK(ggml_graph_compute_with_ctx(ctx, gf, 1) == GGML_STATUS_SUCCESS);
++
++    const int max_ulp = ggml_cpu_has_avx512() ? 0 : 2;
++    int64_t n_bad = 0;
++    for (size_t i = 0; i < in.size(); i++) {
++        const float want = (float) std::tanh((double) in[i]);
++        const float got  = ((const float *) y->data)[i];
++        if (std::isnan(want) ? !std::isnan(got) : std::abs((int64_t) bits(want) - bits(got)) > max_ulp) {
++            if (n_bad++ < 5) {
++                fprintf(stderr, "tanh(%a) = %a, want %a\n", in[i], got, want);
++            }
++        }
++    }
++    printf("tanh: %lld of %zu inputs more than %d ulp from the rounded result\n", (long long) n_bad, in.size(), max_ulp);
++    CHECK(n_bad == 0);
++    ggml_free(ctx);
++    printf("test-cpu-tanh: OK\n");
++    return 0;
++}

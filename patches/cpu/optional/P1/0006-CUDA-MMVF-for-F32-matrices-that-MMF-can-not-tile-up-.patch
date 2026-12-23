@@ -1,4 +1,4 @@
-From e524278c4acaa909785d806948ce7f7fe5965897 Mon Sep 17 00:00:00 2001
+From 2803696075a84f373f3949c73ee269cd89f6295a Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Wed, 16 Dec 2026 23:47:39 +0100
 Subject: [PATCH] CUDA: MMVF for F32 matrices that MMF can not tile, up to 8
@@ -38,10 +38,10 @@ index ba280053e..224c5a97b 100644
                      return ne11 <= 3;
                  }
 diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
-index 61991c737..4d77a7adf 100644
+index c61bb2dd8..a36ba9a03 100644
 --- a/tests/test-backend-ops.cpp
 +++ b/tests/test-backend-ops.cpp
-@@ -16070,6 +16070,7 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+@@ -16111,6 +16111,7 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
              test_cases.emplace_back(new test_mul_mat(type_a, GGML_TYPE_F32,  320, n, 10240, {1, 1}, {1, 1}));
              test_cases.emplace_back(new test_mul_mat(type_a, GGML_TYPE_F32,  512, n,  2560, {1, 1}, {1, 1}));
              test_cases.emplace_back(new test_mul_mat(type_a, GGML_TYPE_F32,  128, n,  2560, {1, 1}, {1, 1}));

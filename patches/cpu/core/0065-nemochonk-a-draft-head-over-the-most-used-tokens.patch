@@ -1,0 +1,313 @@
+From 5532a0fdbf50cd5d0b372cc579ea6ba9c151a58b Mon Sep 17 00:00:00 2001
+From: Vortiago <atle@havso.net>
+Date: Wed, 23 Dec 2026 00:53:35 +0100
+Subject: [PATCH] nemochonk: a draft head over the most used tokens
+
+An MTP shard can bring a tensor "d2t" (the token ids it scores) and a
+shared_head_head with only those rows. The draft then multiplies the hidden
+state with those rows, and every other id gets -inf. Without the shard the
+graph is as before.
+
+test-llama-archs --mtp-d2t: fails to load such a shard before this change;
+after it the mapped ids match the full head (nmse 1.3e-14) and all others
+are -inf.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01NqzAHK84KvA1sCn6cW48Vk
+---
+ src/models/nemochonk.cpp   |  33 ++++++-
+ tests/CMakeLists.txt       |   2 +
+ tests/test-llama-archs.cpp | 174 +++++++++++++++++++++++++++++++++++++
+ 3 files changed, 207 insertions(+), 2 deletions(-)
+
+diff --git a/src/models/nemochonk.cpp b/src/models/nemochonk.cpp
+index 6778ce9d7..de1603fba 100644
+--- a/src/models/nemochonk.cpp
++++ b/src/models/nemochonk.cpp
+@@ -92,6 +92,17 @@ void llama_model_nemochonk::load_arch_tensors(llama_model_loader & ml) {
+     if (nf.trunk && !ml.load_mtp) {
+         throw std::runtime_error("load the NemoChonk MTP head as a draft model");
+     }
++
++    // d2t: the MTP draft reads a head of the d2t rows only (nextn.shared_head_head), as qwen4exp does
++    int64_t n_vocab_draft = n_vocab;
++    if (const ggml_tensor * d2t_meta = ml.get_tensor_meta("d2t")) {
++        n_vocab_draft = d2t_meta->ne[0];
++        d2t = create_tensor(tn(LLM_TENSOR_D2T), {n_vocab_draft}, nf.mtp);
++        if (d2t) {
++            LLAMA_LOG_INFO("%s: NemoChonk MTP using d2t draft-vocab trim (draft_vocab_size = %lld)\n",
++                    __func__, (long long) n_vocab_draft);
++        }
++    }
+     if (!nf.trunk) {
+         output_norm  = create_tensor(tn(LLM_TENSOR_OUTPUT_NORM,  "weight"), {n_embd}, 0);
+         hc_head_read = create_tensor(tn(LLM_TENSOR_HC_HEAD_READ, "weight"), {n_stream}, 0);
+@@ -108,6 +119,8 @@ void llama_model_nemochonk::load_arch_tensors(llama_model_loader & ml) {
+             l.nextn.enorm            = create_tensor(tn(LLM_TENSOR_NEXTN_ENORM,            "weight", i), {n_embd}, flags);
+             l.nextn.hnorm            = create_tensor(tn(LLM_TENSOR_NEXTN_HNORM,            "weight", i), {n_embd}, flags);
+             l.nextn.shared_head_norm = create_tensor(tn(LLM_TENSOR_NEXTN_SHARED_HEAD_NORM, "weight", i), {n_embd}, flags);
++            l.nextn.shared_head_head = create_tensor(tn(LLM_TENSOR_NEXTN_SHARED_HEAD_HEAD, "weight", i), {n_embd, n_vocab_draft},
++                    flags | (d2t ? 0 : TENSOR_NOT_REQUIRED));
+         } else {
+             l.hc_attn_read  = create_tensor(tn(LLM_TENSOR_HC_ATTN_READ,  "weight", i), {n_stream}, 0);
+             l.hc_attn_write = create_tensor(tn(LLM_TENSOR_HC_ATTN_WRITE, "weight", i), {n_stream}, 0);
+@@ -207,8 +220,24 @@ llama_model_nemochonk::graph::graph(const llm_graph_params & params) :
+     }
+     cb(x, "result_norm", -1);
+     res->t_embd = x;
+-    res->t_logits = build_lora_mm(model.output, x);
+-    cb(res->t_logits, "result_output", -1);
++
++    auto * small  = draft ? model.layers[n_layer].nextn.shared_head_head : nullptr;
++    auto * logits = build_lora_mm(small ? small : model.output, x);
++    cb(logits, "result_output", -1);
++    if (draft && model.d2t) {
++        // scatter the draft-vocabulary logits into full-vocabulary rows of -inf
++        GGML_ASSERT(small && small->ne[1] == model.d2t->ne[0] && "the draft head must have a row per d2t entry");
++        const int64_t n_draft = logits->ne[0];
++        const int64_t n_out   = logits->ne[1];
++        const int64_t n_full  = model.output->ne[1];
++        auto * rows = ggml_fill(ctx0, ggml_new_tensor_3d(ctx0, GGML_TYPE_F32, 1, n_full, n_out), -INFINITY);
++        rows = ggml_set_rows(ctx0, rows,
++                ggml_reshape_3d(ctx0, logits,    1,       n_draft, n_out),
++                ggml_reshape_3d(ctx0, model.d2t, n_draft, 1,       1));
++        logits = ggml_reshape_2d(ctx0, rows, n_full, n_out);
++        cb(logits, "result_output_d2t", -1);
++    }
++    res->t_logits = logits;
+ }
+ 
+ ggml_tensor * llama_model_nemochonk::graph::build_trunk(llm_graph_input_mem_hybrid * inp) {
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+index 47c8afdc9..4b6e1697a 100644
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -271,6 +271,8 @@ set_tests_properties(test-generate-models PROPERTIES
+     FIXTURES_SETUP generate-models
+ )
+ 
++llama_test(test-llama-archs NAME test-mtp-d2t LABEL "main behavior backend" ARGS --mtp-d2t -s 1)
++
+ # Target model for test-speculative-rejection-sampling
+ set(SPEC_TARGET_DIR "${CMAKE_CURRENT_BINARY_DIR}/test-speculative-models/target")
+ file(MAKE_DIRECTORY "${SPEC_TARGET_DIR}")
+diff --git a/tests/test-llama-archs.cpp b/tests/test-llama-archs.cpp
+index b25780bbe..6d321cd47 100644
+--- a/tests/test-llama-archs.cpp
++++ b/tests/test-llama-archs.cpp
+@@ -8,6 +8,7 @@
+ #include "llama.h"
+ #include "llama-cpp.h"
+ #include "../src/llama-ext.h"
++#include "../src/llama-model.h"
+ 
+ #include <algorithm>
+ #include <cinttypes>
+@@ -192,6 +193,7 @@ static void usage(char ** argv) {
+     LOG("  -b, --backend <backend>  Run only on the given backend device\n");
+     LOG("  --rpc <endpoints>        Add RPC servers (comma-separated host:port), must precede -b\n");
+     LOG("  --kv-shift               Check K-shift against a decode at the shifted positions (CPU only)\n");
++    LOG("  --mtp-d2t                Check a NemoChonk MTP draft with a trimmed head against the full head\n");
+     LOG("  -h, --help               Show this help message\n\n");
+     LOG("Examples:\n");
+     LOG("  %s\n", argv[0]);
+@@ -2225,6 +2227,172 @@ static int test_llama4_rope_pattern(const size_t seed, const float stdev, const
+     return n_failed == 0 ? 0 : 1;
+ }
+ 
++// A NemoChonk MTP head with a d2t map drafts from a head of the d2t rows only. Its logits must be the
++// full head's logits at the d2t ids and -inf at every other id.
++static int test_mtp_d2t(const size_t seed, const float stdev, const int verbosity, const char * target_backend) {
++    struct user_data_t {
++        struct {
++            ggml_log_callback callback;
++            void * user_data;
++        } log_old;
++        int verbosity;
++    };
++    user_data_t ud;
++    llama_log_get(&ud.log_old.callback, &ud.log_old.user_data);
++    ud.verbosity = verbosity;
++    llama_log_set([](ggml_log_level level, const char * text, void * user_data) {
++        const user_data_t * ud = (const user_data_t *) user_data;
++        const int level_ud = level == GGML_LOG_LEVEL_ERROR ? LOG_LEVEL_ERROR : LOG_LEVEL_DEBUG;
++        if (level_ud <= ud->verbosity) {
++            ud->log_old.callback(level, text, ud->log_old.user_data);
++        }
++    }, &ud);
++
++    const llm_arch arch    = LLM_ARCH_NEMOCHONK;
++    const uint32_t n_layer = 2; // of the trunk, as in get_gguf_ctx()
++
++    // one more layer, the MTP layer: attention and experts
++    gguf_context_ptr gguf_ctx = get_gguf_ctx(arch, true);
++    kv_writer ms(arch, gguf_ctx.get());
++    const uint32_t n_ff = 384;
++    ms.add_kv(LLM_KV_BLOCK_COUNT,                n_layer + 1);
++    ms.add_kv(LLM_KV_NEXTN_PREDICT_LAYERS,       uint32_t(1));
++    ms.add_kv(LLM_KV_ATTENTION_HEAD_COUNT_KV,    std::vector<uint32_t>{ 0, 1, 1 });
++    ms.add_kv(LLM_KV_FEED_FORWARD_LENGTH,        std::vector<uint32_t>{ n_ff, 0, 0 });
++    ms.add_kv(LLM_KV_EXPERT_FEED_FORWARD_LENGTH, std::vector<uint32_t>{ 0, n_ff, n_ff });
++
++    ggml_backend_dev_t cpu = ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU);
++
++    // without a file only the MTP layer is created; the saver does not know this arch, so write the file here
++    const std::string path       = get_tmp_gguf_path();
++    const std::string path_shard = get_tmp_gguf_path();
++    std::vector<int32_t> ids;
++    {
++        llama_model_params mparams = llama_model_default_params();
++        std::vector<ggml_backend_dev_t> devs = { cpu, nullptr };
++        mparams.devices           = devs.data();
++        mparams.load_mtp          = true;
++        mparams.progress_callback = silent_model_load_progress;
++        tensor_data_params tparams = { seed, stdev, false };
++        llama_model_ptr model(llama_model_init_from_user(gguf_ctx.get(), set_tensor_data, &tparams, mparams));
++        if (!model) {
++            throw std::runtime_error("failed to create the MTP model");
++        }
++
++        gguf_context_ptr out(gguf_init_empty());
++        gguf_set_kv(out.get(), gguf_ctx.get());
++        const ggml_tensor * head = nullptr;
++        for (const auto & [name, t] : llama_internal_get_tensor_map(model.get())) {
++            if (name.find("shared_head_head") != std::string::npos) {
++                continue; // the full head is output.weight, the trimmed one comes with the shard
++            }
++            gguf_add_tensor(out.get(), t);
++            if (name == "output.weight") {
++                head = t;
++            }
++        }
++        GGML_ASSERT(head != nullptr && head->type == GGML_TYPE_F32);
++        GGML_ASSERT(gguf_write_to_file(out.get(), path.c_str(), false));
++
++        // every third id: not a prefix of the vocabulary, so that a missing map cannot pass
++        for (int32_t id = 1; id < head->ne[1]; id += 3) {
++            ids.push_back(id);
++        }
++        ggml_init_params ip = { ggml_tensor_overhead()*4 + ids.size()*(head->nb[1] + sizeof(int32_t)) + 256, nullptr, false };
++        ggml_context_ptr ctx(ggml_init(ip));
++        ggml_tensor * d2t   = ggml_new_tensor_1d(ctx.get(), GGML_TYPE_I32, ids.size());
++        ggml_tensor * small = ggml_new_tensor_2d(ctx.get(), head->type, head->ne[0], ids.size());
++        ggml_set_name(d2t, "d2t");
++        ggml_format_name(small, "blk.%u.nextn.shared_head_head.weight", n_layer);
++        memcpy(d2t->data, ids.data(), ggml_nbytes(d2t));
++        for (size_t i = 0; i < ids.size(); i++) {
++            ggml_backend_tensor_get(head, (char *) small->data + i*small->nb[1], ids[i]*head->nb[1], head->nb[1]);
++        }
++        gguf_context_ptr shard(gguf_init_empty());
++        gguf_add_tensor(shard.get(), d2t);
++        gguf_add_tensor(shard.get(), small);
++        GGML_ASSERT(gguf_write_to_file(shard.get(), path_shard.c_str(), false));
++    }
++
++    const uint32_t n_tokens = 8;
++    auto draft_logits = [&](std::vector<const char *> paths, ggml_backend_dev_t dev) {
++        std::vector<ggml_backend_dev_t> devs = { dev, nullptr };
++        llama_model_params mparams = llama_model_default_params();
++        mparams.devices           = devs.data();
++        mparams.load_mtp          = true;
++        mparams.progress_callback = silent_model_load_progress;
++        llama_model_ptr model(llama_model_load_from_splits(paths.data(), paths.size(), mparams));
++        if (!model) {
++            throw std::runtime_error("failed to load the MTP model");
++        }
++        llama_context_params cparams = llama_context_default_params();
++        cparams.n_ctx           = 0;
++        cparams.n_threads       = 4;
++        cparams.n_threads_batch = 4;
++        cparams.ctx_type        = LLAMA_CONTEXT_TYPE_MTP;
++        llama_context_ptr lctx(llama_init_from_model(model.get(), cparams));
++        if (!lctx) {
++            throw std::runtime_error("failed to create the MTP context");
++        }
++
++        const uint32_t n_vocab = llama_vocab_n_tokens(llama_model_get_vocab(model.get()));
++        const size_t   n_embd  = llama_model_n_embd_nextn(model.get());
++        std::vector<float> state(n_tokens*n_embd);
++        fill_normal(state, "state", { seed, 1.0f, false });
++        const std::vector<llama_token> tokens = get_tokens(n_tokens, n_vocab, seed);
++        common_batch batch(lctx.get());
++        for (uint32_t i = 0; i < n_tokens; i++) {
++            const int32_t idx = batch.add(tokens[i], i, 0, true);
++            batch.set_embd_state(idx, { state.data() + i*n_embd, 1, n_embd });
++        }
++        if (llama_process(lctx.get(), LLAMA_PROCESS_TYPE_DECODE, batch.get())) {
++            throw std::runtime_error("failed to decode the draft batch");
++        }
++        std::vector<float> ret;
++        for (uint32_t i = 0; i < n_tokens; i++) {
++            const float * logits = llama_get_logits_ith(lctx.get(), i);
++            ret.insert(ret.end(), logits, logits + n_vocab);
++        }
++        return ret;
++    };
++
++    bool all_ok = true;
++    for (size_t i = 0; i < ggml_backend_dev_count(); i++) {
++        ggml_backend_dev_t dev = ggml_backend_dev_get(i);
++        if (target_backend != nullptr && strcmp(target_backend, ggml_backend_dev_name(dev)) != 0) {
++            continue;
++        }
++        const std::vector<float> full = draft_logits({ path.c_str() }, dev);
++        const std::vector<float> trim = draft_logits({ path.c_str(), path_shard.c_str() }, dev);
++        const size_t n_vocab = full.size()/n_tokens;
++
++        std::vector<bool> mapped(n_vocab, false);
++        for (const int32_t id : ids) {
++            mapped[id] = true;
++        }
++        std::vector<float> a, b;
++        size_t n_open = 0; // ids outside the map that can still be drafted
++        for (size_t j = 0; j < full.size(); j++) {
++            if (mapped[j % n_vocab]) {
++                a.push_back(full[j]);
++                b.push_back(trim[j]);
++            } else {
++                n_open += trim[j] != -INFINITY;
++            }
++        }
++        const double err = nmse(a, b);
++        const bool ok = err <= 1e-6 && n_open == 0;
++        all_ok = all_ok && ok;
++        LOG("mtp d2t %s: nmse %.2e at %zu mapped ids, %zu open ids: %s\n", ggml_backend_dev_name(dev), err, ids.size(), n_open,
++            ok ? "\033[1;32mOK\033[0m" : "\033[1;31mFAIL\033[0m");
++    }
++
++    std::filesystem::remove(path);
++    std::filesystem::remove(path_shard);
++    llama_log_set(ud.log_old.callback, ud.log_old.user_data);
++    return all_ok ? 0 : 1;
++}
++
+ static bool add_rpc_devices(const std::string & endpoints) {
+     ggml_backend_reg_t rpc_reg = ggml_backend_reg_by_name("RPC");
+     if (rpc_reg == nullptr) {
+@@ -2264,6 +2432,7 @@ int main(int argc, char ** argv) {
+     std::string out;
+     const char * target_backend = nullptr;
+     bool kv_shift = false;
++    bool mtp_d2t = false;
+ 
+     int verbosity = LOG_LEVEL_ERROR;
+ 
+@@ -2343,6 +2512,8 @@ int main(int argc, char ** argv) {
+             }
+         } else if (strcmp(argv[i], "--kv-shift") == 0) {
+             kv_shift = true;
++        } else if (strcmp(argv[i], "--mtp-d2t") == 0) {
++            mtp_d2t = true;
+         } else {
+             LOG_ERR("%s: unknown argument: %s\n", __func__, argv[i]);
+             usage(argv);
+@@ -2364,6 +2535,9 @@ int main(int argc, char ** argv) {
+         if (kv_shift) {
+             return test_kv_shift(arch_filter, seed, stdev, verbosity);
+         }
++        if (mtp_d2t) {
++            return test_mtp_d2t(seed, stdev, verbosity, target_backend);
++        }
+         const int ret = test_backends(arch_filter, seed, stdev, verbosity, target_backend);
+         if (ret == 0 && arch_matches(arch_filter, LLM_ARCH_LLAMA4) && target_backend == nullptr) {
+             return test_llama4_rope_pattern(seed, stdev, verbosity);

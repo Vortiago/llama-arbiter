@@ -1,4 +1,4 @@
-From 90d8c6ec1b219f799807fcc86be8bda109dc9835 Mon Sep 17 00:00:00 2001
+From 3fa30c1e887edc3a5d913b715d9875b72850d2fe Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Thu, 17 Dec 2026 01:19:23 +0100
 Subject: [PATCH] CUDA: the signed Hadamard transform also writes the q8_1 src1
@@ -86,7 +86,7 @@ index ed2a61c0e..920c1c512 100644
 +    ggml_cuda_fwht_q8_registry fwht_q8;
  };
 diff --git a/ggml/src/ggml-cuda/fusion.cu b/ggml/src/ggml-cuda/fusion.cu
-index 6f13ffd16..3fb3a5420 100644
+index 64425e6d7..9647155d8 100644
 --- a/ggml/src/ggml-cuda/fusion.cu
 +++ b/ggml/src/ggml-cuda/fusion.cu
 @@ -222,6 +222,47 @@ static bool ggml_cuda_mul_mat_joins_mmvq(const ggml_tensor * first, const ggml_t
@@ -366,10 +366,10 @@ index 9faa7450e..659287112 100644
                  multi ? (int) fusion_local.multi_nrows[k] : ne01, ne11, src0->nb[1] / ts_src0, ne10_padded / QK8_1,
                  multi ? (int) fusion_local.multi_nrows[k] : dst->nb[1] / ts_dst, 1, 1, stream);
 diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
-index a16cdb8c0..238c0c186 100644
+index 430b3d47d..16c52ed79 100644
 --- a/tests/test-backend-ops.cpp
 +++ b/tests/test-backend-ops.cpp
-@@ -7544,6 +7544,54 @@ struct test_mul_mat_hadamard_signed : public test_case {
+@@ -7559,6 +7559,54 @@ struct test_mul_mat_hadamard_signed : public test_case {
      }
  };
  
@@ -424,7 +424,7 @@ index a16cdb8c0..238c0c186 100644
  // two mat-vecs of one activation with same-shape float weights (the GDN alpha and beta projections), which the CUDA
  // backend runs as one launch. Both products are checked.
  struct test_mul_mat_vec_pair : public test_case {
-@@ -15794,6 +15842,15 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+@@ -15835,6 +15883,15 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
      }
      test_cases.emplace_back(new test_mul_mat_hadamard_signed(768, 256, 3));
      test_cases.emplace_back(new test_mul_mat_hadamard_signed(8192, 4096, 2));
