@@ -13,12 +13,16 @@ Each hold writes a folder RUN/exp/<experiment>/e2e/<run>/:
   starts, so the files' times give the order the configs ran.
 - gen-<config>.jsonl: one row per prompt, temperature and round, as
   tools/gen-bench.py writes it.
+- real-<config>.jsonl: one row per real task, sent once per server start
+  with the model's own sampling (run/exp/perf-dec22/real-bench.py).
+- depth-<config>.jsonl: one row per depth, temperature and round of a
+  question read after a restored prefix, as tools/depth-bench.py writes it.
 
-Only the first round of a gen bench counts. With the n-gram draft on, a
-later round meets the same text again and drafts it from the cache: on
-23 Dec 2026 that lifted Flash's edit prompt from 8.6 to 20.1 tok/s. The
-numbers of that round are gen-bench's own, so the page and gen-bench's
-summary agree.
+Only the first round of gen-bench and depth-bench counts. With the n-gram
+draft on, a later round meets the same text again and drafts it from the
+cache: on 23 Dec 2026 that lifted Flash's edit prompt from 8.6 to
+20.1 tok/s, and Bonsai at a depth of 32k from 69.3 to 164.9. The numbers
+of each bench are gen-bench's own, so the page and its summary agree.
 """
 
 import importlib.util, json, re
@@ -32,10 +36,18 @@ RESULT = re.compile(rf"^\[[^\]]*\] (\S+): ({'|'.join(map(re.escape, RESULTS))})(
 # The card memory used when a config started.
 CARD = re.compile(r"^(\S+) start: (\d+) MiB", re.M)
 
-_spec = importlib.util.spec_from_file_location(
-    "gen_bench", Path(__file__).resolve().parents[3] / "tools" / "gen-bench.py")
-gen_bench = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(gen_bench)
+
+
+def tool(name):
+    """A script of tools/ as a module, as tools/depth-bench.py loads gen-bench."""
+    spec = importlib.util.spec_from_file_location(
+        name, Path(__file__).resolve().parents[3] / "tools" / f"{name.replace('_', '-')}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+gen_bench, depth_bench = tool("gen_bench"), tool("depth_bench")
 
 
 def read_runs(root, home=None):
@@ -61,7 +73,7 @@ def read_run(folder, run_id, home):
             name = path.stem[len("cfg-"):]
             configs.append({"name": name, **read_config(command, was, home),
                             "result": None, "why": None, "vram_mib": None, **said.get(name, {}),
-                            "gen": gen_numbers(folder / f"gen-{name}.jsonl")})
+                            "benches": benches_of(folder, name)})
     started = (folder / "base.json").stat().st_mtime if base is not None else ended
     return {"id": run_id, "started": started, "ended": ended, "configs": configs}
 
@@ -124,37 +136,70 @@ def shown(value, home):
     return value.replace(f"{home}/", "")
 
 
-def gen_numbers(path):
-    """The first round of a config's gen bench, per temperature, or None
-    with no gen bench."""
+def benches_of(folder, name):
+    """A config's benches: gen-bench per temperature, real-bench, and
+    depth-bench per depth and temperature."""
+    gen = [r for r in read_rows(folder / f"gen-{name}.jsonl") if r.get("rep") == 0]
+    real = [as_gen_row(r) for r in read_rows(folder / f"real-{name}.jsonl")]
+    depth = [r for r in depth_bench.kept(read_rows(folder / f"depth-{name}.jsonl"))
+             if r.get("rep") == 0]
+    benches = [bench("gen", rows, temp=temp, prefill=prefill_of(rows))
+               for (temp,), rows in grouped(gen, "temp")]
+    if real:
+        benches.append(bench("real", real, prefill=prefill_of(real)))
+    # A depth's prefix was restored, not read, so it has no prefill.
+    return benches + [bench("depth", rows, temp=temp, depth=d)
+                      for (d, temp), rows in grouped(depth, "depth", "temp")]
+
+
+def read_rows(path):
+    """The rows of a .jsonl file, without a line that is still being written."""
     try:
         text = path.read_text()
     except OSError:
-        return None
+        return []
     rows = []
     for line in text.splitlines():
         try:
             rows.append(json.loads(line))
         except ValueError:
-            pass                       # a line the bench is still writing
-    first = [r for r in rows if r.get("rep") == 0]
-    if not first:
-        return None
-    largest = max(r["prompt_tokens"] for r in first)
-    temps = sorted({r["temp"] for r in first})
-    return {"temps": [temp_numbers(t, [r for r in first if r["temp"] == t]) for t in temps],
-            "prefill": {"tokens": largest, "tps": gen_bench.median(
-                [r["prompt_tps"] for r in first if r["prompt_tokens"] == largest])}}
+            pass
+    return rows
 
 
-def temp_numbers(temp, rows):
-    """gen-bench's step breakdown of one temperature, pooled over its prompts,
-    and the share of drafted tokens accepted."""
+def as_gen_row(real):
+    """A real-bench row as gen-bench writes one: its task is its prompt."""
+    return {**real.get("timings", {}), "label": "a", "temp": None, "prompt": real["task"],
+            "gen_tps": real["gen_tps"], "prompt_tokens": real["prompt_n"],
+            "prompt_tps": real["prompt_tps"]}
+
+
+def grouped(rows, *keys):
+    """[(values of keys, rows)], in the order of the values."""
+    groups = {}
+    for r in rows:
+        groups.setdefault(tuple(r[key] for key in keys), []).append(r)
+    return sorted(groups.items())
+
+
+def prefill_of(rows):
+    """The rate of reading the largest prompt of the rows."""
+    largest = max(r["prompt_tokens"] for r in rows)
+    return {"tokens": largest,
+            "tps": gen_bench.median([r["prompt_tps"] for r in rows if r["prompt_tokens"] == largest])}
+
+
+def bench(kind, rows, temp=None, depth=None, prefill=None):
+    """gen-bench's step breakdown of the rows, pooled over their prompts, the
+    share of drafted tokens accepted, and the tok/s of each prompt."""
     step = next(iter(gen_bench.breakdown(rows).values()), {})
     # Draft counts are null with no draft.
     drafted = {key: sum(r.get(key) or 0 for r in rows) for key in ("draft_n", "draft_n_accepted")}
-    return {"temp": temp, "tps": step.get("tps"), "ms_step": step.get("ms_per_step"),
+    return {"bench": kind, "temp": temp, "depth": depth,
+            "tps": step.get("tps"), "ms_step": step.get("ms_per_step"),
             "tok_step": step.get("tokens_per_step"),
             "acceptance": gen_bench.acceptance(drafted),
             "parts": {part: p["ms_per_step"] for part, p in step.get("parts", {}).items()},
-            "prompts": [[r["prompt"], r["gen_tps"]] for r in rows]}
+            # A depth-bench row has no prompt: its question is the same at each depth.
+            "prompts": [[r["prompt"], r["gen_tps"]] for r in rows if "prompt" in r],
+            "prefill": prefill}
