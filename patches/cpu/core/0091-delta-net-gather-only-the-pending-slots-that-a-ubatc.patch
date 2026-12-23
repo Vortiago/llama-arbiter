@@ -1,4 +1,4 @@
-From 5f1e144ac25b9610390a0654c73acfd4045b1dbb Mon Sep 17 00:00:00 2001
+From 8981d5d50f5e2456110eab960bd2fac87f7530e9 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Wed, 23 Dec 2026 01:20:10 +0100
 Subject: [PATCH] delta-net: gather only the pending slots that a ubatch can
@@ -11,7 +11,8 @@ rollback window made every step copy more, also a step with a short draft.
 Gather the first slots of the keys and values only: as many as the ubatch has
 tokens, or more if the last ubatch left more pending. Steps of one size keep
 one graph. The gates are gathered with the first betas in one prefix, so that
-the three gathers still share one index vector and CUDA fuses them. For this
+the three gathers still share one index vector. CUDA fuses them with the
+optional set P1, whose GET_ROWS patch also holds the test cases for it. For this
 the op takes more gate slots than pending tokens: op param 1 is the slot where
 the betas start, as every backend already reads it.
 
@@ -23,7 +24,7 @@ graphs with windows of 4 and 17 slots, draft_depth rolls a 16-token draft back
 by 1 to 16 tokens against a context that never drafted (with a k-pool top-k of
 two pools too). test-llama-archs does the same with accepted drafts for
 qwen4exp, glm5-next, nemochonk and qwen35. test-backend-ops covers the op with
-more gate slots and GET_ROWS of the first columns of wider rows.
+more gate slots.
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01NqzAHK84KvA1sCn6cW48Vk

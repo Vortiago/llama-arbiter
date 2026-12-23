@@ -1,5 +1,5 @@
-From 81caad1e2b428cecd9a67150247e4c434d9e45fe Mon Sep 17 00:00:00 2001
-From: Vortiago <atle@havso.net>
+From 1572d684822abca7778fbd19495bfc41f333c766 Mon Sep 17 00:00:00 2001
+From: orangedude27 <10267869+orangedude27@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 00:14:38 +0100
 Subject: [PATCH] nemochonk: tell flash attention how many cells the indexer
  keeps

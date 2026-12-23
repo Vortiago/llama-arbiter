@@ -1,4 +1,4 @@
-From 99f7e4ebc7954b0b1e363c5f1a0a62fb79a7c719 Mon Sep 17 00:00:00 2001
+From dcba214dc849b8a0c910eaa4970bcdfe8901eb2b Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Tue, 22 Dec 2026 23:17:56 +0100
 Subject: [PATCH] ggml-cpu: AVX-512 tanh for F32, correctly rounded
@@ -20,19 +20,25 @@ rounded double result.
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01NqzAHK84KvA1sCn6cW48Vk
 ---
- ggml/src/ggml-cpu/unary-ops.cpp | 30 ++++++++++++++-
+ ggml/src/ggml-cpu/unary-ops.cpp | 31 +++++++++++++++-
  ggml/src/ggml-cpu/vec.cpp       | 12 ++++++
  ggml/src/ggml-cpu/vec.h         | 32 +++++++++++++++-
  tests/CMakeLists.txt            |  1 +
  tests/test-cpu-tanh.cpp         | 66 +++++++++++++++++++++++++++++++++
- 5 files changed, 139 insertions(+), 2 deletions(-)
+ 5 files changed, 140 insertions(+), 2 deletions(-)
  create mode 100644 tests/test-cpu-tanh.cpp
 
 diff --git a/ggml/src/ggml-cpu/unary-ops.cpp b/ggml/src/ggml-cpu/unary-ops.cpp
-index f5d57d6f9..236fed8d1 100644
+index f5d57d6f9..2dc91955d 100644
 --- a/ggml/src/ggml-cpu/unary-ops.cpp
 +++ b/ggml/src/ggml-cpu/unary-ops.cpp
-@@ -132,6 +132,31 @@ static void apply_unary_op(const ggml_compute_params * params, ggml_tensor * dst
+@@ -1,4 +1,5 @@
+ #include "unary-ops.h"
++#include "vec.h"
+ 
+ static inline float op_abs(float x) {
+     return fabsf(x);
+@@ -132,6 +133,31 @@ static void apply_unary_op(const ggml_compute_params * params, ggml_tensor * dst
      }
  }
  
@@ -64,7 +70,7 @@ index f5d57d6f9..236fed8d1 100644
  // TODO: Use the 'traits' lookup table (for type conversion fns), instead of a mass of 'if' conditions with long templates
  template <float (*op)(float)>
  static void unary_op(const ggml_compute_params * params, ggml_tensor * dst) {
-@@ -251,6 +276,10 @@ void ggml_compute_forward_step(const ggml_compute_params * params, ggml_tensor *
+@@ -251,6 +277,10 @@ void ggml_compute_forward_step(const ggml_compute_params * params, ggml_tensor *
  }
  
  void ggml_compute_forward_tanh(const ggml_compute_params * params, ggml_tensor * dst) {
@@ -75,7 +81,7 @@ index f5d57d6f9..236fed8d1 100644
      unary_op<op_tanh>(params, dst);
  }
  
-@@ -334,4 +363,3 @@ void ggml_compute_forward_xielu(const ggml_compute_params * params, ggml_tensor
+@@ -334,4 +364,3 @@ void ggml_compute_forward_xielu(const ggml_compute_params * params, ggml_tensor
  
      unary_op_functor(params, dst, xielu_op_params);
  }

@@ -1,4 +1,4 @@
-From 11b17d869ce5bcba16f0d947f2346b62f0ae47df Mon Sep 17 00:00:00 2001
+From c1e65b6e91d7c23da16e57d1f9ac90a0d513ecb9 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Wed, 23 Dec 2026 04:34:48 +0100
 Subject: [PATCH] ggml-cpu: read the likely experts of the next MoE op ahead
@@ -14,7 +14,7 @@ uses the weight copy on the NUMA node of its thread.
 The default 0 changes nothing. The results are bit-exact: only the thread that computes a block of rows
 changes. moe_ahead_read and moe_ahead_hits in GGML_OP_STATS count the experts read ahead and used.
 
-The idea is from Strata (STRATA_L3_PF, #6550), which reads whole experts and runs the next router.
+The idea is from Niko1221/Strata#6550 (STRATA_L3_PF), which reads whole experts and runs the next router.
 
 One reader makes the plan of a step. A late reader of an older step cannot take it over, and a reader that
 loses the exchange tries again, so a step always gets a plan.

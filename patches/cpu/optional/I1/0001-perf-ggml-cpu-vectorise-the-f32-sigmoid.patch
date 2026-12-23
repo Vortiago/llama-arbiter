@@ -1,4 +1,4 @@
-From 7c8928a7f087bbd7b54fffb0c89296b4488f7b5c Mon Sep 17 00:00:00 2001
+From cc28c9b356dcc23475376c2d67be7c785441a326 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Mon, 5 Oct 2026 13:41:14 +0200
 Subject: [PATCH] perf(ggml-cpu): vectorise the f32 sigmoid
@@ -28,22 +28,16 @@ scope is f32 only.
 Co-Authored-By: Claude <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01PSPFwkoM7cKXVVQWfzQpjs
 ---
- ggml/src/ggml-cpu/unary-ops.cpp |  6 +++
+ ggml/src/ggml-cpu/unary-ops.cpp |  5 +++
  ggml/src/ggml-cpu/vec.cpp       | 37 ++++++++++++++++++
  ggml/src/ggml-cpu/vec.h         | 66 ++++++++++++++++++++++++++++++++-
- 3 files changed, 108 insertions(+), 1 deletion(-)
+ 3 files changed, 107 insertions(+), 1 deletion(-)
 
 diff --git a/ggml/src/ggml-cpu/unary-ops.cpp b/ggml/src/ggml-cpu/unary-ops.cpp
-index e6f69f975..b0376d805 100644
+index 4f227130d..b0376d805 100644
 --- a/ggml/src/ggml-cpu/unary-ops.cpp
 +++ b/ggml/src/ggml-cpu/unary-ops.cpp
-@@ -1,4 +1,5 @@
- #include "unary-ops.h"
-+#include "vec.h"
- 
- static inline float op_abs(float x) {
-     return fabsf(x);
-@@ -292,6 +293,11 @@ void ggml_compute_forward_relu(const ggml_compute_params * params, ggml_tensor *
+@@ -293,6 +293,11 @@ void ggml_compute_forward_relu(const ggml_compute_params * params, ggml_tensor *
  }
  
  void ggml_compute_forward_sigmoid(const ggml_compute_params * params, ggml_tensor * dst) {

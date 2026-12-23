@@ -1,4 +1,4 @@
-From 174665f420964aa84c6ca302003a6498322b1fda Mon Sep 17 00:00:00 2001
+From dece4b5fe68e3b4ee27ce3e34d3ee1be462f753a Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Tue, 22 Dec 2026 23:18:11 +0100
 Subject: [PATCH] ggml-cpu: a run of element-wise F32 ops is one pass
@@ -92,10 +92,10 @@ index 9c99cfe64..2b860d513 100644
  
  // Every thread evaluates this for every node, so all threads agree on where the barriers are.
 diff --git a/ggml/src/ggml-cpu/unary-ops.cpp b/ggml/src/ggml-cpu/unary-ops.cpp
-index 236fed8d1..e6f69f975 100644
+index 2dc91955d..4f227130d 100644
 --- a/ggml/src/ggml-cpu/unary-ops.cpp
 +++ b/ggml/src/ggml-cpu/unary-ops.cpp
-@@ -363,3 +363,78 @@ void ggml_compute_forward_xielu(const ggml_compute_params * params, ggml_tensor
+@@ -364,3 +364,78 @@ void ggml_compute_forward_xielu(const ggml_compute_params * params, ggml_tensor
  
      unary_op_functor(params, dst, xielu_op_params);
  }

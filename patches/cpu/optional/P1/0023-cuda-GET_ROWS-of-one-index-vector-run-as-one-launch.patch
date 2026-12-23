@@ -1,4 +1,4 @@
-From dd34eec6f96e3fddb76c7ecd4e1340f697458d08 Mon Sep 17 00:00:00 2001
+From 8419f3752ab5ad64d121a56ec3e9e1c831d80370 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Thu, 17 Dec 2026 14:59:00 +0100
 Subject: [PATCH] cuda: GET_ROWS of one index vector run as one launch
@@ -8,7 +8,8 @@ empty or view nodes between them, copy in one launch (up to 4). Used for
 the gathers of the pending GDN inputs (k, v, gates and betas) in each
 GDN layer of Bonsai.
 
-test-backend-ops: GET_ROWS_MULTI cases.
+test-backend-ops: GET_ROWS_MULTI cases, also with the first columns of wider
+rows, which core/0091 builds.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01NqzAHJXsGE4PcbK3NPrPXL
