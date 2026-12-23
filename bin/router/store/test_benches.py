@@ -101,6 +101,22 @@ class Runs(unittest.TestCase):
                                    "without --jinja", "GGML_A=2", "LD_LIBRARY_PATH=run/v3",
                                    "without LLAMA_B"])
 
+    def test_paths_are_shown_from_the_folder_that_holds_run(self):
+        """The router reads RUN/exp, and a hold names its paths in the checkout
+        that holds RUN. A router started from a worktree must say the same."""
+        home = self.root / "home"
+        exp = home / "run" / "exp"
+        folder = exp / "x" / "e2e" / "r"
+        folder.mkdir(parents=True)
+        args = [f"{home}/llama.cpp-b/build/bin/llama-server", "--alias", "m"]
+        (folder / "base.json").write_text(json.dumps({"args": args, "env": {}}))
+        (folder / "cfg-a.json").write_text(json.dumps(
+            {"args": args, "env": {"LD_LIBRARY_PATH": f"{home}/run/v3"}}))
+        (folder / "run.log").write_text("")
+        config = read_runs(exp)[0]["configs"][0]
+        self.assertEqual((config["build"], config["changes"]),
+                         ("llama.cpp-b", ["LD_LIBRARY_PATH=run/v3"]))
+
     def test_the_same_command_as_the_base_changes_nothing(self):
         self.assertEqual(self.one([("a", BASE["args"], BASE["env"])])["configs"][0]["changes"], [])
 
