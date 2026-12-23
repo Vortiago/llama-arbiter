@@ -161,6 +161,12 @@ class Runs(unittest.TestCase):
         # The largest prompt, read in each first-round row of it.
         self.assertEqual(gen["prefill"], {"tokens": 1200, "tps": 60.0})
 
+    def test_a_config_without_a_draft_has_no_acceptance(self):
+        """gen-bench writes null draft counts for a server with no draft."""
+        lines = [row("code", 0.0, 0, 10.0, draft_n=None, draft_n_accepted=None)]
+        gen = self.one([("a", BASE["args"], BASE["env"])], gens={"a": lines})["configs"][0]["gen"]
+        self.assertIsNone(gen["temps"][0]["acceptance"])
+
     def test_a_half_written_line_is_left_out(self):
         """A hold that is still running is still writing its gen file."""
         lines = [row("code", 0.0, 0, 10.0), '{"prompt": "ed']
