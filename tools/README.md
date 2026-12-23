@@ -1,12 +1,14 @@
 # One-off tools
 
-Run once, or not at all. `get-llama.sh` is the exception: it builds the
-server the rest of this repository is a router for.
+Run once, or not at all. There are two exceptions. `get-llama.sh` builds the
+server the rest of this repository is a router for. `check-build.py` checks a
+new build before it goes live.
 
 | file | purpose |
 |---|---|
 | `get-llama.sh` | Clone llama.cpp at the commit in `patches/llama-ref`, apply `patches/`, `patches/cpu/core/` and every set in `patches/cpu/optional/` (`CPU_OPTIONAL` names fewer), build `llama-server`. Safe to re-run. |
 | `export-cpu-patches.sh` | Write `patches/cpu/` again from a llama.cpp branch: core, and one directory for each optional set. |
+| `check-build.py` | Check a new llama.cpp build against the live one, for each model: token scores, tool calls and speed. One command, no attention needed. `check_build/` holds its parts. See "Checking a new build". |
 | `perf-ab.py` | Measure one llama.cpp build at a time for an A/B, and compare the results. |
 | `depth-bench.py` | Generate speed at long context, one test backend or two in an A/B: restores a saved slot at each depth (default 4k to 64k), asks a fixed question, and reports each generate step part in ms per step at each depth and its growth per 1000 tokens. The backends need their own `--slot-save-path`, never `run/slots`. |
 | `replay-bench.py` | Replay a recorded agent conversation against one server, turn by turn, from the files the router's `CAPTURE` writes. One row a turn: read and generate rates, draft tokens and accepted tokens a step, thinking tokens, tool calls, context depth and memory. `summary` pairs two settings on the same turns. |
@@ -22,6 +24,110 @@ server the rest of this repository is a router for.
 | `watch.sh`      | Follow every backend log at once, filtered to the timings. |
 | `cache-report.py` | What the cache did, from `run/cache-events-*.jsonl`. |
 | `prefill-rates.py` | Prefill tokens/s per backend, from the backends' own logs. |
+
+## Checking a new build
+
+    python3 tools/check-build.py run --new <folder> [--new-rows <file>] [--models <row>,<row>]
+    python3 tools/check-build.py report <results folder>
+
+`--new` is the folder with the new `llama-server` and `llama-perplexity`. The
+folder of the live server needs both programs too. `get-llama.sh` builds only
+the server. This command builds the other one:
+
+    cmake --build <llama.cpp>/build --target llama-perplexity -j
+
+The check needs a router with `CARD_TURNS=1`. It does this for each model:
+
+1. It waits until no request runs. Then it holds the card and stops the live server.
+2. It scores a fixed text with both builds. The live build also runs with
+   another batch size. That difference is rounding only, and it sets the limit
+   for the new build.
+3. It starts the live build and then the new build as a test server. Each one
+   answers 48 tool requests and a short speed run.
+4. It starts the live server again and releases the card.
+
+A chat that comes during the check waits in the router. The check sees it within
+seconds, also while a server starts. It gives the card back and waits until the
+card is quiet. Then it goes on with the next step that has no result. After five
+holds in a row without a finished step, it goes to the next model.
+
+Some requests for the model under test get a 503:
+
+- `/v1/messages/count_tokens`, `/tokenize`, `/props` and `/health` do not wait
+  in the router. They get a 503 while the live server is down.
+- When the first start of the live server fails, `bin/restart-backend.sh` puts
+  the backend back in service. The chats that wait then get a 503. The check
+  tries the start two more times.
+
+Ctrl-C, Ctrl-\\ and `kill` are safe: the live server comes back first. A closed
+terminal is safe too. `kill -9` is not safe. After it, run
+`bin/restart-backend.sh <row>`.
+
+From the times of the single parts, four models take an estimated 80 to 100
+minutes. Do not run a build or a test suite at the same time. They make the
+speed run wrong.
+
+### Options
+
+- `--new-rows`: a table with the rows for the new build. Without it, the new
+  build gets the live rows. `SERVER_MTP` always comes from `--new`.
+- `--new-lib`: the folder of the libraries, for a build that was copied. A copied
+  program can load the libraries of its first folder. The check refuses to start
+  then, and names this option.
+- `--score-model <row>=<file>`: another file with the same model, when
+  `llama-perplexity` cannot load the file of the row. You can give it again for
+  another row. To give it once and for all, write `"score_model": "<file>"` in
+  the row of the live table, beside `launch`. The router does not read this key.
+- `--root`: the checkout that the live router runs from. The default is the main
+  checkout, also when you start the tool in a worktree. Both builds start with
+  the launch scripts of that checkout. If only a newer script sets a variable,
+  write the variable in `--new-rows`.
+- `--out`: the folder for the results. The default is one folder in
+  `run/check-build/` for each build and its rows.
+- `--rows`, `--router`, `--port` and `--lock` have defaults for this repository.
+  `--help` shows them.
+
+### The result
+
+The table has one line for each model and check, with the reason. The result
+below it is `PASS` only when every check ran and passed.
+
+- `FAIL`: the new build is worse than the limit, or a program stopped with an error.
+- `NOT RUN`: the check has no result yet.
+- `Not checked`: the rows of the table that `--models` left out.
+
+Run the same command again to do only the steps without a result. The exit code
+is 0 for `PASS`, 1 for `FAIL`, and 2 when the command could not start.
+
+### When the long quality tasks are needed
+
+The long tasks of `quality-bench.py` take many hours. Run them only in these cases:
+
+- A score check or a tool-call check failed. The report then prints the command.
+- A patch changes the sampling, the acceptance of drafts or the chat template.
+  The scores cannot see these parts.
+
+The command needs the new build on the test port. The check does not keep a
+server running for it.
+
+Limits of the statistics: about one good build in 20 fails one of the 24 score
+checks of four models by chance. This is an estimate.
+
+### What the check cannot see
+
+- A small loss in tool calls. When live has 43 of 48 right, the new build fails
+  at 35 or fewer. One more invalid call than live always fails.
+- Wrong results that need more than 8192 tokens of context. The speed run reads
+  32768 tokens, but nothing checks the answer.
+- Another `MODEL` or `N_CPU_MOE` in the new rows, in the scores. The scores use
+  the model flags of the live server. The test servers use the new rows.
+- A small loss in accepted drafts. The new build fails when all speed tasks
+  together give 15 % fewer tokens a round than live.
+- A slower read of short prompts, or slower rounds in a short answer. The other
+  text of a new build changes these times too. They count in the mean, but only
+  a task with 200 rounds or a prompt of 4096 tokens can fail a build alone.
+- Slot files. The check does not load a file that the live build saved.
+- Images, two requests at the same time, and faults that come after hours.
 
 ## Replaying a recorded conversation
 
