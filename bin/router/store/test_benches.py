@@ -33,6 +33,25 @@ def row(prompt, temp, rep, tps, steps=100, wall=5000.0, tokens=50, **more):
     return json.dumps(line)
 
 
+def real_row(task, tps, prompt_n=80):
+    """One line of real-<config>.jsonl, as run/exp/perf-dec22/real-bench.py
+    writes it: one real task, with the server's own timings."""
+    timings = {"predicted_n": 201, "gen_steps": 100, "gen_decode_ms": 2000.0,
+               "gen_draft_ms": 500.0, "draft_n": 150, "draft_n_accepted": 100}
+    return json.dumps({"row": "a", "task": task, "gen_tps": tps, "predicted_n": 201,
+                       "prompt_n": prompt_n, "prompt_tps": 200.0 + prompt_n,
+                       "draft_n": 150, "draft_acc": 100, "step_ms": 25.0, "timings": timings})
+
+
+def depth_row(depth, temp, rep, tps, kept=True, **more):
+    """One line of depth-<config>.jsonl, as tools/depth-bench.py writes it:
+    a short question read after a restored prefix of depth tokens."""
+    line = json.loads(row(None, temp, rep, tps, tokens=31, **more))
+    del line["prompt"]
+    line.update(depth=depth, suffix_only=kept)
+    return json.dumps(line)
+
+
 class Runs(unittest.TestCase):
     """A run is a folder RUN/exp/<experiment>/e2e/<run>/ with a run.log. The
     hold script writes base.json (the command it benches against), one
@@ -56,10 +75,11 @@ class Runs(unittest.TestCase):
         os.utime(folder / "run.log", (started + 100, started + 100))
         return folder
 
-    def one(self, configs, log="", gens=None):
+    def one(self, configs, log="", files=None):
+        """The run of one folder. files is {file name: lines} of its benches."""
         folder = self.run_folder("x", "r", configs, log)
-        for name, lines in (gens or {}).items():
-            (folder / f"gen-{name}.jsonl").write_text("\n".join(lines) + "\n")
+        for name, lines in (files or {}).items():
+            (folder / name).write_text("\n".join(lines) + "\n")
         return read_runs(self.root, HOME)[0]
 
     def test_runs_come_newest_first_from_every_experiment(self):
@@ -152,8 +172,8 @@ class Runs(unittest.TestCase):
         got = [(c["result"], c["vram_mib"]) for c in self.one(configs, log)["configs"]]
         self.assertEqual(got, [(None, None), ("survived", 15631)])
 
-    def test_a_config_without_a_gen_bench_has_no_numbers(self):
-        self.assertIsNone(self.one([("a", BASE["args"], BASE["env"])])["configs"][0]["gen"])
+    def test_a_config_without_benches_has_none(self):
+        self.assertEqual(self.one([("a", BASE["args"], BASE["env"])])["configs"][0]["benches"], [])
 
     def test_the_gen_numbers_count_only_the_first_round(self):
         """A second round at temp 0 meets the same text again, and the n-gram
@@ -167,30 +187,70 @@ class Runs(unittest.TestCase):
                  row("code", 1.0, 0, 9.0),
                  row("edit", 1.0, 0, 11.0, tokens=1200, prompt_tps=70.0),
                  row("code", 0.0, 1, 99.0), row("edit", 0.0, 1, 99.0, tokens=1200)]
-        gen = self.one([("a", BASE["args"], BASE["env"])], gens={"a": lines})["configs"][0]["gen"]
-        cold = gen["temps"][0]
+        cold, warm = self.bench(lines)
+        self.assertEqual([(b["bench"], b["temp"], b["depth"]) for b in (cold, warm)],
+                         [("gen", 0.0, None), ("gen", 1.0, None)])
         # Parts: 4000 + 500 and 5600 + 700 ms in 200 steps, for 2 x 199 tokens.
-        self.assertEqual((cold["temp"], cold["ms_step"], cold["tok_step"]), (0.0, 54.0, 1.99))
+        self.assertEqual((cold["ms_step"], cold["tok_step"]), (54.0, 1.99))
         self.assertAlmostEqual(cold["tps"], 398 / 10.8)
         self.assertEqual(cold["prompts"], [["code", 10.0], ["edit", 20.0]])
         self.assertAlmostEqual(cold["acceptance"], 100 / 150)
         self.assertEqual(cold["parts"], {"decode": 48.0, "draft": 6.0})
-        self.assertEqual(gen["temps"][1]["temp"], 1.0)
-        self.assertAlmostEqual(gen["temps"][1]["tps"], 398 / 9.0)
-        # The largest prompt, read in each first-round row of it.
-        self.assertEqual(gen["prefill"], {"tokens": 1200, "tps": 60.0})
+        self.assertAlmostEqual(warm["tps"], 398 / 9.0)
+        # Prefill is the rate of reading the bench's largest prompt.
+        self.assertEqual((cold["prefill"], warm["prefill"]),
+                         ({"tokens": 1200, "tps": 50.0}, {"tokens": 1200, "tps": 70.0}))
+
+    def bench(self, lines, file="gen-a.jsonl"):
+        """The benches of a config with one bench file."""
+        run = self.one([("a", BASE["args"], BASE["env"])], files={file: lines})
+        return run["configs"][0]["benches"]
+
+    def test_a_real_bench_is_one_round_of_real_tasks(self):
+        """real-bench sends each task once per server start, with the
+        model's own sampling, so it has no temperature and no later round."""
+        (real,) = self.bench([real_row("c01", 40.0), real_row("q01", 30.0, prompt_n=900)],
+                             "real-a.jsonl")
+        self.assertEqual((real["bench"], real["temp"], real["depth"]), ("real", None, None))
+        # Parts: 2 x (2000 + 500) ms in 200 steps, for 2 x 200 tokens.
+        self.assertEqual((real["ms_step"], real["tok_step"], real["parts"]),
+                         (25.0, 2.0, {"decode": 20.0, "draft": 5.0}))
+        self.assertAlmostEqual(real["tps"], 400 / 5.0)
+        self.assertAlmostEqual(real["acceptance"], 200 / 300)
+        self.assertEqual(real["prompts"], [["c01", 40.0], ["q01", 30.0]])
+        self.assertEqual(real["prefill"], {"tokens": 900, "tps": 1100.0})
+
+    def test_a_depth_bench_counts_the_first_round_of_each_depth(self):
+        """depth-bench restores a long prefix and asks a short question after
+        it. It keeps a rep only if the restore held, so it read the question
+        alone. Its second round meets the n-gram cache, as gen-bench's does:
+        Bonsai at 32k gave 69.3 tok/s, then 164.9."""
+        lines = [depth_row(32768, 1.0, 0, 50.0, wall=6000.0), depth_row(4096, 1.0, 0, 70.0),
+                 depth_row(4096, 0.0, 0, 80.0, kept=False), depth_row(4096, 1.0, 1, 99.0)]
+        short, deep = self.bench(lines, "depth-a.jsonl")
+        self.assertEqual([(b["bench"], b["depth"], b["temp"]) for b in (short, deep)],
+                         [("depth", 4096, 1.0), ("depth", 32768, 1.0)])
+        # Parts: 4800 + 600 ms in 100 steps. The question is no prompt to
+        # compare, and the prefix was restored, not read.
+        self.assertEqual((deep["ms_step"], deep["prompts"], deep["prefill"]), (54.0, [], None))
+
+    def test_the_benches_come_gen_then_real_then_depth(self):
+        files = {"depth-a.jsonl": [depth_row(4096, 0.0, 0, 70.0)],
+                 "real-a.jsonl": [real_row("c01", 40.0)],
+                 "gen-a.jsonl": [row("code", 1.0, 0, 9.0), row("code", 0.0, 0, 10.0)]}
+        run = self.one([("a", BASE["args"], BASE["env"])], files=files)
+        self.assertEqual([(b["bench"], b["temp"]) for b in run["configs"][0]["benches"]],
+                         [("gen", 0.0), ("gen", 1.0), ("real", None), ("depth", 0.0)])
 
     def test_a_config_without_a_draft_has_no_acceptance(self):
         """gen-bench writes null draft counts for a server with no draft."""
-        lines = [row("code", 0.0, 0, 10.0, draft_n=None, draft_n_accepted=None)]
-        gen = self.one([("a", BASE["args"], BASE["env"])], gens={"a": lines})["configs"][0]["gen"]
-        self.assertIsNone(gen["temps"][0]["acceptance"])
+        (bench,) = self.bench([row("code", 0.0, 0, 10.0, draft_n=None, draft_n_accepted=None)])
+        self.assertIsNone(bench["acceptance"])
 
     def test_a_half_written_line_is_left_out(self):
         """A hold that is still running is still writing its gen file."""
-        lines = [row("code", 0.0, 0, 10.0), '{"prompt": "ed']
-        gen = self.one([("a", BASE["args"], BASE["env"])], gens={"a": lines})["configs"][0]["gen"]
-        self.assertEqual(gen["temps"][0]["prompts"], [["code", 10.0]])
+        (bench,) = self.bench([row("code", 0.0, 0, 10.0), '{"prompt": "ed'])
+        self.assertEqual(bench["prompts"], [["code", 10.0]])
 
     def test_a_config_file_that_does_not_read_is_left_out(self):
         folder = self.run_folder("x", "r", [("a", BASE["args"], BASE["env"])])
