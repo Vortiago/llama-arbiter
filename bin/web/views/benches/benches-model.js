@@ -6,7 +6,7 @@
  * a depth and a temperature. A depth bench has no prompts and no prefill.
  * @typedef {{ bench: "gen" | "real" | "depth", temp: number | null, depth: number | null,
  *              tps: number | null, ms_step: number | null, tok_step: number | null,
- *              acceptance: number | null, parts: Record<string, number>, prompts: [string, number][],
+ *              acceptance: number | null, parts: Record<string, number>, prompts: [string, number | null][],
  *              prefill: { tokens: number, tps: number } | null }} Bench */
 /** @typedef {{ name: string, model: string, build: string, result: string | null, why: string | null,
  *              vram_mib: number | null, changes: string[] | null, benches: Bench[] }} Config */

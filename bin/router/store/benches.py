@@ -170,9 +170,9 @@ def read_rows(path):
 
 def as_gen_row(real):
     """A real-bench row as gen-bench writes one: its task is its prompt."""
-    return {**real.get("timings", {}), "label": "a", "temp": None, "prompt": real["task"],
-            "gen_tps": real["gen_tps"], "prompt_tokens": real["prompt_n"],
-            "prompt_tps": real["prompt_tps"]}
+    return {**real.get("timings", {}), "label": "a", "temp": None, "prompt": real.get("task"),
+            "gen_tps": real.get("gen_tps"), "prompt_tokens": real.get("prompt_n"),
+            "prompt_tps": real.get("prompt_tps")}
 
 
 def grouped(rows, *keys):
@@ -184,17 +184,24 @@ def grouped(rows, *keys):
 
 
 def prefill_of(rows):
-    """The rate of reading the largest prompt of the rows."""
-    largest = max(r["prompt_tokens"] for r in rows)
+    """The rate of reading the largest prompt of the rows, or None when no
+    row has its prompt numbers."""
+    read = [r for r in rows if r.get("prompt_tokens") is not None and r.get("prompt_tps") is not None]
+    if not read:
+        return None
+    largest = max(r["prompt_tokens"] for r in read)
     return {"tokens": largest,
-            "tps": tool("gen_bench").median([r["prompt_tps"] for r in rows if r["prompt_tokens"] == largest])}
+            "tps": tool("gen_bench").median([r["prompt_tps"] for r in read if r["prompt_tokens"] == largest])}
 
 
 def bench(kind, rows, temp=None, depth=None, prefill=None):
     """gen-bench's step breakdown of the rows, pooled over their prompts, the
-    share of drafted tokens accepted, and the tok/s of each prompt."""
+    share of drafted tokens accepted, and the tok/s of each prompt. A build
+    without the gen_* step trace has no step parts: its tok/s is then the
+    median of the server's own, as gen-bench's summary gives it."""
     gen_bench = tool("gen_bench")
-    step = next(iter(gen_bench.breakdown(rows).values()), {})
+    step = next(iter(gen_bench.breakdown(rows).values()), None) or {
+        "tps": gen_bench.median([r.get("gen_tps") for r in rows])}
     # Draft counts are null with no draft.
     drafted = {key: sum(r.get(key) or 0 for r in rows) for key in ("draft_n", "draft_n_accepted")}
     return {"bench": kind, "temp": temp, "depth": depth,
@@ -203,5 +210,5 @@ def bench(kind, rows, temp=None, depth=None, prefill=None):
             "acceptance": gen_bench.acceptance(drafted),
             "parts": {part: p["ms_per_step"] for part, p in step.get("parts", {}).items()},
             # A depth-bench row has no prompt: its question is the same at each depth.
-            "prompts": [[r["prompt"], r["gen_tps"]] for r in rows if "prompt" in r],
+            "prompts": [[r["prompt"], r.get("gen_tps")] for r in rows if "prompt" in r],
             "prefill": prefill}
