@@ -115,7 +115,8 @@
   /* The shell is the one part that answers to the window. */
   @media (width <= 1060px) {
     .bar { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; padding-block: 10px 0; }
-    .bar nav { order: 9; grid-column: 1 / -1; margin: 0; }
+    /* A link that does not fit goes to a next row, not off the edge. */
+    .bar nav { order: 9; grid-column: 1 / -1; flex-wrap: wrap; margin: 0; }
     .state { justify-self: end; }
     #theme { grid-column: 3; }
   }
