@@ -26,6 +26,11 @@ from pathlib import Path
 
 # A flag, as opposed to a value such as -1.
 FLAG = re.compile(r"^--?[A-Za-z]")
+# What run.log says of a config after a timestamp, and the result it means.
+RESULTS = {"survived": "survived", "CRASHED: ": "crashed", "did not come up: ": "did not start"}
+RESULT = re.compile(rf"^\[[^\]]*\] (\S+): ({'|'.join(map(re.escape, RESULTS))})(.*)$", re.M)
+# The card memory used when a config started.
+CARD = re.compile(r"^(\S+) start: (\d+) MiB", re.M)
 
 _spec = importlib.util.spec_from_file_location(
     "gen_bench", Path(__file__).resolve().parents[3] / "tools" / "gen-bench.py")
@@ -47,13 +52,16 @@ def read_run(folder, run_id, home):
     log = folder / "run.log"
     ended = log.stat().st_mtime
     base = read_json(folder / "base.json")
-    text = log.read_text(errors="replace")
+    was = None if base is None else (flags_of(base["args"]), base["env"])
+    said = said_in(log.read_text(errors="replace"))
     configs = []
     for path in sorted(folder.glob("cfg-*.json"), key=lambda p: p.stat().st_mtime):
         command = read_json(path)
         if command is not None:
             name = path.stem[len("cfg-"):]
-            configs.append(read_config(folder, name, command, base, text, home))
+            configs.append({"name": name, **read_config(command, was, home),
+                            "result": None, "why": None, "vram_mib": None, **said.get(name, {}),
+                            "gen": gen_numbers(folder / f"gen-{name}.jsonl")})
     started = (folder / "base.json").stat().st_mtime if base is not None else ended
     return {"id": run_id, "started": started, "ended": ended, "configs": configs}
 
@@ -66,17 +74,27 @@ def read_json(path):
         return None
 
 
-def read_config(folder, name, command, base, log, home):
+def said_in(log):
+    """What run.log says of each config, by name: its result and why, and the
+    card memory used when it started. The first line of each counts. A config
+    with no result is still running, or its hold was stopped."""
+    said = {}
+    for line in CARD.finditer(log):
+        said.setdefault(line[1], {}).setdefault("vram_mib", int(line[2]))
+    for line in RESULT.finditer(log):
+        config = said.setdefault(line[1], {})
+        if "result" not in config:
+            config.update(result=RESULTS[line[2]], why=line[3] or None)
+    return said
+
+
+def read_config(command, was, home):
+    """A config's model and build, and what it changes from the base: was is
+    the base's (flags, env), or None with no base."""
     flags = flags_of(command["args"])
     model = flags.get("--alias") or Path(flags.get("--model") or flags.get("-m") or "?").name
-    binary = Path(command["args"][0]).parent
-    result, why = result_of(name, log)
-    card = re.search(rf"^{re.escape(name)} start: (\d+) MiB", log, re.M)
-    return {"name": name, "model": model, "build": shown(str(binary), home),
-            "result": result, "why": why,
-            "vram_mib": int(card.group(1)) if card else None,
-            "changes": None if base is None else changes(command, base, home),
-            "gen": gen_numbers(folder / f"gen-{name}.jsonl")}
+    return {"model": model, "build": shown(str(Path(command["args"][0]).parent), home),
+            "changes": None if was is None else changes(flags, command["env"], *was, home)}
 
 
 def flags_of(args):
@@ -90,11 +108,9 @@ def flags_of(args):
     return flags
 
 
-def changes(command, base, home):
-    """What a config's command changes from the base: flags and environment
-    variables that it sets to another value, and those it leaves out."""
-    flags, was = flags_of(command["args"]), flags_of(base["args"])
-    env, had = command["env"], base["env"]
+def changes(flags, env, was, had, home):
+    """What a config changes from the base: flags and environment variables
+    that it sets to another value, and those it leaves out."""
     said = [f"{flag} {shown(value, home)}".rstrip() for flag, value in flags.items()
             if was.get(flag) != value]
     said += [f"without {flag}" for flag in was if flag not in flags]
@@ -106,17 +122,6 @@ def changes(command, base, home):
 def shown(value, home):
     """A value with the checkout's paths written from the checkout."""
     return value.replace(f"{home}/", "")
-
-
-def result_of(name, log):
-    """(result, why) of a config, from run.log. None for a config that has
-    no result yet: one still running, or a hold that was stopped."""
-    said = re.search(rf"^\[[^\]]*\] {re.escape(name)}: (survived|CRASHED: |did not come up: )(.*)$",
-                     log, re.M)
-    if not said:
-        return None, None
-    what, why = said.groups()
-    return {"survived": "survived", "CRASHED: ": "crashed"}.get(what, "did not start"), why or None
 
 
 def gen_numbers(path):

@@ -17,7 +17,7 @@ class Server(http.server.ThreadingHTTPServer):
     models = None
     # Each model over time (store/stats.py), or None with the event log off.
     stats = None
-    # Where card holds write their bench runs (store/benches.py), or None.
+    # Where card holds write their bench runs (store/benches.py). __main__ sets it.
     benches = None
     passed = PASSED
     names = own_names({})

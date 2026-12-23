@@ -225,9 +225,6 @@ class Endpoint(unittest.TestCase):
         status, said = self.get(self.serve(root) + "/router/bench-runs")
         self.assertEqual((status, [r["id"] for r in said["runs"]]), (200, ["x/r"]))
 
-    def test_without_a_folder_there_are_no_runs_to_show(self):
-        self.assertEqual(self.get(self.serve(None) + "/router/bench-runs")[0], 404)
-
 
 if __name__ == "__main__":
     unittest.main()

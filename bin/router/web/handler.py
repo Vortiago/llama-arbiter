@@ -253,8 +253,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def _bench_runs(self):
         """The bench runs of card holds, for the bench view (store/benches.py)."""
-        if self.server.benches is None:
-            return self._error(404, "no bench folder is set, so there are no bench runs")
         return self._send(200, json.dumps({"runs": read_runs(self.server.benches)}).encode())
 
     def _models(self):
