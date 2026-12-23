@@ -4,13 +4,17 @@
 import json
 import os
 import shutil
+import subprocess
+import sys
 import tempfile
 import threading
 import unittest
 import urllib.error
 import urllib.request
 from pathlib import Path
+from unittest import mock
 
+from router.store import benches
 from router.store.benches import read_runs
 
 
@@ -274,7 +278,7 @@ class Endpoint(unittest.TestCase):
             with urllib.request.urlopen(url, timeout=10) as reply:
                 return reply.status, json.load(reply)
         except urllib.error.HTTPError as err:
-            return err.code, None
+            return err.code, json.load(err)
 
     def test_answers_the_runs(self):
         root = Path(tempfile.mkdtemp(prefix="benches-endpoint-"))
@@ -284,6 +288,33 @@ class Endpoint(unittest.TestCase):
         (folder / "run.log").write_text("")
         status, said = self.get(self.serve(root) + "/router/bench-runs")
         self.assertEqual((status, [r["id"] for r in said["runs"]]), (200, ["x/r"]))
+
+    def test_a_bench_tool_that_does_not_load_breaks_only_the_bench_runs(self):
+        """tools/gen-bench.py and tools/depth-bench.py are scripts that people
+        edit. One that does not load answers this request with its error."""
+        root = Path(tempfile.mkdtemp(prefix="benches-endpoint-"))
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        folder = root / "x" / "e2e" / "r"
+        folder.mkdir(parents=True)
+        (folder / "cfg-a.json").write_text(json.dumps(BASE))
+        (folder / "gen-a.jsonl").write_text(row("code", 0.0, 0, 10.0) + "\n")
+        (folder / "run.log").write_text("")
+        url = self.serve(root)
+        with mock.patch.object(benches, "tool", side_effect=SyntaxError("invalid syntax")):
+            status, said = self.get(url + "/router/bench-runs")
+        self.assertEqual(status, 500)
+        self.assertIn("invalid syntax", said["error"]["message"])
+
+
+class Start(unittest.TestCase):
+    def test_the_router_starts_without_loading_a_bench_tool(self):
+        """A bench tool that does not load must not stop the router: the
+        reader loads one only when the bench runs are asked for."""
+        loaded = subprocess.run(
+            [sys.executable, "-c", "import router, router.store.benches as b; "
+                                   "print(b.tool.cache_info().currsize)"],
+            cwd=Path(__file__).resolve().parents[2], capture_output=True, text=True, check=True)
+        self.assertEqual(loaded.stdout.strip(), "0")
 
 
 if __name__ == "__main__":
