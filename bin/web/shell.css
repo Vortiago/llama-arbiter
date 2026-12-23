@@ -121,8 +121,9 @@
   }
   @media (width <= 560px) {
     .bar { gap: 6px 12px; padding-inline: 16px; }
-    .bar nav { justify-content: space-between; }
-    .bar nav a { padding: 0 4px; }
+    /* Two rows of four: eight links do not fit in one row of a phone. */
+    .bar nav { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .bar nav a { justify-content: center; padding: 0 4px; }
     .state { display: grid; grid-template-columns: auto minmax(0, auto) auto; align-content: center; gap: 0 8px; font-size: 13px; }
     #state-word { grid-column: 2 / -1; }
     #state-detail { grid-column: 1 / 3; }
