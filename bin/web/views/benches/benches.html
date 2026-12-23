@@ -15,7 +15,7 @@
   <p class="bad wrap" data-slot="error" role="alert" hidden></p>
 
   <section class="cut stack">
-    <div class="ends"><h2>Runs</h2><span class="dim small">Newest first. Tick the runs to compare their configs.</span></div>
+    <h2>Runs</h2>
     <p class="dim" data-slot="noRuns" hidden>No bench runs yet. A card hold writes them to run/exp/&lt;experiment&gt;/e2e/&lt;run&gt;/.</p>
     <div class="scroll">
       <table class="runs">
@@ -26,7 +26,7 @@
   </section>
 
   <section class="cut stack">
-    <div class="ends"><h2>Compared configs</h2><div data-slot="temps"></div></div>
+    <div class="ends"><h2>Compared</h2><div data-slot="temps"></div></div>
     <p class="dim" data-slot="nonePicked" hidden>Tick a run above to compare its configs.</p>
     <div class="stack" data-slot="picked" hidden>
       <div class="scroll">
@@ -41,30 +41,26 @@
 
   <div class="two" data-slot="detail" hidden>
     <section class="cut stack">
-      <div class="ends"><h2>Time a step</h2>
+      <div class="ends"><h2>Step time</h2>
         <div class="key dim small"><span><i class="decode"></i>model step</span><span><i class="draft"></i>draft</span><span><i class="rest"></i>sync, checkpoints and the rest</span></div>
       </div>
       <div class="stack" data-slot="steps"></div>
-      <p class="dim small">One scale for all bars: the longest step shown.</p>
     </section>
     <section class="cut stack">
-      <h2>tok/s per prompt</h2>
+      <h2>Per prompt</h2>
       <div class="scroll">
         <table class="prompts">
           <thead><tr data-slot="promptHead"></tr></thead>
           <tbody data-slot="promptRows"></tbody>
         </table>
       </div>
-      <p class="dim small">The first round of each prompt. Prefill, in the table above, is the rate of reading the largest prompt.</p>
     </section>
   </div>
 
   <section class="cut stack" data-slot="changesPanel" hidden>
-    <div class="ends"><h2>What each config changes</h2><span class="dim small">Flags and environment that differ from the run's base command</span></div>
+    <h2>Changes</h2>
     <div class="changes" data-slot="changes"></div>
   </section>
-
-  <p class="dim small">Read from <span class="mono">run/exp/&lt;experiment&gt;/e2e/&lt;run&gt;/</span>: run.log, base.json, cfg-&lt;config&gt;.json and gen-&lt;config&gt;.jsonl.</p>
 </div>
 </template>
 
