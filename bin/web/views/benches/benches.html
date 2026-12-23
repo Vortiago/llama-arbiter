@@ -26,7 +26,8 @@
   </section>
 
   <section class="cut stack">
-    <div class="ends"><h2>Compared</h2><div data-slot="temps"></div></div>
+    <h2>Compared</h2>
+    <div data-slot="benches"></div>
     <p class="dim" data-slot="nonePicked" hidden>Tick a run above to compare its configs.</p>
     <div class="stack" data-slot="picked" hidden>
       <div class="scroll">
@@ -46,7 +47,7 @@
       </div>
       <div class="stack" data-slot="steps"></div>
     </section>
-    <section class="cut stack">
+    <section class="cut stack" data-slot="promptPanel">
       <h2>Per prompt</h2>
       <div class="scroll">
         <table class="prompts">
