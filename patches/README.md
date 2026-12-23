@@ -756,65 +756,91 @@ been built and measured yet.
 
 ### All of core/0065 to 0102
 
-Measured on koishi on 23 Dec 2026 against the build before them (I1 P1 Q1 on
-both), with production sampling. One round is one draft and one verify step.
-The time of a round shows what the patches do. The tok/s also depend on how
-many draft tokens the model accepts, and the two builds write different
-texts.
+Measured on koishi on 23 Dec 2026 with exactly these patches, against the
+build before them (I1 P1 Q1 on both), with production sampling. Each model ran
+both builds in one card hold, one after the other. One round is one draft and
+one verify step. The time of a round shows what the patches do. The tok/s also
+depend on how many draft tokens the model accepts, and the two builds write
+different texts.
 
 Time of a round in ms, for two real tasks (c01 and q01) with a context of
 less than 8,000 tokens, without and with tools in the request:
 
 | model | c01 | q01 | c01, tools | q01, tools | rounds a second |
 |---|---|---|---|---|---|
-| Mistral 5 Nano | 58.7 to 31.1 | 59.2 to 31.2 | 66.7 to 32.8 | 63.9 to 31.7 | +89 to +103% |
-| Qwen4-35B-A3B | 35.7 to 29.7 | 35.7 to 30.0 | 39.4 to 31.2 | 39.3 to 31.5 | +19 to +27% |
-| Qwen3.8-Flash-Next | 69.1 to 62.2 | 71.2 to 64.2 | 87.8 to 66.1 | 75.2 to 62.6 | +11 to +33% |
-| Bonsai 2.5 27B | 24.3 to 24.0 | 26.1 to 24.7 | 30.2 to 26.8 | 26.8 to 24.9 | +1 to +13% |
+| Mistral 5 Nano | 56.9 to 31.3 | 57.8 to 31.4 | 64.5 to 32.9 | 61.5 to 31.9 | +82 to +96% |
+| Qwen4-35B-A3B | 35.6 to 29.8 | 35.6 to 30.0 | 38.6 to 30.0 | 38.8 to 31.7 | +19 to +29% |
+| Qwen3.8-Flash-Next | 68.9 to 61.7 | 71.1 to 63.9 | 88.0 to 65.7 | 74.9 to 62.5 | +11 to +34% |
+| Bonsai 2.5 27B | 24.6 to 24.1 | 26.3 to 24.8 | 30.2 to 26.9 | 26.8 to 24.9 | +2 to +12% |
 
-Generated tok/s of the same runs, and at a context of 32k tokens:
+Generated tok/s of the same runs:
 
-| model | c01 | q01 | c01, tools | q01, tools | 32k context |
-|---|---|---|---|---|---|
-| Mistral 5 Nano | 38.8 to 68.2 | 38.1 to 69.2 | 40.5 to 74.4 | 34.7 to 69.4 | 29.9 to 60.1 |
-| Qwen4-35B-A3B | 96.1 to 114.4 | 76.7 to 85.7 | 91.4 to 115.7 | 67.7 to 91.8 | 65.2 to 75.5 |
-| Qwen3.8-Flash-Next | 42.6 to 53.5 | 35.9 to 40.9 | 41.2 to 51.5 | 33.0 to 39.9 | 29.4 to 35.3 |
-| Bonsai 2.5 27B | 98.7 to 91.3 | 86.0 to 94.9 | 100.4 to 117.3 | 92.3 to 99.4 | 68.8 to 69.5 |
+| model | c01 | q01 | c01, tools | q01, tools |
+|---|---|---|---|---|
+| Mistral 5 Nano | 40.0 to 67.7 | 39.0 to 68.7 | 41.9 to 74.1 | 36.1 to 69.0 |
+| Qwen4-35B-A3B | 96.4 to 114.0 | 76.9 to 85.8 | 93.4 to 120.2 | 68.5 to 91.4 |
+| Qwen3.8-Flash-Next | 42.7 to 53.9 | 36.0 to 41.2 | 41.2 to 51.8 | 33.1 to 40.0 |
+| Bonsai 2.5 27B | 97.5 to 91.1 | 85.5 to 94.7 | 100.5 to 116.8 | 92.1 to 99.1 |
+
+At a context of 32k tokens, two short answers for each build:
+
+| model | time of a round, ms | tok/s | tokens a round | prefill of the 32k tokens, tok/s |
+|---|---|---|---|---|
+| Mistral 5 Nano | 62.0 to 35.0 | 33.6 to 69.6 | 2.1 to 2.4 | 273 to 586 |
+| Qwen4-35B-A3B | 44.2 to 40.7 | 67.5 to 97.1 | 3.0 to 4.0 | 482 to 505 |
+| Qwen3.8-Flash-Next | 80.0 to 67.3 | 32.2 to 35.4 | 2.6 to 2.4 | 222 to 249 |
+| Bonsai 2.5 27B | 40.3 to 35.2 | 74.5 to 86.9 | 3.0 to 3.1 | 657 to 657 |
 
 - Bonsai is slower in c01 because the model accepted fewer drafts in the new
   text (0.60 against 0.70). A round is not slower.
-- Prefill of about 32k tokens, tok/s: Nano 253 to 586, Qwen3.8 221 to 249,
-  Bonsai 685 to 705, Qwen4 492 to 494. Two rounds of one build differed by up
-  to 6%, so Bonsai and Qwen4 are the same as before.
-- Only Qwen4 ran both builds in one card hold. For the other three, the
-  build before ran some hours earlier. It read the 32k tokens in two parts
-  (4k and 28k), and its number is the two added up.
-- Not one of these numbers is from the exact patches here. Qwen4 has the
-  fix of core/0099 but not the last small fixes in core/0095, 0099 and
-  0102. The other three have the earlier form of core/0099 (see "Moved to
-  28c8a81a9"). Of these, only Qwen3.8 runs that code. All four must be
-  measured again.
+- Most of the gain of Qwen4 in tok/s at 32k is luck with the drafts. The
+  patches give the 8% in the time of a round.
+- Two prefill rounds of one build differed by up to 6%, so the prefill of
+  Bonsai and Qwen4 at 32k is the same as before.
 - Settings that these numbers use: `GGML_MOE_AHEAD=8` for Qwen3.8 and Qwen4,
   and for Nano the shard from `tools/gguf-d2t-shard.py` (32768 tokens) in
   `LLAMA_ARG_SHARD`.
+- A slot file that the build before saved loads in the new build, for all four
+  models. The follow-up read only its 15 or 16 new tokens.
 
-Quality of Qwen4 against the build before them. PPL is the perplexity:
+Token scores against the build before them, with exactly these patches. The
+reference is the build before at batch 512. "Rounding" is the build before with
+another batch size: 256 at context 8192, and 3 at context 2048. A batch of 3
+has the shape of a draft check. PPL is the perplexity:
 
-| check | new build | the build before |
-|---|---|---|
-| context 8192, batch 512, against the build before | KLD 0.0000 | 0 (the same calculation) |
-| context 2048, 3 tokens at a time, against the build before | KLD 0.0172, same top token 94.6%, PPL 6.008 | KLD 0, PPL 6.006 |
-| context 2048, one token at a time, against the build before at batch 512 | KLD 0.0166, PPL 5.990 | KLD 0.0161, PPL 5.986 |
+| model | context, batch | KLD, new build | KLD, rounding | same top token, new and rounding | PPL, new and rounding |
+|---|---|---|---|---|---|
+| Qwen3.8-Flash-Next | 8192, 512 | 0.0000 | 0.0175 | 100% and 95.4% | 3.039 and 3.044 |
+| | 2048, 3 | 0.0290 | 0.0303 | 91.8% and 91.9% | 6.549 and 6.531 |
+| Qwen4-35B-A3B | 8192, 512 | 0.0000 | 0.0117 | 100% and 96.4% | 3.063 and 3.064 |
+| | 2048, 3 | 0.0181 | 0.0183 | 93.9% and 93.6% | 6.259 and 6.306 |
+| Bonsai 2.5 27B | 8192, 512 | 0.0000 | 0.0001 | 100% and 99.6% | 3.750 and 3.749 |
+| | 2048, 3 | 0.0002 | 0.0001 | 99.5% and 99.5% | 8.028 and 8.028 |
+| Mistral 5 Nano | 8192, 512 | 0.0011 | 0.0010 | 98.9% and 98.9% | 3.192 and 3.191 |
+| | 2048, 3 | 0.0015 | 0.0015 | 98.4% and 98.2% | 7.306 and 7.305 |
 
-- The new patches do change the output at the small batches of a draft and
-  its check. The change is as large as the change that another batch size
-  makes in the build before (KLD 0.012 to 0.018). The PPL does not show a
-  loss. The checks at context 2048 use two chunks only.
-- 51 quality tasks, one run each: mean 91.9% on both builds. These ran
-  before the last small fixes.
-- The nine tasks that lost points ran three more times on each build, with
-  the exact patches here. The five planning tasks: 82% against 77%. One code
-  task: 3 of 3 against 1 of 3. The three tasks that write tests (t01 to
-  t03): 1 of 9 against 5 of 9. With the first runs, that is 2 of 12 against
-  5 of 12 (Fisher p 0.37). More runs of these three are needed.
-- Bonsai, Nano and Qwen3.8 are not scored yet.
+The new build differs from the build before as much as rounding does, or less.
+
+48 tool calls and 51 quality tasks, new build and the build before:
+
+| model | valid tool calls | right tool calls | 51 tasks, mean |
+|---|---|---|---|
+| Qwen3.8-Flash-Next | 48 and 48 | 37 and 36 | not run |
+| Qwen4-35B-A3B | 48 and 48 | 42 and 43 | 91.9% and 91.9% |
+| Bonsai 2.5 27B | 48 and 48 | 42 and 43 | 94.0% and 92.9% |
+| Mistral 5 Nano | 48 and 48 | 41 and 41 | 95.8% and not run |
+
+- One run of 51 tasks shows only a difference of more than about 4 to 6
+  points. The tasks of Qwen4 ran before the last small fixes.
+- Qwen4: the three tasks that write tests (t01 to t03) passed 2 of 12 runs
+  against 5 of 12. 36 fresh runs on each build did not repeat that: 10
+  against 11.
+- Nano: the seven tasks that lost points ran three more times on each build.
+  Six of them scored 89% on both. The seventh, a count in a long file, was
+  right in 2 of 4 runs against 3 of 3 (p 0.29).
+- The kernels and the state tests also pass on the card with these patches.
+  `test-checkpoint-memory` and `test-state-upload` use a fake card. Run them
+  with `CUDA_VISIBLE_DEVICES=`: with a real card in sight they fail.
+- `test-llama-context` fails one check (draft_depth) for the small
+  `kimi-k31-moe` test model on the card, also without the rollback that it
+  tests. No model here has that architecture.

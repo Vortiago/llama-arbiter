@@ -62,8 +62,8 @@ Ctrl-C, Ctrl-\\ and `kill` are safe: the live server comes back first. A closed
 terminal is safe too. `kill -9` is not safe. After it, run
 `bin/restart-backend.sh <row>`.
 
-From the times of the single parts, four models take an estimated 80 to 100
-minutes. Do not run a build or a test suite at the same time. They make the
+The first real run took 14 minutes for Bonsai 2.5 27B. From the times of the
+single parts, all four models take about 105 minutes. Do not run a build or a test suite at the same time. They make the
 speed run wrong.
 
 ### Options
@@ -111,6 +111,25 @@ server running for it.
 
 Limits of the statistics: about one good build in 20 fails one of the 24 score
 checks of four models by chance. This is an estimate.
+
+### What the check can see
+
+Four copies of a good build got a fault on purpose. In a batch of 3 tokens,
+the CPU set one block of 256 values of an expert to zero, at random. The check
+scored them with Qwen4-35B-A3B:
+
+| blocks set to zero | KLD (live 0.0183, limit 0.0209) | result |
+|---|---|---|
+| none | 0.0181 | PASS |
+| 1 in 10,000 | 0.0181 | PASS |
+| 1 in 1,000 | 0.0209 | PASS, just below the limit |
+| 1 in 100 | 0.0299 | FAIL |
+| 1 in 10 | 0.0918 | FAIL |
+
+So a rare fault passes. A fault that needs a special case, such as two tensors
+in the same memory, can pass too: a build with such a fault gave the same
+scores as the fixed one. A review found that fault, and a unit test now has the
+case. Review the patches and run the unit tests before this check.
 
 ### What the check cannot see
 
