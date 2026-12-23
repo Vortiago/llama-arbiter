@@ -28,9 +28,9 @@
   <section class="cut stack">
     <div class="ends"><h2>Compared configs</h2><div data-slot="temps"></div></div>
     <p class="dim" data-slot="nonePicked" hidden>Tick a run above to compare its configs.</p>
-    <div class="stack" data-slot="picked">
+    <div class="stack" data-slot="picked" hidden>
       <div class="scroll">
-        <table class="compared">
+        <table>
           <thead><tr><th scope="col">Config</th><th scope="col">Build</th><th scope="col">tok/s</th><th scope="col" class="end">ms a step</th><th scope="col" class="end">tokens a step</th><th scope="col" class="end">Accepted</th><th scope="col" class="end">Prefill tok/s</th><th scope="col" class="end">Card memory</th></tr></thead>
           <tbody data-slot="configRows"></tbody>
         </table>
@@ -39,7 +39,7 @@
     </div>
   </section>
 
-  <div class="two" data-slot="detail">
+  <div class="two" data-slot="detail" hidden>
     <section class="cut stack">
       <div class="ends"><h2>Time a step</h2>
         <div class="key dim small"><span><i class="decode"></i>model step</span><span><i class="draft"></i>draft</span><span><i class="rest"></i>sync, checkpoints and the rest</span></div>
@@ -59,7 +59,7 @@
     </section>
   </div>
 
-  <section class="cut stack" data-slot="changesPanel">
+  <section class="cut stack" data-slot="changesPanel" hidden>
     <div class="ends"><h2>What each config changes</h2><span class="dim small">Flags and environment that differ from the run's base command</span></div>
     <div class="changes" data-slot="changes"></div>
   </section>

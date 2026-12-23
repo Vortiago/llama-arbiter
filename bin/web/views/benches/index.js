@@ -5,7 +5,7 @@ import { loadParts } from "../../lib/load.js";
 import { mount, pick, tpl, withPending } from "../../lib/templates.js";
 import { renderRegion } from "../../lib/render.js";
 import { num, time } from "../../lib/format.js";
-import { count, span } from "../../lib/units.js";
+import { count, share, span } from "../../lib/units.js";
 import { createSegmented } from "../../components/segmented/segmented.js";
 import { comparedOf, firstPicked, outcomeOf, promptNames, stepShares, tempsOf, vramOf } from "./benches-model.js";
 
@@ -20,8 +20,10 @@ const WHEN = /** @type {Intl.DateTimeFormatOptions} */ ({ day: "numeric", month:
 const fixed = (n, digits) => (n == null ? NONE : num(n, { minimumFractionDigits: digits, maximumFractionDigits: digits }));
 /** @param {number} seconds */
 const when = (seconds) => time(seconds * 1000, WHEN);
+/** @param {number} n */
+const mib = (n) => `${count(n)} MiB`;
 /** @param {[number, number] | null} range */
-const mib = (range) => (!range ? NONE : range[0] === range[1] ? `${count(range[0])} MiB` : `${count(range[0])}–${count(range[1])} MiB`);
+const mibs = (range) => (!range ? NONE : range[0] === range[1] ? mib(range[0]) : `${count(range[0])}–${mib(range[1])}`);
 /** @param {string[]} words */
 const each = (words) => [...new Set(words)].join(", ");
 
@@ -59,7 +61,7 @@ function buildRun(run, ticked, onTick, signal) {
   pick(row, "model").textContent = each(run.configs.map((c) => c.model)) || NONE;
   pick(row, "build").textContent = each(run.configs.map((c) => c.build)) || NONE;
   pick(row, "configs").textContent = count(run.configs.length);
-  pick(row, "vram").textContent = mib(vramOf(run.configs));
+  pick(row, "vram").textContent = mibs(vramOf(run.configs));
   pick(row, "outcome").textContent = outcome.text;
   row.style.setProperty("--tone", outcome.tone);
   return row;
@@ -75,18 +77,17 @@ function buildConfig(c, at, fastest) {
   pick(row, "where").textContent = `${c.run}, ${c.model}`;
   pick(row, "build").textContent = c.build;
   pick(row, "tps").textContent = fixed(at?.tps, 2);
-  pick(row, "tps").classList.toggle("best", at?.tps === fastest);
+  row.classList.toggle("best", at?.tps === fastest);
   row.style.setProperty("--share", at?.tps ? `${(100 * at.tps) / fastest}%` : "0%");
-  row.style.setProperty("--fill", at?.tps === fastest ? "var(--gate)" : "var(--dim)");
   const why = pick(row, "why");
   why.hidden = c.result === "survived" || c.result == null;
   why.textContent = `${c.result}${c.why ? `: ${c.why}` : ""}`;
   pick(row, "ms").textContent = fixed(at?.ms_step, 1);
   pick(row, "tok").textContent = fixed(at?.tok_step, 2);
-  pick(row, "accepted").textContent = at?.acceptance == null ? NONE : `${fixed(100 * at.acceptance, 0)}%`;
+  pick(row, "accepted").textContent = at?.acceptance == null ? NONE : share(at.acceptance, 1);
   pick(row, "prefill").textContent = fixed(c.gen?.prefill.tps, 1);
   pick(row, "prefill").title = c.gen ? `${count(c.gen.prefill.tokens)} tokens` : "";
-  pick(row, "vram").textContent = c.vram_mib == null ? NONE : `${count(c.vram_mib)} MiB`;
+  pick(row, "vram").textContent = c.vram_mib == null ? NONE : mib(c.vram_mib);
   return row;
 }
 
@@ -165,7 +166,6 @@ export default {
     await loadParts(import.meta.url, "./benches.html", "./style.css", signal);
     const root = /** @type {HTMLElement} */ (tpl("tpl-benches").firstElementChild);
     mount(container, root);
-    pick(root, "picked").hidden = pick(root, "detail").hidden = pick(root, "changesPanel").hidden = true;
 
     /** @type {Run[]} */ let runs;
     try {
