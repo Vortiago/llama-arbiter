@@ -1,9 +1,10 @@
 // @ts-check
 // The bench runs of card holds (bin/router/store/benches.py), for the view. No DOM.
 
-/** @typedef {{ temp: number, tps: number, ms_step: number | null, tok_step: number | null,
+/** gen-bench's step breakdown of one temperature (tools/gen-bench.py).
+ * @typedef {{ temp: number, tps: number | null, ms_step: number | null, tok_step: number | null,
  *              acceptance: number | null, parts: Record<string, number>, prompts: [string, number][] }} TempNumbers */
-/** @typedef {{ reps: number, temps: TempNumbers[], prefill: { tokens: number, tps: number } }} Gen */
+/** @typedef {{ temps: TempNumbers[], prefill: { tokens: number, tps: number } }} Gen */
 /** @typedef {{ name: string, model: string, build: string, result: string | null, why: string | null,
  *              vram_mib: number | null, changes: string[] | null, gen: Gen | null }} Config */
 /** `started` and `ended` are unix times.

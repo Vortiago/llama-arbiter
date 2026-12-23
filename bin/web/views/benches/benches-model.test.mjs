@@ -13,7 +13,7 @@ const at = (temp, more = {}) => ({ temp, tps: 10, ms_step: 100, tok_step: 2, acc
   parts: { decode: 80, draft: 10 }, prompts: [["code", 10]], ...more });
 
 /** @param {import("./benches-model.js").TempNumbers[]} temps */
-const gen = (temps) => ({ reps: 1, temps, prefill: { tokens: 8048, tps: 270 } });
+const gen = (temps) => ({ temps, prefill: { tokens: 8048, tps: 270 } });
 
 /** @param {string} id @param {import("./benches-model.js").Config[]} configs */
 const run = (id, configs) => ({ id, started: 1000, ended: 2000, configs });

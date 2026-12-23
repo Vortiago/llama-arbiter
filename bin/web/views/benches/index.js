@@ -76,7 +76,7 @@ function buildConfig(c, at, fastest) {
   pick(row, "build").textContent = c.build;
   pick(row, "tps").textContent = fixed(at?.tps, 2);
   pick(row, "tps").classList.toggle("best", at?.tps === fastest);
-  row.style.setProperty("--share", at ? `${(100 * at.tps) / fastest}%` : "0%");
+  row.style.setProperty("--share", at?.tps ? `${(100 * at.tps) / fastest}%` : "0%");
   row.style.setProperty("--fill", at?.tps === fastest ? "var(--gate)" : "var(--dim)");
   const why = pick(row, "why");
   why.hidden = c.result === "survived" || c.result == null;
@@ -122,7 +122,7 @@ function buildChanges(c) {
 function drawCompared(root, compared, temp) {
   const shown = compared.map((c) => ({ c, at: numbersAt(c, temp) }));
   const benched = /** @type {{ c: Compared, at: TempNumbers }[]} */ (shown.filter((s) => s.at));
-  const fastest = Math.max(0, ...benched.map((s) => s.at.tps));
+  const fastest = Math.max(0, ...benched.map((s) => s.at.tps ?? 0));
   const longest = Math.max(1, ...benched.map((s) => s.at.ms_step ?? 0));
   pick(root, "nonePicked").hidden = compared.length > 0;
   pick(root, "picked").hidden = !compared.length;

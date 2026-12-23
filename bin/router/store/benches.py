@@ -16,16 +16,21 @@ Each hold writes a folder RUN/exp/<experiment>/e2e/<run>/:
 
 Only the first round of a gen bench counts. With the n-gram draft on, a
 later round meets the same text again and drafts it from the cache: on
-23 Dec 2026 that lifted Flash's edit prompt from 8.6 to 20.1 tok/s.
+23 Dec 2026 that lifted Flash's edit prompt from 8.6 to 20.1 tok/s. The
+numbers of that round are gen-bench's own, so the page and gen-bench's
+summary agree.
 """
 
-import json, re
+import importlib.util, json, re
 from pathlib import Path
 
 # A flag, as opposed to a value such as -1.
 FLAG = re.compile(r"^--?[A-Za-z]")
-# One part of a gen step, as gen_<part>_ms. gen_wall_ms is the whole step.
-PART = re.compile(r"^gen_([a-z]+)_ms$")
+
+_spec = importlib.util.spec_from_file_location(
+    "gen_bench", Path(__file__).resolve().parents[3] / "tools" / "gen-bench.py")
+gen_bench = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(gen_bench)
 
 
 def read_runs(root, home=None):
@@ -133,27 +138,20 @@ def gen_numbers(path):
     if not first:
         return None
     largest = max(r["prompt_tokens"] for r in first)
-    read = [r["prompt_tps"] for r in first if r["prompt_tokens"] == largest]
     temps = sorted({r["temp"] for r in first})
-    return {"reps": 1 + max(r["rep"] for r in rows),
-            "temps": [temp_numbers(t, [r for r in first if r["temp"] == t]) for t in temps],
-            "prefill": {"tokens": largest, "tps": sum(read) / len(read)}}
+    return {"temps": [temp_numbers(t, [r for r in first if r["temp"] == t]) for t in temps],
+            "prefill": {"tokens": largest, "tps": gen_bench.median(
+                [r["prompt_tps"] for r in first if r["prompt_tokens"] == largest])}}
 
 
 def temp_numbers(temp, rows):
-    steps = sum(r["gen_steps"] for r in rows)
-    drafted = sum(r.get("draft_n") or 0 for r in rows)     # null with no draft
-    parts = {}
-    for r in rows:
-        for key, ms in r.items():
-            part = PART.match(key)
-            if part and part.group(1) != "wall":
-                parts[part.group(1)] = parts.get(part.group(1), 0) + ms
-    return {"temp": temp,
-            "tps": sum(r["gen_tps"] for r in rows) / len(rows),
-            "ms_step": sum(r["gen_wall_ms"] for r in rows) / steps if steps else None,
-            "tok_step": sum(r["predicted_n"] for r in rows) / steps if steps else None,
-            "acceptance": (sum(r.get("draft_n_accepted") or 0 for r in rows) / drafted
-                           if drafted else None),
-            "parts": {part: ms / steps for part, ms in parts.items()} if steps else {},
+    """gen-bench's step breakdown of one temperature, pooled over its prompts,
+    and the share of drafted tokens accepted."""
+    step = next(iter(gen_bench.breakdown(rows).values()), {})
+    # Draft counts are null with no draft.
+    drafted = {key: sum(r.get(key) or 0 for r in rows) for key in ("draft_n", "draft_n_accepted")}
+    return {"temp": temp, "tps": step.get("tps"), "ms_step": step.get("ms_per_step"),
+            "tok_step": step.get("tokens_per_step"),
+            "acceptance": gen_bench.acceptance(drafted),
+            "parts": {part: p["ms_per_step"] for part, p in step.get("parts", {}).items()},
             "prompts": [[r["prompt"], r["gen_tps"]] for r in rows]}
