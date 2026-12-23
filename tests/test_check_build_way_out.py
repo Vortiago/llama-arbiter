@@ -176,12 +176,20 @@ class ASignal(CardCase):
         child = subprocess.Popen([sys.executable, "-c", CHILD, self.router.url, str(self.root), str(self.test_port)],
                                  stdout=subprocess.PIPE, text=True)
         self.addCleanup(child.stdout.close)
-        self.addCleanup(lambda: child.poll() is None and child.kill())
+        self.addCleanup(self.end, child)
         return child
+
+    def end(self, child):
+        """A test that failed leaves the child and its test server."""
+        if child.poll() is None:
+            for pid in (child.pid, *card.started_by(child.pid)):
+                os.kill(pid, signal.SIGKILL)
+            child.wait()
 
     def pid_of_the_test_server(self, child):
         line = child.stdout.readline()
         while not line.strip().isdigit():
+            self.assertTrue(line, "the child ended before its test server was up")
             line = child.stdout.readline()
         return int(line)
 
