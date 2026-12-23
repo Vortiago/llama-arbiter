@@ -443,7 +443,12 @@ one pool per model, the default model's files in `RUN/slots`.
 - The dashboard's **Now** view shows the model on the card, the requests that
   wait for another one, and how far a swap is. **Reserve** there is `POST
   /router/hold/<model>`. The **Stats** view shows each model over time, from
-  the event log (`GET /router/stats?range=hour|day|week|month`).
+  the event log (`GET /router/stats?range=hour|day|week|month`). The
+  **Benches** view shows the test runs of card holds, which bench a test server
+  on its own port and so are not in Stats: it reads
+  `RUN/exp/<experiment>/e2e/<run>/` (`GET /router/bench-runs`). It compares
+  configs by the first round of their gen-bench, real-bench and depth-bench
+  rows, each counted as `tools/gen-bench.py` counts a step.
 - `GET /router/live` streams the status in parts, each as a named event when
   it changes: `now`, `turns`, `machine`, `history`, `caches`, `settings`.
   `?parts=now,turns` asks for those alone. `/router/events` streams the whole

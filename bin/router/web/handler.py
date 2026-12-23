@@ -15,6 +15,7 @@ from ..protocol.splice import (AnthropicSplice, OaiUsageSplice, read_oai,
 from ..protocol.sse import (_say, anthropic, ping_for, sse_event, wait_comment,
                              wants_ping)
 from ..protocol.systemone import SYSTEMONE, Refused, systemone_body, systemone_plan
+from ..store.benches import read_runs
 from ..transport import Gone, said_in
 from .config import CONFIG_FILES, client_config, host_only
 from .live import NAMES, parts_of
@@ -217,6 +218,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self._live()
             if rest == "stats":
                 return self._stats()
+            if rest == "bench-runs":
+                return self._bench_runs()
             if rest.startswith("drain/") or rest.startswith("resume/"):
                 return self._service(*rest.split("/", 1))
             if rest.startswith("hold/") or rest == "release":
@@ -247,6 +250,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
         except ValueError as err:
             return self._error(400, str(err))
         return self._send(200, json.dumps(summary).encode())
+
+    def _bench_runs(self):
+        """The bench runs of card holds, for the bench view (store/benches.py)."""
+        try:
+            runs = read_runs(self.server.benches)
+        except Exception as e:      # tools/gen-bench.py or depth-bench.py, mid-edit
+            return self._error(500, f"the bench runs did not read: {type(e).__name__}: {e}")
+        return self._send(200, json.dumps({"runs": runs}).encode())
 
     def _models(self):
         """The models behind this port. A server given only `pool` serves

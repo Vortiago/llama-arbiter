@@ -1,0 +1,38 @@
+@layer components;
+@scope (.benches) {
+  .top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: end; gap: 16px 40px; }
+  .title { gap: 8px; flex: 1 1 560px; max-width: 800px; }
+  .kicker { font: 600 13px/1.2 var(--head); letter-spacing: .08em; text-transform: uppercase; color: var(--gate); }
+  .figures { display: flex; flex-wrap: wrap; gap: 12px 28px; }
+  .figures > div { display: flex; flex-direction: column; }
+  .figures strong { font-size: 30px; line-height: 1.15; }
+
+  table { min-width: 860px; }
+  td, th { vertical-align: middle; }
+  tbody th > span, td > span { display: block; }
+  .tone { color: var(--tone); font-weight: 500; }
+  .runs tbody th, .runs td:nth-child(3), td.end { white-space: nowrap; }
+  .tick { display: grid; place-items: center start; min-height: 44px; min-width: 44px; cursor: pointer; }
+  .tick input { width: 22px; height: 22px; min-height: 0; padding: 0; margin: 0; accent-color: var(--gate); cursor: pointer; }
+
+  .rate { display: grid; grid-template-columns: 52px minmax(80px, 280px); align-items: center; gap: 10px; }
+  .best { --fill: var(--gate); }
+  .best .rate .num { color: var(--gate); }
+
+  .key { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+  .key span { display: flex; align-items: center; gap: 6px; }
+  .key i { width: 12px; height: 12px; }
+  .decode { background: var(--prompt); }
+  .draft { background: var(--gate); }
+  .rest { background: var(--dim); }
+  .step { display: grid; grid-template-columns: 150px minmax(0, 1fr) 76px; align-items: center; gap: 12px; }
+  .step .mono { overflow-wrap: anywhere; }
+  .parts { display: flex; height: 18px; background: var(--well); }
+  .parts i { flex: none; width: var(--w, 0%); }
+
+  .prompts { min-width: 520px; }
+  .changes { display: grid; gap: 14px 28px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); }
+  .change { gap: 8px; padding-block-start: 12px; border-block-start: 1px solid var(--line); }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chips code { padding: 4px 8px; background: var(--well); border: 1px solid var(--line); font: 13px/1.4 var(--mono); overflow-wrap: anywhere; }
+}

@@ -1,0 +1,108 @@
+<template id="tpl-benches">
+<div class="benches page">
+  <div class="top">
+    <div class="stack title">
+      <p class="kicker">Test runs, not production traffic</p>
+      <h1>Bench runs</h1>
+      <p class="dim">Each card hold starts a test server on its own port and benches it there. Those requests skip the router, so none of these numbers are in Stats or in a model's history.</p>
+    </div>
+    <div class="figures">
+      <div><strong class="num" data-slot="runs">–</strong><span class="dim small">runs</span></div>
+      <div><strong class="num" data-slot="configs">–</strong><span class="dim small">configs</span></div>
+      <div><strong class="num" data-slot="last">–</strong><span class="dim small">last run</span></div>
+    </div>
+  </div>
+  <p class="bad wrap" data-slot="error" role="alert" hidden></p>
+
+  <section class="cut stack">
+    <h2>Runs</h2>
+    <p class="dim" data-slot="noRuns" hidden>No bench runs yet. A card hold writes them to run/exp/&lt;experiment&gt;/e2e/&lt;run&gt;/.</p>
+    <div class="scroll">
+      <table class="runs">
+        <thead><tr><th scope="col">Compare</th><th scope="col">Run</th><th scope="col">Started</th><th scope="col">Model</th><th scope="col">Build</th><th scope="col" class="end">Configs</th><th scope="col" class="end">Card memory at start</th><th scope="col">Result</th></tr></thead>
+        <tbody data-slot="runRows"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="cut stack">
+    <h2>Compared</h2>
+    <div data-slot="benches"></div>
+    <p class="dim" data-slot="nonePicked" hidden>Tick a run above to compare its configs.</p>
+    <div class="stack" data-slot="picked" hidden>
+      <div class="scroll">
+        <table>
+          <thead><tr><th scope="col">Config</th><th scope="col">Build</th><th scope="col">tok/s</th><th scope="col" class="end">ms a step</th><th scope="col" class="end">tokens a step</th><th scope="col" class="end">Accepted</th><th scope="col" class="end">Prefill tok/s</th><th scope="col" class="end">Card memory</th></tr></thead>
+          <tbody data-slot="configRows"></tbody>
+        </table>
+      </div>
+      <p class="dim small"><strong class="amber">Only the first round counts.</strong> With the n-gram draft on, a later round meets the same text again and drafts it from the cache: on 23 Dec 2026 that lifted Flash's edit prompt from 8.6 to 20.1 tok/s.</p>
+    </div>
+  </section>
+
+  <div class="two" data-slot="detail" hidden>
+    <section class="cut stack">
+      <div class="ends"><h2>Step time</h2>
+        <div class="key dim small"><span><i class="decode"></i>model step</span><span><i class="draft"></i>draft</span><span><i class="rest"></i>sync, checkpoints and the rest</span></div>
+      </div>
+      <div class="stack" data-slot="steps"></div>
+    </section>
+    <section class="cut stack" data-slot="promptPanel">
+      <h2>Per prompt</h2>
+      <div class="scroll">
+        <table class="prompts">
+          <thead><tr data-slot="promptHead"></tr></thead>
+          <tbody data-slot="promptRows"></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <section class="cut stack" data-slot="changesPanel" hidden>
+    <h2>Changes</h2>
+    <div class="changes" data-slot="changes"></div>
+  </section>
+</div>
+</template>
+
+<template id="tpl-benches-run">
+<tr>
+  <td><label class="tick"><input type="checkbox" data-slot="tick"></label></td>
+  <th scope="row"><span class="mono" data-slot="id"></span></th>
+  <td><span data-slot="started"></span><span class="dim small" data-slot="took"></span></td>
+  <td data-slot="model"></td>
+  <td class="wrap small" data-slot="build"></td>
+  <td class="end" data-slot="configs"></td>
+  <td class="end" data-slot="vram"></td>
+  <td class="tone" data-slot="outcome"></td>
+</tr>
+</template>
+
+<template id="tpl-benches-config">
+<tr>
+  <th scope="row"><span class="mono" data-slot="name"></span><span class="dim small wrap" data-slot="where"></span></th>
+  <td class="wrap small" data-slot="build"></td>
+  <td><div class="rate"><span class="num" data-slot="tps"></span><div class="meter" aria-hidden="true"><i></i></div></div><span class="bad small wrap" data-slot="why" hidden></span></td>
+  <td class="end" data-slot="ms"></td>
+  <td class="end" data-slot="tok"></td>
+  <td class="end" data-slot="accepted"></td>
+  <td class="end" data-slot="prefill"></td>
+  <td class="end" data-slot="vram"></td>
+</tr>
+</template>
+
+<template id="tpl-benches-step">
+<div class="step">
+  <span class="mono" data-slot="name"></span>
+  <div class="parts" role="img" data-slot="parts"><i class="decode"></i><i class="draft"></i><i class="rest"></i></div>
+  <span class="num end" data-slot="ms"></span>
+</div>
+</template>
+
+<template id="tpl-benches-changes">
+<div class="stack change">
+  <span><span class="mono" data-slot="name"></span> <span class="dim small" data-slot="run"></span></span>
+  <p class="dim small" data-slot="same" hidden></p>
+  <div class="chips" data-slot="chips"></div>
+</div>
+</template>
