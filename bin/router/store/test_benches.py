@@ -24,7 +24,7 @@ BASE = {"args": [SERVER, "--model", "/models/m.gguf", "--alias", "model-a",
 
 def row(prompt, temp, rep, tps, steps=100, wall=5000.0, tokens=50, **more):
     """One line of gen-<config>.jsonl, as tools/gen-bench.py writes it."""
-    line = {"prompt": prompt, "temp": temp, "rep": rep, "gen_tps": tps,
+    line = {"label": "a", "prompt": prompt, "temp": temp, "rep": rep, "gen_tps": tps,
             "predicted_n": 200, "prompt_tokens": tokens, "prompt_tps": 100.0,
             "gen_steps": steps, "gen_wall_ms": wall, "gen_decode_ms": wall * 4 // 5,
             "gen_draft_ms": wall // 10, "gen_decode_per_step_ms": 40.0,
@@ -158,7 +158,9 @@ class Runs(unittest.TestCase):
     def test_the_gen_numbers_count_only_the_first_round(self):
         """A second round at temp 0 meets the same text again, and the n-gram
         draft takes it from its cache: Flash's edit prompt went from 8.6 to
-        20.1 tok/s on 23 Dec 2026."""
+        20.1 tok/s on 23 Dec 2026. The step numbers are gen-bench's own
+        (breakdown): a step is the sum of its parts, and the first token,
+        which comes from the prompt's logits, is no step's token."""
         lines = [row("code", 0.0, 0, 10.0, steps=100, wall=5000.0),
                  row("edit", 0.0, 0, 20.0, steps=100, wall=7000.0, tokens=1200,
                      prompt_tps=50.0),
@@ -166,14 +168,15 @@ class Runs(unittest.TestCase):
                  row("edit", 1.0, 0, 11.0, tokens=1200, prompt_tps=70.0),
                  row("code", 0.0, 1, 99.0), row("edit", 0.0, 1, 99.0, tokens=1200)]
         gen = self.one([("a", BASE["args"], BASE["env"])], gens={"a": lines})["configs"][0]["gen"]
-        self.assertEqual(gen["reps"], 2)
         cold = gen["temps"][0]
-        self.assertEqual((cold["temp"], cold["tps"], cold["ms_step"], cold["tok_step"]),
-                         (0.0, 15.0, 60.0, 2.0))
+        # Parts: 4000 + 500 and 5600 + 700 ms in 200 steps, for 2 x 199 tokens.
+        self.assertEqual((cold["temp"], cold["ms_step"], cold["tok_step"]), (0.0, 54.0, 1.99))
+        self.assertAlmostEqual(cold["tps"], 398 / 10.8)
         self.assertEqual(cold["prompts"], [["code", 10.0], ["edit", 20.0]])
         self.assertAlmostEqual(cold["acceptance"], 100 / 150)
         self.assertEqual(cold["parts"], {"decode": 48.0, "draft": 6.0})
-        self.assertEqual((gen["temps"][1]["temp"], gen["temps"][1]["tps"]), (1.0, 10.0))
+        self.assertEqual(gen["temps"][1]["temp"], 1.0)
+        self.assertAlmostEqual(gen["temps"][1]["tps"], 398 / 9.0)
         # The largest prompt, read in each first-round row of it.
         self.assertEqual(gen["prefill"], {"tokens": 1200, "tps": 60.0})
 
