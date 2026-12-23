@@ -1,0 +1,201 @@
+From cdecfa0543283454a681583fc995a27246cd9332 Mon Sep 17 00:00:00 2001
+From: Vortiago <atle@havso.net>
+Date: Wed, 23 Dec 2026 00:26:53 +0100
+Subject: [PATCH] common : reuse checkpoint blocks when the state size changes,
+ and bound the free ones
+
+The pool of #34252 matches blocks by exact size. The state of an SWA model
+or a draft KV cache grows with the prompt, so no block was used again, and
+up to 8 pageable blocks were kept for every size ever seen: 64 blocks of 64
+sizes left 6 GiB behind. Sizes are now rounded up by at most 1/8, and 16
+free pageable blocks are kept over all sizes.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01NqzAHK84KvA1sCn6cW48Vk
+---
+ common/common.cpp                | 54 +++++++++++++++++--------------
+ tests/test-checkpoint-memory.cpp | 55 ++++++++++++++++++++++++++++++++
+ 2 files changed, 85 insertions(+), 24 deletions(-)
+
+diff --git a/common/common.cpp b/common/common.cpp
+index 7c0765e79..06404b8af 100644
+--- a/common/common.cpp
++++ b/common/common.cpp
+@@ -2901,8 +2901,8 @@ struct common_ckpt_host {
+     // smaller blocks are not worth tracking
+     static constexpr size_t min_size = 1024 * 1024;
+ 
+-    // freed pageable blocks kept per size, enough for the checkpoints of a few prompts
+-    static constexpr size_t max_free_pageable = 8;
++    // freed pageable blocks kept, of all sizes together
++    static constexpr size_t max_free_pageable = 16;
+ 
+     std::mutex mtx;
+ 
+@@ -2916,7 +2916,16 @@ struct common_ckpt_host {
+     std::unordered_map<void *, size_t>                pageable;
+ 
+     std::unordered_map<size_t, std::vector<void *>> free_pinned;
+-    std::unordered_map<size_t, std::vector<void *>> free_pageable;
++    std::vector<std::pair<void *, size_t>>          free_pageable; // oldest first
++
++    // states grow with the prompt: rounded up by at most 1/8, the next one still fits in a freed block
++    static size_t block_size(size_t size) {
++        size_t step = min_size / 16;
++        while (step * 16 < size) {
++            step *= 2;
++        }
++        return GGML_PAD(size, step);
++    }
+ 
+     // the pool is used only with a GPU that has a host buffer type, the plain allocation is kept otherwise
+     bool enabled() {
+@@ -2938,18 +2947,11 @@ struct common_ckpt_host {
+         return buft != nullptr;
+     }
+ 
+-    void * pop(std::unordered_map<size_t, std::vector<void *>> & free_blocks, size_t size) {
+-        auto it = free_blocks.find(size);
+-        if (it == free_blocks.end() || it->second.empty()) {
+-            return nullptr;
+-        }
+-        void * ptr = it->second.back();
+-        it->second.pop_back();
+-        return ptr;
+-    }
+-
+     void * get(size_t size) {
+-        if (void * ptr = pop(free_pinned, size)) {
++        size = block_size(size);
++        if (auto & blocks = free_pinned[size]; !blocks.empty()) {
++            void * ptr = blocks.back();
++            blocks.pop_back();
+             return ptr;
+         }
+         // free page-locked blocks of other sizes make room for this one
+@@ -2967,8 +2969,12 @@ struct common_ckpt_host {
+                 return ptr;
+             }
+         }
+-        if (void * ptr = pop(free_pageable, size)) {
+-            return ptr;
++        for (auto it = free_pageable.rbegin(); it != free_pageable.rend(); ++it) {
++            if (it->second == size) {
++                void * ptr = it->first;
++                free_pageable.erase(std::next(it).base());
++                return ptr;
++            }
+         }
+         void * ptr = common_no_init_allocator<uint8_t>().allocate(size);
+         pageable[ptr] = size;
+@@ -2977,6 +2983,7 @@ struct common_ckpt_host {
+ 
+     // returns false if the block does not come from the pool
+     bool put(void * ptr, size_t size) {
++        size = block_size(size);
+         if (pinned.count(ptr)) {
+             auto & blocks = free_pinned[size];
+             blocks.push_back(ptr);
+@@ -2985,16 +2992,15 @@ struct common_ckpt_host {
+             }
+             return true;
+         }
+-        auto it = pageable.find(ptr);
+-        if (it == pageable.end()) {
++        if (!pageable.count(ptr)) {
+             return false;
+         }
+-        auto & blocks = free_pageable[size];
+-        if (blocks.size() < max_free_pageable) {
+-            blocks.push_back(ptr);
+-        } else {
+-            pageable.erase(it);
+-            common_no_init_allocator<uint8_t>().deallocate((uint8_t *) ptr, size);
++        free_pageable.emplace_back(ptr, size);
++        if (free_pageable.size() > max_free_pageable) {
++            const auto [old, old_size] = free_pageable.front();
++            free_pageable.erase(free_pageable.begin());
++            pageable.erase(old);
++            common_no_init_allocator<uint8_t>().deallocate((uint8_t *) old, old_size);
+         }
+         return true;
+     }
+diff --git a/tests/test-checkpoint-memory.cpp b/tests/test-checkpoint-memory.cpp
+index ebc3e192f..2ca256247 100644
+--- a/tests/test-checkpoint-memory.cpp
++++ b/tests/test-checkpoint-memory.cpp
+@@ -4,6 +4,12 @@
+ 
+ #include <cstdio>
+ #include <cstring>
++#include <list>
++
++#if defined(__GLIBC__) && __GLIBC_PREREQ(2, 33)
++#include <malloc.h>
++#define HAVE_MALLINFO2
++#endif
+ 
+ #if defined(__GLIBC__)
+ #include <malloc.h>
+@@ -92,12 +98,61 @@ static void test_limit() {
+     CHECK(fake_stats().host_held() == 0);
+ }
+ 
++// a state grows a little from one checkpoint to the next: it still takes the block of the dropped one
++static void test_growth() {
++    common_ckpt_host_set_pinned_limit(1024*MiB);
++    const size_t n_alloc = fake_stats().n_host_alloc;
++
++    std::list<common_prompt_checkpoint> ckpts;
++    for (int i = 0; i < 40; ++i) {
++        if (ckpts.size() == 4) {
++            ckpts.pop_front();
++        }
++        ckpts.push_back(make_ckpt(100*MiB + i*50000, 0, i));
++        CHECK(page_locked(ckpts.back().data_tgt));
++    }
++    CHECK(fake_stats().n_host_alloc - n_alloc <= 4);
++
++    int i = 36;
++    for (const auto & ckpt : ckpts) {
++        CHECK(ckpt.data_tgt.size() == 100*MiB + i*50000);
++        CHECK(holds(ckpt.data_tgt, i++));
++    }
++    ckpts.clear();
++    common_ckpt_host_set_pinned_limit(0);
++}
++
++// the pageable blocks that are kept for reuse are bounded over all sizes together
++static void test_pageable_bound() {
++#ifdef HAVE_MALLINFO2
++    const auto held = []() {
++        const auto info = mallinfo2();
++        return info.uordblks + info.hblkhd;
++    };
++    common_ckpt_host_set_pinned_limit(0);
++    const size_t before = held();
++    {
++        std::list<common_prompt_checkpoint> ckpts;
++        for (int i = 0; i < 64; ++i) {
++            ckpts.emplace_back();
++            ckpts.back().data_tgt.resize((64 + i)*MiB);
++        }
++        CHECK(held() - before > 64*64*MiB);
++    }
++    const size_t kept = held() - before;
++    printf("pageable memory kept for reuse: %zu MiB\n", kept/MiB);
++    CHECK(kept <= 16*144*MiB);
++#endif
++}
++
+ int main() {
+     ggml_backend_device_register(fake_async_device());
+ 
+     test_reuse();
+     test_small_and_copy();
+     test_limit();
++    test_growth();
++    test_pageable_bound();
+ 
+     printf(n_fail ? "FAILED\n" : "OK\n");
+     return n_fail ? 1 : 0;

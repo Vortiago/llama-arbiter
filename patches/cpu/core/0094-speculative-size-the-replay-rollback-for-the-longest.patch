@@ -1,0 +1,218 @@
+From 6ef08f19a4870f0f757214eaa62031a5296ab58e Mon Sep 17 00:00:00 2001
+From: Vortiago <atle@havso.net>
+Date: Wed, 23 Dec 2026 04:39:22 +0100
+Subject: [PATCH] speculative: size the replay rollback for the longest draft
+
+n_rs_seq comes from the draft length of a model (2 or 3 tokens). An n-gram
+draft of up to 16 tokens was longer, so the server saved the whole recurrent
+state before it, and after a partial acceptance it restored the state and
+decoded the accepted tokens again.
+
+A model that replays the kept tokens needs no state snapshot per token, only
+their inputs. Add llama_context_params::n_rs_seq_replay: it raises n_rs_seq for
+such a model, as far as the ubatch allows, and does nothing for a model that
+keeps snapshots. common sets it to the longest draft of all active drafters.
+Draft contexts and imatrix keep no window.
+
+This costs memory for the inputs and conv columns of the added tokens. A draft
+of n-grams only now rolls back too, it had no window before.
+
+Test: test-llama-context draft_window checks the window of a model draft, an
+n-gram draft and both, without drafts and with a small ubatch, on models that
+replay and on models that keep snapshots.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01NqzAHK84KvA1sCn6cW48Vk
+---
+ common/common.cpp                      |  3 ++
+ common/speculative.cpp                 |  1 +
+ include/llama.h                        |  1 +
+ src/llama-context.cpp                  | 15 ++++++-
+ tests/llama-context/cases-rs-draft.cpp | 56 ++++++++++++++++++++++++++
+ tools/imatrix/imatrix.cpp              |  1 +
+ 6 files changed, 75 insertions(+), 2 deletions(-)
+
+diff --git a/common/common.cpp b/common/common.cpp
+index 06404b8af..e04574d67 100644
+--- a/common/common.cpp
++++ b/common/common.cpp
+@@ -1304,6 +1304,7 @@ void common_moe_cache_fit(common_params & params) {
+                     cparams_dft.ctx_type = LLAMA_CONTEXT_TYPE_MTP;
+                 }
+                 cparams_dft.n_rs_seq = 0;
++                cparams_dft.n_rs_seq_replay = 0;
+                 cparams_dft.n_ctx    = cparams.n_ctx != 0 ? cparams.n_ctx : n_ctx_train;
+ 
+                 std::vector<ggml_backend_dev_t> devs_dft;
+@@ -1719,6 +1720,7 @@ void common_fit_apply(common_params & params, llama_model_params & mparams, llam
+         cparams_dft.ctx_type = LLAMA_CONTEXT_TYPE_MTP;
+     }
+     cparams_dft.n_rs_seq = 0;
++    cparams_dft.n_rs_seq_replay = 0;
+ 
+     const common_fit_extra_model extra = {
+         /*.paths_model    =*/ params_dft.model.get_paths(),
+@@ -2213,6 +2215,7 @@ struct llama_context_params common_context_params_to_llama(const common_params &
+     cparams.n_ctx             = params.n_ctx;
+     cparams.n_seq_max         = params.n_parallel;
+     cparams.n_rs_seq          = params.speculative.need_n_rs_seq();
++    cparams.n_rs_seq_replay   = common_speculative_n_max(&params.speculative);
+     cparams.n_outputs_max     = std::max(params.n_outputs_max, 0);
+     cparams.n_outputs_max_per_seq = std::max(params.n_outputs_max_per_seq, 0);
+     cparams.n_batch           = params.n_batch;
+diff --git a/common/speculative.cpp b/common/speculative.cpp
+index 49cbe0037..9a6a4a9de 100644
+--- a/common/speculative.cpp
++++ b/common/speculative.cpp
+@@ -3507,6 +3507,7 @@ common_speculative_init_result::common_speculative_init_result(
+     // note: for small models maybe we can set this to the maximum possible draft from all speculative types
+     //       the extra memory for small models is likely negligible?
+     cparams.n_rs_seq  = 0;
++    cparams.n_rs_seq_replay = 0;
+     cparams.ctx_other = ctx_tgt;
+ 
+     std::string model_path;
+diff --git a/include/llama.h b/include/llama.h
+index a827f525c..324c0136d 100644
+--- a/include/llama.h
++++ b/include/llama.h
+@@ -381,6 +381,7 @@ extern "C" {
+         uint32_t n_ubatch;              // physical maximum batch size
+         uint32_t n_seq_max;             // max number of sequences (i.e. distinct states for recurrent models)
+         uint32_t n_rs_seq;              // number of recurrent-state snapshots per seq for rollback (0 = no rollback) [EXPERIMENTAL]
++        uint32_t n_rs_seq_replay;       // raises n_rs_seq if the model rolls back without snapshots, by a replay of the kept tokens [EXPERIMENTAL]
+         uint32_t n_outputs_max;         // max outputs in a ubatch (0 = n_batch)
+         uint32_t n_outputs_max_per_seq; // max outputs per sequence (0 = n_outputs_max)
+         int32_t  n_threads;             // number of threads to use for generation
+diff --git a/src/llama-context.cpp b/src/llama-context.cpp
+index cb98655c4..5d93027d0 100644
+--- a/src/llama-context.cpp
++++ b/src/llama-context.cpp
+@@ -192,15 +192,17 @@ llama_context::llama_context(
+         throw std::runtime_error("n_seq_max must be <= " + std::to_string(LLAMA_MAX_SEQ));
+     }
+ 
++    const bool rs_rollback = llm_arch_supports_rs_rollback(model.arch) && hparams.causal_attn;
++
+     cparams.n_rs_seq = params.n_rs_seq;
+-    if (cparams.n_rs_seq > 0 && (!llm_arch_supports_rs_rollback(model.arch) || !hparams.causal_attn)) {
++    if (cparams.n_rs_seq > 0 && !rs_rollback) {
+         LLAMA_LOG_DEBUG("%s: n_rs_seq=%u requested but model does not support recurrent partial rollback; clamping to 0\n",
+                         __func__, cparams.n_rs_seq);
+         cparams.n_rs_seq = 0;
+     }
+ 
+     // delta-net rollback keeps one state and the inputs of the last ubatch; the gdn op replays the kept tokens before the new ones
+-    cparams.rs_replay = cparams.n_rs_seq > 0 && (
++    cparams.rs_replay = rs_rollback && (
+             model.arch == LLM_ARCH_QWEN35 || model.arch == LLM_ARCH_QWEN35MOE || model.arch == LLM_ARCH_QWEN4EXP ||
+             model.arch == LLM_ARCH_CLOVER_MOE || model.arch == LLM_ARCH_NEMOCHONK ||
+             // KDA
+@@ -368,6 +370,14 @@ llama_context::llama_context(
+ 
+     cparams.n_ubatch = std::min(cparams.n_batch, params.n_ubatch == 0 ? params.n_batch : params.n_ubatch);
+ 
++    if (cparams.rs_replay) {
++        // a ubatch must hold more tokens than the window and the sampled token, see split_equal()
++        const uint32_t n_max = cparams.n_ubatch > 2 ? cparams.n_ubatch - 2 : 0;
++
++        cparams.n_rs_seq  = std::max(cparams.n_rs_seq, std::min(params.n_rs_seq_replay, n_max));
++        cparams.rs_replay = cparams.n_rs_seq > 0;
++    }
++
+     cparams.n_outputs_max = params.n_outputs_max == 0 || llama_model_has_encoder(&model) ? cparams.n_batch : params.n_outputs_max;
+     cparams.n_outputs_max_per_seq = params.n_outputs_max_per_seq == 0 ?
+             cparams.n_outputs_max : std::min(params.n_outputs_max_per_seq, cparams.n_outputs_max);
+@@ -4980,6 +4990,7 @@ llama_context_params llama_context_default_params() {
+         /*.n_ubatch                    =*/ 512,
+         /*.n_seq_max                   =*/ 1,
+         /*.n_rs_seq                    =*/ 0,
++        /*.n_rs_seq_replay             =*/ 0,
+         /*.n_outputs_max               =*/ 0,
+         /*.n_outputs_max_per_seq       =*/ 1,
+         /*.n_threads                   =*/ GGML_DEFAULT_N_THREADS, // TODO: better default
+diff --git a/tests/llama-context/cases-rs-draft.cpp b/tests/llama-context/cases-rs-draft.cpp
+index 9d00aefbf..93198de31 100644
+--- a/tests/llama-context/cases-rs-draft.cpp
++++ b/tests/llama-context/cases-rs-draft.cpp
+@@ -375,12 +375,68 @@ struct case_draft_state : ctx_test {
+     }
+ };
+ 
++// the window fits the longest draft of all drafters if the rollback replays, a snapshot per token is only kept for the
++// drafts of a model
++struct case_draft_window : ctx_test {
++    test_group group() const override { return TEST_GROUP_RS; }
++
++    bool uses_fill() const override { return false; }
++
++    const char * name() const override { return "draft_window"; }
++
++    const char * description() const override {
++        return "the rollback window fits an n-gram draft when the rollback replays, else the draft of a model";
++    }
++
++    case_result run(model_run & mr) const override {
++        const auto n_rs_seq = [&](const std::vector<common_speculative_type> & types, uint32_t n_ubatch, bool & replay) {
++            common_params params = mr.params;
++            params.n_ctx                         = 256;
++            params.n_batch                       = 64;
++            params.n_ubatch                      = (int32_t) n_ubatch;
++            params.n_parallel                    = 1;
++            params.speculative.types             = types;
++            params.speculative.draft.n_max       = n_draft_short;
++            params.speculative.ngram_mod.n_max   = n_draft_long;
++
++            llama_context_ptr ctx = init_ctx(mr.model, common_context_params_to_llama(params), 0);
++            if (!ctx) {
++                return -1;
++            }
++            replay = rolls_back_by_replay(ctx.get());
++            return (int) llama_n_rs_seq(ctx.get());
++        };
++
++        bool replay = false;
++        const int n_model = n_rs_seq({ COMMON_SPECULATIVE_TYPE_DRAFT_MTP }, 64, replay);
++        CTX_REQUIRE(n_model == (int) n_draft_short || n_model == 0, "the window of a model draft is " + std::to_string(n_model));
++
++        const int n_both  = n_rs_seq({ COMMON_SPECULATIVE_TYPE_NGRAM_MOD, COMMON_SPECULATIVE_TYPE_DRAFT_MTP }, 64, replay);
++        const int n_exp   = replay ? (int) n_draft_long : n_model;
++        CTX_REQUIRE(n_both == n_exp, "the window of both drafts is " + std::to_string(n_both) + ", expected " + std::to_string(n_exp));
++
++        const int n_ngram = n_rs_seq({ COMMON_SPECULATIVE_TYPE_NGRAM_MOD }, 64, replay);
++        CTX_REQUIRE(n_ngram == (replay ? (int) n_draft_long : 0), "the window of an n-gram draft is " + std::to_string(n_ngram));
++
++        CTX_REQUIRE(n_rs_seq({ COMMON_SPECULATIVE_TYPE_NONE }, 64, replay) == 0, "a window without drafts");
++
++        // a ubatch holds the window, the sampled token and one more
++        const int n_small = n_rs_seq({ COMMON_SPECULATIVE_TYPE_NGRAM_MOD, COMMON_SPECULATIVE_TYPE_DRAFT_MTP }, 8, replay);
++        CTX_REQUIRE(n_small == (replay ? 6 : n_model), "the window with a ubatch of 8 tokens is " + std::to_string(n_small));
++
++        TLOG_INF("%s: window %d for a model draft, %d with an n-gram draft, %d for an n-gram draft only\n", __func__, n_model, n_both, n_ngram);
++
++        return case_result::pass();
++    }
++};
++
+ std::vector<ctx_test_ptr> make_rs_draft_cases() {
+     std::vector<ctx_test_ptr> cases;
+ 
+     cases.push_back(std::make_unique<case_draft_depth>());
+     cases.push_back(std::make_unique<case_draft_copy>());
+     cases.push_back(std::make_unique<case_draft_state>());
++    cases.push_back(std::make_unique<case_draft_window>());
+ 
+     return cases;
+ }
+diff --git a/tools/imatrix/imatrix.cpp b/tools/imatrix/imatrix.cpp
+index 1fee9e227..285cc82bd 100644
+--- a/tools/imatrix/imatrix.cpp
++++ b/tools/imatrix/imatrix.cpp
+@@ -1423,6 +1423,7 @@ static std::unique_ptr<nextn_collector> nextn_collector_init(llama_model * model
+     auto cparams = common_context_params_to_llama(params);
+     cparams.ctx_type = LLAMA_CONTEXT_TYPE_MTP;
+     cparams.n_rs_seq = 0;
++    cparams.n_rs_seq_replay = 0;
+     llama_context * ctx = llama_init_from_model(model, cparams);
+     if (ctx == nullptr) {
+         LOG_ERR("%s: failed to create the NextN context\n", __func__);

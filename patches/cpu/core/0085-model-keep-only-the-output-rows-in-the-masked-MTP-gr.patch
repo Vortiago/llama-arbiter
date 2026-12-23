@@ -1,0 +1,609 @@
+From 1137471c805e9be72ab54deac94129c56ddbf267 Mon Sep 17 00:00:00 2001
+From: Vortiago <atle@havso.net>
+Date: Wed, 23 Dec 2026 00:36:16 +0100
+Subject: [PATCH] model : keep only the output rows in the masked MTP graphs
+
+The masked h_nextn extraction reads the first n_outputs rows of t_h_nextn, so
+an MTP batch with rows that have no output in front of the output row returned
+the h of the wrong row. Most MTP graphs only cropped the rows for the logits.
+They now crop before t_h_nextn like the trunk graphs do.
+
+qwen35, qwen35moe, qwen4exp and nemochonk crop right after the attention, so
+the rows without an output only pay for their K/V.
+
+test-llama-archs --mtp checks a batch of three rows without and one with an
+output against two decodes.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01NqzAHK84KvA1sCn6cW48Vk
+---
+ src/models/bailingmoe3.cpp |   8 +-
+ src/models/cohere2moe.cpp  |   8 +-
+ src/models/deepseek2.cpp   |   6 +-
+ src/models/deepseek32.cpp  |   8 +-
+ src/models/glm-dsa.cpp     |   8 +-
+ src/models/glm4-moe.cpp    |   6 +-
+ src/models/hy-v3.cpp       |   8 +-
+ src/models/mellum.cpp      |   8 +-
+ src/models/models.h        |   2 +-
+ src/models/nemochonk.cpp   |  11 ++-
+ src/models/qwen35.cpp      |  11 ++-
+ src/models/qwen35moe.cpp   |  11 ++-
+ src/models/qwen4exp.cpp    |  22 ++++-
+ src/models/xing4-0.cpp     |   6 +-
+ tests/CMakeLists.txt       |   2 +
+ tests/test-llama-archs.cpp | 164 ++++++++++++++++++++++++++++++++++++-
+ 16 files changed, 269 insertions(+), 20 deletions(-)
+
+diff --git a/src/models/bailingmoe3.cpp b/src/models/bailingmoe3.cpp
+index 112ad9276..b14e6bb04 100644
+--- a/src/models/bailingmoe3.cpp
++++ b/src/models/bailingmoe3.cpp
+@@ -502,10 +502,16 @@ llama_model_bailingmoe3::graph_mtp::graph_mtp(const llm_graph_params & params) :
+     cur = ggml_add(ctx0, cur, ffn_inp);
+     cur = build_norm(cur, layer.nextn.shared_head_norm, nullptr, LLM_NORM_RMS, -1);
+ 
++    if (crop_before_nextn(inp_out_ids)) {
++        cur = ggml_get_rows(ctx0, cur, inp_out_ids);
++    }
++
+     cb(cur, "h_nextn", -1);
+     res->t_h_nextn = cur;
+ 
+-    cur = ggml_get_rows(ctx0, cur, inp_out_ids);
++    if (crop_after_nextn(inp_out_ids)) {
++        cur = ggml_get_rows(ctx0, cur, inp_out_ids);
++    }
+     cur = build_lora_mm(model.output, cur);
+     cb(cur, "result_output", -1);
+     res->t_logits = cur;
+diff --git a/src/models/cohere2moe.cpp b/src/models/cohere2moe.cpp
+index 70a1418cb..8641880a1 100644
+--- a/src/models/cohere2moe.cpp
++++ b/src/models/cohere2moe.cpp
+@@ -394,10 +394,16 @@ llama_model_cohere2moe::graph_mtp::graph_mtp(const llm_graph_params & params) :
+     GGML_ASSERT(head_norm_w && "COHERE2MOE MTP: missing both nextn.shared_head_norm and output_norm");
+     cur = build_norm(cur, head_norm_w, nullptr, cohere2moe_norm_type, -1);
+ 
++    if (crop_before_nextn(inp_out_ids)) {
++        cur = ggml_get_rows(ctx0, cur, inp_out_ids);
++    }
++
+     cb(cur, "h_nextn", -1);
+     res->t_h_nextn = cur;
+ 
+-    cur = ggml_get_rows(ctx0, cur, inp_out_ids);
++    if (crop_after_nextn(inp_out_ids)) {
++        cur = ggml_get_rows(ctx0, cur, inp_out_ids);
++    }
+     cb(cur, "mtp_shared_head_norm", -1);
+ 
+     ggml_tensor * head_w = layer.nextn.shared_head_head ? layer.nextn.shared_head_head : model.output;
+diff --git a/src/models/deepseek2.cpp b/src/models/deepseek2.cpp
+index dff61a954..8b1936ba4 100644
+--- a/src/models/deepseek2.cpp
++++ b/src/models/deepseek2.cpp
+@@ -390,10 +390,14 @@ llama_model_deepseek2::graph_mtp::graph_mtp(const llm_graph_params & params) :
+     GGML_ASSERT(head_norm_w && "GLM4 MTP: missing both nextn.shared_head_norm and output_norm");
+ 
+     cur = build_norm(cur, head_norm_w, nullptr, LLM_NORM_RMS, -1);
++    if (crop_before_nextn(inp_out_ids)) {
++        cur = ggml_get_rows(ctx0, cur, inp_out_ids);
++    }
++
+     cb(cur, "h_nextn", -1);
+     res->t_h_nextn = cur;
+ 
+-    if (inp_out_ids) {
++    if (crop_after_nextn(inp_out_ids)) {
+         cur = ggml_get_rows(ctx0, cur, inp_out_ids);
+     }
+     cb(cur, "mtp_shared_head_norm", -1);
+diff --git a/src/models/deepseek32.cpp b/src/models/deepseek32.cpp
+index 0f22161ec..47713e9ce 100644
+--- a/src/models/deepseek32.cpp
++++ b/src/models/deepseek32.cpp
+@@ -647,10 +647,16 @@ llama_model_deepseek32::graph_mtp::graph_mtp(const llm_graph_params & params)
+     GGML_ASSERT(head_norm_w && "DEEPSEEK32 MTP: missing both nextn.shared_head_norm and output_norm");
+     cur = build_norm(cur, head_norm_w, nullptr, LLM_NORM_RMS, -1);
+ 
++    if (crop_before_nextn(inp_out_ids)) {
++        cur = ggml_get_rows(ctx0, cur, inp_out_ids);
++    }
++
+     cb(cur, "h_nextn", -1);
+     res->t_h_nextn = cur;
+ 
+-    cur = ggml_get_rows(ctx0, cur, inp_out_ids);
++    if (crop_after_nextn(inp_out_ids)) {
++        cur = ggml_get_rows(ctx0, cur, inp_out_ids);
++    }
+     cb(cur, "mtp_shared_head_norm", -1);
+ 
+     ggml_tensor * head_w = layer.nextn.shared_head_head ? layer.nextn.shared_head_head : model.output;
+diff --git a/src/models/glm-dsa.cpp b/src/models/glm-dsa.cpp
+index 5881933b2..2a0f4b6d8 100644
+--- a/src/models/glm-dsa.cpp
++++ b/src/models/glm-dsa.cpp
+@@ -695,10 +695,16 @@ llama_model_glm_dsa::graph_mtp::graph_mtp(const llm_graph_params & params)
+     GGML_ASSERT(head_norm_w && "GLM_DSA MTP: missing both nextn.shared_head_norm and output_norm");
+     cur = build_norm(cur, head_norm_w, nullptr, LLM_NORM_RMS, -1);
+ 
++    if (crop_before_nextn(inp_out_ids)) {
++        cur = ggml_get_rows(ctx0, cur, inp_out_ids);
++    }
++
+     cb(cur, "h_nextn", -1);
+     res->t_h_nextn = cur;
+ 
+-    cur = ggml_get_rows(ctx0, cur, inp_out_ids);
++    if (crop_after_nextn(inp_out_ids)) {
++        cur = ggml_get_rows(ctx0, cur, inp_out_ids);
++    }
+     cb(cur, "mtp_shared_head_norm", -1);
+ 
+     ggml_tensor * head_w = layer.nextn.shared_head_head ? layer.nextn.shared_head_head : model.output;
+diff --git a/src/models/glm4-moe.cpp b/src/models/glm4-moe.cpp
+index 73de9cbea..d1b376894 100644
+--- a/src/models/glm4-moe.cpp
++++ b/src/models/glm4-moe.cpp
+@@ -258,10 +258,14 @@ llama_model_glm4_moe::graph_mtp::graph_mtp(const llm_graph_params & params)
+     GGML_ASSERT(head_norm_w && "GLM4_MOE MTP: missing both nextn.shared_head_norm and output_norm");
+ 
+     cur = build_norm(cur, head_norm_w, nullptr, LLM_NORM_RMS, -1);
++    if (crop_before_nextn(inp_out_ids)) {
++        cur = ggml_get_rows(ctx0, cur, inp_out_ids);
++    }
++
+     cb(cur, "h_nextn", -1);
+     res->t_h_nextn = cur;
+ 
+-    if (inp_out_ids) {
++    if (crop_after_nextn(inp_out_ids)) {
+         cur = ggml_get_rows(ctx0, cur, inp_out_ids);
+     }
+     cb(cur, "mtp_shared_head_norm", -1);
+diff --git a/src/models/hy-v3.cpp b/src/models/hy-v3.cpp
+index 482567746..140d647ea 100644
+--- a/src/models/hy-v3.cpp
++++ b/src/models/hy-v3.cpp
+@@ -347,10 +347,16 @@ llama_model_hy_v3::graph_mtp::graph_mtp(const llm_graph_params & params)
+     GGML_ASSERT(head_norm_w && "HY_V3 MTP: missing both nextn.shared_head_norm and output_norm");
+     cur = build_norm(cur, head_norm_w, nullptr, LLM_NORM_RMS, -1);
+ 
++    if (crop_before_nextn(inp_out_ids)) {
++        cur = ggml_get_rows(ctx0, cur, inp_out_ids);
++    }
++
+     cb(cur, "h_nextn", -1);
+     res->t_h_nextn = cur;
+ 
+-    cur = ggml_get_rows(ctx0, cur, inp_out_ids);
++    if (crop_after_nextn(inp_out_ids)) {
++        cur = ggml_get_rows(ctx0, cur, inp_out_ids);
++    }
+     cb(cur, "mtp_shared_head_norm", -1);
+ 
+     ggml_tensor * head_w = layer.nextn.shared_head_head ? layer.nextn.shared_head_head : model.output;
+diff --git a/src/models/mellum.cpp b/src/models/mellum.cpp
+index a31dbfb04..41b55a179 100644
+--- a/src/models/mellum.cpp
++++ b/src/models/mellum.cpp
+@@ -355,10 +355,16 @@ llama_model_mellum::graph_mtp<iswa>::graph_mtp(const llm_graph_params & params)
+ 
+     cur = build_norm(cur, layer.nextn.shared_head_norm, nullptr, LLM_NORM_RMS, -1);
+ 
++    if (crop_before_nextn(inp_out_ids)) {
++        cur = ggml_get_rows(ctx0, cur, inp_out_ids);
++    }
++
+     cb(cur, "h_nextn", -1);
+     res->t_h_nextn = cur;
+ 
+-    cur = ggml_get_rows(ctx0, cur, inp_out_ids);
++    if (crop_after_nextn(inp_out_ids)) {
++        cur = ggml_get_rows(ctx0, cur, inp_out_ids);
++    }
+     cb(cur, "mtp_shared_head_norm", -1);
+ 
+     cur = build_lora_mm(model.output, cur);
+diff --git a/src/models/models.h b/src/models/models.h
+index a9d1d8609..5a43f02f6 100644
+--- a/src/models/models.h
++++ b/src/models/models.h
+@@ -1753,7 +1753,7 @@ struct llama_model_nemochonk : public llama_model_base {
+     struct graph : public llm_build_delta_net_base {
+         graph(const llm_graph_params & params);
+         ggml_tensor * build_trunk(llm_graph_input_mem_hybrid * inp);
+-        ggml_tensor * build_mtp(llm_graph_input_mem_hybrid * inp);
++        ggml_tensor * build_mtp(llm_graph_input_mem_hybrid * inp, ggml_tensor * ids);
+         ggml_tensor * build_mqa(llm_graph_input_mem_hybrid * inp, ggml_tensor * x, int il);
+         ggml_tensor * build_routed_experts(ggml_tensor * x, int il);
+         ggml_tensor * build_moe(ggml_tensor * x, ggml_tensor * routed, int il);
+diff --git a/src/models/nemochonk.cpp b/src/models/nemochonk.cpp
+index be7e4fb0b..1b3106127 100644
+--- a/src/models/nemochonk.cpp
++++ b/src/models/nemochonk.cpp
+@@ -210,8 +210,8 @@ llama_model_nemochonk::graph::graph(const llm_graph_params & params) :
+     }
+     auto * inp = build_inp_mem_hybrid();
+     auto * ids = build_inp_out_ids();
+-    auto * x = draft ? build_mtp(inp) : build_trunk(inp);
+-    if (crop_before_nextn(ids)) {
++    auto * x = draft ? build_mtp(inp, ids) : build_trunk(inp);
++    if (!draft && crop_before_nextn(ids)) {
+         x = ggml_get_rows(ctx0, x, ids);
+     }
+     res->t_h_nextn = x;
+@@ -288,7 +288,7 @@ ggml_tensor * llama_model_nemochonk::graph::build_trunk(llm_graph_input_mem_hybr
+     return read(model.hc_head_read, model.output_norm, -1);
+ }
+ 
+-ggml_tensor * llama_model_nemochonk::graph::build_mtp(llm_graph_input_mem_hybrid * inp) {
++ggml_tensor * llama_model_nemochonk::graph::build_mtp(llm_graph_input_mem_hybrid * inp, ggml_tensor * ids) {
+     const int il = hparams.n_layer();
+     const auto & l = model.layers[il];
+     ggml_build_forward_expand(gf, inp->get_recr()->s_copy);
+@@ -309,6 +309,11 @@ ggml_tensor * llama_model_nemochonk::graph::build_mtp(llm_graph_input_mem_hybrid
+     auto * x = build_lora_mm(l.nextn.eh_proj, ggml_concat(ctx0, e, h, 0));
+     auto * cur = build_norm(x, l.attn_norm, nullptr, LLM_NORM_RMS, il);
+     auto * residual = ggml_add(ctx0, x, build_mqa(inp, cur, il));
++    if (crop_before_nextn(ids)) {
++        // everything below is per token, so drop the rows that produce no output
++        residual = ggml_get_rows(ctx0, residual, ids);
++        x        = ggml_get_rows(ctx0, x,        ids);
++    }
+     cur = build_norm(residual, l.ffn_norm, nullptr, LLM_NORM_RMS, il);
+     auto * routed = l.ffn_pre_exp_norm ? build_norm(x, l.ffn_pre_exp_norm, nullptr, LLM_NORM_RMS, il) : cur;
+     cur = ggml_add(ctx0, residual, build_moe(cur, build_routed_experts(routed, il), il));
+diff --git a/src/models/qwen35.cpp b/src/models/qwen35.cpp
+index 2746b4310..35334ac89 100644
+--- a/src/models/qwen35.cpp
++++ b/src/models/qwen35.cpp
+@@ -646,6 +646,13 @@ llama_model_qwen35::graph_mtp::graph_mtp(const llm_graph_params & params)
+             Qcur, Kcur, Vcur, nullptr, nullptr, nullptr, kq_scale, il);
+     cb(cur, "mtp_attn_pregate", il);
+ 
++    if (crop_before_nextn(inp_out_ids)) {
++        // everything below is per token, so drop the rows that produce no output
++        cur   = ggml_get_rows(ctx0, cur,   inp_out_ids);
++        gate  = ggml_get_rows(ctx0, gate,  inp_out_ids);
++        inpSA = ggml_get_rows(ctx0, inpSA, inp_out_ids);
++    }
++
+     cur = ggml_mul(ctx0, cur, ggml_sigmoid(ctx0, gate));
+     cur = build_lora_mm(layer.wo, cur);
+     cb(cur, "mtp_attn_out", il);
+@@ -677,7 +684,9 @@ llama_model_qwen35::graph_mtp::graph_mtp(const llm_graph_params & params)
+     cb(cur, "h_nextn", -1);
+     res->t_h_nextn = cur;
+ 
+-    cur = ggml_get_rows(ctx0, cur, inp_out_ids);
++    if (crop_after_nextn(inp_out_ids)) {
++        cur = ggml_get_rows(ctx0, cur, inp_out_ids);
++    }
+     cb(cur, "mtp_shared_head_norm", -1);
+ 
+     ggml_tensor * head_w = layer.nextn.shared_head_head ? layer.nextn.shared_head_head : model.output;
+diff --git a/src/models/qwen35moe.cpp b/src/models/qwen35moe.cpp
+index 74f9459ed..03a5553ed 100644
+--- a/src/models/qwen35moe.cpp
++++ b/src/models/qwen35moe.cpp
+@@ -680,6 +680,13 @@ llama_model_qwen35moe::graph_mtp::graph_mtp(const llm_graph_params & params)
+             Qcur, Kcur, Vcur, nullptr, nullptr, nullptr, kq_scale, il);
+     cb(cur, "mtp_attn_pregate", il);
+ 
++    if (crop_before_nextn(inp_out_ids)) {
++        // everything below is per token, so drop the rows that produce no output
++        cur   = ggml_get_rows(ctx0, cur,   inp_out_ids);
++        gate  = ggml_get_rows(ctx0, gate,  inp_out_ids);
++        inpSA = ggml_get_rows(ctx0, inpSA, inp_out_ids);
++    }
++
+     cur = ggml_mul(ctx0, cur, ggml_sigmoid(ctx0, gate));
+     cur = build_lora_mm(layer.wo, cur);
+     cb(cur, "mtp_attn_out", il);
+@@ -741,7 +748,9 @@ llama_model_qwen35moe::graph_mtp::graph_mtp(const llm_graph_params & params)
+     cb(cur, "h_nextn", -1);
+     res->t_h_nextn= cur;
+ 
+-    cur = ggml_get_rows(ctx0, cur, inp_out_ids);
++    if (crop_after_nextn(inp_out_ids)) {
++        cur = ggml_get_rows(ctx0, cur, inp_out_ids);
++    }
+     cb(cur, "mtp_shared_head_norm", -1);
+ 
+     ggml_tensor * head_w = layer.nextn.shared_head_head ? layer.nextn.shared_head_head : model.output;
+diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
+index cf17faabe..ada313c8d 100644
+--- a/src/models/qwen4exp.cpp
++++ b/src/models/qwen4exp.cpp
+@@ -700,6 +700,17 @@ llama_model_qwen4exp::graph_mtp::graph_mtp(const llm_graph_params & params) :
+     hc_mix attn_mix = build_hc_mix(res_hc, layer.hc_attn_norm, layer.hc_attn_down, layer.hc_attn_up, layer.hc_attn_inject, layer.hc_attn_down_inject, il);
+     ggml_tensor * cur    = attn_mix.cur;
+     cur    = build_layer_attn(inp_hyb->get_attn(), mctx_hyb, inp_kpool, cur, inp_pos, il);
++
++    if (crop_before_nextn(inp_out_ids)) {
++        // everything below is per token, so drop the rows that produce no output
++        cur = ggml_get_rows(ctx0, cur, inp_out_ids);
++        attn_mix.inject = ggml_get_rows(ctx0, attn_mix.inject, inp_out_ids);
++
++        res_hc = ggml_reshape_2d(ctx0, res_hc, n_embd*hc, n_tokens);
++        res_hc = ggml_get_rows(ctx0, res_hc, inp_out_ids);
++        res_hc = ggml_reshape_3d(ctx0, res_hc, n_embd, hc, res_hc->ne[1]);
++    }
++
+     res_hc = build_hc_combine(res_hc, cur, attn_mix.inject, il);
+ 
+     hc_mix ffn_mix = build_hc_mix(res_hc, layer.hc_ffn_norm, layer.hc_ffn_down, layer.hc_ffn_up, layer.hc_ffn_inject, layer.hc_ffn_down_inject, il);
+@@ -708,13 +719,16 @@ llama_model_qwen4exp::graph_mtp::graph_mtp(const llm_graph_params & params) :
+     res_hc = build_hc_combine(res_hc, cur, ffn_mix.inject, il);
+ 
+     // the next draft step reads this residual as its h
+-    ggml_tensor * flat     = ggml_reshape_2d(ctx0, res_hc, n_embd*hc, n_tokens);
+-    ggml_tensor * flat_out = inp_out_ids ? ggml_get_rows(ctx0, flat, inp_out_ids) : flat;
+-    res->t_h_nextn = cparams.embeddings_nextn_masked ? flat_out : flat;
++    ggml_tensor * flat = ggml_reshape_2d(ctx0, res_hc, n_embd*hc, res_hc->ne[2]);
++    res->t_h_nextn = flat;
+     cb(res->t_h_nextn, "h_nextn", il);
+     ggml_build_forward_expand(gf, res->t_h_nextn);
+ 
+-    hc_mix head_mix = build_hc_mix(ggml_reshape_3d(ctx0, flat_out, n_embd, hc, flat_out->ne[1]),
++    if (crop_after_nextn(inp_out_ids)) {
++        flat = ggml_get_rows(ctx0, flat, inp_out_ids);
++    }
++
++    hc_mix head_mix = build_hc_mix(ggml_reshape_3d(ctx0, flat, n_embd, hc, flat->ne[1]),
+             layer.nextn.hc_head_norm, layer.nextn.hc_head_down, layer.nextn.hc_head_up,
+             nullptr, nullptr, il);
+     cur = head_mix.cur;
+diff --git a/src/models/xing4-0.cpp b/src/models/xing4-0.cpp
+index e19c35272..ea34b9ab1 100644
+--- a/src/models/xing4-0.cpp
++++ b/src/models/xing4-0.cpp
+@@ -388,10 +388,14 @@ llama_model_xing4_0::graph_mtp::graph_mtp(const llama_model & model, const llm_g
+     GGML_ASSERT(head_norm_w && "xing4_0 MTP: missing both nextn.shared_head_norm and output_norm");
+ 
+     cur = build_norm(cur, head_norm_w, nullptr, LLM_NORM_RMS, -1);
++    if (crop_before_nextn(inp_out_ids)) {
++        cur = ggml_get_rows(ctx0, cur, inp_out_ids);
++    }
++
+     cb(cur, "h_nextn", -1);
+     res->t_h_nextn = cur;
+ 
+-    if (inp_out_ids) {
++    if (crop_after_nextn(inp_out_ids)) {
+         cur = ggml_get_rows(ctx0, cur, inp_out_ids);
+     }
+     cb(cur, "mtp_shared_head_norm", -1);
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+index 4fc5c3b6f..9239ed0b2 100644
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -248,6 +248,8 @@ if (NOT WIN32 OR NOT BUILD_SHARED_LIBS)
+ endif()
+ 
+ llama_build(test-llama-archs.cpp)
++llama_test(test-llama-archs NAME test-mtp-draft LABEL "main behavior"
++    ARGS --mtp -s 1)
+ if (GGML_CPU AND (NOT WIN32 OR NOT BUILD_SHARED_LIBS))
+     llama_build(test-fp8.cpp)
+     set(FP8_MODEL_DIR "${CMAKE_CURRENT_BINARY_DIR}/test-models-fp8")
+diff --git a/tests/test-llama-archs.cpp b/tests/test-llama-archs.cpp
+index 29d085d61..baa11c4f1 100644
+--- a/tests/test-llama-archs.cpp
++++ b/tests/test-llama-archs.cpp
+@@ -196,6 +196,7 @@ static void usage(char ** argv) {
+     LOG("  --host-gate              Check the overlap of host experts with the rest of the layer on a fake GPU\n");
+     LOG("  --kv-shift               Check K-shift against a decode at the shifted positions (CPU only)\n");
+     LOG("  --mtp-d2t                Check a NemoChonk MTP draft with a trimmed head against the full head\n");
++    LOG("  --mtp                    Check the MTP graphs (CPU only)\n");
+     LOG("  -h, --help               Show this help message\n\n");
+     LOG("Examples:\n");
+     LOG("  %s\n", argv[0]);
+@@ -1081,7 +1082,7 @@ static llama_model_ptr get_model(
+         struct gguf_context * gguf_ctx, FILE * file, const size_t seed, const float stdev,
+         const std::vector<ggml_backend_dev_t> & devs,
+         const llama_split_mode split_mode = LLAMA_SPLIT_MODE_LAYER,
+-        const llama_model_tensor_buft_override * tensor_buft_overrides = nullptr, bool pos_invariant = false) {
++        const llama_model_tensor_buft_override * tensor_buft_overrides = nullptr, bool pos_invariant = false, bool load_mtp = false) {
+     GGML_ASSERT((gguf_ctx == nullptr) != (file == nullptr));
+     llama_model_params model_params = llama_model_default_params();
+     model_params.progress_callback = silent_model_load_progress;
+@@ -1090,6 +1091,7 @@ static llama_model_ptr get_model(
+     model_params.devices = devs_copy.data();
+     model_params.split_mode = split_mode;
+     model_params.tensor_buft_overrides = tensor_buft_overrides;
++    model_params.load_mtp = load_mtp;
+ 
+     tensor_data_params tensor_params = { seed, stdev, pos_invariant };
+     llama_model_ptr model(gguf_ctx != nullptr ?
+@@ -2230,6 +2232,160 @@ static int test_kv_shift(const std::string & arch_filter, const size_t seed, con
+     return n_failed == 0 ? 0 : 1;
+ }
+ 
++// largest difference relative to the largest value of a
++static double diff_max_rel(const float * a, const float * b, size_t n) {
++    double diff = 0.0;
++    double amax = 0.0;
++    for (size_t i = 0; i < n; i++) {
++        diff = std::max(diff, (double) std::fabs(a[i] - b[i]));
++        amax = std::max(amax, (double) std::fabs(a[i]));
++    }
++    return std::isfinite(diff) && amax > 0.0 ? diff/amax : INFINITY;
++}
++
++static llama_context_ptr get_mtp_ctx(llama_model * model, llama_context * ctx_tgt, uint32_t n_seq) {
++    llama_context_params cparams = llama_context_default_params();
++    cparams.n_ctx           = 256*n_seq;
++    cparams.n_threads       = 4;
++    cparams.n_threads_batch = 4;
++    cparams.n_ubatch        = 64;
++    cparams.n_seq_max       = n_seq;
++    if (ctx_tgt != nullptr) {
++        cparams.ctx_type              = LLAMA_CONTEXT_TYPE_MTP;
++        cparams.ctx_other             = ctx_tgt;
++        cparams.n_outputs_max         = n_seq;
++        cparams.n_outputs_max_per_seq = 1;
++    } else {
++        cparams.n_rs_seq = 8;
++    }
++    llama_context_ptr ctx(llama_init_from_model(model, cparams));
++    if (!ctx) {
++        throw std::runtime_error("failed to create llama context");
++    }
++    return ctx;
++}
++
++// rows without an output in front of the output row must not change its logits and its h_nextn row
++static double check_mtp_graph(llama_model * model_tgt, llama_model * model, const std::vector<llama_token> & tokens) {
++    const size_t n_vocab = llama_vocab_n_tokens(llama_model_get_vocab(model));
++    const size_t n_embd  = llama_model_n_embd_nextn(model);
++    const int    n_rows  = 4;
++
++    std::mt19937 gen(1);
++    std::normal_distribution<float> dis(0.0f, 1.0f);
++    std::vector<float> h(n_rows*n_embd);
++    for (float & v : h) {
++        v = dis(gen);
++    }
++
++    llama_context_ptr ctx_tgt = get_mtp_ctx(model_tgt, nullptr, 1);
++
++    auto run = [&](const std::vector<int> & chunks) {
++        llama_context_ptr ctx = get_mtp_ctx(model, ctx_tgt.get(), 1);
++        llama_set_embeddings_nextn(ctx.get(), true, /*masked*/ true);
++        common_batch batch(ctx.get());
++        int pos = 0;
++        for (const int n : chunks) {
++            batch.clear();
++            for (int i = 0; i < n; i++, pos++) {
++                batch.add(tokens[pos], pos, 0, pos == n_rows - 1);
++                batch.set_embd_state(i, { h.data() + pos*n_embd, 1, n_embd });
++            }
++            if (llama_process(ctx.get(), LLAMA_PROCESS_TYPE_DECODE, batch.get()) != 0) {
++                throw std::runtime_error("failed to decode the MTP batch");
++            }
++        }
++        const float * logits  = llama_get_logits_ith(ctx.get(), chunks.back() - 1);
++        const float * h_nextn = llama_get_embeddings_nextn_ith(ctx.get(), chunks.back() - 1);
++        GGML_ASSERT(logits != nullptr && h_nextn != nullptr);
++        std::vector<float> res(logits, logits + n_vocab);
++        res.insert(res.end(), h_nextn, h_nextn + n_embd);
++        return res;
++    };
++
++    const std::vector<float> ref = run({ n_rows - 1, 1 });
++    const std::vector<float> res = run({ n_rows });
++    return std::max(
++            diff_max_rel(ref.data(),           res.data(),           n_vocab),
++            diff_max_rel(ref.data() + n_vocab, res.data() + n_vocab, n_embd));
++}
++
++static int test_mtp(const std::string & arch_filter, const size_t seed, const float stdev, const int verbosity) {
++    struct user_data_t {
++        ggml_log_callback callback;
++        void * user_data;
++        int verbosity;
++    };
++    user_data_t ud;
++    llama_log_get(&ud.callback, &ud.user_data);
++    ud.verbosity = verbosity;
++
++    llama_log_set([](ggml_log_level level, const char * text, void * user_data) {
++        const user_data_t * ud = (const user_data_t *) user_data;
++        if (common_log_get_verbosity(level) <= ud->verbosity) {
++            ud->callback(level, text, ud->user_data);
++        }
++    }, &ud);
++    common_log_set_verbosity_thold(verbosity > LOG_LEVEL_ERROR ? verbosity : LOG_LEVEL_OUTPUT);
++
++    // the batch shape changes the rounding of the matrix products
++    const double thold = 1e-4;
++
++    size_t n_tests  = 0;
++    size_t n_failed = 0;
++
++    auto run = [&](const char * arch_name, const char * name, const std::function<double()> & check) {
++        n_tests++;
++        std::string status;
++        try {
++            const double diff = check();
++            const bool ok = diff <= thold;
++            n_failed += !ok;
++            status = string_format("%.2e|%s", diff, ok ? "\033[1;32mOK\033[0m" : "\033[1;31mFAIL\033[0m");
++        } catch (const std::exception & err) {
++            n_failed++;
++            status = std::string("        |\033[1;31mFAIL\033[0m (") + err.what() + ")";
++        }
++        LOG("|%16s|%40s|%s\n", arch_name, name, status.c_str());
++    };
++
++    // the archs with a single MTP block that draft-mtp drives
++    for (const llm_arch & arch : { LLM_ARCH_QWEN35, LLM_ARCH_QWEN35MOE, LLM_ARCH_QWEN4EXP, LLM_ARCH_NEMOCHONK, LLM_ARCH_QWEN3NEXT,
++            LLM_ARCH_GLM4_MOE, LLM_ARCH_DEEPSEEK2, LLM_ARCH_COHERE2MOE, LLM_ARCH_HY_V3, LLM_ARCH_MELLUM }) {
++        if (!arch_matches(arch_filter, arch)) {
++            continue;
++        }
++        const char * arch_name = llama_arch_name(arch);
++
++        // the last block is the MTP block
++        gguf_context_ptr gguf_ctx = get_gguf_ctx(arch, moe_mandatory(arch), 3);
++        const uint32_t n_layer = gguf_get_val_u32(gguf_ctx.get(), gguf_find_key(gguf_ctx.get(), llama_arch_kv_name(arch, LLM_KV_BLOCK_COUNT).c_str()));
++        gguf_set_val_u32(gguf_ctx.get(), llama_arch_kv_name(arch, LLM_KV_NEXTN_PREDICT_LAYERS).c_str(), 1);
++        if (arch == LLM_ARCH_NEMOCHONK) {
++            std::vector<uint32_t> kv(n_layer), ff_exp(n_layer);
++            kv[1]     = kv[n_layer - 1]     = 1;
++            ff_exp[1] = ff_exp[n_layer - 1] = 384;
++            gguf_set_arr_data(gguf_ctx.get(), llama_arch_kv_name(arch, LLM_KV_ATTENTION_HEAD_COUNT_KV).c_str(),     GGUF_TYPE_UINT32, kv.data(),     n_layer);
++            gguf_set_arr_data(gguf_ctx.get(), llama_arch_kv_name(arch, LLM_KV_EXPERT_FEED_FORWARD_LENGTH).c_str(), GGUF_TYPE_UINT32, ff_exp.data(), n_layer);
++        }
++
++        llama_model_ptr model = get_model(gguf_ctx.get(), nullptr, seed, stdev, {}, LLAMA_SPLIT_MODE_LAYER, nullptr, false, /*load_mtp*/ true);
++
++        // without a file nemochonk loads the MTP block alone
++        llama_model_ptr model_trunk;
++        if (arch == LLM_ARCH_NEMOCHONK) {
++            model_trunk = get_model(get_gguf_ctx(arch, true).get(), nullptr, seed, stdev, {});
++        }
++        llama_model * model_tgt = model_trunk ? model_trunk.get() : model.get();
++
++        run(arch_name, "graph", [&]() { return check_mtp_graph(model_tgt, model.get(), get_tokens(4, 128, seed)); });
++    }
++
++    LOG("Summary: %zu test(s) executed, %zu failed\n", n_tests, n_failed);
++    llama_log_set(ud.callback, ud.user_data);
++    return n_failed == 0 ? 0 : 1;
++}
++
+ // LLAMA4 reads the per-layer RoPE pattern from the GGUF: all-RoPE layouts (BOOL array as written by the converter,
+ // scalar UINT32 as written by llama-model-saver) must differ from the default "every 4th layer is NoPE", and the two encodings must agree
+ static int test_llama4_rope_pattern(const size_t seed, const float stdev, const int verbosity) {
+@@ -2513,6 +2669,7 @@ int main(int argc, char ** argv) {
+     bool kv_shift = false;
+     bool mtp_d2t = false;
+     bool host_gate = false;
++    bool mtp = false;
+ 
+     int verbosity = LOG_LEVEL_ERROR;
+ 
+@@ -2596,6 +2753,8 @@ int main(int argc, char ** argv) {
+             mtp_d2t = true;
+         } else if (strcmp(argv[i], "--host-gate") == 0) {
+             host_gate = true;
++        } else if (strcmp(argv[i], "--mtp") == 0) {
++            mtp = true;
+         } else {
+             LOG_ERR("%s: unknown argument: %s\n", __func__, argv[i]);
+             usage(argv);
+@@ -2623,6 +2782,9 @@ int main(int argc, char ** argv) {
+         if (host_gate) {
+             return test_host_gate(arch_filter, seed, stdev, verbosity);
+         }
++        if (mtp) {
++            return test_mtp(arch_filter, seed, stdev, verbosity);
++        }
+         const int ret = test_backends(arch_filter, seed, stdev, verbosity, target_backend);
+         if (ret == 0 && arch_matches(arch_filter, LLM_ARCH_LLAMA4) && target_backend == nullptr) {
+             return test_llama4_rope_pattern(seed, stdev, verbosity);

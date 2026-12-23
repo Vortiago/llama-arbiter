@@ -1,4 +1,4 @@
-From ed8264b0e979fa0df7d12966a4b0f71b444e735f Mon Sep 17 00:00:00 2001
+From fc1d191e037b277016444794e26d3c3e64c6729f Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Mon, 5 Oct 2026 13:41:22 +0200
 Subject: [PATCH] perf(ggml-cpu): vectorise the gated dsv4_hc_pre
@@ -36,10 +36,10 @@ Claude-Session: https://claude.ai/code/session_01PSPFwkoM7cKXVVQWfzQpjs
  3 files changed, 88 insertions(+)
 
 diff --git a/ggml/src/ggml-cpu/ops.cpp b/ggml/src/ggml-cpu/ops.cpp
-index 72735f05d..38f242d5b 100644
+index 1f601a711..8bf8abc8f 100644
 --- a/ggml/src/ggml-cpu/ops.cpp
 +++ b/ggml/src/ggml-cpu/ops.cpp
-@@ -12342,6 +12342,37 @@ void ggml_compute_forward_dsv4_hc_comb(
+@@ -12343,6 +12343,37 @@ void ggml_compute_forward_dsv4_hc_comb(
  
  // ggml_compute_forward_dsv4_hc_pre
  
@@ -77,7 +77,7 @@ index 72735f05d..38f242d5b 100644
  template <typename T>
  static void ggml_compute_forward_dsv4_hc_pre_t(
          const ggml_compute_params * params,
-@@ -12382,6 +12413,16 @@ static void ggml_compute_forward_dsv4_hc_pre_t(
+@@ -12383,6 +12414,16 @@ static void ggml_compute_forward_dsv4_hc_pre_t(
      const int64_t ir0 = dr * ith;
      const int64_t ir1 = MIN(ir0 + dr, nr);
  
@@ -95,10 +95,10 @@ index 72735f05d..38f242d5b 100644
          const int64_t i0 = ir % n_embd;
          const int64_t it = ir / n_embd;
 diff --git a/ggml/src/ggml-cpu/vec.cpp b/ggml/src/ggml-cpu/vec.cpp
-index 317b3d754..b903037af 100644
+index 7939f0a83..300aa0304 100644
 --- a/ggml/src/ggml-cpu/vec.cpp
 +++ b/ggml/src/ggml-cpu/vec.cpp
-@@ -570,6 +570,50 @@ void ggml_vec_sigmoid_f32(const int n, float * y, const float * x) {
+@@ -582,6 +582,50 @@ void ggml_vec_tanh_f32(const int n, float * y, const float * x) {
      }
  }
  
@@ -150,10 +150,10 @@ index 317b3d754..b903037af 100644
      int i = 0;
  #if defined(__AVX512F__) && defined(__AVX512DQ__)
 diff --git a/ggml/src/ggml-cpu/vec.h b/ggml/src/ggml-cpu/vec.h
-index 904426539..a77257491 100644
+index 2e17c6d62..ec45af3f1 100644
 --- a/ggml/src/ggml-cpu/vec.h
 +++ b/ggml/src/ggml-cpu/vec.h
-@@ -1766,6 +1766,9 @@ inline static void ggml_vec_geglu_bf16(const int n, ggml_bf16_t * y, const ggml_
+@@ -1796,6 +1796,9 @@ inline static void ggml_vec_geglu_bf16(const int n, ggml_bf16_t * y, const ggml_
  
  void ggml_vec_swiglu_f32(const int n, float * y, const float * x, const float * g);
  

@@ -1,4 +1,4 @@
-From 1d3d18972063e3c5f89275aab4f5b0d35195853c Mon Sep 17 00:00:00 2001
+From 38e45578ad39da87d3293223063d51efd3312b58 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Thu, 17 Dec 2026 15:05:33 +0100
 Subject: [PATCH] cuda: the grouped-head permute (CONT) -> the signed Hadamard
@@ -20,7 +20,7 @@ Claude-Session: https://claude.ai/code/session_01NqzAHJXsGE4PcbK3NPrPXL
  4 files changed, 206 insertions(+), 36 deletions(-)
 
 diff --git a/ggml/src/ggml-cuda/fusion.cu b/ggml/src/ggml-cuda/fusion.cu
-index ff9a02e8d..6269ced2f 100644
+index 9bafbce2c..75b1e8bbb 100644
 --- a/ggml/src/ggml-cuda/fusion.cu
 +++ b/ggml/src/ggml-cuda/fusion.cu
 @@ -1600,25 +1600,41 @@ static int ggml_cuda_try_fuse_get_rows_multi(ggml_backend_cuda_context * cuda_ct
@@ -347,10 +347,10 @@ index 33dc2f60d..600c563e1 100644
 +bool ggml_cuda_op_fwht_perm(ggml_backend_cuda_context & ctx, const ggml_tensor * xv, const ggml_tensor * cont, const ggml_tensor * signs,
 +        int n, ggml_tensor * dst, void * q8 = nullptr, int64_t K = 0);
 diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
-index ebedc19da..f12aa5472 100644
+index c5f82acf6..5f46d0c53 100644
 --- a/tests/test-backend-ops.cpp
 +++ b/tests/test-backend-ops.cpp
-@@ -7775,6 +7775,57 @@ struct test_hadamard_ptq1_matvec : public test_mul_mat_hadamard_signed {
+@@ -7795,6 +7795,57 @@ struct test_hadamard_ptq1_matvec : public test_mul_mat_hadamard_signed {
      }
  };
  
@@ -408,7 +408,7 @@ index ebedc19da..f12aa5472 100644
  // RMS_NORM -> MUL(weight) -> the signed Hadamard input of two PTQ1_0 mat-vecs, as Bonsai's attn_norm and ffn_norm.
  // With f32_reader an F32 mat-vec also reads the norm output (the GDN alpha and beta projections). Both outputs are checked.
  struct test_rms_norm_hadamard : public test_hadamard_ptq1_matvec {
-@@ -16132,6 +16183,12 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+@@ -16179,6 +16230,12 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
      }
      test_cases.emplace_back(new test_hadamard_ptq1_matvec(8192, 4096, 2, 128, false));
      test_cases.emplace_back(new test_hadamard_ptq1_matvec(768, 256, 1, 128, false));
@@ -421,7 +421,7 @@ index ebedc19da..f12aa5472 100644
      // RMS_NORM -> MUL -> the same, at Bonsai's attn_norm and ffn_norm, also read in F32, and at other widths
      for (int n_tok : {1, 2, 3, 4, 8}) {
          for (bool f32_reader : {false, true}) {
-@@ -19415,6 +19472,11 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
+@@ -19487,6 +19544,11 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
          test_cases.emplace_back(new test_ffn_chain(GGML_TYPE_PTQ1_0, 17408, n, 5120, 4));
      }
  

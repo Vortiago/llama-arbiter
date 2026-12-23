@@ -1,4 +1,4 @@
-From a74f2c9187e6d165d2806a11d557cf47b9573842 Mon Sep 17 00:00:00 2001
+From ff3a61926b7219bedb44c864773add094d975ebf Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Thu, 17 Dec 2026 00:45:18 +0100
 Subject: [PATCH] CUDA: fold the Hadamard sign multiply into the FWHT launch
@@ -20,7 +20,7 @@ Claude-Session: https://claude.ai/code/session_01NqzAHJXsGE4PcbK3NPrPXL
  4 files changed, 171 insertions(+), 41 deletions(-)
 
 diff --git a/ggml/src/ggml-cuda/fusion.cu b/ggml/src/ggml-cuda/fusion.cu
-index ab026f7c2..91f8e1de4 100644
+index ad5963615..ca262f661 100644
 --- a/ggml/src/ggml-cuda/fusion.cu
 +++ b/ggml/src/ggml-cuda/fusion.cu
 @@ -5,6 +5,7 @@
@@ -271,10 +271,10 @@ index 95f02bd06..04cc43b3a 100644
 +// nothing, if it does not apply.
 +bool ggml_cuda_op_fwht_signed(ggml_backend_cuda_context & ctx, const ggml_tensor * x, const ggml_tensor * signs, int n, ggml_tensor * dst);
 diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
-index 556e82527..8d9985816 100644
+index 72e8fe02f..a2339715b 100644
 --- a/tests/test-backend-ops.cpp
 +++ b/tests/test-backend-ops.cpp
-@@ -7431,6 +7431,70 @@ struct test_mul_mat_hadamard : public test_mul_mat {
+@@ -7446,6 +7446,70 @@ struct test_mul_mat_hadamard : public test_mul_mat {
      }
  };
  
@@ -345,7 +345,7 @@ index 556e82527..8d9985816 100644
  // FP4 W4A8 path (GGML_PREC_Q8 on src1 disallows 4-bit activations), or with prec = GGML_PREC_Q4 the W4A4 path requested by the graph
  struct test_mul_mat_w4a8 : public test_mul_mat {
      const ggml_prec prec;
-@@ -15571,6 +15635,14 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+@@ -15612,6 +15676,14 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
      test_cases.emplace_back(new test_mul_mat_hadamard(GGML_TYPE_F32, GGML_TYPE_F16, 4096, 1, 4096));
      test_cases.emplace_back(new test_mul_mat_hadamard(GGML_TYPE_F32, GGML_TYPE_F16, 8192, 1, 8192));
      test_cases.emplace_back(new test_mul_mat_hadamard(GGML_TYPE_F32, GGML_TYPE_F16, 1024, 7, 1024));  // many rows

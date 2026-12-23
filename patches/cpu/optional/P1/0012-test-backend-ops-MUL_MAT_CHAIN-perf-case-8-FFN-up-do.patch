@@ -1,4 +1,4 @@
-From b0ed0e7524dd419eaa824996f4933c94ea0b770b Mon Sep 17 00:00:00 2001
+From 81a0d53de1a905b7c1d437c4268eba54a4094744 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Wed, 16 Dec 2026 23:23:23 +0100
 Subject: [PATCH] test-backend-ops: MUL_MAT_CHAIN perf case, 8 FFN up/down
@@ -18,7 +18,7 @@ Claude-Session: https://claude.ai/code/session_01NqzAHJXsGE4PcbK3NPrPXL
  1 file changed, 55 insertions(+), 1 deletion(-)
 
 diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
-index 0411a4691..2a17c6e60 100644
+index bd48ec758..128bcc8d9 100644
 --- a/tests/test-backend-ops.cpp
 +++ b/tests/test-backend-ops.cpp
 @@ -1458,6 +1458,9 @@ struct test_case {
@@ -42,7 +42,7 @@ index 0411a4691..2a17c6e60 100644
              // based on flops
              const uint64_t GFLOP = 1000 * 1000 * 1000;
              const uint64_t target_flops_cpu =   8ULL * GFLOP;
-@@ -7150,6 +7155,50 @@ static bool graph_mul_mat_hi_prec_act(ggml_cgraph * gf, ggml_op op) {
+@@ -7165,6 +7170,50 @@ static bool graph_mul_mat_hi_prec_act(ggml_cgraph * gf, ggml_op op) {
  }
  
  // GGML_OP_MUL_MAT
@@ -93,7 +93,7 @@ index 0411a4691..2a17c6e60 100644
  struct test_mul_mat : public test_case {
      const ggml_type type_a;
      const ggml_type type_b;
-@@ -18939,6 +18988,11 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
+@@ -19005,6 +19054,11 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
          }
      }
  

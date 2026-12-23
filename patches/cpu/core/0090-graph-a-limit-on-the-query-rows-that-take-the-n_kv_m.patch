@@ -1,0 +1,38 @@
+From 11d84deed17a57f55d6697abc46060d9e2eaa1d3 Mon Sep 17 00:00:00 2001
+From: Vortiago <atle@havso.net>
+Date: Wed, 23 Dec 2026 00:14:38 +0100
+Subject: [PATCH] graph: a limit on the query rows that take the n_kv_max hint
+
+Off by default. N_KV_MAX_ROWS = 4 keeps the sparse path for decode and
+drafts only, if the CUDA kernel for wider batches gives wrong results.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01NqzAHK84KvA1sCn6cW48Vk
+---
+ src/llama-graph.cpp | 6 +++++-
+ 1 file changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+index 90c7cec11..de02aea81 100644
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -3340,6 +3340,10 @@ ggml_tensor * llm_graph_context::build_pos_bias(ggml_tensor * pos_bucket, ggml_t
+     return pos_bias;
+ }
+ 
++// the most query rows of a batch that takes the n_kv_max hint
++// 4 keeps the CUDA kernel for wider batches out, if it gives wrong results: https://github.com/ggml-org/llama.cpp/issues/35232
++static constexpr int64_t N_KV_MAX_ROWS = INT64_MAX;
++
+ ggml_tensor * llm_graph_context::build_attn_mha(
+          ggml_tensor * q,
+          ggml_tensor * k,
+@@ -3405,7 +3409,7 @@ ggml_tensor * llm_graph_context::build_attn_mha(
+         ggml_flash_attn_ext_set_bias(cur, bias, bias_idxs);
+         ggml_flash_attn_ext_set_sinks(cur, sinks);
+         GGML_ASSERT(n_kv_max >= 0 && n_kv_max <= INT32_MAX);
+-        ggml_flash_attn_ext_set_n_kv_max(cur, static_cast<int32_t>(n_kv_max));
++        ggml_flash_attn_ext_set_n_kv_max(cur, q->ne[1] <= N_KV_MAX_ROWS ? static_cast<int32_t>(n_kv_max) : 0);
+         ggml_prec_set_acc(cur, GGML_PREC_F32);
+ 
+         if (v_mla) {

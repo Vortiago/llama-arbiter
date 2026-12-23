@@ -1,0 +1,980 @@
+From 9e22e943cc296f94667d067beb42838c8a7ea458 Mon Sep 17 00:00:00 2001
+From: Vortiago <atle@havso.net>
+Date: Tue, 22 Dec 2026 23:43:38 +0100
+Subject: [PATCH] sampling: scan the raw logits for what the first sampler
+ keeps
+
+A row that is sampled on the CPU became an array of every token (12 bytes
+each) before the first sampler dropped nearly all of them. When the first
+active sampler of the chain is a top-k of at most 128 or a min-p, build the
+array only from what that sampler keeps. The chain then runs as before and
+gives the same bytes.
+
+Every token still goes into the array for a NaN, a tie that decides the top-k
+order, a min-p below min_keep, any other first sampler, a grammar that goes
+first, a resample after a grammar reject, a reasoning budget that forces, and
+n_probs.
+
+The copy of the sampler that the server takes for each verified draft gets
+small too, because it includes the array.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01NqzAHK84KvA1sCn6cW48Vk
+---
+ common/sampling.cpp                      |  30 +--
+ src/CMakeLists.txt                       |   1 +
+ src/llama-ext.h                          |  12 ++
+ src/llama-sampler-scan.cpp               | 115 +++++++++++
+ src/llama-sampler-scan.h                 |  18 ++
+ src/llama-sampler.cpp                    |  35 ++++
+ tests/.gitignore                         |   1 +
+ tests/CMakeLists.txt                     |   2 +
+ tests/sampler-candidates/rows.cpp        | 106 ++++++++++
+ tests/sampler-candidates/rows.h          |  37 ++++
+ tests/test-common-sampler-candidates.cpp | 245 +++++++++++++++++++++++
+ tests/test-sampler-candidates.cpp        | 182 +++++++++++++++++
+ 12 files changed, 770 insertions(+), 14 deletions(-)
+ create mode 100644 src/llama-sampler-scan.cpp
+ create mode 100644 src/llama-sampler-scan.h
+ create mode 100644 tests/sampler-candidates/rows.cpp
+ create mode 100644 tests/sampler-candidates/rows.h
+ create mode 100644 tests/test-common-sampler-candidates.cpp
+ create mode 100644 tests/test-sampler-candidates.cpp
+
+diff --git a/common/sampling.cpp b/common/sampling.cpp
+index 97c36edf7..2ff9d71b8 100644
+--- a/common/sampling.cpp
++++ b/common/sampling.cpp
+@@ -5,6 +5,7 @@
+ #include "log.h"
+ #include "reasoning-budget.h"
+ 
++#include "../src/llama-ext.h"
+ #include "ggml.h"
+ 
+ #include <algorithm>
+@@ -109,8 +110,10 @@ struct ring_buffer {
+     std::vector<T> data;
+ };
+ 
+-// the candidates of output row idx: what the backend part of the sampler chain left, or the full logits
+-static void fill_candidates(struct llama_context * ctx, int idx, std::vector<llama_token_data> & cur) {
++// the candidates of output row idx: what the backend part of the sampler chain left, or the raw logits
++// chain is what samples from them next, nullptr if something else needs every token first
++static llama_token_data_array fill_candidates(
++        struct llama_context * ctx, int idx, const struct llama_sampler * chain, std::vector<llama_token_data> & cur) {
+     const float *       sampled_probs  = llama_get_sampled_probs_ith     (ctx, idx);
+     const float *       sampled_logits = llama_get_sampled_logits_ith    (ctx, idx);
+     const llama_token * sampled_ids    = llama_get_sampled_candidates_ith(ctx, idx);
+@@ -140,11 +143,10 @@ static void fill_candidates(struct llama_context * ctx, int idx, std::vector<lla
+     } else {
+         const auto * logits = llama_get_logits_ith(ctx, idx);
+         GGML_ASSERT(logits != nullptr);
+-        cur.resize(n_vocab);
+-        for (llama_token token_id = 0; token_id < n_vocab; token_id++) {
+-            cur[token_id] = llama_token_data{token_id, logits[token_id], 0.0f};
+-        }
++        return llama_sampler_candidates(chain, logits, n_vocab, cur);
+     }
++
++    return { cur.data(), cur.size(), -1, false };
+ }
+ 
+ struct common_sampler {
+@@ -169,10 +171,9 @@ struct common_sampler {
+         llama_sampler_reset(chain);
+     }
+ 
+-    void set_logits(struct llama_context * ctx, int idx) {
+-        fill_candidates(ctx, idx, cur);
+-
+-        cur_p = { cur.data(), cur.size(), -1, false };
++    // every_token: the logits change before the chain runs
++    void set_logits(struct llama_context * ctx, int idx, bool every_token) {
++        cur_p = fill_candidates(ctx, idx, every_token ? nullptr : chain, cur);
+     }
+ 
+     common_time_meas tm() {
+@@ -643,7 +644,9 @@ llama_token common_sampler_sample(struct common_sampler * gsmpl, struct llama_co
+     auto & chain = gsmpl->chain;
+     auto & cur_p = gsmpl->cur_p; // initialized by set_logits
+ 
+-    gsmpl->set_logits(ctx, idx);
++    const bool forcing = common_reasoning_budget_get_state(rbudget) == REASONING_BUDGET_FORCING;
++
++    gsmpl->set_logits(ctx, idx, forcing || (grammar_first && grammar_should_apply(gsmpl)) || gsmpl->params.n_probs > 0);
+ 
+     // Check if a backend sampler has already sampled a token in which case we
+     // return that token id directly.
+@@ -697,7 +700,7 @@ llama_token common_sampler_sample(struct common_sampler * gsmpl, struct llama_co
+ 
+     // resampling:
+     // if the token is not valid, sample again, but first apply the grammar sampler and then the sampling chain
+-    gsmpl->set_logits(ctx, idx);
++    gsmpl->set_logits(ctx, idx, true);
+ 
+     llama_sampler_apply(rbudget,  &cur_p);
+ 
+@@ -893,9 +896,8 @@ llama_token common_sampler_sample_chain(struct llama_sampler * chain, struct lla
+     llama_synchronize(ctx);
+ 
+     std::vector<llama_token_data> cur;
+-    fill_candidates(ctx, idx, cur);
+ 
+-    llama_token_data_array cur_p = { cur.data(), cur.size(), -1, false };
++    llama_token_data_array cur_p = fill_candidates(ctx, idx, chain, cur);
+     llama_sampler_apply(chain, &cur_p);
+ 
+     GGML_ASSERT(cur_p.selected >= 0 && cur_p.selected < (int64_t) cur_p.size);
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+index a0453ee61..0b284ba7f 100644
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -40,6 +40,7 @@ set(LLAMA_CORE_SOURCES
+     llama-model.cpp
+     llama-quant.cpp
+     llama-sampler.cpp
++    llama-sampler-scan.cpp
+     llama-vocab.cpp
+     unicode-data.cpp
+     unicode.cpp
+diff --git a/src/llama-ext.h b/src/llama-ext.h
+index 72fd4fdb4..1f758be39 100644
+--- a/src/llama-ext.h
++++ b/src/llama-ext.h
+@@ -209,6 +209,18 @@ LLAMA_API const char * llama_model_decision_label(const struct llama_model * mod
+ // Calibration table of a decision model ("<arch>.decision.calibration.<name>"): raw, calibrated, raw, calibrated, ...; empty if none
+ LLAMA_API std::vector<float> llama_model_decision_calibration(const struct llama_model * model, const char * name);
+ 
++//
++// sampling
++//
++
++// The candidates of a row of raw logits for smpl, written to buf. The tokens that the first sampler of the chain would
++// drop can be missing: smpl turns the result into exactly what it makes of every token. nullptr gives every token.
++LLAMA_API llama_token_data_array llama_sampler_candidates(
++        const struct llama_sampler * smpl,
++        const float * logits,
++        int32_t n_vocab,
++        std::vector<llama_token_data> & buf);
++
+ //
+ // model/context data extraction
+ //
+diff --git a/src/llama-sampler-scan.cpp b/src/llama-sampler-scan.cpp
+new file mode 100644
+index 000000000..6d011f9b9
+--- /dev/null
++++ b/src/llama-sampler-scan.cpp
+@@ -0,0 +1,115 @@
++#include "llama-sampler-scan.h"
++
++#include <algorithm>
++#include <cfloat>
++#include <cmath>
++#include <functional>
++
++// The row is read once, for the maximum of each block. Only the blocks that reach the threshold are read again.
++static constexpr int32_t SCAN_BLOCK = 512;
++static constexpr int32_t SCAN_LANES = 32;
++
++struct llama_scan_max {
++    std::vector<float> blocks; // at least -FLT_MAX, a NaN does not count
++    bool has_nan = false;
++};
++
++static float llama_scan_block(const float * x, int32_t n, bool & has_nan) {
++    int32_t nan = 0;
++    for (int32_t i = 0; i < n; ++i) {
++        nan |= x[i] != x[i];
++    }
++    has_nan |= nan != 0;
++
++    // a maximum per lane, so that the compiler can use vectors without -ffast-math
++    float max[SCAN_LANES];
++    std::fill(max, max + SCAN_LANES, -FLT_MAX);
++
++    int32_t i = 0;
++    for (; i + SCAN_LANES <= n; i += SCAN_LANES) {
++        for (int32_t j = 0; j < SCAN_LANES; ++j) {
++            max[j] = max[j] < x[i + j] ? x[i + j] : max[j];
++        }
++    }
++    for (; i < n; ++i) {
++        max[0] = max[0] < x[i] ? x[i] : max[0];
++    }
++
++    for (int32_t w = SCAN_LANES/2; w > 0; w /= 2) {
++        for (int32_t j = 0; j < w; ++j) {
++            max[j] = max[j] < max[j + w] ? max[j + w] : max[j];
++        }
++    }
++    return max[0];
++}
++
++static llama_scan_max llama_scan_blocks(const float * logits, int32_t n_vocab) {
++    llama_scan_max res;
++    res.blocks.reserve(n_vocab/SCAN_BLOCK + 1);
++    for (int32_t i = 0; i < n_vocab; i += SCAN_BLOCK) {
++        res.blocks.push_back(llama_scan_block(logits + i, std::min(SCAN_BLOCK, n_vocab - i), res.has_nan));
++    }
++    return res;
++}
++
++static void llama_scan_collect(
++        const float * logits, int32_t n_vocab, const llama_scan_max & max, float threshold, std::vector<llama_token_data> & out) {
++    out.clear();
++    for (size_t b = 0; b < max.blocks.size(); ++b) {
++        if (max.blocks[b] < threshold) {
++            continue;
++        }
++        const int32_t i0 = b*SCAN_BLOCK;
++        const int32_t i1 = std::min(i0 + SCAN_BLOCK, n_vocab);
++        for (int32_t i = i0; i < i1; ++i) {
++            if (logits[i] >= threshold) {
++                out.push_back({ i, logits[i], 0.0f });
++            }
++        }
++    }
++}
++
++bool llama_scan_top_k(const float * logits, int32_t n_vocab, int32_t k, std::vector<llama_token_data> & out) {
++    // more than 128 go through another sort in the sampler, which does not place an infinite logit by its value
++    if (k <= 0 || k > 128 || k >= n_vocab/SCAN_BLOCK) {
++        return false;
++    }
++
++    const auto max = llama_scan_blocks(logits, n_vocab);
++    if (max.has_nan) {
++        return false;
++    }
++
++    // k + 1 blocks have a logit at or above this one, so it is at or below the logit of rank k + 1
++    std::vector<float> top(k + 1);
++    std::partial_sort_copy(max.blocks.begin(), max.blocks.end(), top.begin(), top.end(), std::greater<float>());
++
++    llama_scan_collect(logits, n_vocab, max, top.back(), out);
++    if (out.size() <= (size_t) k) {
++        return false;
++    }
++
++    std::partial_sort(out.begin(), out.begin() + k + 1, out.end(),
++            [](const llama_token_data & a, const llama_token_data & b) { return a.logit > b.logit; });
++    for (int32_t i = 0; i < k; ++i) {
++        if (out[i].logit == out[i + 1].logit) {
++            return false;
++        }
++    }
++
++    out.resize(k);
++    return true;
++}
++
++bool llama_scan_min_p(const float * logits, int32_t n_vocab, float p, size_t min_keep, std::vector<llama_token_data> & out) {
++    const auto max = llama_scan_blocks(logits, n_vocab);
++
++    float max_logit = -FLT_MAX;
++    for (float x : max.blocks) {
++        max_logit = std::max(max_logit, x);
++    }
++
++    llama_scan_collect(logits, n_vocab, max, max_logit + logf(p), out);
++
++    return !out.empty() && out.size() >= min_keep;
++}
+diff --git a/src/llama-sampler-scan.h b/src/llama-sampler-scan.h
+new file mode 100644
+index 000000000..6b4b04256
+--- /dev/null
++++ b/src/llama-sampler-scan.h
+@@ -0,0 +1,18 @@
++#pragma once
++
++#include "llama.h"
++
++#include <cstdint>
++#include <vector>
++
++// What top-k and min-p keep of a row of raw logits, found without an array of every token.
++//
++// Both write to out what the sampler makes of that array, in the same order. They return false when they can not promise
++// that: the caller then runs the sampler on every token.
++
++// sorted by logit; false for a NaN, for a tie that would leave the order or the last place open, and for a k that is
++// large for the row
++bool llama_scan_top_k(const float * logits, int32_t n_vocab, int32_t k, std::vector<llama_token_data> & out);
++
++// in the order of the token ids; false when fewer than min_keep tokens pass
++bool llama_scan_min_p(const float * logits, int32_t n_vocab, float p, size_t min_keep, std::vector<llama_token_data> & out);
+diff --git a/src/llama-sampler.cpp b/src/llama-sampler.cpp
+index ff5fd9082..cc84fa2a6 100644
+--- a/src/llama-sampler.cpp
++++ b/src/llama-sampler.cpp
+@@ -1,6 +1,8 @@
+ #include "llama-sampler.h"
+ 
++#include "llama-ext.h"
+ #include "llama-impl.h"
++#include "llama-sampler-scan.h"
+ #include "llama-vocab.h"
+ #include "llama-grammar.h"
+ 
+@@ -4183,6 +4185,39 @@ void llama_sampler_copy(const struct llama_sampler * src, struct llama_sampler *
+ 
+ // utils
+ 
++llama_token_data_array llama_sampler_candidates(
++        const struct llama_sampler * smpl,
++        const float * logits,
++        int32_t n_vocab,
++        std::vector<llama_token_data> & buf) {
++    // a chain that is set on a context skips its backend samplers, so its first sampler can be another one
++    if (smpl && smpl->iface == &llama_sampler_chain_i && !((const llama_sampler_chain *) smpl->ctx)->is_init) {
++        const auto & samplers = ((const llama_sampler_chain *) smpl->ctx)->samplers;
++
++        const auto first = std::find_if(samplers.begin(), samplers.end(),
++                [](const auto & info) { return info.ptr->iface != &llama_sampler_empty_i; });
++
++        if (first != samplers.end() && first->ptr->iface == &llama_sampler_top_k_i) {
++            const auto * top_k = (const llama_sampler_top_k *) first->ptr->ctx;
++            if (llama_scan_top_k(logits, n_vocab, top_k->k, buf)) {
++                return { buf.data(), buf.size(), -1, true };
++            }
++        } else if (first != samplers.end() && first->ptr->iface == &llama_sampler_min_p_i) {
++            const auto * min_p = (const llama_sampler_min_p *) first->ptr->ctx;
++            if (llama_scan_min_p(logits, n_vocab, min_p->p, min_p->min_keep, buf)) {
++                return { buf.data(), buf.size(), -1, false };
++            }
++        }
++    }
++
++    buf.resize(n_vocab);
++    for (llama_token id = 0; id < n_vocab; ++id) {
++        buf[id] = llama_token_data{id, logits[id], 0.0f};
++    }
++
++    return { buf.data(), buf.size(), -1, false };
++}
++
+ uint32_t llama_sampler_get_seed(const struct llama_sampler * smpl) {
+     if (smpl->iface == &llama_sampler_dist_i) {
+         return ((const llama_sampler_dist *) smpl->ctx)->seed_cur;
+diff --git a/tests/.gitignore b/tests/.gitignore
+index 53dd550df..283408321 100644
+--- a/tests/.gitignore
++++ b/tests/.gitignore
+@@ -4,6 +4,7 @@
+ !pre-tokenizer/
+ !fusion/
+ !llama-context/
++!sampler-candidates/
+ *.o
+ ggml-common.h
+ **/*.swp
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+index a8bf3a344..013f425a7 100644
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -185,6 +185,8 @@ if (NOT WIN32 OR NOT BUILD_SHARED_LIBS)
+     # these tests are disabled on Windows because they use internal functions not exported with LLAMA_API (when building with shared libraries)
+     llama_build_and_test(test-unicode.cpp  LABEL behavior  LINK llama  ARGS ${PROJECT_SOURCE_DIR}/tests/pre-tokenizer)
+     llama_build_and_test(test-sampling.cpp  LABEL behavior  LINK llama)
++    llama_build_and_test(test-sampler-candidates.cpp sampler-candidates/rows.cpp  LABEL behavior  LINK llama)
++    llama_build_and_test(test-common-sampler-candidates.cpp sampler-candidates/rows.cpp  LABEL behavior)
+     llama_build_and_test(test-spec-pick.cpp  LABEL behavior)
+     llama_build_and_test(test-reasoning-budget.cpp  LABEL behavior)
+     llama_build_and_test(test-grammar-parser.cpp  LABEL behavior  LINK llama)
+diff --git a/tests/sampler-candidates/rows.cpp b/tests/sampler-candidates/rows.cpp
+new file mode 100644
+index 000000000..480bda11a
+--- /dev/null
++++ b/tests/sampler-candidates/rows.cpp
+@@ -0,0 +1,106 @@
++#include "rows.h"
++
++#include <algorithm>
++#include <cfloat>
++#include <cmath>
++#include <cstring>
++#include <functional>
++#include <limits>
++#include <random>
++
++std::vector<float> normal_row(int32_t n, uint32_t seed) {
++    std::mt19937 rng(seed);
++    std::normal_distribution<float> dist(0.0f, 2.5f);
++    std::vector<float> res(n);
++    for (auto & x : res) {
++        x = dist(rng);
++    }
++    return res;
++}
++
++std::vector<float> peaked_row(int32_t n, uint32_t seed, int n_peaks) {
++    auto res = normal_row(n, seed);
++    std::mt19937 rng(seed + 1);
++    for (int i = 0; i < n_peaks; ++i) {
++        res[rng() % n] = 22.0f - 7.0f*i/n_peaks;
++    }
++    return res;
++}
++
++std::vector<row> make_rows(int32_t n) {
++    const float inf = std::numeric_limits<float>::infinity();
++    const float nan = std::numeric_limits<float>::quiet_NaN();
++
++    std::vector<row> res;
++
++    const auto add = [&](const char * name, std::vector<float> logits, bool short_top_k, bool short_min_p) {
++        res.push_back({ name, std::move(logits), short_top_k, short_min_p });
++    };
++    const auto fill = [&](const std::function<float(int32_t)> & f) {
++        std::vector<float> x(n);
++        for (int32_t i = 0; i < n; ++i) {
++            x[i] = f(i);
++        }
++        return x;
++    };
++    // the value at rank r (from 0) also at rank r + 1
++    const auto tie = [&](int r) {
++        auto x = peaked_row(n, 5, 40);
++        std::vector<int32_t> ids(n);
++        for (int32_t i = 0; i < n; ++i) {
++            ids[i] = i;
++        }
++        std::partial_sort(ids.begin(), ids.begin() + r + 2, ids.end(), [&](int32_t a, int32_t b) { return x[a] > x[b]; });
++        x[ids[r + 1]] = x[ids[r]];
++        return x;
++    };
++    const auto with = [&](std::vector<int32_t> ids, float value) {
++        auto x = peaked_row(n, 7);
++        for (int32_t id : ids) {
++            x[id] = value;
++        }
++        return x;
++    };
++
++    add("normal",     normal_row(n, 1), true, true);
++    add("peaked",     peaked_row(n, 2), true, true);
++    add("ascending",  fill([&](int32_t i) { return 1e-3f*i; }),       true, true);
++    add("descending", fill([&](int32_t i) { return 1e-3f*(n - i); }), true, true);
++    add("negative",   fill([&](int32_t i) { return -100.0f - 1e-3f*((i*7919ll) % n); }), true, true);
++
++    add("constant",     fill([&](int32_t  ) { return 1.0f; }),                    false, false);
++    add("signed zeros", fill([&](int32_t i) { return i % 3 ? 0.0f : -0.0f; }),    false, false);
++    add("half steps",   [&] { auto x = normal_row(n, 3); for (auto & v : x) { v = std::round(2*v)/2; } return x; }(), false, true);
++
++    add("tie at the top",    tie(0),  false, true);
++    add("tie at the cut",    tie(19), false, true);
++    add("tie below the cut", tie(20), true,  true);
++
++    add("nan first",  with({ 0 },            nan), false, true);
++    add("nan middle", with({ n/2, n/2 + 1 }, nan), false, true);
++    add("nan last",   with({ n - 1 },        nan), false, true);
++    add("nan all",    fill([&](int32_t) { return nan; }), false, false);
++
++    add("+inf once",       with({ n/3 },      inf), true,  true);
++    add("+inf twice",      with({ 1, n - 2 }, inf), false, true);
++    add("-inf some",       with({ 0, 1, 2, n/2, n - 1 }, -inf), true, true);
++    add("-inf but 1 of 100", fill([&](int32_t i) { return i % 100 ? -inf : 1e-3f*((i*7919ll) % n); }), true, true);
++    add("-inf but 5",      fill([&](int32_t i) { return i % (n/5 + 1) ? -inf : 1e-3f*i; }), false, true);
++    add("-inf all",        fill([&](int32_t) { return -inf; }), false, false);
++    add("-FLT_MAX some",   fill([&](int32_t i) { return i % 100 ? -inf : -FLT_MAX; }), false, true);
++
++    return res;
++}
++
++std::vector<llama_token_data> all_tokens(const float * logits, int32_t n) {
++    std::vector<llama_token_data> res(n);
++    for (int32_t i = 0; i < n; ++i) {
++        res[i] = { i, logits[i], 0.0f };
++    }
++    return res;
++}
++
++bool same(const llama_token_data_array & a, const llama_token_data_array & b) {
++    return a.size == b.size && a.selected == b.selected && a.sorted == b.sorted &&
++        memcmp(a.data, b.data, a.size*sizeof(a.data[0])) == 0;
++}
+diff --git a/tests/sampler-candidates/rows.h b/tests/sampler-candidates/rows.h
+new file mode 100644
+index 000000000..140abaae4
+--- /dev/null
++++ b/tests/sampler-candidates/rows.h
+@@ -0,0 +1,37 @@
++#pragma once
++
++#include "llama.h"
++
++#include <cstdint>
++#include <string>
++#include <vector>
++
++//
++// rows of logits for the sampler candidates tests
++//
++
++struct row {
++    std::string        name;
++    std::vector<float> logits;
++
++    // whether top-k 20 and min-p 0.005 can work from fewer than all the tokens
++    bool short_top_k;
++    bool short_min_p;
++};
++
++std::vector<float> normal_row(int32_t n, uint32_t seed);
++
++// what a model gives: a few tokens far above the rest
++std::vector<float> peaked_row(int32_t n, uint32_t seed, int n_peaks = 8);
++
++// random rows and the ones that a scan can get wrong: ties, NaN, infinities, nothing to keep
++std::vector<row> make_rows(int32_t n);
++
++//
++// the reference: the array with every token
++//
++
++std::vector<llama_token_data> all_tokens(const float * logits, int32_t n);
++
++// bit for bit
++bool same(const llama_token_data_array & a, const llama_token_data_array & b);
+diff --git a/tests/test-common-sampler-candidates.cpp b/tests/test-common-sampler-candidates.cpp
+new file mode 100644
+index 000000000..6e846e259
+--- /dev/null
++++ b/tests/test-common-sampler-candidates.cpp
+@@ -0,0 +1,245 @@
++// common_sampler on rows of a large vocab: whatever changes the logits before the chain runs (a grammar, a reasoning
++// budget that forces, a bias) sees every token, and the rest gives what an array with every token gives.
++
++#include "sampler-candidates/rows.h"
++
++#include "common.h"
++#include "ggml-cpp.h"
++#include "gguf.h"
++#include "llama.h"
++#include "sampling.h"
++
++#undef NDEBUG
++#include <cassert>
++
++#include <algorithm>
++#include <cstdio>
++#include <string>
++#include <vector>
++
++// a model with a large vocab, for a context whose output rows the test can write
++struct test_ctx {
++    const int32_t n_vocab = 248320;
++    const int32_t n_rows  = 4;
++
++    llama_model_ptr   model;
++    llama_context_ptr ctx;
++
++    test_ctx() {
++        gguf_context_ptr meta(gguf_init_empty());
++        gguf_set_val_str(meta.get(), "general.architecture", "llama");
++        for (const auto & [key, val] : std::vector<std::pair<const char *, uint32_t>>{
++                { "llama.vocab_size",           (uint32_t) n_vocab },
++                { "llama.context_length",       64 },
++                { "llama.embedding_length",     8 },
++                { "llama.block_count",          1 },
++                { "llama.feed_forward_length",  8 },
++                { "llama.attention.head_count", 1 } }) {
++            gguf_set_val_u32(meta.get(), key, val);
++        }
++        gguf_set_val_f32(meta.get(), "llama.attention.layer_norm_rms_epsilon", 1e-5f);
++
++        // the text of a token is its id in hex
++        std::vector<std::string>  tokens(n_vocab);
++        std::vector<const char *> tokens_c(n_vocab);
++        std::vector<float>        scores(n_vocab, 0.0f);
++        for (int32_t i = 0; i < n_vocab; ++i) {
++            tokens[i]   = "tok_" + std::to_string(i);
++            tokens_c[i] = tokens[i].c_str();
++        }
++        gguf_set_val_str(meta.get(), "tokenizer.ggml.model", "test");
++        gguf_set_arr_str(meta.get(), "tokenizer.ggml.tokens", tokens_c.data(), tokens_c.size());
++        gguf_set_arr_data(meta.get(), "tokenizer.ggml.scores", GGUF_TYPE_FLOAT32, scores.data(), scores.size());
++
++        const auto set_zero = [](ggml_tensor * t, void *) {
++            const std::vector<uint8_t> zero(ggml_nbytes(t), 0);
++            ggml_backend_tensor_set(t, zero.data(), 0, zero.size());
++        };
++        model.reset(llama_model_init_from_user(meta.get(), set_zero, nullptr, llama_model_default_params()));
++        assert(model);
++
++        auto cparams = llama_context_default_params();
++        cparams.n_ctx     = 64;
++        cparams.n_threads = cparams.n_threads_batch = 1;
++        ctx.reset(llama_init_from_model(model.get(), cparams));
++        assert(ctx);
++
++        common_batch batch(ctx.get());
++        for (int32_t i = 0; i < n_rows; ++i) {
++            batch.add(1, i, 0, true);
++        }
++        assert(llama_process(ctx.get(), LLAMA_PROCESS_TYPE_DECODE, batch.get()) == 0);
++    }
++
++    void set_row(int idx, const std::vector<float> & logits) {
++        std::copy(logits.begin(), logits.end(), llama_get_logits_ith(ctx.get(), idx));
++    }
++};
++
++static common_params_sampling top_k_params() {
++    common_params_sampling res;
++    res.seed  = 42;
++    res.top_k = 20;
++    res.top_p = 0.95f;
++    res.min_p = 0.0f;
++    res.temp  = 0.7f;
++    return res;
++}
++
++static common_params_sampling min_p_params() {
++    auto res = top_k_params();
++    res.top_k = 0;
++    res.top_p = 1.0f;
++    res.min_p = 0.005f;
++    res.temp  = 1.0f;
++    return res;
++}
++
++// the array with every token, through an optional sampler and then the chain
++static llama_token expect_sample(test_ctx & t, common_sampler * smpl, const std::vector<float> & logits, llama_sampler * first, int idx = 0) {
++    auto buf = all_tokens(logits.data(), t.n_vocab);
++    llama_token_data_array ref = { buf.data(), buf.size(), -1, false };
++    llama_sampler_ptr chain(llama_sampler_clone(common_sampler_get(smpl)));
++    llama_sampler_apply(first, &ref);
++    llama_sampler_apply(chain.get(), &ref);
++    const llama_token expected = ref.data[ref.selected].id;
++
++    t.set_row(idx, logits);
++    const llama_token id = common_sampler_sample(smpl, t.ctx.get(), idx);
++    assert(id == expected);
++    assert(same(ref, *common_sampler_get_candidates(smpl, false)));
++    if (!first) {
++        assert(common_sampler_sample_chain(chain.get(), t.ctx.get(), idx) == expected);
++    }
++    return id;
++}
++
++static void test_common_sampler() {
++    test_ctx t;
++
++    const char * letters = "root ::= [a-f]+"; // of the tokens: 0xa to 0xf, 0xaa to 0xff without a digit, ...
++    const std::vector<llama_token> digits = { 0x10, 0x111, 0x2222, 0x33333, 0x1234, 0x2bad1 };
++
++    // digits far above everything else, the best letters far below the top 20
++    auto digits_first = normal_row(t.n_vocab, 11);
++    for (size_t i = 0; i < digits.size(); ++i) {
++        digits_first[digits[i]] = 30.0f - 0.25f*i;
++    }
++
++    for (auto params : { top_k_params(), min_p_params() }) {
++        // no grammar
++        for (const int32_t n_probs : { 0, 5 }) {
++            params.n_probs = n_probs;
++            common_sampler_ptr smpl(common_sampler_init(t.model.get(), params));
++            for (int i = 0; i < 20; ++i) {
++                const llama_token id = expect_sample(t, smpl.get(), peaked_row(t.n_vocab, 100 + i), nullptr, i % t.n_rows);
++                common_sampler_accept(smpl.get(), id, true);
++            }
++        }
++        params.n_probs = 0;
++
++        // tools: a grammar that waits for its trigger, and a reasoning budget that does not force
++        {
++            auto p = params;
++            p.grammar                = common_grammar(COMMON_GRAMMAR_TYPE_TOOL_CALLS, letters);
++            p.grammar_lazy           = true;
++            p.grammar_triggers       = { { COMMON_GRAMMAR_TRIGGER_TYPE_TOKEN, "", 0xabc } };
++            p.reasoning_budget_start = { 5 };
++            p.reasoning_budget_end   = { { 6 } };
++            common_sampler_ptr smpl(common_sampler_init(t.model.get(), p));
++            for (int i = 0; i < 10; ++i) {
++                const llama_token id = expect_sample(t, smpl.get(), peaked_row(t.n_vocab, 200 + i), nullptr);
++                common_sampler_accept(smpl.get(), i == 5 ? 5 : id, true); // starts to think half way
++            }
++
++            // after the trigger the pick has to fit the grammar: it comes from outside the top 20
++            common_sampler_accept(smpl.get(), 6, true);
++            common_sampler_accept(smpl.get(), 0xabc, true);
++            llama_sampler_ptr grmr(llama_sampler_init_grammar(llama_model_get_vocab(t.model.get()), letters, "root"));
++            llama_sampler_accept(grmr.get(), 0xabc);
++            const llama_token id = expect_sample(t, smpl.get(), digits_first, grmr.get());
++            assert(std::find(digits.begin(), digits.end(), id) == digits.end());
++        }
++
++        // the grammar first
++        {
++            auto p = params;
++            p.grammar = common_grammar(COMMON_GRAMMAR_TYPE_USER, letters);
++            common_sampler_ptr smpl(common_sampler_init(t.model.get(), p));
++            t.set_row(0, digits_first);
++            const llama_token id = common_sampler_sample(smpl.get(), t.ctx.get(), 0, true);
++            assert(id == common_sampler_sample(smpl.get(), t.ctx.get(), 0, false));
++            assert(std::find(digits.begin(), digits.end(), id) == digits.end());
++        }
++
++        // a budget that forces a token from the far end of the row
++        {
++            auto p = params;
++            p.reasoning_budget_tokens = 0;
++            p.reasoning_budget_start  = { 5 };
++            p.reasoning_budget_end    = { { 6 } };
++            p.reasoning_budget_forced = { 7, 6 };
++            common_sampler_ptr smpl(common_sampler_init(t.model.get(), p));
++            common_sampler_accept(smpl.get(), 5, true);
++            auto row = digits_first;
++            row[7] = row[6] = -20.0f;
++            t.set_row(0, row);
++            for (const llama_token forced : { 7, 6 }) {
++                const llama_token id = common_sampler_sample(smpl.get(), t.ctx.get(), 0);
++                assert(id == forced);
++                common_sampler_accept(smpl.get(), id, true);
++            }
++            assert(std::find(digits.begin(), digits.end(), common_sampler_sample(smpl.get(), t.ctx.get(), 0)) != digits.end());
++        }
++
++        // a bias that lifts a token from the far end of the row
++        {
++            auto p = params;
++            p.logit_bias = { { 7, 100.0f } };
++            common_sampler_ptr smpl(common_sampler_init(t.model.get(), p));
++            auto row = digits_first;
++            row[7] = -20.0f;
++            assert(expect_sample(t, smpl.get(), row, nullptr) == 7);
++        }
++    }
++}
++
++// time of one verified row, and of the copy that the server keeps to undo a rejected draft
++static void test_perf() {
++    test_ctx t;
++
++    for (auto params : { top_k_params(), min_p_params() }) {
++        params.reasoning_budget_start = { 5 };
++        params.reasoning_budget_end   = { { 6 } };
++        params.reasoning_control      = true;
++        common_sampler_ptr smpl(common_sampler_init(t.model.get(), params));
++        for (int i = 0; i < t.n_rows; ++i) {
++            t.set_row(i, peaked_row(t.n_vocab, 300 + i));
++        }
++        const int n_iter = 100;
++        int64_t t_sample = 0;
++        int64_t t_clone  = 0;
++        for (int i = 0; i < n_iter; ++i) {
++            const int64_t t0 = ggml_time_us();
++            common_sampler_sample(smpl.get(), t.ctx.get(), i % t.n_rows);
++            const int64_t t1 = ggml_time_us();
++            common_sampler_ptr copy(common_sampler_clone(smpl.get()));
++            copy.reset();
++            t_sample += t1 - t0;
++            t_clone  += ggml_time_us() - t1;
++        }
++        printf("common_sampler, %-6s n = %d: %7.1f us a row, %7.1f us a clone\n", params.top_k > 0 ? "top-k," : "min-p,", t.n_vocab,
++                1.0*t_sample/n_iter, 1.0*t_clone/n_iter);
++    }
++}
++
++int main() {
++    setvbuf(stdout, nullptr, _IONBF, 0); // keep the messages before a failed assert
++    ggml_time_init();
++
++    test_common_sampler();
++    test_perf();
++
++    printf("OK\n");
++    return 0;
++}
+diff --git a/tests/test-sampler-candidates.cpp b/tests/test-sampler-candidates.cpp
+new file mode 100644
+index 000000000..523d14c0e
+--- /dev/null
++++ b/tests/test-sampler-candidates.cpp
+@@ -0,0 +1,182 @@
++// The candidates of a row of raw logits leave out what the first sampler of the chain drops. The reference is the array
++// with every token: after the chain both must hold the same bytes, and pick the same token.
++
++#include "sampler-candidates/rows.h"
++
++#include "llama.h"
++#include "llama-cpp.h"
++#include "../src/llama-ext.h"
++
++#undef NDEBUG
++#include <cassert>
++
++#include <cstdio>
++#include <functional>
++#include <string>
++#include <vector>
++
++extern struct llama_sampler * llama_sampler_init_dry_testing(float dry_multiplier, float dry_base, int32_t dry_allowed_length, int32_t dry_penalty_last_n, const std::vector<std::vector<llama_token>>& seq_breakers);
++
++using chain_fn = std::function<std::vector<llama_sampler *>()>;
++
++static llama_sampler_ptr make_chain(const chain_fn & samplers) {
++    llama_sampler_ptr chain(llama_sampler_chain_init(llama_sampler_chain_default_params()));
++    for (auto * smpl : samplers()) {
++        llama_sampler_chain_add(chain.get(), smpl);
++    }
++    return chain;
++}
++
++static llama_token_data_array candidates(const llama_sampler * smpl, const std::vector<float> & logits, std::vector<llama_token_data> & buf) {
++    return llama_sampler_candidates(smpl, logits.data(), (int32_t) logits.size(), buf);
++}
++
++// returns the number of candidates the chain started from
++static size_t check_chain(const std::string & name, const chain_fn & samplers, const row & r) {
++    const auto chain_ref = make_chain(samplers);
++    const auto chain_new = make_chain(samplers);
++
++    auto buf_ref = all_tokens(r.logits.data(), (int32_t) r.logits.size());
++    llama_token_data_array ref = { buf_ref.data(), buf_ref.size(), -1, false };
++    llama_sampler_apply(chain_ref.get(), &ref);
++
++    std::vector<llama_token_data> buf;
++    auto cur = candidates(chain_new.get(), r.logits, buf);
++    const size_t n_start = cur.size;
++    llama_sampler_apply(chain_new.get(), &cur);
++
++    if (!same(ref, cur)) {
++        printf("%s, row '%s' of %zu: %zu candidates and pick %d, expected %zu and %d\n", name.c_str(), r.name.c_str(),
++                r.logits.size(), cur.size, (int) cur.selected, ref.size, (int) ref.selected);
++        assert(false && "the candidates differ");
++    }
++    return n_start;
++}
++
++static void check_start(const std::string & name, const row & r, size_t n_start, bool is_short) {
++    if ((n_start < r.logits.size()) != is_short) {
++        printf("%s, row '%s': the chain starts from %zu of %zu tokens\n", name.c_str(), r.name.c_str(), n_start, r.logits.size());
++        assert(false && "unexpected number of candidates");
++    }
++}
++
++static std::vector<llama_sampler *> top_k_chain(int32_t k, float top_p, float temp) {
++    return { llama_sampler_init_top_n_sigma(-1.0f), llama_sampler_init_top_k(k), llama_sampler_init_typical(1.0f, 0),
++        llama_sampler_init_top_p(top_p, 0), llama_sampler_init_min_p(0.0f, 0), llama_sampler_init_temp_ext(temp, 0.0f, 1.0f),
++        llama_sampler_init_dist(42) };
++}
++
++static std::vector<llama_sampler *> min_p_chain(float p, size_t min_keep) {
++    return { llama_sampler_init_top_k(0), llama_sampler_init_top_p(1.0f, min_keep), llama_sampler_init_min_p(p, min_keep),
++        llama_sampler_init_temp_ext(1.0f, 0.0f, 1.0f), llama_sampler_init_dist(42) };
++}
++
++static void test_chains() {
++    for (const int32_t n : { 100, 5000, 8192, 248320, 262143, 262144 }) {
++        const bool large = n > 100000;
++
++        for (const auto & r : make_rows(n)) {
++            const size_t n_top_k = check_chain("top-k 20", [] { return std::vector<llama_sampler *>{ llama_sampler_init_top_k(20) }; }, r);
++            const size_t n_min_p = check_chain("min-p",    [] { return std::vector<llama_sampler *>{ llama_sampler_init_min_p(0.005f, 0) }; }, r);
++            if (large) {
++                check_start("top-k 20", r, n_top_k, r.short_top_k);
++                check_start("min-p",    r, n_min_p, r.short_min_p);
++                assert(!r.short_top_k || n_top_k == 20);
++            }
++
++            for (const int32_t k : { 1, 2, 40, 128, 129 }) {
++                const size_t n_start = check_chain("top-k " + std::to_string(k), [&] { return top_k_chain(k, 1.0f, 1.0f); }, r);
++                if (large && k > 128) {
++                    check_start("top-k 129", r, n_start, false);
++                }
++            }
++            check_chain("top-k, top-p, temp", [] { return top_k_chain(20, 0.95f, 0.7f); }, r);
++            check_chain("top-k, greedy",      [] { return std::vector<llama_sampler *>{ llama_sampler_init_top_k(20), llama_sampler_init_greedy() }; }, r);
++            check_chain("top-k, xtc",         [] { return std::vector<llama_sampler *>{ llama_sampler_init_top_k(20), llama_sampler_init_xtc(0.5f, 0.1f, 0, 3), llama_sampler_init_dist(4) }; }, r);
++            check_chain("min-p, dist",        [] { return min_p_chain(0.005f, 0); }, r);
++            check_chain("min-p 1",            [] { return min_p_chain(1.0f, 0); }, r);
++            check_chain("min-p 1.5",          [] { return min_p_chain(1.5f, 0); }, r);
++            check_chain("min-p, top-k",       [] { return std::vector<llama_sampler *>{ llama_sampler_init_min_p(0.05f, 1), llama_sampler_init_top_k(3), llama_sampler_init_dist(4) }; }, r);
++        }
++    }
++}
++
++// samplers that read or change every logit get every token, and so does a min-p that has to keep more than it finds
++static void test_full_row() {
++    const int32_t n = 248320;
++    const row r = { "peaked", peaked_row(n, 2), true, true };
++
++    using smpls = std::vector<llama_sampler *>;
++    const std::vector<std::pair<std::string, chain_fn>> chains = {
++        { "min_keep",    [ ] { return min_p_chain(0.005f, 1000); } },
++        { "top-p",       [ ] { return smpls{ llama_sampler_init_top_p(0.95f, 0) }; } },
++        { "temp",        [ ] { return smpls{ llama_sampler_init_temp(0.7f) }; } },
++        { "typical",     [ ] { return smpls{ llama_sampler_init_typical(0.5f, 0) }; } },
++        { "top-n-sigma", [ ] { return smpls{ llama_sampler_init_top_n_sigma(3.0f) }; } },
++        { "xtc",         [ ] { return smpls{ llama_sampler_init_xtc(1.0f, 0.01f, 0, 3) }; } },
++        { "mirostat",    [&] { return smpls{ llama_sampler_init_mirostat(n, 1, 5.0f, 0.1f, 100) }; } },
++        { "mirostat-v2", [ ] { return smpls{ llama_sampler_init_mirostat_v2(1, 5.0f, 0.1f) }; } },
++        { "adaptive-p",  [ ] { return smpls{ llama_sampler_init_adaptive_p(0.5f, 0.9f, 1) }; } },
++        { "dist",        [ ] { return smpls{ llama_sampler_init_dist(1) }; } },
++        { "logit-bias",  [&] { const llama_logit_bias bias = { 17, 50.0f }; return smpls{ llama_sampler_init_logit_bias(n, 1, &bias) }; } },
++        { "penalties",   [&] { return smpls{ llama_sampler_init_penalties(n, 64, 1.5f, 0.0f, 0.0f) }; } },
++        { "dry",         [ ] { return smpls{ llama_sampler_init_dry_testing(1.0f, 1.75f, 2, 64, {}) }; } },
++    };
++
++    for (const auto & [name, samplers] : chains) {
++        check_start(name, r, check_chain(name, samplers, r), false);
++        // the short samplers behind it change nothing
++        const auto longer = [&, samplers = samplers] {
++            auto res = samplers();
++            res.push_back(llama_sampler_init_top_k(20));
++            res.push_back(llama_sampler_init_dist(1));
++            return res;
++        };
++        if (name != "min_keep") {
++            check_start(name, r, check_chain(name + ", top-k", longer, r), false);
++        }
++    }
++
++    std::vector<llama_token_data> buf;
++    assert(candidates(nullptr, r.logits, buf).size == (size_t) n);
++}
++
++static void test_perf() {
++    for (const int32_t n : { 248320, 262144 }) {
++        std::vector<std::vector<float>> rows;
++        for (int i = 0; i < 8; ++i) {
++            rows.push_back(peaked_row(n, 400 + i));
++        }
++        const std::vector<std::pair<std::string, chain_fn>> chains = {
++            { "top-k 20",    [] { return top_k_chain(20, 0.95f, 1.0f); } },
++            { "min-p 0.005", [] { return min_p_chain(0.005f, 0); } },
++        };
++        for (const auto & [name, samplers] : chains) {
++            const auto chain = make_chain(samplers);
++            const int n_iter = 200;
++            double us[2] = { 0.0, 0.0 };
++            for (const bool full : { true, false }) {
++                std::vector<llama_token_data> buf(n);
++                const int64_t t0 = ggml_time_us();
++                for (int i = 0; i < n_iter; ++i) {
++                    auto cur = candidates(full ? nullptr : chain.get(), rows[i % rows.size()], buf);
++                    llama_sampler_apply(chain.get(), &cur);
++                }
++                us[full ? 0 : 1] = 1.0*(ggml_time_us() - t0)/n_iter;
++            }
++            printf("%-12s n = %d: every token %7.1f us a row, candidates %7.1f us\n", name.c_str(), n, us[0], us[1]);
++        }
++    }
++}
++
++int main() {
++    setvbuf(stdout, nullptr, _IONBF, 0); // keep the messages before a failed assert
++    ggml_time_init();
++
++    test_perf();
++    test_full_row();
++    test_chains();
++
++    printf("OK\n");
++    return 0;
++}

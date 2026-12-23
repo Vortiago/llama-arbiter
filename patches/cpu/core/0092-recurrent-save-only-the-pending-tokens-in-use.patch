@@ -1,0 +1,479 @@
+From a6533808c1859f9450294ef926e4149a734360f0 Mon Sep 17 00:00:00 2001
+From: Vortiago <atle@havso.net>
+Date: Wed, 23 Dec 2026 01:20:10 +0100
+Subject: [PATCH] recurrent: save only the pending tokens in use
+
+A saved sequence held all n_rs_seq + 1 pending slots of the replay rollback, so
+its size grew with the rollback window, and a state only loaded into a context
+with the same window.
+
+Write the fixed slots of a row (the conv window) and then as many pending slots
+as the saved cells use. The row size in the state tells the reader how many
+there are. A state now loads into every window that holds its pending tokens,
+also a state that an older build wrote with all slots of a shorter window. One
+with more pending tokens than the window, or a row that is not a whole number
+of slots, is refused as before. States on the device keep all slots: their
+buffer is reused only while its size stays the same.
+
+Tests: test-llama-context draft_state moves a sequence between windows of 4 and
+17 slots with no, some and all tokens pending, compares the state sizes and the
+logits that follow, and checks that a state with too many pending tokens is
+refused and leaves the context usable.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01NqzAHK84KvA1sCn6cW48Vk
+---
+ src/llama-memory-recurrent.cpp         | 188 +++++++++++++++----------
+ src/llama-memory-recurrent.h           |  26 +++-
+ tests/llama-context/cases-rs-draft.cpp | 108 ++++++++++++++
+ 3 files changed, 249 insertions(+), 73 deletions(-)
+
+diff --git a/src/llama-memory-recurrent.cpp b/src/llama-memory-recurrent.cpp
+index 575b10bb2..434e4a071 100644
+--- a/src/llama-memory-recurrent.cpp
++++ b/src/llama-memory-recurrent.cpp
+@@ -844,15 +844,76 @@ size_t llama_memory_recurrent::size_p_bytes() const {
+     return size_p_bytes;
+ }
+ 
+-void llama_memory_recurrent::state_write(llama_io_write_i & io, llama_seq_id seq_id, llama_state_seq_flags flags) const {
+-    GGML_UNUSED(flags);
++size_t llama_memory_recurrent::row_layout::size_slot() const {
++    return t->nb[1]/(n_part*(n_fix + n_pend));
++}
++
++size_t llama_memory_recurrent::row_layout::size_saved(size_t n_used) const {
++    return n_part*(n_fix + n_used)*size_slot();
++}
++
++int64_t llama_memory_recurrent::row_layout::n_saved(uint64_t size_row) const {
++    const uint64_t size = n_part*size_slot();
++    if (size_row % size != 0 || size_row/size < n_fix || size_row/size > n_fix + n_pend) {
++        return -1;
++    }
++    return size_row/size - n_fix;
++}
++
++void llama_memory_recurrent::row_layout::for_each(uint32_t first, uint32_t last, size_t n_used, const std::function<void(size_t, size_t)> & fn) const {
++    if (n_used == n_pend) {
++        fn(first*t->nb[1], (last - first)*t->nb[1]);
++        return;
++    }
++
++    const size_t size = (n_fix + n_used)*size_slot();
++    if (size == 0) {
++        return;
++    }
++    for (uint32_t i = first; i < last; ++i) {
++        for (size_t j = 0; j < n_part; ++j) {
++            fn(i*t->nb[1] + j*(n_fix + n_pend)*size_slot(), size);
++        }
++    }
++}
++
++llama_memory_recurrent::row_layout llama_memory_recurrent::layout_r(uint32_t il) const {
++    if (!rs_replay) {
++        return { r_l[il] };
++    }
++    // KDA keeps the q, k and v histories one after the other
++    return { r_l[il], hparams.n_embd_head_kda != 0 ? 3u : 1u, hparams.ssm_d_conv - 1, n_rs_seq + 1 };
++}
+ 
++llama_memory_recurrent::row_layout llama_memory_recurrent::layout_p(uint32_t il) const {
++    if (!rs_replay) {
++        return { p_l[il] };
++    }
++    return { p_l[il], 1, (hparams.ple_conv_kernel - 1)*hparams.ple_ngram_size, n_rs_seq + 1 };
++}
++
++std::vector<llama_memory_recurrent::row_layout> llama_memory_recurrent::layouts_pend(uint32_t il) const {
++    if (!rs_replay || spk_l[il] == nullptr) {
++        return {};
++    }
++    // the gates and the betas are two parts
++    return {
++        { spk_l[il],  1, 0, n_rs_seq + 1 },
++        { spv_l[il],  1, 0, n_rs_seq + 1 },
++        { spgb_l[il], 2, 0, n_rs_seq + 1 },
++    };
++}
++
++void llama_memory_recurrent::state_write(llama_io_write_i & io, llama_seq_id seq_id, llama_state_seq_flags flags) const {
+     if (io.layout_only()) {
+         io.write(&rs_replay, sizeof(rs_replay));
+-        state_write_data(io, {});
++        state_write_data(io, {}, rs_replay ? n_rs_seq + 1 : 0);
+         return;
+     }
+ 
++    // the pending tokens to save, all slots on the device: the buffer of such a state is reused while its size is the same
++    uint32_t n_pend = rs_replay && (flags & LLAMA_STATE_SEQ_FLAGS_ON_DEVICE) ? n_rs_seq + 1 : 0;
++
+     std::vector<std::pair<uint32_t, uint32_t>> cell_ranges; // ranges, from inclusive, to exclusive
+     std::vector<std::pair<uint32_t, uint32_t>> cell_ranges_data; // logical source row ranges
+     uint32_t cell_count = 0;
+@@ -865,6 +926,7 @@ void llama_memory_recurrent::state_write(llama_io_write_i & io, llama_seq_id seq
+         // TODO: fix incosistent handling of `seq_id < 0` and `seq_id == -1` in the codebase [TAG_LLAMA_SEQ_ID_NEG]
+         if ((seq_id == -1 && !cell.is_empty()) || cell.has_seq_id(seq_id)) {
+             ++cell_count;
++            n_pend = std::max(n_pend, cell.rs_pend);
+             uint32_t rs_idx_cur = 0;
+ 
+             if (n_rs_seq != 0) {
+@@ -928,7 +990,7 @@ void llama_memory_recurrent::state_write(llama_io_write_i & io, llama_seq_id seq
+     io.write(&cell_count, sizeof(cell_count));
+ 
+     state_write_meta(io, cell_ranges, seq_id);
+-    state_write_data(io, cell_ranges_data);
++    state_write_data(io, cell_ranges_data, n_pend);
+ }
+ 
+ void llama_memory_recurrent::state_read(llama_io_read_i & io, llama_seq_id seq_id, llama_state_seq_flags flags) {
+@@ -985,13 +1047,24 @@ void llama_memory_recurrent::state_write_meta(llama_io_write_i & io, const std::
+     }
+ }
+ 
+-void llama_memory_recurrent::state_write_data(llama_io_write_i & io, const std::vector<std::pair<uint32_t, uint32_t>> & cell_ranges) const {
++void llama_memory_recurrent::state_write_data(llama_io_write_i & io, const std::vector<std::pair<uint32_t, uint32_t>> & cell_ranges, uint32_t n_pend) const {
+     const uint32_t s_trans = 0;
+     const uint32_t n_layer = hparams.n_layer();
+ 
+     io.write(&s_trans, sizeof(s_trans));
+     io.write(&n_layer, sizeof(n_layer));
+ 
++    const auto write_rows = [&](const row_layout & row) {
++        const uint64_t size_row = row.size_saved(n_pend);
++        io.write(&size_row, sizeof(size_row));
++
++        for (const auto & range : cell_ranges) {
++            row.for_each(range.first, range.second, n_pend, [&](size_t offset, size_t size) {
++                io.write_tensor(row.t, offset, size);
++            });
++        }
++    };
++
+     // Iterate and write all the R tensors first, each row is a cell
+     // Get whole range at a time
+     for (uint32_t il = 0; il < n_layer; ++il) {
+@@ -1002,27 +1075,13 @@ void llama_memory_recurrent::state_write_data(llama_io_write_i & io, const std::
+         const int32_t r_type_i = (int32_t)r_l[il]->type;
+         io.write(&r_type_i, sizeof(r_type_i));
+ 
+-        // Write row size of R tensor
+-        const uint64_t r_size_row = r_l[il]->nb[1];
+-        io.write(&r_size_row, sizeof(r_size_row));
+-
+-        // Write each logical cell row range. With pending recurrent rollback,
++        // Write row size of R tensor, then each logical cell row range. With pending recurrent rollback,
+         // the logical current state may live in a rollback snapshot plane.
+-        for (const auto & range : cell_ranges) {
+-            const size_t range_size = range.second - range.first;
+-            const size_t buf_size = range_size * r_size_row;
+-            io.write_tensor(r_l[il], range.first * r_size_row, buf_size);
+-        }
++        write_rows(layout_r(il));
+ 
+         // the PLE conv history is a second recurrent row, so it has to travel with the first
+         if (p_l[il] != nullptr) {
+-            const uint64_t p_size_row = p_l[il]->nb[1];
+-            io.write(&p_size_row, sizeof(p_size_row));
+-
+-            for (const auto & range : cell_ranges) {
+-                const size_t range_size = range.second - range.first;
+-                io.write_tensor(p_l[il], range.first * p_size_row, range_size * p_size_row);
+-            }
++            write_rows(layout_p(il));
+         }
+     }
+ 
+@@ -1080,18 +1139,9 @@ void llama_memory_recurrent::state_write_data(llama_io_write_i & io, const std::
+     }
+ 
+     // rs_replay pending inputs travel with their cells
+-    if (rs_replay) {
+-        for (uint32_t il = 0; il < n_layer; ++il) {
+-            for (ggml_tensor * t : { spk_l[il], spv_l[il], spgb_l[il] }) {
+-                if (t == nullptr) continue;
+-
+-                const uint64_t size_row = t->nb[1];
+-                io.write(&size_row, sizeof(size_row));
+-
+-                for (const auto & range : cell_ranges) {
+-                    io.write_tensor(t, range.first * size_row, (range.second - range.first) * size_row);
+-                }
+-            }
++    for (uint32_t il = 0; il < n_layer; ++il) {
++        for (const auto & row : layouts_pend(il)) {
++            write_rows(row);
+         }
+     }
+ }
+@@ -1231,6 +1281,30 @@ bool llama_memory_recurrent::state_read_data(llama_io_read_i & io, uint32_t cell
+         return false;
+     }
+ 
++    uint32_t n_pend = 0;
++    for (uint32_t i = 0; i < cell_count; ++i) {
++        n_pend = std::max(n_pend, cells[head + i].rs_pend);
++    }
++
++    const auto read_rows = [&](const row_layout & row) {
++        uint64_t size_row;
++        io.read(&size_row, sizeof(size_row));
++
++        const int64_t n_saved = row.n_saved(size_row);
++        if (n_saved < (int64_t) n_pend) {
++            LLAMA_LOG_ERROR("%s: mismatched %s row size (%zu, %u pending tokens, the row holds %zu and %zu tokens)\n", __func__,
++                    ggml_get_name(row.t), (size_t) size_row, n_pend, row.t->nb[1], row.n_pend);
++            return false;
++        }
++
++        if (cell_count) {
++            row.for_each(head, head + cell_count, n_saved, [&](size_t offset, size_t size) {
++                io.read_tensor(row.t, offset, size);
++            });
++        }
++        return true;
++    };
++
+     // For each layer, read the keys for each cell, one row is one cell, read as one contiguous block
+     for (uint32_t il = 0; il < n_layer; ++il) {
+         // skip null layers
+@@ -1245,32 +1319,13 @@ bool llama_memory_recurrent::state_read_data(llama_io_read_i & io, uint32_t cell
+             return false;
+         }
+ 
+-        // Read row size of key
+-        uint64_t r_size_row_ref;
+-        io.read(&r_size_row_ref, sizeof(r_size_row_ref));
+-        const size_t r_size_row = r_l[il]->nb[1];
+-        if (r_size_row != r_size_row_ref) {
+-            LLAMA_LOG_ERROR("%s: mismatched r row size (%zu != %zu, layer %d)\n", __func__, r_size_row, (size_t) r_size_row_ref, il);
++        // Read and set the keys for the whole cell range
++        if (!read_rows(layout_r(il))) {
+             return false;
+         }
+ 
+-        if (cell_count) {
+-            // Read and set the keys for the whole cell range
+-            io.read_tensor(r_l[il], head * r_size_row, cell_count * r_size_row);
+-        }
+-
+-        if (p_l[il] != nullptr) {
+-            uint64_t p_size_row_ref;
+-            io.read(&p_size_row_ref, sizeof(p_size_row_ref));
+-            const size_t p_size_row = p_l[il]->nb[1];
+-            if (p_size_row != p_size_row_ref) {
+-                LLAMA_LOG_ERROR("%s: mismatched ple row size (%zu != %zu, layer %d)\n", __func__, p_size_row, (size_t) p_size_row_ref, il);
+-                return false;
+-            }
+-
+-            if (cell_count) {
+-                io.read_tensor(p_l[il], head * p_size_row, cell_count * p_size_row);
+-            }
++        if (p_l[il] != nullptr && !read_rows(layout_p(il))) {
++            return false;
+         }
+     }
+ 
+@@ -1347,21 +1402,10 @@ bool llama_memory_recurrent::state_read_data(llama_io_read_i & io, uint32_t cell
+         }
+     }
+ 
+-    if (rs_replay) {
+-        for (uint32_t il = 0; il < n_layer; ++il) {
+-            for (ggml_tensor * t : { spk_l[il], spv_l[il], spgb_l[il] }) {
+-                if (t == nullptr) continue;
+-
+-                uint64_t size_row_ref;
+-                io.read(&size_row_ref, sizeof(size_row_ref));
+-                if (size_row_ref != t->nb[1]) {
+-                    LLAMA_LOG_ERROR("%s: mismatched pending row size (%zu != %zu, layer %d)\n", __func__, t->nb[1], (size_t) size_row_ref, il);
+-                    return false;
+-                }
+-
+-                if (cell_count) {
+-                    io.read_tensor(t, head * t->nb[1], cell_count * t->nb[1]);
+-                }
++    for (uint32_t il = 0; il < n_layer; ++il) {
++        for (const auto & row : layouts_pend(il)) {
++            if (!read_rows(row)) {
++                return false;
+             }
+         }
+     }
+diff --git a/src/llama-memory-recurrent.h b/src/llama-memory-recurrent.h
+index 21a536fe4..33e1e157d 100644
+--- a/src/llama-memory-recurrent.h
++++ b/src/llama-memory-recurrent.h
+@@ -4,6 +4,7 @@
+ #include "llama-graph.h"
+ #include "llama-memory.h"
+ 
++#include <functional>
+ #include <map>
+ #include <set>
+ #include <vector>
+@@ -132,6 +133,29 @@ public:
+     std::vector<ggml_tensor *> spgb_l;
+ 
+ private:
++    // the layout of a cache row: n_part parts, each with n_fix slots and then n_pend pending slots (rs_replay).
++    // Only the pending slots in use are saved, so a saved state fits every rollback window that holds them
++    struct row_layout {
++        ggml_tensor * t;
++
++        size_t n_part = 1;
++        size_t n_fix  = 1;
++        size_t n_pend = 0;
++
++        size_t size_slot() const;
++        size_t size_saved(size_t n_used) const;
++
++        // the pending slots of a saved row, -1 if the row does not fit
++        int64_t n_saved(uint64_t size_row) const;
++
++        // calls fn(offset, size) for the saved data of the rows [first, last)
++        void for_each(uint32_t first, uint32_t last, size_t n_used, const std::function<void(size_t, size_t)> & fn) const;
++    };
++
++    row_layout layout_r(uint32_t il) const;
++    row_layout layout_p(uint32_t il) const;
++    std::vector<row_layout> layouts_pend(uint32_t il) const;
++
+     //const llama_model & model;
+     const llama_hparams & hparams;
+ 
+@@ -150,7 +174,7 @@ private:
+     size_t size_p_bytes() const;
+ 
+     void state_write_meta(llama_io_write_i & io, const std::vector<std::pair<uint32_t, uint32_t>> & cell_ranges, llama_seq_id seq_id = -1) const;
+-    void state_write_data(llama_io_write_i & io, const std::vector<std::pair<uint32_t, uint32_t>> & cell_ranges) const;
++    void state_write_data(llama_io_write_i & io, const std::vector<std::pair<uint32_t, uint32_t>> & cell_ranges, uint32_t n_pend) const;
+ 
+     bool state_read_meta(llama_io_read_i & io, uint32_t cell_count, llama_seq_id dest_seq_id = -1);
+     bool state_read_data(llama_io_read_i & io, uint32_t cell_count);
+diff --git a/tests/llama-context/cases-rs-draft.cpp b/tests/llama-context/cases-rs-draft.cpp
+index de475c030..9d00aefbf 100644
+--- a/tests/llama-context/cases-rs-draft.cpp
++++ b/tests/llama-context/cases-rs-draft.cpp
+@@ -268,11 +268,119 @@ struct case_draft_copy : ctx_test {
+     }
+ };
+ 
++// a saved sequence holds the pending tokens in use, so it moves between contexts with different rollback windows
++struct case_draft_state : ctx_test {
++    test_group group() const override { return TEST_GROUP_RS; }
++
++    const char * name() const override { return "draft_state"; }
++
++    const char * description() const override {
++        return "a sequence saved after a rollback loads into a context with another rollback window, or is refused";
++    }
++
++    // the context goes on from pos: a short draft that is rolled back, then single tokens
++    static bool go_on(llama_context * ctx, llama_pos pos, std::vector<float> & logits) {
++        const int n_vocab = llama_vocab_n_tokens(llama_model_get_vocab(llama_get_model(ctx)));
++
++        logits.clear();
++        const auto add = [&](int32_t i) {
++            const float * cur = llama_get_logits_ith(ctx, i);
++            if (cur) {
++                logits.insert(logits.end(), cur, cur + n_vocab);
++            }
++            return cur != nullptr;
++        };
++
++        if (!draft_step(ctx, pos, n_draft_short + 1, 2) || !add(0) || !add(1)) {
++            return false;
++        }
++        for (pos += 2; pos < 60; ++pos) {
++            if (!draft_step(ctx, pos, 1, 1) || !add(0)) {
++                return false;
++            }
++        }
++        return true;
++    }
++
++    case_result run(model_run & mr) const override {
++        constexpr llama_pos n_prompt = 40;
++
++        const int n_vocab = llama_vocab_n_tokens(llama_model_get_vocab(mr.model));
++
++        const uint32_t n_draft[2] = { n_draft_short, n_draft_long };
++        llama_context_ptr ctx[2];
++        for (int i = 0; i < 2; ++i) {
++            ctx[i] = make_draft_ctx(mr, n_draft[i]);
++            if (!ctx[i]) {
++                return case_result::fail();
++            }
++            if (!rolls_back_by_replay(ctx[i].get())) {
++                return case_result::skip("the rollback does not replay");
++            }
++        }
++
++        const auto draft = [&](llama_context * c, uint32_t n, uint32_t n_keep) {
++            llama_memory_clear(llama_get_memory(c), false);
++            return decode_gen(c, n_vocab, 0, 0, n_prompt) && draft_step(c, n_prompt, n, n_keep);
++        };
++
++        // the kept tokens of the last ubatch: none, some, all
++        for (const uint32_t n_keep : { 1u, 2u, n_draft_short + 1 }) {
++            const uint32_t n = n_keep == 1 ? 1 : n_draft_short + 1;
++
++            std::vector<uint8_t> state[2];
++            for (int i = 0; i < 2; ++i) {
++                CTX_REQUIRE(draft(ctx[i].get(), n, n_keep), "the draft decode failed");
++                CTX_REQUIRE(get_seq_state(ctx[i].get(), 0, 0, state[i]), "failed to save the sequence");
++            }
++            CTX_REQUIRE(state[0].size() == state[1].size(), "the saved size depends on the rollback window: " +
++                    std::to_string(state[0].size()) + " and " + std::to_string(state[1].size()) + " bytes");
++
++            for (int i = 0; i < 2; ++i) {
++                const std::string at = " from a window of " + std::to_string(n_draft[i]) + " to " + std::to_string(n_draft[1 - i]) +
++                    ", " + std::to_string(n_keep) + " kept tokens";
++
++                std::vector<float> ref;
++                std::vector<float> res;
++                CTX_REQUIRE(draft(ctx[i].get(), n, n_keep) && go_on(ctx[i].get(), n_prompt + (llama_pos) n_keep, ref), "the reference decode failed");
++
++                llama_memory_clear(llama_get_memory(ctx[1 - i].get()), false);
++                CTX_REQUIRE(set_seq_state(ctx[1 - i].get(), 0, 0, state[i]), "failed to load the sequence" + at);
++                CTX_REQUIRE(go_on(ctx[1 - i].get(), n_prompt + (llama_pos) n_keep, res), "the decode failed" + at);
++
++                const double nmse = compare_logits(ref.data(), res.data(), ref.size()).nmse();
++                CTX_REQUIRE(nmse <= NMSE_THRESHOLD, "logits mismatch" + at + ", nmse " + std::to_string(nmse));
++                TLOG_INF("%s: nmse %g%s\n", __func__, nmse, at.c_str());
++            }
++        }
++
++        // more kept tokens than the short window holds
++        {
++            std::vector<uint8_t> state;
++            CTX_REQUIRE(draft(ctx[1].get(), n_draft_long + 1, n_draft_short + 2) && get_seq_state(ctx[1].get(), 0, 0, state),
++                    "the long draft failed");
++
++            std::vector<float> ref;
++            std::vector<float> res;
++            CTX_REQUIRE(draft(ctx[0].get(), 1, 1) && go_on(ctx[0].get(), n_prompt + 1, ref), "the reference decode failed");
++
++            CTX_REQUIRE(llama_state_seq_set_data_ext(ctx[0].get(), state.data(), state.size(), 0, 0) == 0,
++                    "a state with more pending tokens than the window was loaded");
++
++            CTX_REQUIRE(draft(ctx[0].get(), 1, 1) && go_on(ctx[0].get(), n_prompt + 1, res), "the decode after a refused state failed");
++            CTX_REQUIRE(compare_logits(ref.data(), res.data(), ref.size()).nmse() <= NMSE_THRESHOLD, "a refused state changed the next decode");
++        }
++
++        return case_result::pass();
++    }
++};
++
+ std::vector<ctx_test_ptr> make_rs_draft_cases() {
+     std::vector<ctx_test_ptr> cases;
+ 
+     cases.push_back(std::make_unique<case_draft_depth>());
+     cases.push_back(std::make_unique<case_draft_copy>());
++    cases.push_back(std::make_unique<case_draft_state>());
+ 
+     return cases;
+ }

@@ -1,0 +1,50 @@
+From 10643edce45d426e8cc7e6ee4916ba01df8e0508 Mon Sep 17 00:00:00 2001
+From: Vortiago <atle@havso.net>
+Date: Wed, 23 Dec 2026 00:14:38 +0100
+Subject: [PATCH] tests: flash attention cases for the NemoChonk shape with a
+ cell budget
+
+One KV head, 16 query heads, head size 256, F16 K/V, n_kv_max 2048, at
+32768 and 65536 cells and 1 to 512 query rows. These widths pick different
+CUDA kernels, and ggml-org/llama.cpp#35232 reports wrong results for the
+wide one. The perf cases compare the sparse path with the dense one.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01NqzAHK84KvA1sCn6cW48Vk
+---
+ tests/test-backend-ops.cpp | 15 +++++++++++++++
+ 1 file changed, 15 insertions(+)
+
+diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
+index 896301ad6..0e6975512 100644
+--- a/tests/test-backend-ops.cpp
++++ b/tests/test-backend-ops.cpp
+@@ -17692,6 +17692,12 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+     test_cases.emplace_back(new test_flash_attn_ext(256, 256, 2, {12, 1}, 8192, 1, true, false, 0, 0, GGML_PREC_F32, GGML_TYPE_F16, GGML_TYPE_F16, {0, 1, 2, 3}, true, false, 2048));
+     // Qwen QSA verify: a few query rows take the row-chunk decode path, not the tiled one.
+     test_cases.emplace_back(new test_flash_attn_ext(256, 256, 2, {12, 1}, 8192, 4, true, false, 0, 0, GGML_PREC_F32, GGML_TYPE_F16, GGML_TYPE_F16, {0, 1, 2, 3}, true, false, 2048));
++    // NemoChonk: 256/256, one KV head, gqa 16, budget 2048, K/V in the cache layout. Decode, drafts and prompts.
++    for (int64_t kv : { 32768, 65536 }) {
++        for (int64_t nb : { 1, 3, 8, 17, 64, 512 }) {
++            test_cases.emplace_back(new test_flash_attn_ext(256, 256, 1, {16, 1}, kv, nb, true, false, 0, 0, GGML_PREC_F32, GGML_TYPE_F16, GGML_TYPE_F16, {0, 2, 1, 3}, false, false, 2048));
++        }
++    }
+     // Qwen MTP layer: dense 256/256 gqa 12 decode (split KV) and verify (row chunks).
+     for (bool sinks : { false, true }) {
+         for (int nb : { 1, 4 }) {
+@@ -18944,6 +18950,15 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
+         }
+     }
+ 
++    // NemoChonk across KV depths: the sparse path and the dense one (n_kv_max 0)
++    for (int64_t kv : {16384, 32768, 131072}) {
++        for (int64_t nb : {1, 3, 512}) {
++            for (int64_t n_kv_max : {2048, 0}) {
++                test_cases.emplace_back(new test_flash_attn_ext(256, 256, 1, {16, 1}, kv, nb, true, false, 0, 0, GGML_PREC_F32, GGML_TYPE_F16, GGML_TYPE_F16, {0, 2, 1, 3}, false, false, n_kv_max));
++            }
++        }
++    }
++
+     test_cases.emplace_back(new test_flash_attn_ext(64, 64, 8, {8, 1}, 7680, 1, true, false, 0, 0, GGML_PREC_F32, GGML_TYPE_F16, GGML_TYPE_F16));
+     test_cases.emplace_back(new test_flash_attn_ext(64, 64, 8, {8, 1}, 7680, 4, true, false, 0, 0, GGML_PREC_F32, GGML_TYPE_F16, GGML_TYPE_F16));
+     test_cases.emplace_back(new test_flash_attn_ext(64, 64, 8, {8, 1}, 7680,   1, true, false, 0, 0, GGML_PREC_F32, GGML_TYPE_Q4_0, GGML_TYPE_Q4_0));

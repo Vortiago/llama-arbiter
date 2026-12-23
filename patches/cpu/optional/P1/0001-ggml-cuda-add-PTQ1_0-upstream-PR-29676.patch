@@ -1,4 +1,4 @@
-From 597eae90892716e63fbb9075948cc70e0ddb4213 Mon Sep 17 00:00:00 2001
+From 4ca30b2b49aa66ff44d99e6dada1055e4d18f056 Mon Sep 17 00:00:00 2001
 From: bri-prism <288398250+bri-prism@users.noreply.github.com>
 Date: Mon, 14 Dec 2026 14:54:12 -0800
 Subject: [PATCH] ggml-cuda: add PTQ1_0 (upstream PR #29676)
@@ -1565,10 +1565,10 @@ index ea594861c..fa40bd886 100644
      const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
  
 diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
-index 47c8afdc9..71ff03fd3 100644
+index 656db4c31..f3b95890a 100644
 --- a/tests/CMakeLists.txt
 +++ b/tests/CMakeLists.txt
-@@ -409,6 +409,7 @@ if (NOT GGML_BACKEND_DL AND GGML_CPU)
+@@ -432,6 +432,7 @@ if (NOT GGML_BACKEND_DL AND GGML_CPU)
      # these tests use the backends directly and cannot be built with dynamic loading
      llama_build_and_test(test-barrier.cpp  LABEL "main behavior"  LINK ggml)
      llama_build_and_test(test-quantize-fns.cpp  LABEL "main behavior"  LINK ggml)
@@ -1577,10 +1577,10 @@ index 47c8afdc9..71ff03fd3 100644
      llama_build_and_test(test-rope.cpp  LABEL "main behavior backend"  LINK ggml)
      llama_build_and_test(test-col2im-1d.cpp  LABEL "main behavior backend"  LINK ggml)
 diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
-index 8777a69ef..fae138d08 100644
+index b9ad06d40..790bddf0a 100644
 --- a/tests/test-backend-ops.cpp
 +++ b/tests/test-backend-ops.cpp
-@@ -15878,6 +15878,19 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+@@ -15919,6 +15919,19 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
          test_cases.emplace_back(new test_mul_mat_id(type_a, GGML_TYPE_F32, 16, 4, true,   72, 13, 2048));
          test_cases.emplace_back(new test_mul_mat_id(type_a, GGML_TYPE_F32,  4, 2, false, 202, 24,  512));
      }
@@ -1600,7 +1600,7 @@ index 8777a69ef..fae138d08 100644
      // permuted and broadcast src0/src1 for the 2 byte aligned types
      test_cases.emplace_back(new test_mul_mat(GGML_TYPE_Q6_K,  GGML_TYPE_F32, 64, 13, 2304, {2, 3}, {1, 1}, {0, 2, 1, 3}));
      test_cases.emplace_back(new test_mul_mat(GGML_TYPE_Q6_K,  GGML_TYPE_F32, 63,  5, 2304, {3, 2}, {2, 2}));
-@@ -17950,6 +17963,21 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+@@ -17997,6 +18010,21 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
          }
      }
  

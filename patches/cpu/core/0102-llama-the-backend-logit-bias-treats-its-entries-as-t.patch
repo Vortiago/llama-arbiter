@@ -1,0 +1,123 @@
+From 3805d731e0eb8c17395ce2cdbb0c8d49fa0d9cf1 Mon Sep 17 00:00:00 2001
+From: Vortiago <atle@havso.net>
+Date: Wed, 23 Dec 2026 09:06:27 +0100
+Subject: [PATCH] llama: the backend logit bias treats its entries as the CPU
+ version does
+
+A token that is listed twice gets the sum of its biases. Before, only one
+entry had an effect. A token that is not in the vocabulary is ignored.
+Before, it stopped the program.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01NqzAHK84KvA1sCn6cW48Vk
+---
+ src/llama-sampler.cpp        | 21 ++++++++++++++++++++-
+ tests/test-sampling.cpp      | 21 +++++++++++++++++++++
+ tests/test-tool-sampling.cpp |  6 ++++++
+ 3 files changed, 47 insertions(+), 1 deletion(-)
+
+diff --git a/src/llama-sampler.cpp b/src/llama-sampler.cpp
+index 7954bc8dc..990df7c38 100644
+--- a/src/llama-sampler.cpp
++++ b/src/llama-sampler.cpp
+@@ -3927,12 +3927,31 @@ struct llama_sampler * llama_sampler_init_logit_bias(
+         return llama_sampler_init_empty("?logit-bias");
+     }
+ 
++    // One entry per token, with the sum of its biases: the backend version sets the bias of a token once.
++    // A token that is not in the vocabulary has no effect.
++    std::vector<llama_logit_bias> merged;
++    std::unordered_map<llama_token, size_t> place;
++    for (int32_t i = 0; i < n_logit_bias; ++i) {
++        if (logit_bias[i].token < 0 || logit_bias[i].token >= n_vocab) {
++            continue;
++        }
++        const auto [it, is_new] = place.try_emplace(logit_bias[i].token, merged.size());
++        if (is_new) {
++            merged.push_back(logit_bias[i]);
++        } else {
++            merged[it->second].bias += logit_bias[i].bias;
++        }
++    }
++    if (merged.empty()) {
++        return llama_sampler_init_empty("?logit-bias");
++    }
++
+     return llama_sampler_init(
+         /* .iface = */ &llama_sampler_logit_bias_i,
+         /* .ctx   = */ new llama_sampler_logit_bias {
+             ("logit-bias"),
+             /* .n_vocab        = */ n_vocab,
+-            /* .logit_bias     = */ std::vector<llama_logit_bias>(logit_bias, logit_bias + n_logit_bias),
++            /* .logit_bias     = */ std::move(merged),
+             /* .to_search      = */ {},
+             /* .inp_logit_bias = */ nullptr,
+             /* .inp_logit_idxs = */ nullptr,
+diff --git a/tests/test-sampling.cpp b/tests/test-sampling.cpp
+index be1392734..5b711a56f 100644
+--- a/tests/test-sampling.cpp
++++ b/tests/test-sampling.cpp
+@@ -254,6 +254,25 @@ static void test_typical(const std::vector<float> & probs, const std::vector<flo
+     tester.check();
+ }
+ 
++// a token that is listed more than once gets the sum of its biases, whatever the order of the candidates
++static void test_logit_bias_listed_twice() {
++    const std::vector<llama_logit_bias> bias = { { 1, 2.0f }, { 2, 1.0f }, { 1, 3.0f } };
++    for (const bool shuffled : { false, true }) {
++        std::vector<llama_token_data> cur = { { 0, 0.0f, 0.0f }, { 1, 0.0f, 0.0f }, { 2, 0.0f, 0.0f } };
++        if (shuffled) {
++            std::reverse(cur.begin(), cur.end());
++            std::swap(cur[0], cur[1]);
++        }
++        llama_token_data_array cur_p = { cur.data(), cur.size(), -1, false };
++        llama_sampler * smpl = llama_sampler_init_logit_bias(3, bias.size(), bias.data());
++        llama_sampler_apply(smpl, &cur_p);
++        llama_sampler_free(smpl);
++        for (const auto & c : cur) {
++            GGML_ASSERT(c.logit == (c.id == 1 ? 5.0f : c.id == 2 ? 1.0f : 0.0f));
++        }
++    }
++}
++
+ static void test_penalties(
+     const std::vector<float> & probs, const std::vector<llama_token> & last_tokens,
+     const std::vector<float> & probs_expected, float repeat_penalty, float alpha_frequency, float alpha_presence
+@@ -426,6 +445,8 @@ static void test_perf() {
+ int main(void) {
+     ggml_time_init();
+ 
++    test_logit_bias_listed_twice();
++
+     test_dist_singleton_rng();
+     test_dist_gumbel();
+ 
+diff --git a/tests/test-tool-sampling.cpp b/tests/test-tool-sampling.cpp
+index 906259fd0..b522df922 100644
+--- a/tests/test-tool-sampling.cpp
++++ b/tests/test-tool-sampling.cpp
+@@ -302,11 +302,16 @@ static void test_tools(llama_model * model) {
+         const char * name;
+         std::vector<common_sampler_type> samplers;
+         float temp;
++        std::vector<llama_logit_bias> logit_bias = {};
+     } chains[] = {
+         { "top-k, top-p, temp 1", { COMMON_SAMPLER_TYPE_TOP_K, COMMON_SAMPLER_TYPE_TOP_P, COMMON_SAMPLER_TYPE_TEMPERATURE }, 1.0f },
+         { "top-k, top-p, temp",   { COMMON_SAMPLER_TYPE_TOP_K, COMMON_SAMPLER_TYPE_TOP_P, COMMON_SAMPLER_TYPE_TEMPERATURE }, 0.6f },
+         { "min-p",                { COMMON_SAMPLER_TYPE_MIN_P, COMMON_SAMPLER_TYPE_TEMPERATURE },                            1.0f },
+         { "greedy",               { COMMON_SAMPLER_TYPE_TOP_K, COMMON_SAMPLER_TYPE_TEMPERATURE },                            0.0f },
++        // a token can be in the list more than once (a user bias and ignore_eos): its biases add up.
++        // A token that is not in the vocabulary has no effect.
++        { "bias listed twice",    { COMMON_SAMPLER_TYPE_TOP_K, COMMON_SAMPLER_TYPE_TOP_P, COMMON_SAMPLER_TYPE_TEMPERATURE }, 1.0f,
++            { { 0x90, 1.0f }, { 0x91, -INFINITY }, { 0x90, 0.5f }, { 0x91, 5.0f }, { 0x92, 4.0f }, { 0x92, -4.0f }, { 1 << 20, 1.0f }, { -1, 1.0f } } },
+         // top-n-sigma has no backend version: it and the samplers after it run on the CPU
+         { "CPU suffix",           { COMMON_SAMPLER_TYPE_TOP_K, COMMON_SAMPLER_TYPE_TOP_N_SIGMA, COMMON_SAMPLER_TYPE_TEMPERATURE }, 1.0f },
+     };
+@@ -335,6 +340,7 @@ static void test_tools(llama_model * model) {
+                     sp.min_p       = 0.05f;
+                     sp.top_n_sigma = 2.0f;
+                     sp.seed        = seed;
++                    sp.logit_bias  = chain.logit_bias;
+                     run(ctx_cpu.get(), ctx_bs.get(), ctx_dft.get(), sp, rejection, stats);
+                 }
+                 printf("ubatch %3u, %-20s %s: %d tokens, %d accepted, trigger inside a batch %d, forcing inside a batch %d, from the raw logits %d\n",

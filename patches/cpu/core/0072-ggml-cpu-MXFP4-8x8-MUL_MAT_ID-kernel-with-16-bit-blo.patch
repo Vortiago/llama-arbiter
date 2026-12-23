@@ -1,0 +1,425 @@
+From 093c0fd97ba6ee31ced860d39daf6c3c68728d9e Mon Sep 17 00:00:00 2001
+From: Vortiago <atle@havso.net>
+Date: Wed, 23 Dec 2026 00:50:11 +0100
+Subject: [PATCH] ggml-cpu: MXFP4 8x8 MUL_MAT_ID kernel with 16-bit block sums,
+ 8 rows a read
+
+The kernel took five instructions for each product of 32 bytes: two signs,
+the 16-bit products, the 32-bit sums and the addition. The weights now
+have 12 added, so they are unsigned bytes of at most 24, and half a block
+of products adds up in 16 bits: two instructions a product. 12 times the
+sum of the activations comes off again, once per block. The block sums
+are exact and are added in the same order, so the bits do not change.
+An expert's rows are now read once for up to 8 routed rows, not 4.
+
+It is AVX2, so the clock stays where it is at decode. The repacked AVX-512
+gemm (unsloth PR 797) was the other way: without VNNI it was slower than
+the old kernel below 16 routed rows and 10% faster at 16.
+
+test-repack-mmid-mxfp4: each output row now has to equal the one-row gemv
+(MUL_MAT of that expert and token), for normal values, for the exponents 0
+to 239, for the largest products, and for rows longer than one pass.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01NqzAHK84KvA1sCn6cW48Vk
+---
+ ggml/src/ggml-cpu/arch/x86/repack.cpp | 145 ++++++++++++++------------
+ ggml/src/ggml-cpu/repack.cpp          |  10 +-
+ ggml/src/ggml-cpu/repack.h            |   3 +
+ tests/test-repack-mmid-mxfp4.cpp      | 112 +++++++++++++++-----
+ 4 files changed, 171 insertions(+), 99 deletions(-)
+
+diff --git a/ggml/src/ggml-cpu/arch/x86/repack.cpp b/ggml/src/ggml-cpu/arch/x86/repack.cpp
+index 6451c35c9..4043e5ab5 100644
+--- a/ggml/src/ggml-cpu/arch/x86/repack.cpp
++++ b/ggml/src/ggml-cpu/arch/x86/repack.cpp
+@@ -643,86 +643,93 @@ static void gemv_q4_b32_8x8_q8_0_lut_avx(int n, float * GGML_RESTRICT s, size_t
+     }
+ }
+ 
+-// gemv_q4_b32_8x8_q8_0_lut_avx for NY rows of q8_0 at vy[y], each to s[y]: the weights are read and
+-// decoded once for all rows, and each row gets the same operations, so the same results
+-template<typename block_tx8, int NY>
+-static void gemv_q4_b32_8x8_q8_0_lut_avx_cols(int n, float * const * s, const void * GGML_RESTRICT vx, const void * const * vy, int nc, __m256i signextendlut) {
+-    static_assert(std::is_same_v<block_tx8, block_mxfp4x8>, "Unsupported block type");
+-
++// The MXFP4 gemv for NY rows of q8_0 at vy[y], each to s[y]. The weights are read and decoded once for
++// all rows, with 12 added: as unsigned bytes of at most 24, half a block of products fits in 16-bit
++// sums. 12 times the sum of the activations comes off again. The block sums are exact and are added in
++// the order of gemv_q4_b32_8x8_q8_0_lut_avx, so the results have the same bits.
++template<int NY>
++static void gemv_mxfp4_8x8_q8_0_avx2_cols(int n, float * const * s, const void * GGML_RESTRICT vx, const void * const * vy, int nc) {
+     const int nb = n / QK8_0;
+ 
+     const __m256i finalpermutemask = _mm256_set_epi32(7, 5, 3, 1, 6, 4, 2, 0);
+-    const __m256i m4b = _mm256_set1_epi8(0x0F);
++    const __m256i m4b    = _mm256_set1_epi8(0x0F);
++    const __m256i ones   = _mm256_set1_epi16(1);
++    const __m256i twelve = _mm256_set1_epi8(12);
++    const __m256i lut    = _mm256_add_epi8(_mm256_broadcastsi128_si256(_mm_loadu_si128((const __m128i *) kvalues_mxfp4)), twelve);
+ 
+-    const block_tx8 * b_ptr_start = (const block_tx8 *) vx;
++    // blocks in one pass over the columns, which bounds the tables
++    constexpr int NB = 128;
++    int32_t a_sum12[NY][NB];
++    float   a_scale[NY][NB];
+ 
+-    for (int64_t x = 0; x < nc / 8; x++) {
+-        const block_tx8 * b_ptr = b_ptr_start + (x * nb);
++    for (int b0 = 0; b0 < nb; b0 += NB) {
++        const int  nbp  = nb - b0 < NB ? nb - b0 : NB;
++        const bool last = b0 + nbp == nb;
+ 
+-        __m256 acc_row[NY];
+         for (int y = 0; y < NY; y++) {
+-            acc_row[y] = _mm256_setzero_ps();
++            const block_q8_0 * a_ptr = (const block_q8_0 *) vy[y] + b0;
++            for (int b = 0; b < nbp; b++) {
++                const __m256i v = _mm256_madd_epi16(_mm256_maddubs_epi16(twelve, _mm256_loadu_si256((const __m256i *) a_ptr[b].qs)), ones);
++                __m128i h = _mm_add_epi32(_mm256_castsi256_si128(v), _mm256_extracti128_si256(v, 1));
++                h = _mm_add_epi32(h, _mm_shuffle_epi32(h, 78));
++                h = _mm_add_epi32(h, _mm_shuffle_epi32(h, 177));
++                a_sum12[y][b] = _mm_cvtsi128_si32(h);
++                a_scale[y][b] = GGML_CPU_FP16_TO_FP32(a_ptr[b].d);
++            }
+         }
+ 
+-        for (int64_t b = 0; b < nb; b++) {
+-            _mm_prefetch((const char *) (b_ptr + b) + GGML_REPACK_GEMV_PREFETCH,       _MM_HINT_T0);
+-            _mm_prefetch((const char *) (b_ptr + b) + GGML_REPACK_GEMV_PREFETCH + 64,  _MM_HINT_T0);
+-            _mm_prefetch((const char *) (b_ptr + b) + GGML_REPACK_GEMV_PREFETCH + 128, _MM_HINT_T0);
+-
+-            const __m256i rhs_raw_vec_0123_0 = _mm256_loadu_si256((const __m256i *)(b_ptr[b].qs));
+-            const __m256i rhs_raw_vec_4567_0 = _mm256_loadu_si256((const __m256i *)(b_ptr[b].qs) + 1);
+-            const __m256i rhs_raw_vec_0123_1 = _mm256_loadu_si256((const __m256i *)(b_ptr[b].qs) + 2);
+-            const __m256i rhs_raw_vec_4567_1 = _mm256_loadu_si256((const __m256i *)(b_ptr[b].qs) + 3);
+-
+-            const __m256i rhs_vec_0123_0 = _mm256_shuffle_epi8(signextendlut, _mm256_and_si256(rhs_raw_vec_0123_0, m4b));
+-            const __m256i rhs_vec_4567_0 = _mm256_shuffle_epi8(signextendlut, _mm256_and_si256(rhs_raw_vec_4567_0, m4b));
+-            const __m256i rhs_vec_0123_1 = _mm256_shuffle_epi8(signextendlut, _mm256_and_si256(rhs_raw_vec_0123_1, m4b));
+-            const __m256i rhs_vec_4567_1 = _mm256_shuffle_epi8(signextendlut, _mm256_and_si256(rhs_raw_vec_4567_1, m4b));
+-
+-            const __m256i rhs_vec_0123_2 = _mm256_shuffle_epi8(signextendlut, _mm256_and_si256(_mm256_srli_epi16(rhs_raw_vec_0123_0, 4), m4b));
+-            const __m256i rhs_vec_4567_2 = _mm256_shuffle_epi8(signextendlut, _mm256_and_si256(_mm256_srli_epi16(rhs_raw_vec_4567_0, 4), m4b));
+-            const __m256i rhs_vec_0123_3 = _mm256_shuffle_epi8(signextendlut, _mm256_and_si256(_mm256_srli_epi16(rhs_raw_vec_0123_1, 4), m4b));
+-            const __m256i rhs_vec_4567_3 = _mm256_shuffle_epi8(signextendlut, _mm256_and_si256(_mm256_srli_epi16(rhs_raw_vec_4567_1, 4), m4b));
+-
+-            const __m256i r0 = _mm256_blend_epi32(rhs_vec_0123_0, _mm256_shuffle_epi32(rhs_vec_4567_0, 177), 170);
+-            const __m256i r1 = _mm256_blend_epi32(_mm256_shuffle_epi32(rhs_vec_0123_0, 177), rhs_vec_4567_0, 170);
+-            const __m256i r2 = _mm256_blend_epi32(rhs_vec_0123_1, _mm256_shuffle_epi32(rhs_vec_4567_1, 177), 170);
+-            const __m256i r3 = _mm256_blend_epi32(_mm256_shuffle_epi32(rhs_vec_0123_1, 177), rhs_vec_4567_1, 170);
+-            const __m256i r4 = _mm256_blend_epi32(rhs_vec_0123_2, _mm256_shuffle_epi32(rhs_vec_4567_2, 177), 170);
+-            const __m256i r5 = _mm256_blend_epi32(_mm256_shuffle_epi32(rhs_vec_0123_2, 177), rhs_vec_4567_2, 170);
+-            const __m256i r6 = _mm256_blend_epi32(rhs_vec_0123_3, _mm256_shuffle_epi32(rhs_vec_4567_3, 177), 170);
+-            const __m256i r7 = _mm256_blend_epi32(_mm256_shuffle_epi32(rhs_vec_0123_3, 177), rhs_vec_4567_3, 170);
+-
+-            const __m256 col_scale_f32 = e8m0_half_x8(b_ptr[b].e);
++        for (int64_t x = 0; x < nc / 8; x++) {
++            const block_mxfp4x8 * b_ptr = (const block_mxfp4x8 *) vx + x * nb + b0;
+ 
++            __m256 acc_row[NY];
+             for (int y = 0; y < NY; y++) {
+-                const block_q8_0 * a_ptr = (const block_q8_0 *) vy[y] + b;
++                acc_row[y] = b0 == 0 ? _mm256_setzero_ps() : _mm256_loadu_ps(s[y] + x * 8);
++            }
+ 
+-                const __m256 row_scale_f32 = _mm256_set1_ps(GGML_CPU_FP16_TO_FP32(a_ptr->d));
++            for (int b = 0; b < nbp; b++) {
++                _mm_prefetch((const char *) (b_ptr + b) + GGML_REPACK_GEMV_PREFETCH,       _MM_HINT_T0);
++                _mm_prefetch((const char *) (b_ptr + b) + GGML_REPACK_GEMV_PREFETCH + 64,  _MM_HINT_T0);
++                _mm_prefetch((const char *) (b_ptr + b) + GGML_REPACK_GEMV_PREFETCH + 128, _MM_HINT_T0);
+ 
+-                __m256i lhs_vec_0 = _mm256_castsi128_si256(_mm_loadu_si128((const __m128i *) a_ptr->qs));
+-                __m256i lhs_vec_1 = _mm256_castsi128_si256(_mm_loadu_si128((const __m128i *)(a_ptr->qs + 16)));
++                const __m256i raw_0123_0 = _mm256_loadu_si256((const __m256i *)(b_ptr[b].qs));
++                const __m256i raw_4567_0 = _mm256_loadu_si256((const __m256i *)(b_ptr[b].qs) + 1);
++                const __m256i raw_0123_1 = _mm256_loadu_si256((const __m256i *)(b_ptr[b].qs) + 2);
++                const __m256i raw_4567_1 = _mm256_loadu_si256((const __m256i *)(b_ptr[b].qs) + 3);
++
++                // 4 values of each column, in the column order 0,4,1,5,2,6,3,7; 4 more in the high nibbles
++                const __m256i raw[4] = {
++                    _mm256_blend_epi32(raw_0123_0, _mm256_shuffle_epi32(raw_4567_0, 177), 170),
++                    _mm256_blend_epi32(_mm256_shuffle_epi32(raw_0123_0, 177), raw_4567_0, 170),
++                    _mm256_blend_epi32(raw_0123_1, _mm256_shuffle_epi32(raw_4567_1, 177), 170),
++                    _mm256_blend_epi32(_mm256_shuffle_epi32(raw_0123_1, 177), raw_4567_1, 170),
++                };
++                __m256i w[8];
++                for (int i = 0; i < 4; i++) {
++                    w[i]     = _mm256_shuffle_epi8(lut, _mm256_and_si256(raw[i], m4b));
++                    w[i + 4] = _mm256_shuffle_epi8(lut, _mm256_and_si256(_mm256_srli_epi16(raw[i], 4), m4b));
++                }
+ 
+-                lhs_vec_0 = _mm256_permute2f128_si256(lhs_vec_0, lhs_vec_0, 0);
+-                lhs_vec_1 = _mm256_permute2f128_si256(lhs_vec_1, lhs_vec_1, 0);
++                const __m256 col_scale_f32 = e8m0_half_x8(b_ptr[b].e);
+ 
+-                __m256i iacc = _mm256_setzero_si256();
++                for (int y = 0; y < NY; y++) {
++                    const int8_t * a = ((const block_q8_0 *) vy[y])[b0 + b].qs;
++                    // the products of values 4*i to 4*i + 3
++                    auto dot = [&](int i) {
++                        return _mm256_maddubs_epi16(w[i], _mm256_castps_si256(_mm256_broadcast_ss((const float *) (a + 4*i))));
++                    };
++                    const __m256i sum0 = _mm256_add_epi16(_mm256_add_epi16(dot(0), dot(1)), _mm256_add_epi16(dot(2), dot(3)));
++                    const __m256i sum1 = _mm256_add_epi16(_mm256_add_epi16(dot(4), dot(5)), _mm256_add_epi16(dot(6), dot(7)));
+ 
+-                iacc = mul_sum_i8_pairs_acc_int32x8(iacc, r0, _mm256_shuffle_epi32(lhs_vec_0, 0));
+-                iacc = mul_sum_i8_pairs_acc_int32x8(iacc, r1, _mm256_shuffle_epi32(lhs_vec_0, 85));
+-                iacc = mul_sum_i8_pairs_acc_int32x8(iacc, r2, _mm256_shuffle_epi32(lhs_vec_0, 170));
+-                iacc = mul_sum_i8_pairs_acc_int32x8(iacc, r3, _mm256_shuffle_epi32(lhs_vec_0, 255));
+-                iacc = mul_sum_i8_pairs_acc_int32x8(iacc, r4, _mm256_shuffle_epi32(lhs_vec_1, 0));
+-                iacc = mul_sum_i8_pairs_acc_int32x8(iacc, r5, _mm256_shuffle_epi32(lhs_vec_1, 85));
+-                iacc = mul_sum_i8_pairs_acc_int32x8(iacc, r6, _mm256_shuffle_epi32(lhs_vec_1, 170));
+-                iacc = mul_sum_i8_pairs_acc_int32x8(iacc, r7, _mm256_shuffle_epi32(lhs_vec_1, 255));
++                    __m256i iacc = _mm256_add_epi32(_mm256_madd_epi16(sum0, ones), _mm256_madd_epi16(sum1, ones));
++                    iacc = _mm256_sub_epi32(iacc, _mm256_set1_epi32(a_sum12[y][b]));
+ 
+-                acc_row[y] = _mm256_fmadd_ps(_mm256_cvtepi32_ps(iacc), _mm256_mul_ps(col_scale_f32, row_scale_f32), acc_row[y]);
++                    acc_row[y] = _mm256_fmadd_ps(_mm256_cvtepi32_ps(iacc), _mm256_mul_ps(col_scale_f32, _mm256_set1_ps(a_scale[y][b])), acc_row[y]);
++                }
+             }
+-        }
+ 
+-        for (int y = 0; y < NY; y++) {
+-            _mm256_storeu_ps(s[y] + x * 8, _mm256_permutevar8x32_ps(acc_row[y], finalpermutemask));
++            for (int y = 0; y < NY; y++) {
++                _mm256_storeu_ps(s[y] + x * 8, last ? _mm256_permutevar8x32_ps(acc_row[y], finalpermutemask) : acc_row[y]);
++            }
+         }
+     }
+ }
+@@ -1803,14 +1810,16 @@ void ggml_gemv_mxfp4_8x8_q8_0(int n, float * GGML_RESTRICT s, size_t bs, const v
+ 
+ void ggml_gemv_mxfp4_8x8_q8_0_cols(int n, float * const * s, const void * GGML_RESTRICT vx, const void * const * vy, int ny, int nc) {
+ #if defined(__AVX2__)
+-    __m256i signextendlut = _mm256_castsi128_si256(_mm_loadu_si128((const __m128i*)kvalues_mxfp4));
+-    signextendlut = _mm256_permute2f128_si256(signextendlut, signextendlut, 0);
+-
++    static_assert(GGML_GEMV_COLS_MAX == 8, "a case for each number of rows");
+     switch (ny) {
+-        case 1: gemv_q4_b32_8x8_q8_0_lut_avx_cols<block_mxfp4x8, 1>(n, s, vx, vy, nc, signextendlut); return;
+-        case 2: gemv_q4_b32_8x8_q8_0_lut_avx_cols<block_mxfp4x8, 2>(n, s, vx, vy, nc, signextendlut); return;
+-        case 3: gemv_q4_b32_8x8_q8_0_lut_avx_cols<block_mxfp4x8, 3>(n, s, vx, vy, nc, signextendlut); return;
+-        case 4: gemv_q4_b32_8x8_q8_0_lut_avx_cols<block_mxfp4x8, 4>(n, s, vx, vy, nc, signextendlut); return;
++        case 1: gemv_mxfp4_8x8_q8_0_avx2_cols<1>(n, s, vx, vy, nc); return;
++        case 2: gemv_mxfp4_8x8_q8_0_avx2_cols<2>(n, s, vx, vy, nc); return;
++        case 3: gemv_mxfp4_8x8_q8_0_avx2_cols<3>(n, s, vx, vy, nc); return;
++        case 4: gemv_mxfp4_8x8_q8_0_avx2_cols<4>(n, s, vx, vy, nc); return;
++        case 5: gemv_mxfp4_8x8_q8_0_avx2_cols<5>(n, s, vx, vy, nc); return;
++        case 6: gemv_mxfp4_8x8_q8_0_avx2_cols<6>(n, s, vx, vy, nc); return;
++        case 7: gemv_mxfp4_8x8_q8_0_avx2_cols<7>(n, s, vx, vy, nc); return;
++        case 8: gemv_mxfp4_8x8_q8_0_avx2_cols<8>(n, s, vx, vy, nc); return;
+         default: break;
+     }
+ #endif
+diff --git a/ggml/src/ggml-cpu/repack.cpp b/ggml/src/ggml-cpu/repack.cpp
+index 7416412e3..1de739288 100644
+--- a/ggml/src/ggml-cpu/repack.cpp
++++ b/ggml/src/ggml-cpu/repack.cpp
+@@ -4967,11 +4967,11 @@ template <typename BLOC_TYPE, int64_t INTER_SIZE, int64_t NB_COLS, ggml_type PAR
+             }
+ 
+             if constexpr (std::is_same_v<BLOC_TYPE, block_mxfp4> && INTER_SIZE == 8 && NB_COLS == 8) {
+-                // up to 4 rows of src1 for each read of the expert's weights
+-                for (int64_t ir1 = 0; ir1 < nr1; ir1 += 4) {
+-                    const int    ny = (int) std::min<int64_t>(4, nr1 - ir1);
+-                    float *      s[4];
+-                    const void * vy[4];
++                // up to GGML_GEMV_COLS_MAX rows of src1 for each read of the expert's weights
++                for (int64_t ir1 = 0; ir1 < nr1; ir1 += GGML_GEMV_COLS_MAX) {
++                    const int    ny = (int) std::min<int64_t>(GGML_GEMV_COLS_MAX, nr1 - ir1);
++                    float *      s[GGML_GEMV_COLS_MAX];
++                    const void * vy[GGML_GEMV_COLS_MAX];
+                     for (int j = 0; j < ny; j++) {
+                         const struct mmid_row_mapping row_mapping = MMID_MATRIX_ROW(cur_a, ir1 + j);
+ 
+diff --git a/ggml/src/ggml-cpu/repack.h b/ggml/src/ggml-cpu/repack.h
+index 7643bba4e..72693a1c0 100644
+--- a/ggml/src/ggml-cpu/repack.h
++++ b/ggml/src/ggml-cpu/repack.h
+@@ -138,6 +138,9 @@ struct block_mxfp4x8 {
+ };
+ static_assert(sizeof(block_mxfp4x8) == 8 + QK_MXFP4 * 4, "wrong mxfp4x8 block size/padding");
+ 
++// the most src1 rows of one ggml_gemv_*_cols call
++#define GGML_GEMV_COLS_MAX 8
++
+ #if defined(__cplusplus)
+ extern "C" {
+ #endif
+diff --git a/tests/test-repack-mmid-mxfp4.cpp b/tests/test-repack-mmid-mxfp4.cpp
+index d9f84c2d2..d88c2c9dd 100644
+--- a/tests/test-repack-mmid-mxfp4.cpp
++++ b/tests/test-repack-mmid-mxfp4.cpp
+@@ -1,7 +1,8 @@
+-// MUL_MAT_ID with MXFP4 experts in the CPU_REPACK buffer: each token's outputs must be the same, bit
+-// for bit, as when that token goes through the op alone, and near those of the experts in a plain CPU
+-// buffer (the sums run in another order). The tokens share experts, so an expert gets 1 to n_tok rows,
+-// as at decode, MTP verify and prompt reads. A second pass runs with --numa distribute.
++// MUL_MAT_ID with MXFP4 experts in the CPU_REPACK buffer: each output row must be the same, bit for
++// bit, as that of a MUL_MAT of the expert with that token alone (the one-row gemv), and near that of
++// the experts in a plain CPU buffer (the sums run in another order). The tokens share experts, so an
++// expert gets 1 to n_tok rows, as at decode, MTP verify and prompt reads. A second pass runs with
++// --numa distribute.
+ #include "ggml.h"
+ #include "ggml-alloc.h"
+ #include "ggml-backend.h"
+@@ -12,6 +13,7 @@
+ #include <cstdlib>
+ #include <cstring>
+ #include <random>
++#include <string>
+ #include <vector>
+ 
+ #define CHECK(c) do { if (!(c)) { fprintf(stderr, "%s:%d: CHECK(%s) failed\n", __FILE__, __LINE__, #c); exit(1); } } while (0)
+@@ -38,11 +40,39 @@ static std::vector<float> mmid(ggml_backend_t be, ggml_tensor * w, const std::ve
+     return out;
+ }
+ 
++// y = MUL_MAT(w, x) for each token of x alone; one after the other in the result
++static std::vector<float> mm_each(ggml_backend_t be, ggml_tensor * w, const std::vector<float> & x, int n_tok) {
++    ggml_init_params gp = { 8*ggml_tensor_overhead() + ggml_graph_overhead(), nullptr, true };
++    ggml_context * ctx = ggml_init(gp);
++    CHECK(ctx);
++    ggml_tensor * xt = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, w->ne[0], 1);
++    ggml_tensor * y  = ggml_mul_mat(ctx, w, xt);
++    ggml_cgraph * gf = ggml_new_graph(ctx);
++    ggml_build_forward_expand(gf, y);
++    ggml_backend_buffer_t buf = ggml_backend_alloc_ctx_tensors(ctx, be);
++    CHECK(buf);
++    std::vector<float> out(w->ne[1]*n_tok);
++    for (int t = 0; t < n_tok; t++) {
++        ggml_backend_tensor_set(xt, x.data() + t*w->ne[0], 0, ggml_nbytes(xt));
++        CHECK(ggml_backend_graph_compute(be, gf) == GGML_STATUS_SUCCESS);
++        ggml_backend_tensor_get(y, out.data() + t*w->ne[1], 0, ggml_nbytes(y));
++    }
++    ggml_backend_buffer_free(buf);
++    ggml_free(ctx);
++    return out;
++}
++
++// the experts and the tokens x: normal values; the E8M0 exponent r % 240 in row r of each expert; or
++// the largest products, weights of +-12 against activations of +-127
++enum values { VALUES_NORMAL, VALUES_EXPONENTS, VALUES_LARGEST };
++
+ int main() {
+-    // Nano's experts: up 768 -> 4096 and down 4096 -> 768, top-10; fewer and narrower experts to keep the test small
++    // Nano's experts: up 768 -> 4096 and down 4096 -> 768, top-10; fewer and narrower experts to keep the test small.
++    // And rows of more blocks than the kernel takes in one pass.
+     struct shape { const char * name; int n_in, n_out, n_used; };
+-    const shape shapes[] = { { "up", 768, 280, 10 }, { "down", 4096, 72, 10 } };
++    const shape shapes[] = { { "up", 768, 280, 10 }, { "down", 4096, 72, 10 }, { "long", 4640, 16, 10 } };
+     const int n_as = 32;
++    const int n_tok_max = 40;
+ 
+     int n_fail = 0;
+     for (const bool numa : { false, true }) {
+@@ -69,7 +99,7 @@ int main() {
+             return 0;
+         }
+ 
+-        for (const shape & s : shapes) {
++        for (const values v : { VALUES_NORMAL, VALUES_EXPONENTS, VALUES_LARGEST }) for (const shape & s : shapes) {
+             ggml_init_params wp = { ggml_tensor_overhead(), nullptr, true };
+             ggml_context * wctx = ggml_init(wp);
+             ggml_tensor * w = ggml_new_tensor_3d(wctx, GGML_TYPE_MXFP4, s.n_in, s.n_out, n_as);
+@@ -82,25 +112,57 @@ int main() {
+             std::mt19937 rng(42);
+             std::normal_distribution<float> d(0.0f, 0.02f);
+             std::vector<float> f(ggml_nelements(w));
+-            for (float & v : f) {
+-                v = d(rng);
++            for (float & fv : f) {
++                fv = d(rng);
+             }
+             std::vector<uint8_t> q(ggml_nbytes(w));
+             ggml_quantize_chunk(GGML_TYPE_MXFP4, f.data(), q.data(), 0, ggml_nrows(w), s.n_in, nullptr);
++            // a block is the exponent and 32 nibbles
++            const size_t block = ggml_type_size(w->type), row = ggml_row_size(w->type, s.n_in);
++            for (size_t b = 0; b < q.size(); b += block) {
++                const int ir = (int) (b/row % s.n_out);
++                if (v == VALUES_EXPONENTS) {
++                    q[b] = (uint8_t) (ir % 240);
++                }
++                for (size_t i = 1; v == VALUES_LARGEST && i < block; i++) {
++                    q[b + i] = ir % 3 == 0 ? 0x77 : ir % 3 == 1 ? 0xFF : (rng() & 0x88) | 0x77; // +12, -12, both
++                }
++            }
+             // the repack buffer takes a tensor whole
+             ggml_backend_tensor_set(w, q.data(), 0, q.size());
+             ggml_backend_tensor_set(wp_plain, q.data(), 0, q.size());
+ 
+-            for (int n_tok : { 2, 3, 4, 5, 8, 17 }) {
++            std::normal_distribution<float> nd(0.0f, 1.0f);
++            std::vector<float> x_all(size_t(s.n_in)*n_tok_max);
++            for (size_t i = 0; i < x_all.size(); i++) {
++                const size_t t = i/s.n_in;
++                x_all[i] = v != VALUES_LARGEST ? nd(rng) : t == 0 ? 1.0f : t == 1 ? -1.0f : (rng() & 1) ? 1.0f : -1.0f;
++            }
++
++            // each expert with each token
++            std::vector<std::vector<float>> one(n_as);
++            {
++                ggml_context * ectx = ggml_init(wp);
++                ggml_tensor * we = ggml_new_tensor_2d(ectx, w->type, s.n_in, s.n_out);
++                ggml_backend_buffer_t ebuf = ggml_backend_alloc_ctx_tensors_from_buft(ectx, buft);
++                CHECK(ebuf);
++                ggml_backend_cpu_set_n_threads(be, 1);
++                for (int e = 0; e < n_as; e++) {
++                    ggml_backend_tensor_set(we, q.data() + e*ggml_nbytes(we), 0, ggml_nbytes(we));
++                    one[e] = mm_each(be, we, x_all, n_tok_max);
++                }
++                ggml_backend_buffer_free(ebuf);
++                ggml_free(ectx);
++            }
++            static const char * const names[] = { "", ", all exponents", ", largest products" };
++            const std::string name = std::string(s.name) + names[v] + (numa ? " (numa)" : "");
++
++            for (int n_tok : { 2, 3, 4, 5, 6, 8, 11, 17, n_tok_max }) {
+                 for (int n_pool : { s.n_used, 2*s.n_used, n_as }) {
+                     for (int n_threads : { 1, 4, 13 }) {
+                         ggml_backend_cpu_set_n_threads(be, n_threads);
+                         std::mt19937 r2(1000*n_tok + 10*n_pool + n_threads);
+-                        std::normal_distribution<float> nd(0.0f, 1.0f);
+-                        std::vector<float> x(size_t(s.n_in)*n_tok);
+-                        for (float & v : x) {
+-                            v = nd(r2);
+-                        }
++                        const std::vector<float> x(x_all.begin(), x_all.begin() + size_t(s.n_in)*n_tok);
+                         // distinct experts per token, drawn from a pool of n_pool so that tokens share experts
+                         std::vector<int32_t> ids(size_t(s.n_used)*n_tok), perm(n_pool);
+                         for (int t = 0; t < n_tok; t++) {
+@@ -114,24 +176,22 @@ int main() {
+                         const std::vector<float> plain = mmid(be, wp_plain, x, ids, s.n_used, n_tok);
+                         double err = 0, ref = 0;
+                         for (size_t i = 0; i < all.size(); i++) {
+-                            err += (all[i] - plain[i])*(all[i] - plain[i]);
+-                            ref += plain[i]*plain[i];
++                            err += (double(all[i]) - plain[i])*(double(all[i]) - plain[i]);
++                            ref += double(plain[i])*plain[i];
+                         }
+                         if (!(err <= 1e-10*ref)) {
+-                            fprintf(stderr, "%s%s: %d tokens, pool %d, %d threads: NMSE %g against the plain buffer\n",
+-                                    s.name, numa ? " (numa)" : "", n_tok, n_pool, n_threads, err/ref);
++                            fprintf(stderr, "%s: %d tokens, pool %d, %d threads: NMSE %g against the plain buffer\n",
++                                    name.c_str(), n_tok, n_pool, n_threads, err/ref);
+                             n_fail++;
+                         }
+                         int64_t n_bad = 0;
+-                        for (int t = 0; t < n_tok; t++) {
+-                            const std::vector<float> xt(x.begin() + size_t(t)*s.n_in, x.begin() + size_t(t + 1)*s.n_in);
+-                            const std::vector<int32_t> it(ids.begin() + size_t(t)*s.n_used, ids.begin() + size_t(t + 1)*s.n_used);
+-                            const std::vector<float> one = mmid(be, w, xt, it, s.n_used, 1);
+-                            n_bad += memcmp(one.data(), all.data() + one.size()*t, one.size()*sizeof(float)) != 0;
++                        for (size_t i = 0; i < ids.size(); i++) {
++                            const float * expect = one[ids[i]].data() + i/s.n_used*s.n_out;
++                            n_bad += memcmp(all.data() + i*s.n_out, expect, s.n_out*sizeof(float)) != 0;
+                         }
+                         if (n_bad) {
+-                            fprintf(stderr, "%s%s: %d tokens, pool %d, %d threads: %lld tokens differ from the token alone\n",
+-                                    s.name, numa ? " (numa)" : "", n_tok, n_pool, n_threads, (long long) n_bad);
++                            fprintf(stderr, "%s: %d tokens, pool %d, %d threads: %lld of %zu rows differ from the token alone\n",
++                                    name.c_str(), n_tok, n_pool, n_threads, (long long) n_bad, ids.size());
+                             n_fail++;
+                         }
+                     }

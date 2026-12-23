@@ -1,0 +1,517 @@
+From e25e8684505258b84814bf1a5eb349494631cec5 Mon Sep 17 00:00:00 2001
+From: Vortiago <atle@havso.net>
+Date: Wed, 23 Dec 2026 00:22:39 +0100
+Subject: [PATCH] kv-cache: the first mask row of a sequence looks only at the
+ cells near the batch
+
+Each decode looked at every cell of the cache to fill the first mask row of a
+sequence. The cache already keeps the cells of each sequence as a bit set and
+ordered by position. So expand the bit set (or drop all with SWA), and look only
+at the cells that causality, SWA or M-RoPE can decide.
+
+The values do not change. The new test compares the mask byte for byte with its
+definition, over random edits of the cache: several sequences, streams, SWA,
+removed cells, shifts, M-RoPE and a wrapped cache. ALiBi and masks with rows keep
+the loop over all columns.
+
+test-kv-mask bench, F16 mask, one token, one sequence, one thread, cold caches:
+  100k cells: 233 -> 20 us
+  260k cells: 604 -> 42 us
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01NqzAHK84KvA1sCn6cW48Vk
+---
+ src/llama-kv-cache.cpp |  19 ++
+ src/llama-kv-cells.h   |  31 ++++
+ tests/CMakeLists.txt   |   2 +
+ tests/test-kv-mask.cpp | 396 +++++++++++++++++++++++++++++++++++++++++
+ 4 files changed, 448 insertions(+)
+ create mode 100644 tests/test-kv-mask.cpp
+
+diff --git a/src/llama-kv-cache.cpp b/src/llama-kv-cache.cpp
+index 129bb6da5..0c2a8b793 100644
+--- a/src/llama-kv-cache.cpp
++++ b/src/llama-kv-cache.cpp
+@@ -1798,6 +1798,25 @@ static void set_input_attn_mask_impl(const args_set_input_attn_mask & args, T *
+                     idxs.reserve(ubatch->n_tokens + n_swa + 32);
+ 
+                     seq_srct[seq_id] = i;
++
++                    // without rows, only the cells near the batch need a look: the SWA drops all the older ones,
++                    // and without SWA all of them are kept
++                    if (!rows) {
++                        if (swa) {
++                            std::fill(data + idst, data + idst + n_kv, mask_drop);
++                        } else {
++                            cells.get_seq_row(seq_id, n_kv, mask_keep, mask_drop, data + idst);
++                        }
++
++                        const auto & sp = cells.seq_pos_get(seq_id);
++                        for (auto it = sp.lower_bound({ seq_pos_min[seq_id] - (int32_t) (n_swa + 32), 0 }); it != sp.end(); ++it) {
++                            if (it->second < n_kv) {
++                                idxs.push_back(it->second);
++                            }
++                        }
++
++                        prev = true;
++                    }
+                 }
+             }
+ 
+diff --git a/src/llama-kv-cells.h b/src/llama-kv-cells.h
+index 488c6cbef..b45a6f31f 100644
+--- a/src/llama-kv-cells.h
++++ b/src/llama-kv-cells.h
+@@ -526,6 +526,37 @@ public:
+         }
+     }
+ 
++    // one value for each of the cells [0, n): keep if the cell carries seq_id, drop if it does not
++    template<typename T>
++    void get_seq_row(llama_seq_id seq_id, uint32_t n, T keep, T drop, T * dst) const {
++        assert(seq_id >= 0);
++        assert(seq_id < LLAMA_MAX_SEQ);
++        assert(n <= pos.size());
++
++        const auto & bits = seq_bits[seq_id];
++        if (bits.empty()) {
++            std::fill(dst, dst + n, drop);
++            return;
++        }
++
++        for (uint32_t i = 0; i < n; ) {
++            const uint64_t word = bits[i/64];
++
++            uint32_t end = i + 64;
++            if (word == 0 || word == UINT64_MAX) {
++                while (end < n && bits[end/64] == word) {
++                    end += 64;
++                }
++                std::fill(dst + i, dst + std::min(end, n), word ? keep : drop);
++            } else {
++                for (uint32_t j = i; j < std::min(end, n); ++j) {
++                    dst[j] = (word >> (j - i)) & 1 ? keep : drop;
++                }
++            }
++            i = end;
++        }
++    }
++
+     // the minimum position of sequence seq_id currently present in any of the cells
+     // return -1 if the sequence is not present
+     llama_pos seq_pos_min(llama_seq_id seq_id) const {
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+index 38a31966a..f65c082f4 100644
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -203,6 +203,8 @@ if (NOT WIN32 OR NOT BUILD_SHARED_LIBS)
+     llama_build_and_test(test-cpu-mmid-skip.cpp  LABEL behavior)
+     llama_build_and_test(test-kv-cache.cpp LABEL behavior)
+     target_include_directories(test-kv-cache PRIVATE ${PROJECT_SOURCE_DIR}/src)
++    llama_build_and_test(test-kv-mask.cpp LABEL behavior)
++    target_include_directories(test-kv-mask PRIVATE ${PROJECT_SOURCE_DIR}/src)
+     llama_build_and_test(test-chat.cpp  LABEL behavior  WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
+     target_include_directories(test-chat PRIVATE ${PROJECT_SOURCE_DIR}/tools/server)
+     target_link_libraries(test-chat PRIVATE server-context)
+diff --git a/tests/test-kv-mask.cpp b/tests/test-kv-mask.cpp
+new file mode 100644
+index 000000000..225df2aa7
+--- /dev/null
++++ b/tests/test-kv-mask.cpp
+@@ -0,0 +1,396 @@
++// The KQ mask of llama_kv_cache against its definition, cell by cell, over random edits of the cache.
++// test-kv-mask bench [n_cells...]: time of one mask fill at the end of a full sequence
++
++#include "llama-graph.h"
++#include "llama-impl.h"
++#include "llama-kv-cache.h"
++#include "llama-model.h"
++
++#include "ggml-cpp.h"
++
++#include <algorithm>
++#include <chrono>
++#include <cmath>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <numeric>
++#include <random>
++#include <string>
++#include <vector>
++
++static void init_model(llama_model & model) {
++    model.hparams = {};
++    model.hparams.n_layer_all = 1;
++    model.hparams.n_embd_head_k_full = 4;
++    model.hparams.n_embd_head_v_full = 4;
++    model.hparams.n_head_arr.fill(1);
++    model.hparams.n_head_kv_arr.fill(1);
++    std::iota(model.hparams.kv_source_impl.begin(), model.hparams.kv_source_impl.end(), 0);
++    model.layers.resize(1);
++}
++
++// one token: its sequences and its position, {t, y, x} for M-RoPE
++struct token_t {
++    std::vector<llama_seq_id> seq_ids;
++    llama_pos                 pos[3];
++};
++
++struct ubatch_t {
++    std::vector<token_t> toks;
++
++    std::vector<llama_token>    token;
++    std::vector<llama_pos>      pos;
++    std::vector<int32_t>        n_seq_id;
++    std::vector<llama_seq_id *> seq_id;
++    std::vector<llama_seq_id>   seq_id_unq;
++
++    llama_ubatch ub = {};
++
++    // n_seqs > 1: equal runs of one sequence each, as a cache with several streams takes them
++    ubatch_t(std::vector<token_t> toks_in, uint32_t n_pos, uint32_t n_seqs) : toks(std::move(toks_in)) {
++        const size_t n = toks.size();
++        token.assign(n, 1);
++        pos.resize(n*n_pos);
++        for (size_t i = 0; i < n; ++i) {
++            for (uint32_t k = 0; k < n_pos; ++k) {
++                pos[k*n + i] = k < 3 ? toks[i].pos[k] : 0;
++            }
++            n_seq_id.push_back(toks[i].seq_ids.size());
++            seq_id.push_back(toks[i].seq_ids.data());
++            for (const llama_seq_id s : toks[i].seq_ids) {
++                if (std::find(seq_id_unq.begin(), seq_id_unq.end(), s) == seq_id_unq.end()) {
++                    seq_id_unq.push_back(s);
++                }
++            }
++        }
++        ub.b_equal_seqs = n_seqs > 1;
++        ub.n_tokens     = n;
++        ub.n_seqs       = n_seqs;
++        ub.n_seq_tokens = n/n_seqs;
++        ub.n_seqs_unq   = seq_id_unq.size();
++        ub.n_pos        = n_pos;
++        ub.token        = token.data();
++        ub.pos          = pos.data();
++        ub.n_seq_id     = n_seq_id.data();
++        ub.seq_id       = seq_id.data();
++        ub.seq_id_unq   = seq_id_unq.data();
++    }
++};
++
++struct mask_tensors {
++    ggml_context_ptr        ctx;
++    ggml_backend_buffer_ptr buf;
++    llm_attn_mask           mask;
++
++    mask_tensors(ggml_type type, int64_t n_cols, int64_t n_tokens, int64_t n_stream, int64_t n_slices) {
++        ctx.reset(ggml_init({ 4*ggml_tensor_overhead(), nullptr, true }));
++        mask.raw = ggml_new_tensor_4d(ctx.get(), type, n_cols, n_tokens/n_stream, 1, n_stream);
++        if (n_slices > 0) {
++            mask.rows = ggml_new_tensor_2d(ctx.get(), GGML_TYPE_I32, n_cols, n_slices);
++        }
++        buf.reset(ggml_backend_alloc_ctx_tensors_from_buft(ctx.get(), ggml_backend_cpu_buffer_type()));
++        std::memset(ggml_backend_buffer_get_base(buf.get()), 0xa5, ggml_backend_buffer_get_size(buf.get()));
++    }
++};
++
++struct config {
++    const char *          name;
++    uint32_t              kv_size;
++    uint32_t              n_seq_max = 1;
++    bool                  unified   = true;
++    uint32_t              n_swa     = 0;
++    llama_swa_type        swa_type  = LLAMA_SWA_TYPE_NONE;
++    uint32_t              n_pos     = 1;
++    bool                  causal    = true;
++    bool                  alibi     = false;
++    bool                  rows      = false;
++    bool                  block_uniform   = false;
++    llama_non_causal_type non_causal_type = LLAMA_NON_CAUSAL_TYPE_ALL;
++};
++
++// the definition of the mask: what token i sees of the cell in column c
++template<typename T>
++static T mask_value(const config & cfg, const llama_kv_cache & kv, const llama_ubatch & ub, const int32_t * rows, uint32_t i, int64_t c) {
++    const T drop = llama_cast<T>(-INFINITY);
++
++    const llama_seq_id seq = ub.seq_id[i][0];
++    const auto & cells = kv.get_cells(seq);
++
++    const int32_t j = rows ? rows[c] : (int32_t) c;
++    if (j < 0 || cells.is_empty(j) || !cells.seq_has(j, seq)) {
++        return drop;
++    }
++
++    llama_pos pos_min = INT32_MAX;
++    uint32_t  first   = ub.n_tokens;
++    for (uint32_t k = 0; k < ub.n_tokens; ++k) {
++        if (ub.seq_id[k][0] == seq) {
++            pos_min = std::min(pos_min, ub.pos[k]);
++            first   = std::min(first, k);
++        }
++    }
++
++    const uint32_t  q  = cfg.block_uniform ? first : i;
++    const llama_pos p0 = cells.pos_get(j);
++    const llama_pos p1 = ub.pos[q];
++
++    if (cfg.causal) {
++        if (p0 > p1) {
++            return drop;
++        }
++        if (ub.is_pos_2d() && p0 == p1 && cells.ext_get(j).is_2d_gt(ub.pos[q + 2*ub.n_tokens], ub.pos[q + ub.n_tokens])) {
++            return drop;
++        }
++    }
++
++    const bool in_span = !cfg.causal && cfg.non_causal_type == LLAMA_NON_CAUSAL_TYPE_SWA_FULL && p0 >= pos_min;
++    if (!in_span && llama_hparams::is_masked_swa(cfg.n_swa, cfg.swa_type, p0, p1)) {
++        return drop;
++    }
++
++    return llama_cast<T>(cfg.alibi ? (float) -std::abs(p0 - p1) : 0.0f);
++}
++
++template<typename T>
++static void check_mask(const config & cfg, const llama_kv_cache & kv, const llama_ubatch & ub, uint32_t n_kv, ggml_type type) {
++    const int64_t n_slices = cfg.rows ? llama_kv_cache::get_n_kv_slices(ub) : 0;
++    const int64_t n_stream = cfg.rows ? n_slices : cfg.unified ? 1 : ub.n_seqs_unq;
++    const int64_t n_cols   = cfg.rows ? kv.get_n_kv_rows(ub) : n_kv;
++
++    mask_tensors t(type, n_cols, ub.n_tokens, n_stream, n_slices);
++    t.mask.block_uniform = cfg.block_uniform;
++    kv.set_input_attn_mask(t.mask, &ub, cfg.causal);
++
++    const T * data = (const T *) t.mask.raw->data;
++    for (uint32_t i = 0; i < ub.n_tokens; ++i) {
++        const int32_t * rows = cfg.rows ? (const int32_t *) t.mask.rows->data + (i/(ub.n_tokens/n_slices))*n_cols : nullptr;
++        for (int64_t c = 0; c < n_cols; ++c) {
++            const T want = mask_value<T>(cfg, kv, ub, rows, i, c);
++            if (std::memcmp(&want, &data[i*n_cols + c], sizeof(T)) != 0) {
++                fprintf(stderr, "%s: token %u, column %lld of %lld differs\n", cfg.name, i, (long long) c, (long long) n_cols);
++                GGML_ABORT("the mask does not match its definition");
++            }
++        }
++    }
++}
++
++static int test_config(const config & cfg, uint32_t seed) {
++    std::unique_ptr<llama_model> model(llama_model_create(LLM_ARCH_LLAMA, llama_model_default_params()));
++    init_model(*model);
++    model->hparams.use_alibi       = cfg.alibi;
++    model->hparams.non_causal_type = cfg.non_causal_type;
++
++    llama_kv_cache kv(*model, false, model->hparams, GGML_TYPE_F16, GGML_TYPE_F16,
++            false, false, cfg.unified, cfg.kv_size, cfg.n_seq_max, cfg.n_swa, cfg.swa_type, nullptr, nullptr, nullptr, nullptr);
++
++    std::mt19937 rng(seed);
++    auto rnd = [&](int lo, int hi) { return std::uniform_int_distribution<int>(lo, hi)(rng); };
++
++    // the last position of a sequence, or of the tokens that the ubatch adds to it
++    std::vector<llama_pos> last(cfg.n_seq_max);
++
++    auto next_tok = [&](llama_seq_id s, token_t & res, int & n_img) {
++        res.seq_ids = { s };
++        if (n_img > 0) {
++            // an image keeps its position, y and x move
++            --n_img;
++            last[s] = std::max(last[s], 0);
++            res.pos[0] = last[s];
++            res.pos[1] = last[s] + n_img/3;
++            res.pos[2] = last[s] + n_img%3;
++            return;
++        }
++        last[s] += rnd(0, 19) == 0 ? rnd(2, 40) : 1;
++        std::fill(res.pos, res.pos + 3, last[s]);
++    };
++
++    int n_checked = 0;
++    for (int step = 0; step < 300; ++step) {
++        const llama_seq_id s = rnd(0, cfg.n_seq_max - 1);
++
++        switch (rnd(0, 11)) {
++            case 0: kv.seq_rm(s, std::max(0, kv.seq_pos_max(s) - rnd(0, 6)), -1); break;
++            case 1: {
++                const llama_pos p0 = rnd(0, std::max(1, (int) kv.seq_pos_max(s)));
++                kv.seq_rm(s, p0, p0 + rnd(1, 50));
++            } break;
++            case 2: {
++                // context shift, the first cells can fall off the front
++                const llama_pos d = rnd(1, 40);
++                if (rnd(0, 1)) {
++                    kv.seq_rm(s, 0, d);
++                }
++                kv.seq_add(s, 0, -1, -d);
++            } break;
++            case 3: {
++                const llama_seq_id dst = rnd(0, cfg.n_seq_max - 1);
++                if (cfg.unified && dst != s) {
++                    kv.seq_rm(dst, -1, -1);
++                    kv.seq_cp(s, dst, -1, -1);
++                }
++            } break;
++            case 4:
++                if (rnd(0, 9) == 0) {
++                    kv.seq_keep(s);
++                } else if (rnd(0, 9) == 0) {
++                    kv.seq_div(s, 0, -1, 2);
++                }
++                break;
++            default: break;
++        }
++
++        for (uint32_t i = 0; i < cfg.n_seq_max; ++i) {
++            last[i] = kv.seq_pos_max(i);
++        }
++
++        const uint32_t n_seqs = cfg.unified ? 1 : rnd(1, cfg.n_seq_max);
++        const uint32_t n_tps  = rnd(0, 3) == 0 ? rnd(1, 48) : rnd(1, 4);
++
++        std::vector<token_t> toks;
++        for (uint32_t r = 0; r < n_seqs; ++r) {
++            int n_img = cfg.n_pos > 1 && rnd(0, 3) == 0 ? rnd(2, 12) : 0;
++            for (uint32_t i = 0; i < n_tps; ++i) {
++                // interleaved sequences and tokens of two sequences need a unified cache
++                const llama_seq_id seq = cfg.unified ? (n_img > 0 || rnd(0, 2) ? s : rnd(0, cfg.n_seq_max - 1)) : (s + r) % cfg.n_seq_max;
++                token_t tok;
++                next_tok(seq, tok, n_img);
++                const llama_seq_id seq2 = (seq + 1) % cfg.n_seq_max;
++                if (cfg.unified && seq2 != seq && last[seq2] < tok.pos[0] && rnd(0, 9) == 0) {
++                    tok.seq_ids.push_back(seq2);
++                    last[seq2] = tok.pos[0];
++                }
++                toks.push_back(tok);
++            }
++        }
++
++        ubatch_t ubatch(std::move(toks), cfg.n_pos, n_seqs);
++
++        const auto sinfo = kv.find_slot(ubatch.ub, false);
++        if (sinfo.empty()) {
++            kv.seq_rm(s, rnd(0, 1) ? 0 : std::max(0, kv.seq_pos_max(s)/2), -1);
++            continue;
++        }
++        kv.apply_ubatch(sinfo, ubatch.ub);
++
++        check_mask<ggml_fp16_t>(cfg, kv, ubatch.ub, kv.get_n_kv(sinfo), GGML_TYPE_F16);
++        if (!cfg.rows) {
++            check_mask<float>(cfg, kv, ubatch.ub, kv.get_n_kv(sinfo), GGML_TYPE_F32);
++        }
++        ++n_checked;
++    }
++
++    return n_checked;
++}
++
++static int64_t time_ns() {
++    return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
++}
++
++// a decode on the CPU leaves nothing of the cache state in the CPU caches
++static void evict() {
++    static std::vector<int64_t> buf(16*1024*1024, 1);
++    static volatile int64_t sink;
++    sink = std::accumulate(buf.begin(), buf.end(), int64_t(0));
++    (void) sink;
++}
++
++static double median_us(std::vector<int64_t> & ns) {
++    std::sort(ns.begin(), ns.end());
++    return ns[ns.size()/2]/1000.0;
++}
++
++static void bench(uint32_t n_cells) {
++    std::unique_ptr<llama_model> model(llama_model_create(LLM_ARCH_LLAMA, llama_model_default_params()));
++    init_model(*model);
++
++    llama_kv_cache kv(*model, false, model->hparams, GGML_TYPE_F16, GGML_TYPE_F16,
++            false, false, true, n_cells + 1024, 1, 0, LLAMA_SWA_TYPE_NONE, nullptr, nullptr, nullptr, nullptr);
++
++    auto add = [&](uint32_t n) {
++        std::vector<token_t> toks;
++        for (uint32_t i = 0; i < n; ++i) {
++            const llama_pos p = kv.seq_pos_max(0) + 1 + i;
++            toks.push_back({ { 0 }, { p, p, p } });
++        }
++        ubatch_t res(std::move(toks), 1, 1);
++        const auto sinfo = kv.find_slot(res.ub, false);
++        GGML_ASSERT(!sinfo.empty());
++        kv.apply_ubatch(sinfo, res.ub);
++        return res;
++    };
++
++    while (kv.get_cells(0).get_used() + 512 < n_cells) {
++        add(512);
++    }
++
++    for (const uint32_t n_tokens : { 1, 4, 512 }) {
++        const auto ubatch = add(n_tokens);
++        const uint32_t n_kv = GGML_PAD(kv.get_cells(0).used_max_p1(), 256);
++        mask_tensors t(GGML_TYPE_F16, n_kv, n_tokens, 1, 0);
++
++        std::vector<int64_t> ns[2];
++        for (int r = 0; r < 42; ++r) {
++            const bool cold = r % 2;
++            if (cold) {
++                evict();
++            } else {
++                kv.set_input_attn_mask(t.mask, &ubatch.ub, true);
++            }
++            const int64_t t0 = time_ns();
++            kv.set_input_attn_mask(t.mask, &ubatch.ub, true);
++            ns[cold].push_back(time_ns() - t0);
++        }
++        printf("mask: n_kv = %6u, n_tokens = %3u, median us: warm %8.1f, cold %8.1f\n", n_kv, n_tokens, median_us(ns[0]), median_us(ns[1]));
++        kv.seq_rm(0, ubatch.ub.pos[0], -1);
++    }
++}
++
++int main(int argc, char ** argv) {
++    llama_backend_init();
++    llama_log_set([](ggml_log_level, const char *, void *) {}, nullptr);
++
++    if (argc > 1 && std::string(argv[1]) == "bench") {
++        for (int i = 2; i < argc; ++i) {
++            bench(std::atoi(argv[i]));
++        }
++        llama_backend_free();
++        return 0;
++    }
++
++    std::vector<config> cfgs(17);
++    cfgs[ 0] = { "one sequence",            1000 };
++    cfgs[ 1] = { "one sequence, small",       70 };
++    cfgs[ 2] = { "M-RoPE",                   700, 1, true,   0, LLAMA_SWA_TYPE_NONE,      4 };
++    cfgs[ 3] = { "unified",                  900, 4 };
++    cfgs[ 4] = { "unified, M-RoPE",          900, 3, true,   0, LLAMA_SWA_TYPE_NONE,      4 };
++    cfgs[ 5] = { "streams",                  600, 3, false };
++    cfgs[ 6] = { "streams, M-RoPE",          600, 3, false,  0, LLAMA_SWA_TYPE_NONE,      4 };
++    cfgs[ 7] = { "SWA",                      300, 1, true,  64, LLAMA_SWA_TYPE_STANDARD };
++    cfgs[ 8] = { "SWA, unified, M-RoPE",     500, 3, true,  40, LLAMA_SWA_TYPE_STANDARD,  4 };
++    cfgs[ 9] = { "SWA chunked",              300, 2, true,  48, LLAMA_SWA_TYPE_CHUNKED };
++    cfgs[10] = { "SWA symmetric",            300, 2, true,  50, LLAMA_SWA_TYPE_SYMMETRIC, 1, false };
++    cfgs[11] = { "non-causal",               500, 2, true,   0, LLAMA_SWA_TYPE_NONE,      1, false };
++    cfgs[12] = { "non-causal, SWA full",     500, 2, true,  32, LLAMA_SWA_TYPE_STANDARD,  1, false };
++    cfgs[12].non_causal_type = LLAMA_NON_CAUSAL_TYPE_SWA_FULL;
++    cfgs[13] = { "alibi",                    400, 2 };
++    cfgs[13].alibi = true;
++    cfgs[14] = { "kv_rows",                  600, 3 };
++    cfgs[14].rows = true;
++    cfgs[15] = { "block uniform",            600, 2 };
++    cfgs[15].block_uniform = true;
++    cfgs[16] = { "block uniform, streams",   600, 2, false };
++    cfgs[16].block_uniform = true;
++
++    for (const auto & cfg : cfgs) {
++        int n = 0;
++        for (uint32_t seed = 1; seed <= 8; ++seed) {
++            n += test_config(cfg, seed);
++        }
++        printf("%-24s %5d masks OK\n", cfg.name, n);
++        GGML_ASSERT(n > 1000);
++    }
++
++    llama_backend_free();
++    return 0;
++}

@@ -1,0 +1,36 @@
+From 110e9ab7ca302fe1d7a687b236bd500cafafdaf7 Mon Sep 17 00:00:00 2001
+From: Vortiago <atle@havso.net>
+Date: Wed, 23 Dec 2026 04:24:37 +0100
+Subject: [PATCH] tests: rejected drafts with work beside and behind the host
+ experts
+
+--host-gate also decodes with drafts and rejects them, as the draft contexts do,
+and compares the logits with the CPU.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01NqzAHK84KvA1sCn6cW48Vk
+---
+ tests/test-llama-archs.cpp | 10 +++++++---
+ 1 file changed, 7 insertions(+), 3 deletions(-)
+
+diff --git a/tests/test-llama-archs.cpp b/tests/test-llama-archs.cpp
+index dcbc1f4f8..9da9ec329 100644
+--- a/tests/test-llama-archs.cpp
++++ b/tests/test-llama-archs.cpp
+@@ -1927,9 +1927,13 @@ static int test_host_gate(const std::string & arch_filter, const size_t seed, co
+         }
+         const double err  = nmse(logits_cpu, logits_dev);
+         const bool   same = logits_ref == logits_dev;
+-        const bool   ok   = same && err <= 1e-4 && missing.empty() && st.n_sync_closed == 0;
+-        LOG("%-20s %4d gated splits, %3d weights beside the experts, %s, NMSE to the CPU %.2e: %s%s%s\n", llama_arch_name(arch), st.n_gated,
+-            (int) st.beside_host.size(), same ? "same bits" : "DIFFERENT", err, ok ? "OK" : "FAIL", missing.empty() ? "" : ", not beside the experts:", missing.c_str());
++        const int    n_gated = st.n_gated;
++        // the verify batches of a draft and its rejections
++        const bool   drafts   = arch == LLM_ARCH_QWEN4EXP || arch == LLM_ARCH_GLM5_NEXT || arch == LLM_ARCH_NEMOCHONK;
++        const double err_back = drafts ? check_draft_rollback(model.get(), tokens, logits_cpu, 3) : 0.0;
++        const bool   ok   = same && err <= 1e-4 && err_back <= 1e-4 && missing.empty() && st.n_sync_closed == 0;
++        LOG("%-20s %4d gated splits, %3d weights beside the experts, %s, NMSE to the CPU %.2e, after rejected drafts %.2e: %s%s%s\n", llama_arch_name(arch), n_gated,
++            (int) st.beside_host.size(), same ? "same bits" : "DIFFERENT", err, err_back, ok ? "OK" : "FAIL", missing.empty() ? "" : ", not beside the experts:", missing.c_str());
+         n_tests++;
+         n_failed += !ok;
+     }

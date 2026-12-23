@@ -1,0 +1,525 @@
+From aa6b233d521557401d072d567e45557151830076 Mon Sep 17 00:00:00 2001
+From: BaderA <5386045+BaderA@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 00:26:53 +0100
+Subject: [PATCH] llama : overlap file reads and uploads when a sequence state
+ is restored (#34166)
+
+Upstream PR 34166. The restore of a slot from a file read each tensor into
+pageable memory and then waited for its upload. It now reads the next MiB
+while the last one uploads, from four page-locked buffers and a stream of
+its own.
+
+test-state-upload restores into a fake GPU device whose copies run as late
+as a stream allows, and compares the state and the logits bit for bit.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01NqzAHK84KvA1sCn6cW48Vk
+---
+ src/llama-context.cpp       | 106 ++++++++++++++++-
+ tests/CMakeLists.txt        |   4 +
+ tests/fake-async-device.h   | 222 ++++++++++++++++++++++++++++++++++++
+ tests/test-state-upload.cpp | 118 +++++++++++++++++++
+ 4 files changed, 447 insertions(+), 3 deletions(-)
+ create mode 100644 tests/fake-async-device.h
+ create mode 100644 tests/test-state-upload.cpp
+
+diff --git a/src/llama-context.cpp b/src/llama-context.cpp
+index 5b9dbe7f2..94a12eff0 100644
+--- a/src/llama-context.cpp
++++ b/src/llama-context.cpp
+@@ -3863,15 +3863,47 @@ class llama_io_read_file : public llama_io_read_i {
+ public:
+     llama_io_read_file(llama_file * f) : file(f) {}
+ 
++    ~llama_io_read_file() {
++        for (auto * event : events) {
++            ggml_backend_event_synchronize(event);
++            ggml_backend_event_free(event);
++        }
++        for (auto * buf : host_buffers) {
++            ggml_backend_buffer_free(buf);
++        }
++        if (upload_backend) {
++            ggml_backend_free(upload_backend);
++        }
++    }
++
+     void read(void * dst, size_t size) override {
+         file->read_raw(dst, size);
+         size_read += size;
+     }
+ 
+     void read_tensor(ggml_tensor * tensor, size_t offset, size_t size) override {
+-        temp_buffer.resize(size);
+-        read(temp_buffer.data(), size);
+-        ggml_backend_tensor_set(tensor, temp_buffer.data(), offset, size);
++        if (!init_upload(tensor)) {
++            temp_buffer.resize(size);
++            read(temp_buffer.data(), size);
++            ggml_backend_tensor_set(tensor, temp_buffer.data(), offset, size);
++            return;
++        }
++
++        // same scheme as the model loader: the next chunk is read from the file while the previous one uploads
++        for (size_t done = 0; done < size; ) {
++            const size_t n = std::min(buffer_size, size - done);
++
++            ggml_backend_event_synchronize(events[buffer_idx]);
++            read(host_ptrs[buffer_idx], n);
++            ggml_backend_tensor_set_async(upload_backend, tensor, host_ptrs[buffer_idx], offset + done, n);
++            ggml_backend_event_record(events[buffer_idx], upload_backend);
++
++            done += n;
++            buffer_idx = (buffer_idx + 1) % n_buffers;
++        }
++
++        // the caller may change the tensor once this returns (e.g. clearing the cells of a failed restore)
++        ggml_backend_synchronize(upload_backend);
+     }
+ 
+     size_t n_bytes() override {
+@@ -3879,9 +3911,77 @@ public:
+     }
+ 
+ private:
++    // returns true if `tensor` can be uploaded asynchronously from pinned memory
++    bool init_upload(const ggml_tensor * tensor) {
++        if (!tensor->buffer) {
++            return false;
++        }
++
++        auto * buft = ggml_backend_buffer_get_type(tensor->buffer);
++        auto * dev  = ggml_backend_buft_get_device(buft);
++        if (!dev || buft != ggml_backend_dev_buffer_type(dev)) {
++            return false;
++        }
++
++        if (upload_backend) {
++            return dev == ggml_backend_get_device(upload_backend);
++        }
++        if (upload_failed) {
++            return false;
++        }
++        upload_failed = true;
++
++        ggml_backend_dev_props props;
++        ggml_backend_dev_get_props(dev, &props);
++        if (!props.caps.async || !props.caps.host_buffer || !props.caps.events) {
++            return false;
++        }
++
++        auto * host_buft = ggml_backend_dev_host_buffer_type(dev);
++        if (!host_buft) {
++            return false;
++        }
++
++        for (size_t i = 0; i < n_buffers; ++i) {
++            auto * buf = ggml_backend_buft_alloc_buffer(host_buft, buffer_size);
++            if (!buf) {
++                return false;
++            }
++            host_buffers.push_back(buf);
++            host_ptrs.push_back(ggml_backend_buffer_get_base(buf));
++
++            auto * event = ggml_backend_event_new(dev);
++            if (!event) {
++                return false;
++            }
++            events.push_back(event);
++        }
++
++        upload_backend = ggml_backend_dev_init(dev, nullptr);
++        if (!upload_backend) {
++            return false;
++        }
++
++        LLAMA_LOG_DEBUG("%s: using async uploads for device %s\n", __func__, ggml_backend_dev_name(dev));
++
++        upload_failed = false;
++        return true;
++    }
++
+     llama_file * file;
+     size_t size_read = 0;
+     std::vector<uint8_t> temp_buffer;
++
++    // async upload state, created on the first tensor that supports it
++    static constexpr size_t n_buffers   = 4;
++    static constexpr size_t buffer_size = 1024 * 1024;
++
++    ggml_backend_t upload_backend = nullptr;
++    bool upload_failed = false;
++    size_t buffer_idx = 0;
++    std::vector<ggml_backend_buffer_t> host_buffers;
++    std::vector<ggml_backend_event_t> events;
++    std::vector<void *> host_ptrs;
+ };
+ 
+ class llama_io_write_device : public llama_io_write_i {
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+index 013f425a7..ecdb0be17 100644
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -465,6 +465,10 @@ if (NOT LLAMA_USE_SYSTEM_GGML)
+ 
+     # Needs non-public ggml-backend-impl.h
+     llama_build_and_test(test-backend-sched-gate.cpp  LABEL "behavior backend"  LINK ggml)
++    llama_build(test-state-upload.cpp)
++    llama_test(test-state-upload  LABEL "behavior backend"
++        ARGS "${MODEL_DIR}/llama-dense.gguf" "${MODEL_DIR}/qwen35-dense.gguf")
++    set_tests_properties(test-state-upload PROPERTIES FIXTURES_REQUIRED generate-models)
+ endif()
+ 
+ llama_build_and_test(test-backend-sched-host.cpp)
+diff --git a/tests/fake-async-device.h b/tests/fake-async-device.h
+new file mode 100644
+index 000000000..7c0df74ea
+--- /dev/null
++++ b/tests/fake-async-device.h
+@@ -0,0 +1,222 @@
++// A GPU device without a card: its buffers are host memory that it reports as not host, its host buffer type stands for
++// page-locked memory and is counted, and its graphs run on the CPU backend.
++//
++// Each backend is a stream. Work queued in it runs only when something waits for it, the latest moment a real stream
++// allows, so a missing wait gives wrong data.
++#pragma once
++
++#include "ggml.h"
++#include "ggml-backend.h"
++#include "ggml-cpu.h"
++#include "../ggml/src/ggml-backend-impl.h"
++
++#include <cstdint>
++#include <cstdlib>
++#include <cstring>
++#include <deque>
++#include <functional>
++#include <map>
++
++struct fake_device_stats {
++    size_t n_host_alloc   = 0; // allocations in the host buffer type so far
++    size_t n_async        = 0; // uploads from the host buffer type through a stream
++    size_t async_bytes    = 0;
++    size_t sync_bytes     = 0; // blocking uploads and downloads
++    size_t pageable_bytes = 0; // the part of them that is not from or to the host buffer type
++
++    std::map<uintptr_t, size_t> host; // live blocks of the host buffer type
++
++    size_t host_held() const {
++        size_t res = 0;
++        for (const auto & [ptr, size] : host) {
++            res += size;
++        }
++        return res;
++    }
++
++    bool is_host_block(const void * ptr, size_t size) const {
++        auto it = host.upper_bound((uintptr_t) ptr);
++        if (it == host.begin()) {
++            return false;
++        }
++        --it;
++        return (uintptr_t) ptr + size <= it->first + it->second;
++    }
++
++    void count_sync(const void * ptr, size_t size) {
++        sync_bytes     += size;
++        pageable_bytes += is_host_block(ptr, size) ? 0 : size;
++    }
++};
++
++inline fake_device_stats & fake_stats() {
++    static fake_device_stats stats;
++    return stats;
++}
++
++struct fake_stream {
++    ggml_backend_t cpu = nullptr;
++
++    std::deque<std::function<void()>> queue;
++    uint64_t n_queued = 0;
++    uint64_t n_done   = 0;
++
++    void push(std::function<void()> f) {
++        queue.push_back(std::move(f));
++        n_queued++;
++    }
++    void wait(uint64_t n) {
++        for (; n_done < n; ++n_done) {
++            queue.front()();
++            queue.pop_front();
++        }
++    }
++};
++
++struct fake_event {
++    fake_stream * stream = nullptr;
++    uint64_t      n      = 0;
++};
++
++inline ggml_backend_dev_t fake_async_device();
++
++inline bool         fake_buft_is_not_host(ggml_backend_buffer_type_t) { return false; }
++inline bool         fake_buft_is_host    (ggml_backend_buffer_type_t) { return true; }
++inline const char * fake_buft_name       (ggml_backend_buffer_type_t buft) { return buft->iface.is_host == fake_buft_is_host ? "FAKE_Host" : "FAKE"; }
++inline size_t       fake_buft_align      (ggml_backend_buffer_type_t) { return 64; }
++
++inline ggml_backend_buffer_t fake_buft_alloc(ggml_backend_buffer_type_t buft, size_t size) {
++    ggml_backend_buffer_i iface = {};
++    iface.free_buffer = [](ggml_backend_buffer_t buffer) {
++        fake_stats().host.erase((uintptr_t) buffer->context);
++        free(buffer->context);
++    };
++    iface.get_base      = [](ggml_backend_buffer_t buffer) { return buffer->context; };
++    iface.memset_tensor = [](ggml_backend_buffer_t, ggml_tensor * t, uint8_t value, size_t offset, size_t n) { memset((char *) t->data + offset, value, n); };
++    iface.set_tensor    = [](ggml_backend_buffer_t, ggml_tensor * t, const void * data, size_t offset, size_t n) {
++        fake_stats().count_sync(data, n);
++        memcpy((char *) t->data + offset, data, n);
++    };
++    iface.get_tensor    = [](ggml_backend_buffer_t, const ggml_tensor * t, void * data, size_t offset, size_t n) {
++        fake_stats().count_sync(data, n);
++        memcpy(data, (const char *) t->data + offset, n);
++    };
++    iface.clear         = [](ggml_backend_buffer_t buffer, uint8_t value) { memset(buffer->context, value, buffer->size); };
++
++    void * ptr = aligned_alloc(64, GGML_PAD(size, 64) + 64);
++    GGML_ASSERT(ptr);
++    if (buft->iface.is_host == fake_buft_is_host) {
++        fake_stats().n_host_alloc++;
++        fake_stats().host[(uintptr_t) ptr] = size;
++    }
++    return ggml_backend_buffer_init(buft, iface, ptr, size);
++}
++
++inline ggml_backend_buffer_type_t fake_device_buft() {
++    static ggml_backend_buffer_type buft = {
++        { fake_buft_name, fake_buft_alloc, nullptr, fake_buft_align, nullptr, nullptr, nullptr, fake_buft_is_not_host }, fake_async_device(), nullptr };
++    return &buft;
++}
++
++inline ggml_backend_buffer_type_t fake_host_buft() {
++    static ggml_backend_buffer_type buft = {
++        { fake_buft_name, fake_buft_alloc, nullptr, fake_buft_align, nullptr, nullptr, nullptr, fake_buft_is_host }, fake_async_device(), nullptr };
++    return &buft;
++}
++
++inline fake_stream & fake_get_stream(ggml_backend_t backend) {
++    return *(fake_stream *) backend->context;
++}
++
++inline ggml_backend_t fake_backend_init(ggml_backend_dev_t dev, const char *) {
++    ggml_backend_i iface = {};
++    iface.get_name = [](ggml_backend_t) { return "FAKE"; };
++    iface.free     = [](ggml_backend_t backend) {
++        auto & stream = fake_get_stream(backend);
++        stream.wait(stream.n_queued);
++        ggml_backend_free(stream.cpu);
++        delete &stream;
++        delete backend;
++    };
++    iface.set_tensor_async = [](ggml_backend_t backend, ggml_tensor * t, const void * data, size_t offset, size_t size) {
++        if (fake_stats().is_host_block(data, size)) {
++            fake_stats().n_async++;
++            fake_stats().async_bytes += size;
++        }
++        fake_get_stream(backend).push([=]() { memcpy((char *) t->data + offset, data, size); });
++    };
++    iface.get_tensor_async = [](ggml_backend_t backend, const ggml_tensor * t, void * data, size_t offset, size_t size) {
++        fake_get_stream(backend).push([=]() { memcpy(data, (const char *) t->data + offset, size); });
++    };
++    iface.synchronize = [](ggml_backend_t backend) {
++        fake_get_stream(backend).wait(fake_get_stream(backend).n_queued);
++    };
++    iface.graph_compute = [](ggml_backend_t backend, ggml_cgraph * cgraph) {
++        auto & stream = fake_get_stream(backend);
++        stream.wait(stream.n_queued);
++        return ggml_backend_graph_compute(stream.cpu, cgraph);
++    };
++    iface.event_record = [](ggml_backend_t backend, ggml_backend_event_t event) {
++        auto & stream = fake_get_stream(backend);
++        *(fake_event *) event->context = { &stream, stream.n_queued };
++    };
++    iface.event_wait = [](ggml_backend_t, ggml_backend_event_t event) {
++        ggml_backend_event_synchronize(event);
++    };
++
++    static ggml_guid guid = { 0xfa, 0x4e, 0xa5, 0x01 };
++
++    auto * stream = new fake_stream;
++    stream->cpu = ggml_backend_cpu_init();
++    return new ggml_backend { &guid, iface, dev, stream };
++}
++
++inline ggml_backend_dev_t fake_async_device() {
++    static ggml_backend_reg reg = {
++        GGML_BACKEND_API_VERSION,
++        {
++            [](ggml_backend_reg_t) { return "FAKE"; },
++            [](ggml_backend_reg_t) { return (size_t) 1; },
++            [](ggml_backend_reg_t, size_t) { return fake_async_device(); },
++            nullptr,
++        },
++        nullptr,
++    };
++    static ggml_backend_device dev = [] {
++        ggml_backend_device_i iface = {};
++        iface.get_name        = [](ggml_backend_dev_t) { return "FAKE0"; };
++        iface.get_description = [](ggml_backend_dev_t) { return "fake GPU on the CPU"; };
++        iface.get_memory      = [](ggml_backend_dev_t, size_t * free, size_t * total) { *free = *total = (size_t) 16 << 30; };
++        iface.get_type        = [](ggml_backend_dev_t) { return GGML_BACKEND_DEVICE_TYPE_GPU; };
++        iface.get_props       = [](ggml_backend_dev_t dev, ggml_backend_dev_props * props) {
++            *props = {};
++            props->name        = ggml_backend_dev_name(dev);
++            props->description = ggml_backend_dev_description(dev);
++            props->type        = ggml_backend_dev_type(dev);
++            ggml_backend_dev_memory(dev, &props->memory_free, &props->memory_total);
++            props->caps.async       = true;
++            props->caps.host_buffer = true;
++            props->caps.events      = true;
++        };
++        iface.init_backend         = fake_backend_init;
++        iface.get_buffer_type      = [](ggml_backend_dev_t) { return fake_device_buft(); };
++        iface.get_host_buffer_type = [](ggml_backend_dev_t) { return fake_host_buft(); };
++        iface.supports_op          = [](ggml_backend_dev_t, const ggml_tensor * op) {
++            return ggml_backend_dev_supports_op(ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU), op);
++        };
++        iface.supports_buft = [](ggml_backend_dev_t, ggml_backend_buffer_type_t buft) { return buft == fake_device_buft(); };
++        iface.event_new     = [](ggml_backend_dev_t dev) { return new ggml_backend_event { dev, new fake_event }; };
++        iface.event_free    = [](ggml_backend_dev_t, ggml_backend_event_t event) {
++            delete (fake_event *) event->context;
++            delete event;
++        };
++        iface.event_synchronize = [](ggml_backend_dev_t, ggml_backend_event_t event) {
++            auto & ev = *(fake_event *) event->context;
++            if (ev.stream) {
++                ev.stream->wait(ev.n);
++            }
++        };
++        return ggml_backend_device { iface, &reg, nullptr };
++    }();
++    return &dev;
++}
+diff --git a/tests/test-state-upload.cpp b/tests/test-state-upload.cpp
+new file mode 100644
+index 000000000..4b9ac3b23
+--- /dev/null
++++ b/tests/test-state-upload.cpp
+@@ -0,0 +1,118 @@
++// How a sequence state gets back into the memory of a GPU device, and that it is the state that was saved.
++// A fake device stands for the GPU.
++//
++// usage: test-state-upload model.gguf...
++#include "llama-cpp.h"
++#include "fake-async-device.h"
++
++#include <algorithm>
++#include <cstdio>
++#include <string>
++#include <vector>
++
++static constexpr int n_prompt = 5000;
++
++static llama_context_ptr make_ctx(llama_model * model) {
++    auto params = llama_context_default_params();
++    params.n_ctx           = n_prompt + 64;
++    params.n_batch         = 512;
++    params.n_ubatch        = 512;
++    params.n_threads       = 4;
++    params.n_threads_batch = 4;
++    params.type_k          = GGML_TYPE_F32; // the rows of a layer are longer than all the upload buffers together
++    params.type_v          = GGML_TYPE_F32;
++    params.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_ENABLED;
++    return llama_context_ptr{llama_init_from_model(model, params)};
++}
++
++static bool decode(llama_context * ctx, std::vector<llama_token> tokens) {
++    for (size_t i = 0; i < tokens.size(); i += 512) {
++        if (llama_decode(ctx, llama_batch_get_one(tokens.data() + i, std::min<size_t>(512, tokens.size() - i)))) {
++            return false;
++        }
++    }
++    return true;
++}
++
++static std::vector<uint8_t> get_state(llama_context * ctx) {
++    std::vector<uint8_t> res(llama_state_seq_get_size(ctx, 0));
++    res.resize(llama_state_seq_get_data(ctx, res.data(), res.size(), 0));
++    return res;
++}
++
++static bool same_logits(llama_context * a, llama_context * b, llama_token token) {
++    const int n_vocab = llama_vocab_n_tokens(llama_model_get_vocab(llama_get_model(a)));
++    return decode(a, { token }) && decode(b, { token }) &&
++        memcmp(llama_get_logits_ith(a, -1), llama_get_logits_ith(b, -1), n_vocab*sizeof(float)) == 0;
++}
++
++// the restore from a file uploads from page-locked buffers through a stream while it reads on
++static bool test_file(llama_context * src, llama_context * dst, const std::vector<llama_token> & tokens, const std::string & file) {
++    const auto state = get_state(src);
++    llama_state_seq_save_file(src, file.c_str(), 0, tokens.data(), tokens.size());
++
++    const auto before = fake_stats();
++    std::vector<llama_token> tokens_out(tokens.size());
++    size_t n_out = 0;
++    const size_t n_read = llama_state_seq_load_file(dst, file.c_str(), 0, tokens_out.data(), tokens_out.size(), &n_out);
++    const auto after = fake_stats();
++    std::remove(file.c_str());
++
++    const size_t async_bytes = after.async_bytes - before.async_bytes;
++    const size_t sync_bytes  = after.sync_bytes  - before.sync_bytes;
++
++    const bool same = n_read > 0 && tokens_out == tokens && get_state(dst) == state && same_logits(src, dst, tokens[1]);
++    const bool ok   = same && async_bytes > 0 && sync_bytes == 0 && after.host_held() == before.host_held();
++    printf("  file:       state %.2f MiB, %.2f MiB in %zu uploads through a stream, %.2f MiB blocking, %s: %s\n",
++            state.size()/1024.0/1024.0, async_bytes/1024.0/1024.0, after.n_async - before.n_async, sync_bytes/1024.0/1024.0,
++            same ? "same state and logits" : "DIFFERENT", ok ? "OK" : "FAILED");
++    return ok;
++}
++
++static bool test_model(const std::string & path) {
++    printf("%s\n", path.c_str());
++
++    auto mparams = llama_model_default_params();
++    ggml_backend_dev_t devs[] = { fake_async_device(), nullptr };
++    mparams.devices      = devs;
++    mparams.n_gpu_layers = 99;
++    llama_model_ptr model{llama_model_load_from_file(path.c_str(), mparams)};
++    if (!model) {
++        printf("  failed to load\n");
++        return false;
++    }
++    const int n_vocab = llama_vocab_n_tokens(llama_model_get_vocab(model.get()));
++
++    std::vector<llama_token> tokens(n_prompt);
++    for (int i = 0; i < n_prompt; ++i) {
++        tokens[i] = (i*7919 + 13) % n_vocab;
++    }
++
++    auto src = make_ctx(model.get());
++    auto dst = make_ctx(model.get());
++    if (!src || !dst || !decode(src.get(), tokens)) {
++        printf("  failed to decode\n");
++        return false;
++    }
++
++    return test_file(src.get(), dst.get(), tokens, path + ".state");
++}
++
++int main(int argc, char ** argv) {
++    if (argc < 2) {
++        fprintf(stderr, "usage: %s model.gguf...\n", argv[0]);
++        return 1;
++    }
++    llama_log_set([](ggml_log_level level, const char * text, void *) {
++        if (level >= GGML_LOG_LEVEL_WARN) {
++            fputs(text, stderr);
++        }
++    }, nullptr);
++    ggml_backend_device_register(fake_async_device());
++
++    bool ok = true;
++    for (int i = 1; i < argc; ++i) {
++        ok = test_model(argv[i]) && ok;
++    }
++    return ok ? 0 : 1;
++}

@@ -1,4 +1,4 @@
-From 4c14bc10280751e13fb2978e6ef5bab07f6f5fa7 Mon Sep 17 00:00:00 2001
+From dd34eec6f96e3fddb76c7ecd4e1340f697458d08 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Thu, 17 Dec 2026 14:59:00 +0100
 Subject: [PATCH] cuda: GET_ROWS of one index vector run as one launch
@@ -13,14 +13,14 @@ test-backend-ops: GET_ROWS_MULTI cases.
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01NqzAHJXsGE4PcbK3NPrPXL
 ---
- ggml/src/ggml-cuda/fusion.cu   | 39 ++++++++++++++++++++
- ggml/src/ggml-cuda/getrows.cu  | 63 ++++++++++++++++++++++++++++++++
- ggml/src/ggml-cuda/getrows.cuh | 17 +++++++++
- tests/test-backend-ops.cpp     | 67 ++++++++++++++++++++++++++++++++++
- 4 files changed, 186 insertions(+)
+ ggml/src/ggml-cuda/fusion.cu   | 39 ++++++++++++++++++
+ ggml/src/ggml-cuda/getrows.cu  | 63 +++++++++++++++++++++++++++++
+ ggml/src/ggml-cuda/getrows.cuh | 17 ++++++++
+ tests/test-backend-ops.cpp     | 73 ++++++++++++++++++++++++++++++++++
+ 4 files changed, 192 insertions(+)
 
 diff --git a/ggml/src/ggml-cuda/fusion.cu b/ggml/src/ggml-cuda/fusion.cu
-index d02b3d88a..ff9a02e8d 100644
+index beac70a1c..9bafbce2c 100644
 --- a/ggml/src/ggml-cuda/fusion.cu
 +++ b/ggml/src/ggml-cuda/fusion.cu
 @@ -1563,6 +1563,42 @@ static bool ggml_cuda_can_fuse(const struct ggml_cgraph *                cgraph,
@@ -173,10 +173,10 @@ index 1011b1cda..26122a8bc 100644
 +bool ggml_cuda_get_rows_multi_supported(const ggml_tensor * a, const ggml_tensor * b);
 +void ggml_cuda_op_get_rows_multi(ggml_backend_cuda_context & ctx, ggml_tensor * const * dsts, int n);
 diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
-index 6fe4e10b3..ebedc19da 100644
+index fcd741e11..c5f82acf6 100644
 --- a/tests/test-backend-ops.cpp
 +++ b/tests/test-backend-ops.cpp
-@@ -2659,6 +2659,62 @@ struct test_swiglu_clamp : public test_case {
+@@ -2659,6 +2659,67 @@ struct test_swiglu_clamp : public test_case {
  };
  
  // GGML_OP_GET_ROWS
@@ -186,6 +186,7 @@ index 6fe4e10b3..ebedc19da 100644
 +    const std::vector<int> n; // cols of each source
 +    const int m; // rows
 +    const int r; // rows to get
++    const int w; // the rows are w times as wide as the cols to get
 +    std::vector<ggml_tensor *> outs;
 +
 +    std::string op_desc(ggml_tensor * t) override {
@@ -194,15 +195,15 @@ index 6fe4e10b3..ebedc19da 100644
 +    }
 +
 +    std::string vars() override {
-+        return VARS_TO_STR3(n, m, r);
++        return VARS_TO_STR4(n, m, r, w);
 +    }
 +
 +    bool run_whole_graph() override { return true; }
 +    bool perf_repeat_op() override { return false; } // time the whole graph, not the last CONCAT
 +    std::vector<ggml_tensor *> fusion_test_nodes() override { return outs; }
 +
-+    test_get_rows_multi(std::vector<int> n = {6144, 18432, 288}, int m = 4, int r = 1)
-+        : n(std::move(n)), m(m), r(r) {}
++    test_get_rows_multi(std::vector<int> n = {6144, 18432, 288}, int m = 4, int r = 1, int w = 1)
++        : n(std::move(n)), m(m), r(r), w(w) {}
 +
 +    ggml_tensor * build_graph(ggml_context * ctx) override {
 +        ggml_tensor * rows = ggml_new_tensor_1d(ctx, GGML_TYPE_I32, r);
@@ -210,8 +211,11 @@ index 6fe4e10b3..ebedc19da 100644
 +        outs.clear();
 +        ggml_tensor * out = nullptr;
 +        for (size_t k = 0; k < n.size(); ++k) {
-+            ggml_tensor * in = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, n[k], m);
++            ggml_tensor * in = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, n[k]*w, m);
 +            ggml_set_name(in, ("in" + std::to_string(k)).c_str());
++            if (w > 1) {
++                in = ggml_view_2d(ctx, in, n[k], m, in->nb[1], 0);
++            }
 +            ggml_tensor * g = ggml_get_rows(ctx, in, rows);
 +            outs.push_back(g);
 +            ggml_tensor * f = ggml_reshape_1d(ctx, g, ggml_nelements(g));
@@ -223,6 +227,7 @@ index 6fe4e10b3..ebedc19da 100644
 +
 +    void initialize_tensors(ggml_context * ctx) override {
 +        for (ggml_tensor * t = ggml_get_first_tensor(ctx); t != NULL; t = ggml_get_next_tensor(ctx, t)) {
++            if (ggml_is_view_op(t->op)) { continue; }
 +            if (t->type == GGML_TYPE_I32) {
 +                std::vector<int> data(ggml_nelements(t));
 +                for (size_t i = 0; i < data.size(); i++) {
@@ -239,13 +244,14 @@ index 6fe4e10b3..ebedc19da 100644
  struct test_get_rows : public test_case {
      const ggml_type type;
      const int n; // cols
-@@ -14693,6 +14749,14 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+@@ -14734,6 +14795,15 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
          }
      }
  
 +    // several gathers of one index tensor: Bonsai's pending GDN inputs (k, v, gates and betas), and other shapes
 +    for (int r : {1, 2}) {
 +        test_cases.emplace_back(new test_get_rows_multi({6144, 18432, 288}, 4, r));
++        test_cases.emplace_back(new test_get_rows_multi({8192, 24576, 960}, 4, r, 4)); // the first slots of a longer window
 +    }
 +    test_cases.emplace_back(new test_get_rows_multi({256, 130}, 5, 3));
 +    test_cases.emplace_back(new test_get_rows_multi({100, 4, 1000, 64}, 7, 2));
@@ -254,7 +260,7 @@ index 6fe4e10b3..ebedc19da 100644
      for (ggml_type type : {GGML_TYPE_F32, GGML_TYPE_Q4_0}) {
          test_cases.emplace_back(new test_get_rows(type, 300*256,   5,         4,   1,   2, false));
          test_cases.emplace_back(new test_get_rows(type,     256,   80000, 70000,   2,   1, false));
-@@ -19351,6 +19415,9 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
+@@ -19417,6 +19487,9 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
          test_cases.emplace_back(new test_ffn_chain(GGML_TYPE_PTQ1_0, 17408, n, 5120, 4));
      }
  

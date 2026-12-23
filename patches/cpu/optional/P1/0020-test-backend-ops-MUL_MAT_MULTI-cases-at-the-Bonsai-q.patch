@@ -1,4 +1,4 @@
-From d253bd790f967ff8b14d0023817cdc602d7e952b Mon Sep 17 00:00:00 2001
+From ea9f34cce112d97e1f8ec6fbea053130de8308c0 Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Thu, 17 Dec 2026 14:41:16 +0100
 Subject: [PATCH] test-backend-ops: MUL_MAT_MULTI cases at the Bonsai qkv + z
@@ -16,10 +16,10 @@ Claude-Session: https://claude.ai/code/session_01NqzAHJXsGE4PcbK3NPrPXL
  1 file changed, 22 insertions(+), 4 deletions(-)
 
 diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
-index 0894cf1f4..f8e0bf0d7 100644
+index 585d8c29a..285fec001 100644
 --- a/tests/test-backend-ops.cpp
 +++ b/tests/test-backend-ops.cpp
-@@ -8339,11 +8339,12 @@ struct test_mul_mat_multi : public test_case {
+@@ -8354,11 +8354,12 @@ struct test_mul_mat_multi : public test_case {
      const int64_t k;
      const int64_t n;
      const std::vector<int64_t> rows;
@@ -35,7 +35,7 @@ index 0894cf1f4..f8e0bf0d7 100644
      std::string op_desc(ggml_tensor *) override { return "MUL_MAT_MULTI"; }
      bool run_whole_graph() override { return true; }
      double max_nmse_err() override { return 5e-4; }
-@@ -8361,7 +8362,8 @@ struct test_mul_mat_multi : public test_case {
+@@ -8376,7 +8377,8 @@ struct test_mul_mat_multi : public test_case {
          ggml_set_name(x, "x");
          std::vector<ggml_tensor *> outs;
          for (int64_t r : rows) {
@@ -45,7 +45,7 @@ index 0894cf1f4..f8e0bf0d7 100644
          }
          // concat from the back, so the products are the first nodes of the graph, in order
          ggml_tensor * out = outs.back();
-@@ -16866,6 +16868,14 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+@@ -16907,6 +16909,14 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
              test_cases.emplace_back(new test_mul_mat_multi(type, 256, n, { 64, 5 }));
              test_cases.emplace_back(new test_mul_mat_multi(type, 256, n, { 3, 130, 1 }));
              test_cases.emplace_back(new test_mul_mat_multi(type, 1024, n, { 32, 7, 64, 2, 96, 33 }));
@@ -60,7 +60,7 @@ index 0894cf1f4..f8e0bf0d7 100644
          }
      }
  
-@@ -19272,6 +19282,14 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
+@@ -19338,6 +19348,14 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
          test_cases.emplace_back(new test_ffn_chain(GGML_TYPE_PTQ1_0, 17408, n, 5120, 4));
      }
  

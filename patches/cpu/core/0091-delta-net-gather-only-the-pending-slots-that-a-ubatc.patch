@@ -1,0 +1,833 @@
+From 5f1e144ac25b9610390a0654c73acfd4045b1dbb Mon Sep 17 00:00:00 2001
+From: Vortiago <atle@havso.net>
+Date: Wed, 23 Dec 2026 01:20:10 +0100
+Subject: [PATCH] delta-net: gather only the pending slots that a ubatch can
+ replay
+
+The replay rollback copies the pending inputs of the last ubatch before the
+gated delta net op reads them, all n_rs_seq + 1 slots at each step. A longer
+rollback window made every step copy more, also a step with a short draft.
+
+Gather the first slots of the keys and values only: as many as the ubatch has
+tokens, or more if the last ubatch left more pending. Steps of one size keep
+one graph. The gates are gathered with the first betas in one prefix, so that
+the three gathers still share one index vector and CUDA fuses them. For this
+the op takes more gate slots than pending tokens: op param 1 is the slot where
+the betas start, as every backend already reads it.
+
+A 4-token step with a window of 17 slots now copies 4 slots of keys and values
+instead of 17, and all gates.
+
+Tests: test-llama-context draft_copy counts the gathered slots and the reused
+graphs with windows of 4 and 17 slots, draft_depth rolls a 16-token draft back
+by 1 to 16 tokens against a context that never drafted (with a k-pool top-k of
+two pools too). test-llama-archs does the same with accepted drafts for
+qwen4exp, glm5-next, nemochonk and qwen35. test-backend-ops covers the op with
+more gate slots and GET_ROWS of the first columns of wider rows.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01NqzAHK84KvA1sCn6cW48Vk
+---
+ ggml/include/ggml.h                    |   4 +-
+ ggml/src/ggml-backend-meta.cpp         |  10 +-
+ ggml/src/ggml-cpu/ops.cpp              |   5 +-
+ ggml/src/ggml-hexagon/htp-kparams.cpp  |   9 +-
+ ggml/src/ggml.c                        |   5 +-
+ src/llama-graph.cpp                    |  15 +-
+ src/llama-graph.h                      |   2 +-
+ src/llama-memory-recurrent.cpp         |  20 ++
+ src/llama-memory-recurrent.h           |   1 +
+ src/models/delta-net-base.cpp          |  16 +-
+ tests/CMakeLists.txt                   |   1 +
+ tests/llama-context/cases-rs-draft.cpp | 278 +++++++++++++++++++++++++
+ tests/llama-context/test-case.cpp      |   2 +-
+ tests/llama-context/test-case.h        |   1 +
+ tests/test-backend-ops.cpp             |  21 +-
+ tests/test-llama-archs.cpp             |  74 ++++---
+ 16 files changed, 408 insertions(+), 56 deletions(-)
+ create mode 100644 tests/llama-context/cases-rs-draft.cpp
+
+diff --git a/ggml/include/ggml.h b/ggml/include/ggml.h
+index 9a824d401..0e9c84117 100644
+--- a/ggml/include/ggml.h
++++ b/ggml/include/ggml.h
+@@ -2500,10 +2500,10 @@ extern "C" {
+     // previous ubatch, so that a rollback only drops pending tokens instead of restoring a snapshot
+     //   pend_k  : [S_k, H_k, n_pend, n_seqs]
+     //   pend_v  : [S_v, H_v, n_pend, n_seqs]
+-    //   pend_gb : [g0, H_v, 2*n_pend, n_seqs], the gates of the n_pend tokens, then their betas (in element 0)
++    //   pend_gb : [g0, H_v, n_gate + n_pend, n_seqs], n_gate >= n_pend slots of gates, then the betas (in element 0)
+     //   n_rep   : I32 [n_seqs], number of pending tokens to replay (<= n_pend)
+     // the state output is the state after the replay if keep is true, else the final state.
+-    // op param 1 is n_pend (0 without replay): backends that do not implement the replay reject the op when it is set
++    // op param 1 is n_gate (0 without replay): backends that do not implement the replay reject the op when it is set
+     GGML_API struct ggml_tensor * ggml_gated_delta_net_ext(
+             struct ggml_context * ctx,
+             struct ggml_tensor  * q,
+diff --git a/ggml/src/ggml-backend-meta.cpp b/ggml/src/ggml-backend-meta.cpp
+index 33fadb1ae..62b73e1a5 100644
+--- a/ggml/src/ggml-backend-meta.cpp
++++ b/ggml/src/ggml-backend-meta.cpp
+@@ -727,7 +727,15 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
+                 }
+             }
+             if (all_strides_the_same) {
+-                return src_ss[0];
++                ggml_backend_meta_split_state ret = src_ss[0];
++                if (axis >= 0 && axis < GGML_MAX_DIMS && ret.n_segments == 1 && ret.nr[0] > 1) {
++                    // a shorter view of a repeated pattern has fewer repeats
++                    const int64_t ne_rep = tensor->src[0]->ne[axis]/ret.nr[0];
++                    if (tensor->ne[axis] % ne_rep == 0) {
++                        ret.nr[0] = tensor->ne[axis]/ne_rep;
++                    }
++                }
++                return ret;
+             }
+         }
+         if (ggml_is_contiguous(tensor) && ggml_is_contiguous(tensor->src[0])) {
+diff --git a/ggml/src/ggml-cpu/ops.cpp b/ggml/src/ggml-cpu/ops.cpp
+index 72735f05d..1f601a711 100644
+--- a/ggml/src/ggml-cpu/ops.cpp
++++ b/ggml/src/ggml-cpu/ops.cpp
+@@ -11962,7 +11962,8 @@ static void ggml_compute_forward_gated_delta_net_one_chunk(
+     const ggml_tensor * src_pv    = dst->src[7];
+     const ggml_tensor * src_pgb   = dst->src[8];
+     const ggml_tensor * src_n_rep = dst->src[9];
+-    const int64_t n_pend = src_pk ? ggml_get_op_params_i32(dst, 1) : 0;
++    const int64_t n_pend = src_pk ? src_pk->ne[2] : 0;
++    const int64_t n_gate = src_pk ? ggml_get_op_params_i32(dst, 1) : 0; // the betas follow the gates
+     const bool    keep   = src_pk && ggml_get_op_params_i32(dst, 2) != 0;
+ 
+     // q, k and v rows that are not F32 are converted to F32 rows in the work buffer
+@@ -12029,7 +12030,7 @@ static void ggml_compute_forward_gated_delta_net_one_chunk(
+                 const float * k_d    = (const float *) (pk  + t*src_pk->nb[2]);
+                 const float * v_d    = (const float *) (pv  + t*src_pv->nb[2]);
+                 const float * g_d    = (const float *) (pgb + t*src_pgb->nb[2]);
+-                const float beta_val = *(const float *) (pgb + (n_pend + t)*src_pgb->nb[2]);
++                const float beta_val = *(const float *) (pgb + (n_gate + t)*src_pgb->nb[2]);
+ 
+                 if (kda) {
+                     for (int64_t i = 0; i < S_v; ++i) {
+diff --git a/ggml/src/ggml-hexagon/htp-kparams.cpp b/ggml/src/ggml-hexagon/htp-kparams.cpp
+index 752e30d44..6c52314eb 100644
+--- a/ggml/src/ggml-hexagon/htp-kparams.cpp
++++ b/ggml/src/ggml-hexagon/htp-kparams.cpp
+@@ -629,14 +629,15 @@ static bool htp_kparams_solve_gated_delta_net(
+         return false;
+     }
+     if (replay) {
+-        const int64_t n_pend = ggml_get_op_params_i32(op, 1);
++        const int64_t n_pend = pend_k->ne[2];
++        const int64_t n_gate = ggml_get_op_params_i32(op, 1);
+ 
+-        if (K != 1 || n_pend < 0 || pend_k->type != GGML_TYPE_F32 || pend_v->type != GGML_TYPE_F32 ||
++        if (K != 1 || n_gate < n_pend || pend_k->type != GGML_TYPE_F32 || pend_v->type != GGML_TYPE_F32 ||
+             pend_gb->type != GGML_TYPE_F32 || n_rep->type != GGML_TYPE_I32 ||
+             pend_k->nb[0] != sizeof(float) || pend_v->nb[0] != sizeof(float) || pend_gb->nb[0] != sizeof(float) ||
+-            pend_k->ne[0] != k->ne[0] || pend_k->ne[1] != k->ne[1] || pend_k->ne[2] != n_pend || pend_k->ne[3] != n_seqs ||
++            pend_k->ne[0] != k->ne[0] || pend_k->ne[1] != k->ne[1] || pend_k->ne[3] != n_seqs ||
+             pend_v->ne[0] != S_v || pend_v->ne[1] != H || pend_v->ne[2] != n_pend || pend_v->ne[3] != n_seqs ||
+-            pend_gb->ne[0] != g->ne[0] || pend_gb->ne[1] != H || pend_gb->ne[2] != 2*n_pend || pend_gb->ne[3] != n_seqs ||
++            pend_gb->ne[0] != g->ne[0] || pend_gb->ne[1] != H || pend_gb->ne[2] != n_gate + n_pend || pend_gb->ne[3] != n_seqs ||
+             !ggml_is_contiguous(n_rep) || ggml_nelements(n_rep) != n_seqs) {
+             return false;
+         }
+diff --git a/ggml/src/ggml.c b/ggml/src/ggml.c
+index b5d436154..c01b8e9a1 100644
+--- a/ggml/src/ggml.c
++++ b/ggml/src/ggml.c
+@@ -6659,6 +6659,7 @@ static struct ggml_tensor * ggml_gated_delta_net_impl(
+     GGML_ASSERT(replay || !keep);
+     if (replay) {
+         const int64_t n_pend = pend_k->ne[2];
++        const int64_t n_gate = pend_gb->ne[2] - n_pend;
+ 
+         GGML_ASSERT(K == 1);
+         GGML_ASSERT(pend_k->type == GGML_TYPE_F32 && pend_v->type == GGML_TYPE_F32 && pend_gb->type == GGML_TYPE_F32);
+@@ -6666,10 +6667,10 @@ static struct ggml_tensor * ggml_gated_delta_net_impl(
+         GGML_ASSERT(pend_k->nb[0] == sizeof(float) && pend_v->nb[0] == sizeof(float) && pend_gb->nb[0] == sizeof(float));
+         GGML_ASSERT(pend_k->ne[0]  == k->ne[0] && pend_k->ne[1]  == k->ne[1] && pend_k->ne[3]  == n_seqs);
+         GGML_ASSERT(pend_v->ne[0]  == S_v      && pend_v->ne[1]  == H        && pend_v->ne[2]  == n_pend   && pend_v->ne[3]  == n_seqs);
+-        GGML_ASSERT(pend_gb->ne[0] == g->ne[0] && pend_gb->ne[1] == H        && pend_gb->ne[2] == 2*n_pend && pend_gb->ne[3] == n_seqs);
++        GGML_ASSERT(pend_gb->ne[0] == g->ne[0] && pend_gb->ne[1] == H        && n_gate >= n_pend           && pend_gb->ne[3] == n_seqs);
+         GGML_ASSERT(ggml_is_contiguous(n_rep) && ggml_nelements(n_rep) == n_seqs);
+ 
+-        ggml_set_op_params_i32(result, 1, (int32_t) n_pend);
++        ggml_set_op_params_i32(result, 1, (int32_t) n_gate);
+         ggml_set_op_params_i32(result, 2, keep ? 1 : 0);
+ 
+         result->src[6] = pend_k;
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+index de02aea81..e7da76b0f 100644
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -604,7 +604,7 @@ void llm_graph_input_rs::set_input_rep(const llama_memory_recurrent_context * mc
+ 
+     for (int64_t s = 0; s < n_seqs; ++s) {
+         const int64_t n_rep = mctx->get_rs_rep(s);
+-        GGML_ASSERT(n_rep <= n_pend);
++        GGML_ASSERT(n_rep <= n_win);
+ 
+         reps[s] = n_rep*n_step;
+ 
+@@ -629,6 +629,7 @@ bool llm_graph_input_rs::can_reuse(const llm_graph_params & params) {
+     res &= head == mctx->get_head();
+     res &= rs_z == mctx->get_rs_z();
+     res &= rs_in_place == mctx->get_rs_in_place();
++    res &= n_win == mctx->get_rs_win();
+ 
+     return res;
+ }
+@@ -1358,6 +1359,7 @@ bool llm_graph_input_mem_hybrid::can_reuse(const llm_graph_params & params) {
+     res &= inp_rs->head == mctx->get_recr()->get_head();
+     res &= inp_rs->rs_z == mctx->get_recr()->get_rs_z();
+     res &= inp_rs->rs_in_place == mctx->get_recr()->get_rs_in_place();
++    res &= inp_rs->n_win == mctx->get_recr()->get_rs_win();
+ 
+     return res;
+ }
+@@ -1406,6 +1408,7 @@ bool llm_graph_input_mem_hybrid_k::can_reuse(const llm_graph_params & params) {
+     res &= inp_rs->head == mctx->get_recr()->get_head();
+     res &= inp_rs->rs_z == mctx->get_recr()->get_rs_z();
+     res &= inp_rs->rs_in_place == mctx->get_recr()->get_rs_in_place();
++    res &= inp_rs->n_win == mctx->get_recr()->get_rs_win();
+ 
+     return res;
+ }
+@@ -1480,6 +1483,7 @@ bool llm_graph_input_mem_hybrid_iswa::can_reuse(const llm_graph_params & params)
+     res &= inp_rs->head == mctx->get_recr()->get_head();
+     res &= inp_rs->rs_z == mctx->get_recr()->get_rs_z();
+     res &= inp_rs->rs_in_place == mctx->get_recr()->get_rs_in_place();
++    res &= inp_rs->n_win == mctx->get_recr()->get_rs_win();
+ 
+     return res;
+ }
+@@ -1568,6 +1572,7 @@ bool llm_graph_input_mem_hybrid_iswa_rel::can_reuse(const llm_graph_params & par
+     res &= inp_rs->head == mctx->get_recr()->get_head();
+     res &= inp_rs->rs_z == mctx->get_recr()->get_rs_z();
+     res &= inp_rs->rs_in_place == mctx->get_recr()->get_rs_in_place();
++    res &= inp_rs->n_win == mctx->get_recr()->get_rs_win();
+ 
+     return res;
+ }
+@@ -4423,13 +4428,13 @@ static std::unique_ptr<llm_graph_input_rs> build_rs_inp_impl(
+     inp->s_copy_rows = ggml_view_1d(ctx0, inp->s_copy, inp->rs_in_place ? 0 : n_rs, 0);
+ 
+     inp->has_rep = mctx_cur->get_rs_replay();
++    inp->n_win   = mctx_cur->get_rs_win();
+     if (inp->has_rep) {
+         // the widest conv window of the model: the delta-net conv, or the PLE n-gram conv (qwen4exp)
+         const int64_t n_conv_r = hparams.ssm_d_conv - 1;
+         const int64_t n_conv_p = hparams.ple_conv_state() > 0 ? (int64_t) (hparams.ple_conv_kernel - 1)*hparams.ple_ngram_size : 0;
+ 
+         inp->n_conv = std::max(n_conv_r, n_conv_p);
+-        inp->n_pend = cparams.n_rs_seq + 1;
+         inp->n_step = hparams.n_gdn_steps();
+ 
+         inp->rep_cols = ggml_new_tensor_2d(ctx0, GGML_TYPE_I32, inp->n_conv, n_seqs);
+@@ -4475,8 +4480,10 @@ ggml_tensor * llm_graph_context::build_rs(
+     GGML_ASSERT(get_state_rows || !from_cache || s->type == GGML_TYPE_F32); // the states are read from the cache, the gather is F32
+ 
+     // a custom getter reads the states of the ubatch straight from the cache, so the gather skips the first
+-    // state: it still holds the n_rs - n_seqs extra states and copies no state of a single sequence ubatch
+-    ggml_tensor * state_copy = get_state_rows ? inp->s_copy_tail : from_cache ? inp->s_copy_rows : inp->s_copy;
++    // state: it still holds the n_rs - n_seqs extra states and copies no state of a single sequence ubatch.
++    // in place there are no extra states
++    ggml_tensor * state_copy = get_state_rows ? (inp->rs_in_place ? inp->s_copy_rows : inp->s_copy_tail) :
++                               from_cache     ? inp->s_copy_rows : inp->s_copy;
+ 
+     return build_rs(s, state_copy, inp->s_copy_main, state_size, n_seqs,
+                     kv_state->get_n_rs(), kv_state->get_head(), kv_state->get_size(), kv_state->get_rs_z(),
+diff --git a/src/llama-graph.h b/src/llama-graph.h
+index 6e85cf47a..f863a5a24 100644
+--- a/src/llama-graph.h
++++ b/src/llama-graph.h
+@@ -351,7 +351,7 @@ public:
+     // rs_replay: the ubatch first replays the kept pending tokens of the last ubatch (none is a no-op)
+     bool          has_rep  = false;
+     int64_t       n_conv   = 0;       // conv window columns, the widest conv of the model
+-    int64_t       n_pend   = 0;       // pending slots per seq
++    int64_t       n_win    = 0;       // pending slots per seq that the graph reads, see get_rs_win
+     int64_t       n_step   = 1;       // gdn steps per token
+     ggml_tensor * rep_n    = nullptr; // I32 [n_seqs], kept pending tokens
+     ggml_tensor * rep_cols = nullptr; // I32 [n_conv, n_seqs], conv history columns of the window after the kept tokens
+diff --git a/src/llama-memory-recurrent.cpp b/src/llama-memory-recurrent.cpp
+index 762546050..575b10bb2 100644
+--- a/src/llama-memory-recurrent.cpp
++++ b/src/llama-memory-recurrent.cpp
+@@ -1525,6 +1525,26 @@ uint32_t llama_memory_recurrent_context::get_rs_rep(int i) const {
+     return is_full ? 0 : mem->cells[i + mem->head].rs_rep;
+ }
+ 
++uint32_t llama_memory_recurrent_context::get_rs_win() const {
++    if (!mem->rs_replay) {
++        return 0;
++    }
++
++    const uint32_t n_pend = mem->n_rs_seq + 1;
++    if (is_full) {
++        return n_pend;
++    }
++
++    // at least the size of the ubatch: steps of one size keep one graph, whatever the last one left pending
++    const auto & ubatch = get_ubatch();
++    uint32_t res = std::min(ubatch.n_seq_tokens, n_pend);
++    for (uint32_t s = 0; s < ubatch.n_seqs; ++s) {
++        res = std::max(res, get_rs_rep(s));
++    }
++
++    return res;
++}
++
+ int32_t llama_memory_recurrent_context::s_copy(int i) const {
+     const uint32_t cell_idx = i + mem->head;
+     const int32_t  src0     = mem->cells[cell_idx].src0;
+diff --git a/src/llama-memory-recurrent.h b/src/llama-memory-recurrent.h
+index f444b9b8e..21a536fe4 100644
+--- a/src/llama-memory-recurrent.h
++++ b/src/llama-memory-recurrent.h
+@@ -206,6 +206,7 @@ public:
+     bool     get_rs_replay() const;
+     bool     get_rs_snapshots() const; // rollback keeps per-seq snapshots: the states are never in place
+     uint32_t get_rs_rep(int i) const; // pending tokens replayed by ubatch seq i
++    uint32_t get_rs_win() const;      // pending slots per seq that the graph of the ubatch reads, 0 without rs_replay
+ 
+ private:
+     const llama_memory_status status;
+diff --git a/src/models/delta-net-base.cpp b/src/models/delta-net-base.cpp
+index 48831f136..55bea0797 100644
+--- a/src/models/delta-net-base.cpp
++++ b/src/models/delta-net-base.cpp
+@@ -239,14 +239,20 @@ ggml_tensor * llm_build_delta_net_base::build_recurrent_attn_replay(
+     ggml_tensor * cv  = ggml_reshape_4d(ctx0, spv,  S_v, H_v,   n_pend, spv->ne[1]);
+     ggml_tensor * cgb = ggml_reshape_4d(ctx0, spgb, g0,  H_v, 2*n_pend, spgb->ne[1]);
+ 
+-    const auto gather = [&](ggml_tensor * rows, ggml_tensor * c) {
++    const auto gather = [&](ggml_tensor * rows, ggml_tensor * c, int64_t n_slots) {
+         // the gdn op can store the new inputs into these rows while it replays them, so it reads a copy
+-        return ggml_reshape_4d(ctx0, build_rs(inp, rows, rows->ne[0], n_seqs, nullptr, true), c->ne[0], c->ne[1], c->ne[2], n_seqs);
++        ggml_tensor * cur = build_rs(inp, rows, rows->ne[0], n_seqs, [&](ggml_context * ctx, ggml_tensor * states, ggml_tensor * ids) {
++            return ggml_get_rows(ctx, ggml_view_2d(ctx, states, c->ne[0]*c->ne[1]*n_slots, states->ne[1], states->nb[1], 0), ids);
++        });
++        return ggml_reshape_4d(ctx0, cur, c->ne[0], c->ne[1], n_slots, n_seqs);
+     };
+ 
+-    ggml_tensor * pk  = gather(spk,  ck);
+-    ggml_tensor * pv  = gather(spv,  cv);
+-    ggml_tensor * pgb = gather(spgb, cgb);
++    // only the slots that this ubatch can replay: the first ones of k and v, all gates and the first betas
++    const int64_t n_win = inp->n_win*n_step;
++
++    ggml_tensor * pk  = gather(spk,  ck,  n_win);
++    ggml_tensor * pv  = gather(spv,  cv,  n_win);
++    ggml_tensor * pgb = gather(spgb, cgb, n_pend + n_win);
+ 
+     const bool keep = rs_replay_keep(cparams, n_seq_tokens);
+ 
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+index 632d0f913..b8321f0cf 100644
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -174,6 +174,7 @@ set(LLAMA_CONTEXT_TEST_SRC
+     test-llama-context.cpp
+     llama-context/cases-kv.cpp
+     llama-context/cases-rs.cpp
++    llama-context/cases-rs-draft.cpp
+     llama-context/test-case.cpp
+     llama-context/test-log.cpp
+     llama-context/test-runner.cpp
+diff --git a/tests/llama-context/cases-rs-draft.cpp b/tests/llama-context/cases-rs-draft.cpp
+new file mode 100644
+index 000000000..de475c030
+--- /dev/null
++++ b/tests/llama-context/cases-rs-draft.cpp
+@@ -0,0 +1,278 @@
++// recurrent rollback as deep as an n-gram draft
++
++#include "test-case.h"
++
++#include "test-log.h"
++#include "test-util.h"
++
++#include "common.h"
++#include "ggml.h"
++
++#include "../../src/llama-ext.h" // llama_memory_get_tensors
++
++#include <algorithm>
++#include <cstring>
++#include <string>
++#include <vector>
++
++static constexpr uint32_t n_draft_long  = 16; // --spec-ngram-mod-n-max
++static constexpr uint32_t n_draft_short = 3;  // the draft of a model
++
++static llama_context_ptr make_draft_ctx(model_run & mr, uint32_t n_rs_seq) {
++    ctx_opts opts;
++    opts.n_ctx     = 256;
++    opts.n_batch   = 64;
++    opts.n_ubatch  = 64;
++    opts.n_seq_max = 1;
++    opts.n_rs_seq  = n_rs_seq;
++    return mr.ctx(opts);
++}
++
++// true if the memory holds the inputs of the last ubatch and replays the kept ones, not state snapshots
++// decodes two tokens: the tensors of a memory are those that its state visits
++static bool rolls_back_by_replay(llama_context * ctx) {
++    if (!decode_gen(ctx, llama_vocab_n_tokens(llama_model_get_vocab(llama_get_model(ctx))), 0, 0, 2)) {
++        return false;
++    }
++
++    const auto tensors = llama_memory_get_tensors(llama_get_memory(ctx));
++    llama_memory_clear(llama_get_memory(ctx), false);
++
++    return std::any_of(tensors.begin(), tensors.end(), [](const ggml_tensor * t) {
++        return strncmp(t->name, "cache_spk_l", 11) == 0;
++    });
++}
++
++// decode n tokens at pos and reject all but the first n_keep, which are the tokens of the sequence
++static bool draft_step(llama_context * ctx, llama_pos pos, uint32_t n, uint32_t n_keep) {
++    const int32_t n_vocab = llama_vocab_n_tokens(llama_model_get_vocab(llama_get_model(ctx)));
++
++    common_batch batch(ctx);
++    for (uint32_t i = 0; i < n; ++i) {
++        const llama_token tok = gen_token(n_vocab, 0, pos + (llama_pos) i);
++        batch.add(i < n_keep ? tok : (tok + 3) % n_vocab, pos + (llama_pos) i, 0, true);
++    }
++
++    return llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch.get()) == 0 &&
++        (n == n_keep || llama_memory_seq_rm(llama_get_memory(ctx), 0, pos + (llama_pos) n_keep, -1));
++}
++
++// a draft of 16 tokens, rolled back by 1 to 16, then steps with other draft lengths:
++// the kept tokens get the logits of a context that decodes one token at a time
++struct case_draft_depth : ctx_test {
++    test_group group() const override { return TEST_GROUP_RS; }
++
++    const char * name() const override { return "draft_depth"; }
++
++    const char * description() const override {
++        return "a 16-token draft rolls back by any length, against a context that never drafted";
++    }
++
++    static case_result compare(model_run & mr, const char * what) {
++        const int n_vocab = llama_vocab_n_tokens(llama_model_get_vocab(mr.model));
++
++        constexpr llama_pos n_prompt = 40;
++
++        struct step {
++            uint32_t n;
++            uint32_t n_keep;
++        };
++        const std::vector<step> steps_after = { { 4, 1 }, { 1, 1 }, { 17, 9 }, { 4, 4 }, { 3, 2 }, { 1, 1 } };
++
++        llama_context_ptr ctx     = make_draft_ctx(mr, n_draft_long);
++        llama_context_ptr ctx_ref = make_draft_ctx(mr, n_draft_long);
++        if (!ctx || !ctx_ref) {
++            return case_result::fail();
++        }
++
++        if (llama_n_rs_seq(ctx.get()) == 0) {
++            return case_result::skip("n_rs_seq is disabled");
++        }
++
++        CTX_REQUIRE(decode_gen(ctx_ref.get(), n_vocab, 0, 0, n_prompt), "the reference prompt decode failed");
++
++        std::vector<std::vector<float>> ref;
++        for (llama_pos pos = n_prompt; pos < n_prompt + 40; ++pos) {
++            ref.emplace_back();
++            CTX_REQUIRE(decode_one(ctx_ref.get(), gen_token(n_vocab, 0, pos), pos) && get_current_logits(ctx_ref.get(), ref.back()),
++                    "the reference decode failed");
++        }
++
++        double nmse_max = 0.0;
++
++        for (uint32_t r = 1; r <= n_draft_long; ++r) {
++            llama_memory_clear(llama_get_memory(ctx.get()), false);
++            CTX_REQUIRE(decode_gen(ctx.get(), n_vocab, 0, 0, n_prompt), "the prompt decode failed");
++
++            std::vector<step> steps = { { n_draft_long + 1, n_draft_long + 1 - r } };
++            steps.insert(steps.end(), steps_after.begin(), steps_after.end());
++
++            llama_pos pos = n_prompt;
++            for (const auto & s : steps) {
++                const std::string at = std::string(what) + ", rollback " + std::to_string(r) + ", pos " + std::to_string(pos);
++
++                CTX_REQUIRE(draft_step(ctx.get(), pos, s.n, s.n_keep), "a draft step failed" + at);
++
++                for (uint32_t i = 0; i < s.n_keep; ++i) {
++                    const float * logits = llama_get_logits_ith(ctx.get(), (int32_t) i);
++                    CTX_REQUIRE(logits != nullptr, "missing logits" + at);
++
++                    const double nmse = compare_logits(ref[pos - n_prompt + (llama_pos) i].data(), logits, n_vocab).nmse();
++                    CTX_REQUIRE(nmse <= NMSE_THRESHOLD, "logits mismatch" + at + " + " + std::to_string(i) + ", nmse " + std::to_string(nmse));
++                    nmse_max = std::max(nmse_max, nmse);
++                }
++                pos += (llama_pos) s.n_keep;
++            }
++        }
++
++        TLOG_INF("%s: rollbacks of 1 to %u tokens match%s (max nmse %g)\n", __func__, n_draft_long, what, nmse_max);
++
++        return case_result::pass();
++    }
++
++    case_result run(model_run & mr) const override {
++        const case_result res = compare(mr, "");
++        if (res.status != test_status::PASS) {
++            return res;
++        }
++
++        // the dummy models select every cell of a sparse attention, which hides a wrong pooled key: select two pools
++        char arch[64] = {};
++        char val[64]  = {};
++        llama_model_meta_val_str(mr.model, "general.architecture", arch, sizeof(arch));
++        const std::string key = std::string(arch) + ".attention.indexer.top_k";
++        if (llama_model_meta_val_str(mr.model, (std::string(arch) + ".attention.indexer.kpool").c_str(), val, sizeof(val)) < 0 ||
++            llama_model_meta_val_str(mr.model, key.c_str(), val, sizeof(val)) < 0) {
++            return res;
++        }
++
++        llama_model_kv_override overrides[2] = {};
++        overrides[0].tag     = LLAMA_KV_OVERRIDE_TYPE_INT;
++        overrides[0].val_i64 = 8;
++        snprintf(overrides[0].key, sizeof(overrides[0].key), "%s", key.c_str());
++
++        auto mparams = common_model_params_to_llama(mr.params);
++        mparams.kv_overrides = overrides;
++
++        llama_model_ptr model { llama_model_load_from_file(mr.params.model.path.c_str(), mparams) };
++        CTX_REQUIRE(model != nullptr, "failed to load the model with a small top-k");
++
++        llama_model * model_org = mr.model;
++        mr.model = model.get();
++        const case_result res_sparse = compare(mr, " with a small top-k");
++        mr.model = model_org;
++
++        return res_sparse;
++    }
++};
++
++// a window for long drafts must not make a step with a short draft copy more pending inputs, or build more graphs
++struct case_draft_copy : ctx_test {
++    test_group group() const override { return TEST_GROUP_RS; }
++
++    bool uses_fill() const override { return false; }
++
++    const char * name() const override { return "draft_copy"; }
++
++    const char * description() const override {
++        return "a short draft copies the pending inputs of a short draft only, whatever the rollback window";
++    }
++
++    struct counter {
++        int64_t n_window = 0; // pending slots per seq in the cache
++        int64_t n_slots  = 0; // most of them that one gather of keys or values copies
++        size_t  n_bytes  = 0; // all gathers of pending inputs
++
++        static bool eval(ggml_tensor * t, bool ask, void * user_data) {
++            const ggml_tensor * src = t->src[0];
++            if (!ask || t->op != GGML_OP_GET_ROWS || ggml_is_empty(t)) {
++                return false;
++            }
++            const ggml_tensor * base = src->view_src ? src->view_src : src;
++            if (strncmp(base->name, "cache_sp", 8) != 0) {
++                return false;
++            }
++
++            auto & c = *static_cast<counter *>(user_data);
++            c.n_bytes += ggml_nbytes(t);
++            if (strncmp(base->name, "cache_spgb", 10) != 0) {
++                c.n_slots = std::max(c.n_slots, t->ne[0]*c.n_window/base->ne[0]);
++            }
++            return false;
++        }
++    };
++
++    case_result run(model_run & mr) const override {
++        const int n_vocab = llama_vocab_n_tokens(llama_model_get_vocab(mr.model));
++
++        size_t  n_bytes[2]  = {};
++        int32_t n_reused[2] = {};
++
++        for (int w = 0; w < 2; ++w) {
++            const uint32_t n_rs_seq = w == 0 ? n_draft_short : n_draft_long;
++
++            counter c;
++            c.n_window = n_rs_seq + 1;
++
++            auto cparams = common_context_params_to_llama(mr.params);
++            cparams.n_ctx             = 256;
++            cparams.n_batch           = 64;
++            cparams.n_ubatch          = 64;
++            cparams.n_seq_max         = 1;
++            cparams.n_rs_seq          = n_rs_seq;
++            cparams.no_perf           = false;
++            cparams.cb_eval           = counter::eval;
++            cparams.cb_eval_user_data = &c;
++
++            llama_context_ptr ctx = init_ctx(mr.model, cparams, 0);
++            if (!ctx) {
++                return case_result::fail();
++            }
++            if (!rolls_back_by_replay(ctx.get())) {
++                return case_result::skip("the rollback does not replay");
++            }
++
++            llama_pos pos = 40;
++            CTX_REQUIRE(decode_gen(ctx.get(), n_vocab, 0, 0, pos), "the prompt decode failed");
++
++            // the rejected part of the draft changes at each step, the draft length does not
++            llama_perf_context_reset(ctx.get());
++            for (uint32_t i = 0; i < 12; ++i) {
++                const uint32_t n_keep = 1 + (i*3 + i/4) % (n_draft_short + 1);
++
++                c.n_slots = 0;
++                CTX_REQUIRE(draft_step(ctx.get(), pos, n_draft_short + 1, n_keep), "a draft step failed");
++                CTX_REQUIRE(c.n_slots <= (int64_t) n_draft_short + 1,
++                        "a step of " + std::to_string(n_draft_short + 1) + " tokens copies " + std::to_string(c.n_slots) +
++                        " pending slots with a window of " + std::to_string(n_rs_seq));
++                pos += (llama_pos) n_keep;
++            }
++            n_bytes[w]  = c.n_bytes;
++            n_reused[w] = llama_perf_context(ctx.get()).n_reused;
++
++            // no draft, twice
++            for (uint32_t i = 0; i < 2; ++i) {
++                c.n_slots = 0;
++                CTX_REQUIRE(draft_step(ctx.get(), pos++, 1, 1), "a decode without a draft failed");
++                CTX_REQUIRE(c.n_slots <= (int64_t) n_draft_short + 1, "a step without a draft copies too many pending slots");
++            }
++        }
++
++        TLOG_INF("%s: 12 steps copy %zu bytes with a window of %u, %zu bytes with %u; graphs reused %d and %d\n",
++                __func__, n_bytes[0], n_draft_short, n_bytes[1], n_draft_long, n_reused[0], n_reused[1]);
++
++        CTX_REQUIRE(n_reused[1] == n_reused[0], "a longer window builds more graphs: reused " +
++                std::to_string(n_reused[1]) + " of 12, " + std::to_string(n_reused[0]) + " with the short window");
++
++        return case_result::pass();
++    }
++};
++
++std::vector<ctx_test_ptr> make_rs_draft_cases() {
++    std::vector<ctx_test_ptr> cases;
++
++    cases.push_back(std::make_unique<case_draft_depth>());
++    cases.push_back(std::make_unique<case_draft_copy>());
++
++    return cases;
++}
+diff --git a/tests/llama-context/test-case.cpp b/tests/llama-context/test-case.cpp
+index 86bc4d313..ba102ca03 100644
+--- a/tests/llama-context/test-case.cpp
++++ b/tests/llama-context/test-case.cpp
+@@ -57,7 +57,7 @@ const std::vector<ctx_test_ptr> & test_cases() {
+     static const std::vector<ctx_test_ptr> cases = [] {
+         std::vector<ctx_test_ptr> res;
+ 
+-        for (const auto & maker : { make_kv_cases, make_rs_cases }) {
++        for (const auto & maker : { make_kv_cases, make_rs_cases, make_rs_draft_cases }) {
+             auto part = maker();
+             res.insert(res.end(), std::make_move_iterator(part.begin()), std::make_move_iterator(part.end()));
+         }
+diff --git a/tests/llama-context/test-case.h b/tests/llama-context/test-case.h
+index 847fd1759..c65e9f8c8 100644
+--- a/tests/llama-context/test-case.h
++++ b/tests/llama-context/test-case.h
+@@ -78,6 +78,7 @@ using ctx_test_ptr = std::unique_ptr<const ctx_test>;
+ // the cases of one source file, in table order
+ std::vector<ctx_test_ptr> make_kv_cases();  // cases-kv.cpp
+ std::vector<ctx_test_ptr> make_rs_cases();  // cases-rs.cpp
++std::vector<ctx_test_ptr> make_rs_draft_cases(); // cases-rs-draft.cpp
+ 
+ // all cases, in table order
+ const std::vector<ctx_test_ptr> & test_cases();
+diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
+index 0e6975512..b9ad06d40 100644
+--- a/tests/test-backend-ops.cpp
++++ b/tests/test-backend-ops.cpp
+@@ -6531,12 +6531,16 @@ struct test_gated_delta_net_replay : public test_case {
+     const bool    keep;
+ 
+     const ggml_type type_qkv; // type of q, k and v, the other inputs are F32
++    const int64_t n_gate;     // gate slots before the betas, n_pend or more
+ 
+     std::string vars() override {
+         std::string s = VARS_TO_STR8(head_count, head_size, n_seq_tokens, n_seqs, v_repeat, kda, n_pend, keep);
+         if (type_qkv != GGML_TYPE_F32) {
+             s += "," + VAR_TO_STR(type_qkv);
+         }
++        if (n_gate != n_pend) {
++            s += "," + VAR_TO_STR(n_gate);
++        }
+         return s;
+     }
+ 
+@@ -6548,9 +6552,10 @@ struct test_gated_delta_net_replay : public test_case {
+     }
+ 
+     test_gated_delta_net_replay(int64_t head_count = 4, int64_t head_size = 32, int64_t n_seq_tokens = 4, int64_t n_seqs = 1,
+-            int v_repeat = 1, bool kda = false, int64_t n_pend = 4, bool keep = true, ggml_type type_qkv = GGML_TYPE_F32)
++            int v_repeat = 1, bool kda = false, int64_t n_pend = 4, bool keep = true, ggml_type type_qkv = GGML_TYPE_F32,
++            int64_t n_gate = 0)
+         : head_count(head_count), head_size(head_size), n_seq_tokens(n_seq_tokens), n_seqs(n_seqs),
+-          v_repeat(v_repeat), kda(kda), n_pend(n_pend), keep(keep), type_qkv(type_qkv) {}
++          v_repeat(v_repeat), kda(kda), n_pend(n_pend), keep(keep), type_qkv(type_qkv), n_gate(std::max(n_gate, n_pend)) {}
+ 
+     ggml_tensor * build_graph(ggml_context * ctx) override {
+         const int64_t S   = head_size;
+@@ -6567,7 +6572,7 @@ struct test_gated_delta_net_replay : public test_case {
+         // one spare token per seq in pend_k, so that its seq stride is not the dense one
+         ggml_tensor * pk    = ggml_new_tensor_4d(ctx, GGML_TYPE_F32, S,  H_k, n_pend + 1, n_seqs);
+         ggml_tensor * pv    = ggml_new_tensor_4d(ctx, GGML_TYPE_F32, S,  H,   n_pend,     n_seqs);
+-        ggml_tensor * pgb   = ggml_new_tensor_4d(ctx, GGML_TYPE_F32, g0, H,   2*n_pend,   n_seqs);
++        ggml_tensor * pgb   = ggml_new_tensor_4d(ctx, GGML_TYPE_F32, g0, H,   n_gate + n_pend, n_seqs);
+         ggml_tensor * n_rep = ggml_new_tensor_1d(ctx, GGML_TYPE_I32, n_seqs);
+         ggml_set_name(g,     "g");
+         ggml_set_name(beta,  "beta");
+@@ -6632,10 +6637,10 @@ struct test_gated_delta_net_replay : public test_case {
+                 std::vector<float> data(ggml_nelements(t), 0.0f);
+                 std::uniform_real_distribution<float> u(0.0f, 1.0f);
+                 for (int64_t s = 0; s < n_seqs; ++s) {
+-                    for (int64_t r = 0; r < 2*n_pend; ++r) {
+-                        float * row = data.data() + (s*2*n_pend + r)*g0*H;
++                    for (int64_t r = 0; r < n_gate + n_pend; ++r) {
++                        float * row = data.data() + (s*(n_gate + n_pend) + r)*g0*H;
+                         for (int64_t h = 0; h < H; ++h) {
+-                            if (r < n_pend) {
++                            if (r < n_gate) {
+                                 for (int64_t j = 0; j < g0; ++j) { row[h*g0 + j] = g_min*u(rng) - 1e-4f; }
+                             } else {
+                                 row[h*g0] = u(rng);
+@@ -18198,11 +18203,15 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+         test_cases.emplace_back(new test_gated_delta_net_replay(16, 128, 8, 2, 3, false, 8, keep));
+         test_cases.emplace_back(new test_gated_delta_net_replay(4, 32,  1, 2, 2, false, 3, keep));
+         test_cases.emplace_back(new test_gated_delta_net_replay(4, 64,  3, 2, 1, true,  4, keep));
++        // the first slots of a longer window
++        test_cases.emplace_back(new test_gated_delta_net_replay(16, 128, 4, 1, 3, false, 4, keep, GGML_TYPE_F32, 17));
++        test_cases.emplace_back(new test_gated_delta_net_replay(4, 64,  3, 2, 1, true,  4, keep, GGML_TYPE_F32, 17));
+     }
+     // Prefill sized to exercise chunked kernels that support replay.
+     test_cases.emplace_back(new test_gated_delta_net_replay(16, 128,   65, 1, 1, false, 4, false));
+     test_cases.emplace_back(new test_gated_delta_net_replay(16, 128,  257, 1, 3, false, 4, false));
+     test_cases.emplace_back(new test_gated_delta_net_replay(16, 128,  513, 2, 2, false, 8, false));
++    test_cases.emplace_back(new test_gated_delta_net_replay(16, 128,  257, 1, 3, false, 4, false, GGML_TYPE_F32, 17));
+     test_cases.emplace_back(new test_gated_delta_net_replay(16, 128, 2048, 1, 3, false, 4, false));
+     // RDNA3 needs at least 4096 tokens for the chunked kernel.
+     test_cases.emplace_back(new test_gated_delta_net_replay( 4, 128, 4097, 2, 1, false, 4, false));
+diff --git a/tests/test-llama-archs.cpp b/tests/test-llama-archs.cpp
+index 91189ebb2..dcbc1f4f8 100644
+--- a/tests/test-llama-archs.cpp
++++ b/tests/test-llama-archs.cpp
+@@ -1253,12 +1253,11 @@ static bool check_causal_attn_toggle(
+     return ok;
+ }
+ 
+-// speculative decoding: each step decodes a token and 0 to n_draft_max drafts, then rejects the drafts
+-// the logits of the token must match a decode without drafts
+-static double check_draft_rollback(llama_model * model, const std::vector<llama_token> & tokens, const std::vector<float> & logits_ref) {
++// speculative decoding: each step decodes a token and 0 to n_draft_max drafts, accepts some of them and rejects the others
++// the logits of the token and of the accepted drafts must match a decode without drafts
++static double check_draft_rollback(llama_model * model, const std::vector<llama_token> & tokens, const std::vector<float> & logits_ref, uint32_t n_draft_max) {
+     const uint32_t n_vocab     = llama_vocab_n_tokens(llama_model_get_vocab(model));
+     const uint32_t n_tokens    = tokens.size();
+-    const uint32_t n_draft_max = 2;
+ 
+     llama_context_params ctx_params = llama_context_default_params();
+     ctx_params.n_ctx           = 0;
+@@ -1275,33 +1274,48 @@ static double check_draft_rollback(llama_model * model, const std::vector<llama_
+         throw std::runtime_error("the context has no recurrent rollback");
+     }
+ 
+-    common_batch batch(lctx.get());
+-    for (uint32_t pos = 0; pos < n_tokens/2; pos++) {
+-        batch.add(tokens[pos], pos, 0, false);
+-    }
+-    if (llama_process(lctx.get(), LLAMA_PROCESS_TYPE_DECODE, batch.get())) {
+-        throw std::runtime_error("failed to decode batch");
+-    }
++    const uint32_t n_prompt = n_tokens/4;
+ 
++    common_batch batch(lctx.get());
+     std::vector<float> logits;
+     std::vector<float> ref;
+-    for (uint32_t pos = n_tokens/2; pos < n_tokens; pos++) {
++
++    // reject n_reject drafts, then again with short and long drafts from the state that is left
++    for (uint32_t n_reject = 0; n_reject <= n_draft_max; n_reject++) {
++        llama_memory_clear(llama_get_memory(lctx.get()), false);
++
+         batch.clear();
+-        batch.add(tokens[pos], pos, 0, true);
+-        const uint32_t n_draft = pos % (n_draft_max + 1);
+-        for (uint32_t i = 1; i <= n_draft; i++) {
+-            batch.add((tokens[pos] + i) % n_vocab, pos + i, 0, true);
++        for (uint32_t pos = 0; pos < n_prompt; pos++) {
++            batch.add(tokens[pos], pos, 0, false);
+         }
+         if (llama_process(lctx.get(), LLAMA_PROCESS_TYPE_DECODE, batch.get())) {
+             throw std::runtime_error("failed to decode batch");
+         }
+ 
+-        const float * logits_ith = llama_get_logits_ith(lctx.get(), 0);
+-        logits.insert(logits.end(), logits_ith, logits_ith + n_vocab);
+-        ref.insert(ref.end(), logits_ref.begin() + (size_t) pos*n_vocab, logits_ref.begin() + (size_t) (pos + 1)*n_vocab);
++        uint32_t pos = n_prompt;
++        for (uint32_t step = 0; step < 6; step++) {
++            const uint32_t n_draft  = step == 0 ? n_draft_max : (n_reject + step*7) % (n_draft_max + 1);
++            const uint32_t n_accept = step == 0 ? n_draft - n_reject : (n_reject + step*3) % (n_draft + 1);
++            GGML_ASSERT(pos + n_accept < n_tokens);
+ 
+-        if (!llama_memory_seq_rm(llama_get_memory(lctx.get()), 0, pos + 1, -1)) {
+-            throw std::runtime_error("failed to reject the drafts");
++            batch.clear();
++            for (uint32_t i = 0; i <= n_draft; i++) {
++                batch.add(i <= n_accept ? tokens[pos + i] : (tokens[pos] + i) % n_vocab, pos + i, 0, true);
++            }
++            if (llama_process(lctx.get(), LLAMA_PROCESS_TYPE_DECODE, batch.get())) {
++                throw std::runtime_error("failed to decode batch");
++            }
++
++            for (uint32_t i = 0; i <= n_accept; i++) {
++                const float * logits_ith = llama_get_logits_ith(lctx.get(), i);
++                logits.insert(logits.end(), logits_ith, logits_ith + n_vocab);
++                ref.insert(ref.end(), logits_ref.begin() + (size_t) (pos + i)*n_vocab, logits_ref.begin() + (size_t) (pos + i + 1)*n_vocab);
++            }
++
++            pos += n_accept + 1;
++            if (!llama_memory_seq_rm(llama_get_memory(lctx.get()), 0, pos, -1)) {
++                throw std::runtime_error("failed to reject the drafts");
++            }
+         }
+     }
+ 
+@@ -1776,15 +1790,19 @@ static int test_backends(const std::string & arch_filter, const size_t seed, con
+                             test_ok = false;
+                         }
+ 
+-                        // the k-pool layout is updated in place when drafts are rejected
++                        // the k-pool layout is updated in place when drafts are rejected, the delta-net inputs are replayed
+                         // TODO: the meta backend aborts with n_rs_seq > 0 (view of permuted tensor not implemented)
+-                        if ((arch == LLM_ARCH_QWEN4EXP || arch == LLM_ARCH_GLM5_NEXT || arch == LLM_ARCH_NEMOCHONK) && dc.split_mode != LLAMA_SPLIT_MODE_TENSOR) {
+-                            const double nmse_rollback = check_draft_rollback(model_and_ctx_dev.first.get(), tokens, logits_dev);
+-                            if (!(nmse_rollback <= 1e-4)) {
+-                                if (test_ok) {
+-                                    status_nmse = "\033[1;31mFAIL\033[0m (rollback)";
++                        if ((arch == LLM_ARCH_QWEN4EXP || arch == LLM_ARCH_GLM5_NEXT || arch == LLM_ARCH_NEMOCHONK || arch == LLM_ARCH_QWEN35) &&
++                                dc.split_mode != LLAMA_SPLIT_MODE_TENSOR) {
++                            // the draft of a model and an n-gram draft
++                            for (const uint32_t n_draft_max : { 2, 16 }) {
++                                const double nmse_rollback = check_draft_rollback(model_and_ctx_dev.first.get(), tokens, logits_dev, n_draft_max);
++                                if (!(nmse_rollback <= 1e-4)) {
++                                    if (test_ok) {
++                                        status_nmse = "\033[1;31mFAIL\033[0m (rollback)";
++                                    }
++                                    test_ok = false;
+                                 }
+-                                test_ok = false;
+                             }
+                         }
+                     }

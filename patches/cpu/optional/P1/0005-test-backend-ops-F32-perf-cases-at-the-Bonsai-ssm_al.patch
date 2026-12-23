@@ -1,4 +1,4 @@
-From 368d8cfa11557bfdaa41fb94ecf283b88328130d Mon Sep 17 00:00:00 2001
+From 5e65d45bc4cf877603f862778565068f3008fd2d Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Wed, 16 Dec 2026 23:01:55 +0100
 Subject: [PATCH] test-backend-ops: F32 perf cases at the Bonsai
@@ -15,10 +15,10 @@ Claude-Session: https://claude.ai/code/session_01NqzAHJXsGE4PcbK3NPrPXL
  1 file changed, 5 insertions(+)
 
 diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
-index c15389f3e..61991c737 100644
+index e3d034759..c61bb2dd8 100644
 --- a/tests/test-backend-ops.cpp
 +++ b/tests/test-backend-ops.cpp
-@@ -18789,6 +18789,11 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
+@@ -18855,6 +18855,11 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
          }
      }
  

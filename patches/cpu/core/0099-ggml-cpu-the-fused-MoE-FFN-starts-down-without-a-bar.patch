@@ -1,0 +1,425 @@
+From 5f2584c7dedbe975ef78f29cad8328ef6f88dc65 Mon Sep 17 00:00:00 2001
+From: Vortiago <atle@havso.net>
+Date: Wed, 23 Dec 2026 06:49:39 +0100
+Subject: [PATCH] ggml-cpu: the fused MoE FFN starts down without a barrier
+
+The down rows of an expert now wait only for the gate and up rows of that
+expert. Before, all threads waited at a barrier until the last gate/up
+block was done: 4 tokens route to about 20 experts, so 18 threads of a
+node share 39 blocks and some do 3 while others do 2.
+
+The graph allocator can give down the memory of x, gate and up. So each
+thread keeps its gate and up rows in its own scratch, and the skipped rows
+of down are zeroed after the barrier.
+
+The op does not take weights with a scale (NVFP4). The plan reserves the
+work buffer only for batches that are small enough to fuse: 20 MiB in place
+of 236 MiB for 512 tokens.
+
+Same operations on the same rows, so the result is bit-exact.
+test-cpu-moe-ffn covers the shared memory, a scale, and a second pass with
+--numa distribute, where one expert can be split over two work lists.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01NqzAHK84KvA1sCn6cW48Vk
+---
+ ggml/src/ggml-cpu/ggml-cpu.c |  95 ++++++++++++++++++++++--------
+ tests/test-cpu-moe-ffn.cpp   | 111 +++++++++++++++++++++++++++--------
+ 2 files changed, 156 insertions(+), 50 deletions(-)
+
+diff --git a/ggml/src/ggml-cpu/ggml-cpu.c b/ggml/src/ggml-cpu/ggml-cpu.c
+index 8ca2f485a..9492f8f5b 100644
+--- a/ggml/src/ggml-cpu/ggml-cpu.c
++++ b/ggml/src/ggml-cpu/ggml-cpu.c
+@@ -2452,8 +2452,9 @@ static void ggml_compute_forward_mul_mat_id(
+ //   1. each thread quantizes all of src1 for up and gate into its own copy; one thread
+ //      groups the routed rows by expert;                                          barrier
+ //   2. per block of rows of one expert: gate and up rows, SWIGLU of the block, and the
+-//      block quantized for down; first the blocks that were read ahead (moe-ahead.h);  barrier
+-//   3. down.
++//      block quantized for down; first the blocks that were read ahead (moe-ahead.h);
++//   3. down of an expert, once step 2 has done all its rows. No barrier: a thread that finds
++//      no more work in step 2 starts on the experts that are done.
+ // Each output is the same vec_dot over the same quantized rows as in the unfused ops, the
+ // SWIGLU blocks start at multiples of 16 (the widest fixed SIMD step of ggml_vec_swiglu_f32),
+ // and the down quantization works per block, so the result is bit-exact.
+@@ -2472,6 +2473,16 @@ static int64_t ggml_moe_ffn_block_rows(const struct ggml_tensor * down) {
+     return MAX(128, ggml_blck_size(vdt));
+ }
+ 
++// Routed rows (n_expert_used * n_tokens) below which ggml_compute_forward_moe_ffn runs. Below it
++// the sgemm path of MUL_MAT_ID never runs (MMID_SGEMM_MIN_GATHERED), so the unfused ops take the
++// one_chunk path that the fused op takes.
++#define GGML_CPU_MOE_FFN_MAX_ROUTED 64
++
++// one thread's scratch for a block of rows of gate or up, one row of it per routed row
++static size_t ggml_moe_ffn_scratch_size(const struct ggml_tensor * ids, const struct ggml_tensor * down) {
++    return ids->ne[0]*ids->ne[1]*ggml_moe_ffn_block_rows(down)*sizeof(float);
++}
++
+ static size_t ggml_moe_ffn_wsize(const struct ggml_tensor * gate, const struct ggml_tensor * glu, const struct ggml_tensor * down, int n_threads) {
+     const struct ggml_tensor * x   = gate->src[1];
+     const struct ggml_tensor * ids = gate->src[2];
+@@ -2483,9 +2494,11 @@ static size_t ggml_moe_ffn_wsize(const struct ggml_tensor * gate, const struct g
+            ggml_row_size(vdt_dn, ggml_nelements(glu)) + CACHE_LINE_SIZE +
+            n_as*sizeof(int64_t) + CACHE_LINE_SIZE +
+            n_as*ids->ne[0]*ids->ne[1]*sizeof(struct mmid_row_mapping) + CACHE_LINE_SIZE +
+-           (2*n_as + 1)*sizeof(int32_t) + 2*CACHE_LINE_SIZE +
++           (3*n_as + 1)*sizeof(int32_t) + 3*CACHE_LINE_SIZE +
+            (GGML_MOE_AHEAD_MAX + 1 + GGML_NUMA_MAX_NODES + 1)*sizeof(int32_t) + CACHE_LINE_SIZE +
+-           2*GGML_NUMA_MAX_NODES*CACHE_LINE_SIZE + CACHE_LINE_SIZE;
++           2*GGML_NUMA_MAX_NODES*CACHE_LINE_SIZE + CACHE_LINE_SIZE +
++           ids->ne[0]*ids->ne[1]*CACHE_LINE_SIZE + CACHE_LINE_SIZE +
++           2*n_threads*ggml_moe_ffn_scratch_size(ids, down) + CACHE_LINE_SIZE;
+ }
+ 
+ // rows [r0, r1) of expert cur_a for all its routed rows, through one_chunk
+@@ -2500,8 +2513,12 @@ static void ggml_moe_ffn_run_rows(
+ }
+ 
+ struct ggml_moe_ffn_gate_up_params {
+-    struct ggml_tensor * up;
+-    struct ggml_tensor * gate;
++    // up and gate with the scratch of this thread as their rows. Their own memory is not written: the
++    // allocator can give it to down, and another thread can be at down already.
++    struct ggml_tensor up;
++    struct ggml_tensor gate;
++    char * up_rows;
++    char * gate_rows;
+     struct ggml_tensor * glu;
+     const int64_t * counts;
+     const struct mmid_row_mapping * matrix_rows;
+@@ -2514,15 +2531,19 @@ struct ggml_moe_ffn_gate_up_params {
+ };
+ 
+ // rows [r0, r1) of expert cur_a: gate, up, the SWIGLU of the two, and its quantization for down
+-static void ggml_moe_ffn_gate_up(const struct ggml_moe_ffn_gate_up_params * p, int32_t cur_a, int64_t r0, int64_t r1) {
+-    const struct ggml_tensor * up   = p->up;
+-    const struct ggml_tensor * gate = p->gate;
++static void ggml_moe_ffn_gate_up(struct ggml_moe_ffn_gate_up_params * p, int32_t cur_a, int64_t r0, int64_t r1) {
++    struct ggml_tensor * up   = &p->up;
++    struct ggml_tensor * gate = &p->gate;
+     const struct ggml_tensor * glu  = p->glu;
+     const struct mmid_row_mapping * matrix_rows = p->matrix_rows;
+     const struct ggml_tensor * ids  = gate->src[2];
+ 
+-    ggml_moe_ffn_run_rows(p->gate, cur_a, r0, r1, p->counts, matrix_rows, p->wx, p->row_ug);
+-    ggml_moe_ffn_run_rows(p->up,   cur_a, r0, r1, p->counts, matrix_rows, p->wx, p->row_ug);
++    // the scratch starts at row r0
++    up->data   = p->up_rows   - r0*sizeof(float);
++    gate->data = p->gate_rows - r0*sizeof(float);
++
++    ggml_moe_ffn_run_rows(gate, cur_a, r0, r1, p->counts, matrix_rows, p->wx, p->row_ug);
++    ggml_moe_ffn_run_rows(up,   cur_a, r0, r1, p->counts, matrix_rows, p->wx, p->row_ug);
+ 
+     for (int64_t j = 0; j < p->counts[cur_a]; ++j) {
+         const struct mmid_row_mapping m = MMID_MATRIX_ROW(cur_a, j);
+@@ -2568,6 +2589,8 @@ static void ggml_compute_forward_moe_ffn(
+     struct mmid_row_mapping * matrix_rows =
+         incr_ptr_aligned(&wdata_cur, n_as*ids->ne[0]*ids->ne[1]*sizeof(struct mmid_row_mapping), CACHE_LINE_SIZE);
+     int32_t * active = incr_ptr_aligned(&wdata_cur, (n_as + 1)*sizeof(int32_t), CACHE_LINE_SIZE);
++    // the place of each active expert in active
++    int32_t * slot = incr_ptr_aligned(&wdata_cur, n_as*sizeof(int32_t), CACHE_LINE_SIZE);
+     // the active experts that were not read ahead
+     int32_t * rest = incr_ptr_aligned(&wdata_cur, n_as*sizeof(int32_t), CACHE_LINE_SIZE);
+     // the experts that were read ahead, and their number; then the first unit of step 2 of each group
+@@ -2575,6 +2598,11 @@ static void ggml_compute_forward_moe_ffn(
+     int32_t * first_ug = ahead + GGML_MOE_AHEAD_MAX + 1;
+     // the next unit of steps 2 and 3 for each group of threads, one cache line each
+     char (*next_unit)[CACHE_LINE_SIZE] = incr_ptr_aligned(&wdata_cur, 2*GGML_NUMA_MAX_NODES*CACHE_LINE_SIZE, CACHE_LINE_SIZE);
++    // the rows of each active expert that step 2 has done, one cache line each
++    char (*rows_done)[CACHE_LINE_SIZE] = incr_ptr_aligned(&wdata_cur, ids->ne[0]*ids->ne[1]*CACHE_LINE_SIZE, CACHE_LINE_SIZE);
++    // this thread's rows of up and gate
++    const size_t scratch_size = ggml_moe_ffn_scratch_size(ids, down);
++    char * scratch = (char *) incr_ptr_aligned(&wdata_cur, 2*nth*scratch_size, CACHE_LINE_SIZE) + 2*ith*scratch_size;
+ 
+     // The threads work in groups, one per node (ggml_numa_n_groups). Each group takes a range of the
+     // units of a step from its own counter, so no counter moves between nodes.
+@@ -2619,6 +2647,7 @@ static void ggml_compute_forward_moe_ffn(
+         int32_t n = 0;
+         for (int64_t a = 0; a < n_as; ++a) {
+             if (counts[a] > 0) {
++                slot[a]     = n;
+                 active[n++] = (int32_t) a;
+             }
+         }
+@@ -2658,48 +2687,65 @@ static void ggml_compute_forward_moe_ffn(
+         }
+     }
+ 
+-    ggml_mmid_zero_skipped_rows(params, down);
++    for (int64_t e = ith; e < ids->ne[0]*ids->ne[1]; e += nth) {
++        atomic_store_explicit((atomic_int *) rows_done[e], 0, memory_order_relaxed);
++    }
+ 
+     ggml_barrier(params->threadpool);
+ 
++    // after the barrier: down can have the memory of x
++    ggml_mmid_zero_skipped_rows(params, down);
++
+     const int64_t n_active = active[n_as];
+ 
+     // 2. gate, up, SWIGLU and down's quantization. First the slices that this thread's reader took
+     // into the cache. Then units of (expert, block of rows) in expert order, taken from a counter, so
+     // a thread that runs late hands its share to the others.
+     {
+-        const struct ggml_moe_ffn_gate_up_params gu = {
+-            up, gate, glu, counts, matrix_rows, wx, row_ug, wg, row_dn, from_float_dn, vdt_dn,
++        struct ggml_moe_ffn_gate_up_params gu = {
++            *up, *gate, scratch, scratch + scratch_size, glu, counts, matrix_rows, wx, row_ug, wg, row_dn, from_float_dn, vdt_dn,
+         };
++        gu.up.nb[1] = gu.gate.nb[1] = blk_ug*sizeof(float);
++        gu.up.nb[2] = gu.gate.nb[2] = blk_ug*sizeof(float)*n_ids;
+         const int64_t nc = gate->ne[0];
+ 
+         for (int i = grp; i < ahead[GGML_MOE_AHEAD_MAX]; i += ng) {
+             if (counts[ahead[i]] == 0) {
+                 continue;
+             }
++            int n_done = 0;
+             for (int64_t r0 = 0; r0 < nc; r0 += slice) {
+                 if (ggml_moe_ahead_owner(i, r0/slice, nth, ng) == ith) {
+-                    ggml_moe_ffn_gate_up(&gu, ahead[i], r0, MIN(r0 + slice, nc));
++                    const int64_t r1 = MIN(r0 + slice, nc);
++                    ggml_moe_ffn_gate_up(&gu, ahead[i], r0, r1);
++                    n_done += (int) (r1 - r0);
+                 }
+             }
++            if (n_done > 0) {
++                atomic_fetch_add_explicit((atomic_int *) rows_done[slot[ahead[i]]], n_done, memory_order_release);
++            }
+         }
+ 
+         for (int64_t u = first_ug[grp] + ig; u < first_ug[grp + 1];
+                 u = atomic_fetch_add_explicit((atomic_int *) next_unit[grp], 1, memory_order_relaxed)) {
+             const int64_t r0 = (u % nb_ug)*blk_ug;
+-            ggml_moe_ffn_gate_up(&gu, rest[u / nb_ug], r0, MIN(r0 + blk_ug, nc));
++            const int64_t r1 = MIN(r0 + blk_ug, nc);
++            ggml_moe_ffn_gate_up(&gu, rest[u / nb_ug], r0, r1);
++            atomic_fetch_add_explicit((atomic_int *) rows_done[slot[rest[u / nb_ug]]], (int) (r1 - r0), memory_order_release);
+         }
+     }
+ 
+-    ggml_barrier(params->threadpool);
+-
+-    // 3. down, in units of 256 rows of one expert, taken the same way
++    // 3. down, in units of 256 rows of one expert, taken the same way. The rows of step 2 that an
++    // expert still waits for belong to other threads, which do them all before they come here.
+     {
+         const int64_t blk = blk_dn;
+         const int64_t nb  = nb_dn;
+ 
+         for (int64_t u = n_active*nb*grp/ng + ig; u < n_active*nb*(grp + 1)/ng;
+                 u = atomic_fetch_add_explicit((atomic_int *) next_unit[GGML_NUMA_MAX_NODES + grp], 1, memory_order_relaxed)) {
++            while (atomic_load_explicit((atomic_int *) rows_done[u / nb], memory_order_acquire) < gate->ne[0]) {
++                ggml_thread_cpu_relax();
++            }
+             const int64_t r0 = (u % nb)*blk;
+             ggml_moe_ffn_run_rows(down, active[u / nb], r0, MIN(r0 + blk, down->ne[0]), counts, matrix_rows, wg, row_dn);
+         }
+@@ -3938,7 +3984,8 @@ struct ggml_cplan ggml_graph_plan(
+ #endif
+                         // ggml_compute_forward_moe_ffn, which runs at the up node, holds both
+                         // converted inputs: reserve it at the down node
+-                        if (src1->op == GGML_OP_GLU && src1->src[0] != NULL && src1->src[0]->op == GGML_OP_MUL_MAT_ID) {
++                        if (ids->ne[0]*ids->ne[1] < GGML_CPU_MOE_FFN_MAX_ROUTED &&
++                                src1->op == GGML_OP_GLU && src1->src[0] != NULL && src1->src[0]->op == GGML_OP_MUL_MAT_ID) {
+                             cur = MAX(cur, ggml_moe_ffn_wsize(src1->src[0], src1, node, n_tasks));
+                         }
+                     } break;
+@@ -4108,11 +4155,6 @@ static bool ggml_cpu_ranges_overlap(const struct ggml_tensor * a, const struct g
+     return a0 < b0 + ggml_nbytes(b) && b0 < a0 + ggml_nbytes(a);
+ }
+ 
+-// Routed rows (n_expert_used * n_tokens) below which ggml_compute_forward_moe_ffn runs. Below it
+-// the sgemm path of MUL_MAT_ID never runs (MMID_SGEMM_MIN_GATHERED), so the unfused ops take the
+-// one_chunk path that the fused op takes.
+-#define GGML_CPU_MOE_FFN_MAX_ROUTED 64
+-
+ struct ggml_cpu_moe_ffn_match {
+     struct ggml_tensor * up;
+     struct ggml_tensor * gate;
+@@ -4122,7 +4164,8 @@ struct ggml_cpu_moe_ffn_match {
+ 
+ // a MUL_MAT_ID that the unfused op computes with one_chunk over src1 converted to vec_dot_type
+ static bool ggml_cpu_moe_ffn_mmid_ok(struct ggml_tensor * mm, const struct ggml_tensor * ids) {
+-    if (mm->op != GGML_OP_MUL_MAT_ID || mm->src[2] != ids) {
++    // src[3]: the scale of the weights, which the fused op does not apply
++    if (mm->op != GGML_OP_MUL_MAT_ID || mm->src[2] != ids || mm->src[3] != NULL) {
+         return false;
+     }
+     const struct ggml_tensor * src0 = mm->src[0];
+diff --git a/tests/test-cpu-moe-ffn.cpp b/tests/test-cpu-moe-ffn.cpp
+index ec969f1fc..b66ba2724 100644
+--- a/tests/test-cpu-moe-ffn.cpp
++++ b/tests/test-cpu-moe-ffn.cpp
+@@ -1,5 +1,7 @@
+ // The fused MoE FFN of the CPU backend (ggml_compute_forward_moe_ffn) against the same ops run
+ // one by one: gate and up MUL_MAT_ID, SWIGLU, down MUL_MAT_ID. The fused op must be bit-exact.
++// A second pass runs with --numa distribute, where the threads of each node have their own work list.
++// The graph allocator can give down the memory of x, gate and up, so the fused op also runs that way.
+ #include "ggml.h"
+ #include "ggml-cpu.h"
+ 
+@@ -25,6 +27,7 @@ static void fill_q8_0(ggml_tensor * t, std::mt19937 & rng) {
+ struct experts {
+     ggml_context * ctx;
+     ggml_tensor * gate, * up, * down;
++    ggml_tensor * scale = nullptr; // one factor per expert for the weights of all three
+ };
+ 
+ static experts make_experts(int n_embd, int n_ff, int n_as, std::mt19937 & rng) {
+@@ -42,23 +45,35 @@ static experts make_experts(int n_embd, int n_ff, int n_as, std::mt19937 & rng)
+ }
+ 
+ // down of one MoE FFN. With keep_glu the SWIGLU output has a second use, so the CPU backend
+-// runs the ops one by one.
+-static std::vector<float> run(const experts & e, int n_used, int n_tok, int n_threads, bool keep_glu, uint32_t seed) {
++// runs the ops one by one. With shared, x, gate and up are in the memory of down. With skip, some rows
++// have the id -1.
++static std::vector<float> run(const experts & e, int n_used, int n_tok, int n_threads, bool keep_glu, bool shared, bool skip, uint32_t seed) {
+     const int64_t n_embd = e.gate->ne[0];
+     const int     n_as   = (int) e.gate->ne[2];
+     ggml_init_params ip = { size_t(32) << 20, nullptr, false };
+     ggml_context * ctx = ggml_init(ip);
+     CHECK(ctx);
+ 
++    ggml_tensor * x    = ggml_new_tensor_3d(ctx, GGML_TYPE_F32, n_embd, 1, n_tok);
++    ggml_tensor * ids  = ggml_new_tensor_2d(ctx, GGML_TYPE_I32, n_used, n_tok);
++    ggml_tensor * gate = ggml_mul_mat_id_ext(ctx, e.gate, x, ids, e.scale, nullptr);
++    ggml_tensor * up   = ggml_mul_mat_id_ext(ctx, e.up, x, ids, e.scale, nullptr);
++    ggml_tensor * glu  = ggml_swiglu_split(ctx, gate, up);
++    ggml_tensor * down = ggml_mul_mat_id_ext(ctx, e.down, glu, ids, e.scale, nullptr);
++    if (shared) {
++        CHECK(ggml_nbytes(x) + ggml_nbytes(gate) + ggml_nbytes(up) <= ggml_nbytes(down));
++        x->data    = down->data;
++        gate->data = (char *) x->data    + ggml_nbytes(x);
++        up->data   = (char *) gate->data + ggml_nbytes(gate);
++    }
++
+     std::mt19937 rng(seed);
+-    ggml_tensor * x = ggml_new_tensor_3d(ctx, GGML_TYPE_F32, n_embd, 1, n_tok);
+     std::normal_distribution<float> d(0.0f, 1.0f);
+     for (int64_t i = 0; i < ggml_nelements(x); i++) {
+         ((float *) x->data)[i] = d(rng);
+     }
+ 
+     // distinct experts per token, as the router picks them
+-    ggml_tensor * ids = ggml_new_tensor_2d(ctx, GGML_TYPE_I32, n_used, n_tok);
+     std::vector<int32_t> perm(n_as);
+     for (int t = 0; t < n_tok; t++) {
+         for (int a = 0; a < n_as; a++) {
+@@ -66,15 +81,10 @@ static std::vector<float> run(const experts & e, int n_used, int n_tok, int n_th
+         }
+         std::shuffle(perm.begin(), perm.end(), rng);
+         for (int k = 0; k < n_used; k++) {
+-            ((int32_t *) ids->data)[t*n_used + k] = perm[k];
++            ((int32_t *) ids->data)[t*n_used + k] = skip && (t + k) % 3 == 0 ? -1 : perm[k];
+         }
+     }
+ 
+-    ggml_tensor * gate = ggml_mul_mat_id(ctx, e.gate, x, ids);
+-    ggml_tensor * up   = ggml_mul_mat_id(ctx, e.up, x, ids);
+-    ggml_tensor * glu  = ggml_swiglu_split(ctx, gate, up);
+-    ggml_tensor * down = ggml_mul_mat_id(ctx, e.down, glu, ids);
+-
+     ggml_cgraph * gf = ggml_new_graph(ctx);
+     ggml_build_forward_expand(gf, down);
+     if (keep_glu) {
+@@ -88,29 +98,82 @@ static std::vector<float> run(const experts & e, int n_used, int n_tok, int n_th
+     return out;
+ }
+ 
++static int test_scale(std::mt19937 & rng) {
++    experts e = make_experts(256, 96, 16, rng);
++    e.scale = ggml_new_tensor_1d(e.ctx, GGML_TYPE_F32, 16);
++    for (int a = 0; a < 16; a++) {
++        ((float *) e.scale->data)[a] = 0.5f + 0.25f*a;
++    }
++    const bool same = run(e, 4, 3, 4, false, false, false, 1) == run(e, 4, 3, 4, true, false, false, 1);
++    ggml_free(e.ctx);
++    if (!same) {
++        fprintf(stderr, "the fused op does not scale the weights\n");
++    }
++    return !same;
++}
++
++// a batch that is too large for the fused op does not reserve its work buffer
++static int test_work_size() {
++    ggml_init_params ip = { size_t(1) << 20, nullptr, true };
++    ggml_context * ctx = ggml_init(ip);
++    CHECK(ctx);
++    size_t size[2];
++    for (const bool with_glu : { false, true }) {
++        ggml_tensor * x    = ggml_new_tensor_3d(ctx, GGML_TYPE_F32, 2560, 1, 512);
++        ggml_tensor * ids  = ggml_new_tensor_2d(ctx, GGML_TYPE_I32, 10, 512);
++        ggml_tensor * gate = ggml_mul_mat_id(ctx, ggml_new_tensor_3d(ctx, GGML_TYPE_Q8_0, 2560, 640, 128), x, ids);
++        ggml_tensor * up   = ggml_mul_mat_id(ctx, ggml_new_tensor_3d(ctx, GGML_TYPE_Q8_0, 2560, 640, 128), x, ids);
++        ggml_tensor * mid  = with_glu ? ggml_swiglu_split(ctx, gate, up) : ggml_add(ctx, gate, up);
++        ggml_cgraph * gf   = ggml_new_graph(ctx);
++        ggml_build_forward_expand(gf, ggml_mul_mat_id(ctx, ggml_new_tensor_3d(ctx, GGML_TYPE_Q8_0, 640, 2560, 128), mid, ids));
++        size[with_glu] = ggml_graph_plan(gf, 36, nullptr).work_size;
++    }
++    ggml_free(ctx);
++    if (size[1] != size[0]) {
++        fprintf(stderr, "512 tokens: the plan reserves %zu MiB, the ops need %zu MiB\n", size[1] >> 20, size[0] >> 20);
++        return 1;
++    }
++    return 0;
++}
++
+ int main() {
+     struct shape { const char * name; int n_embd, n_ff, n_used; };
+     // the experts of Qwen4-35B-A3B and Qwen3.8-Flash-Next, with fewer of them to keep the test small
+     const shape shapes[] = { { "qwen4", 2048, 512, 8 }, { "qwen3.8", 2560, 640, 10 } };
+     const int n_as = 16;
+ 
+-    int n_fail = 0;
+-    for (const shape & s : shapes) {
+-        std::mt19937 rng(42);
+-        const experts e = make_experts(s.n_embd, s.n_ff, n_as, rng);
+-        for (int n_tok = 1; n_tok*s.n_used < 64; n_tok++) {
+-            for (int n_threads : { 1, 4, 13 }) {
+-                const uint32_t seed = 1000*n_tok + n_threads;
+-                const std::vector<float> fused = run(e, s.n_used, n_tok, n_threads, false, seed);
+-                const std::vector<float> ref   = run(e, s.n_used, n_tok, n_threads, true,  seed);
+-                const bool same = fused.size() == ref.size() && memcmp(fused.data(), ref.data(), fused.size()*sizeof(float)) == 0;
+-                if (!same) {
+-                    fprintf(stderr, "%s: %d tokens, %d threads: the fused op differs from the ops one by one\n", s.name, n_tok, n_threads);
+-                    n_fail++;
++    std::mt19937 rng_scale(7);
++    int n_fail = test_scale(rng_scale) + test_work_size();
++    for (const bool numa : { false, true }) {
++        if (numa) {
++            ggml_numa_init(GGML_NUMA_STRATEGY_DISTRIBUTE);
++            if (!ggml_is_numa()) {
++                break;
++            }
++        }
++        for (const shape & s : shapes) {
++            std::mt19937 rng(42);
++            const experts e = make_experts(s.n_embd, s.n_ff, n_as, rng);
++            for (int n_tok = 1; n_tok*s.n_used < 64; n_tok++) {
++                for (int n_threads : { 1, 4, 13 }) {
++                    const uint32_t seed = 1000*n_tok + n_threads;
++                    for (const bool skip : { false, true }) {
++                        const std::vector<float> ref = run(e, s.n_used, n_tok, n_threads, true, false, skip, seed);
++                        for (const bool shared : { false, true }) {
++                            const std::vector<float> fused = run(e, s.n_used, n_tok, n_threads, false, shared, skip, seed);
++                            const bool same = fused.size() == ref.size() && memcmp(fused.data(), ref.data(), fused.size()*sizeof(float)) == 0;
++                            if (!same) {
++                                fprintf(stderr, "%s%s: %d tokens, %d threads%s%s: the fused op differs from the ops one by one\n",
++                                        s.name, numa ? " (numa)" : "", n_tok, n_threads,
++                                        shared ? ", down over x, gate and up" : "", skip ? ", skipped rows" : "");
++                                n_fail++;
++                            }
++                        }
++                    }
+                 }
+             }
++            ggml_free(e.ctx);
+         }
+-        ggml_free(e.ctx);
+     }
+     if (n_fail) {
+         return 1;

@@ -1,4 +1,4 @@
-From c4f413c94efe9d96d9cf34305fe9237fd530c423 Mon Sep 17 00:00:00 2001
+From be2ef21a94d403e0ef8a27e8ea829c749e88a60e Mon Sep 17 00:00:00 2001
 From: Vortiago <atle@havso.net>
 Date: Thu, 17 Dec 2026 08:00:36 +0100
 Subject: [PATCH] test-backend-ops: RMS_NORM_GATE and CONT_UNARY_MUL cases,
@@ -17,7 +17,7 @@ Claude-Session: https://claude.ai/code/session_01NqzAHJXsGE4PcbK3NPrPXL
  1 file changed, 160 insertions(+)
 
 diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
-index 238c0c186..14df06d65 100644
+index 16c52ed79..39dc1cec8 100644
 --- a/tests/test-backend-ops.cpp
 +++ b/tests/test-backend-ops.cpp
 @@ -4538,6 +4538,133 @@ struct test_rms_norm_mul_add : public test_case {
@@ -154,7 +154,7 @@ index 238c0c186..14df06d65 100644
  // GGML_OP_ADD + GGML_OP_ADD (fused residual chain)
  struct test_add_add : public test_case {
      const ggml_type type;
-@@ -14157,6 +14284,34 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+@@ -14198,6 +14325,34 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
      test_cases.emplace_back(new test_unary(GGML_UNARY_OP_SIGMOID, GGML_TYPE_F32, { 16, 4, 1, 1 }));
      test_cases.emplace_back(new test_unary(GGML_UNARY_OP_TANH, GGML_TYPE_F32, { 16, 4, 1, 1 }));
  
@@ -189,7 +189,7 @@ index 238c0c186..14df06d65 100644
      // fused relu + sqr (squared ReLU)
      for (ggml_type type : {GGML_TYPE_F16, GGML_TYPE_F32}) {
          test_cases.emplace_back(new test_relu_sqr(type, { 128, 2, 2, 2 }));
-@@ -19083,6 +19238,11 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
+@@ -19149,6 +19304,11 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
          }
      }
  
