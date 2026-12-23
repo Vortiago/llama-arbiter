@@ -12,7 +12,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from check_build_fakes import ROOT, CardCase, alive, card, server  # noqa: E402
 
 CHILD = f"""
-import sys, time
+import signal, sys, time
+# A test run in the background of a script ignores both, and its children would too.
+signal.signal(signal.SIGINT, signal.default_int_handler)
+signal.signal(signal.SIGQUIT, signal.SIG_DFL)
 sys.path.insert(0, {str(ROOT / "tools")!r})
 from pathlib import Path
 from check_build import gap_lock
