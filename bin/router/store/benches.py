@@ -22,19 +22,18 @@ later round meets the same text again and drafts it from the cache: on
 import json, re
 from pathlib import Path
 
-# bin/router/store/benches.py -> the checkout. Paths under it are shown
-# from it, as the hold scripts name them.
-CHECKOUT = Path(__file__).resolve().parents[3]
-
 # A flag, as opposed to a value such as -1.
 FLAG = re.compile(r"^--?[A-Za-z]")
 # One part of a gen step, as gen_<part>_ms. gen_wall_ms is the whole step.
 PART = re.compile(r"^gen_([a-z]+)_ms$")
 
 
-def read_runs(root, home=CHECKOUT):
-    """Every run under root (RUN/exp), the newest first."""
-    runs = [read_run(log.parent, f"{log.parts[-4]}/{log.parts[-2]}", Path(home))
+def read_runs(root, home=None):
+    """Every run under root (RUN/exp), the newest first. Paths under home are
+    shown from it: by default the folder that holds RUN, the checkout the
+    hold scripts name their paths in."""
+    home = Path(home or Path(root).parents[1])
+    runs = [read_run(log.parent, f"{log.parts[-4]}/{log.parts[-2]}", home)
             for log in Path(root).glob("*/e2e/*/run.log")]
     return sorted(runs, key=lambda run: run["started"], reverse=True)
 
