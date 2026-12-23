@@ -70,8 +70,6 @@ def read_config(folder, name, command, base, log, home):
     flags = flags_of(command["args"])
     model = flags.get("--alias") or Path(flags.get("--model") or flags.get("-m") or "?").name
     binary = Path(command["args"][0]).parent
-    if binary.parts[-2:] == ("build", "bin"):
-        binary = binary.parent.parent
     result, why = result_of(name, log)
     card = re.search(rf"^{re.escape(name)} start: (\d+) MiB", log, re.M)
     return {"name": name, "model": model, "build": shown(str(binary), home),
