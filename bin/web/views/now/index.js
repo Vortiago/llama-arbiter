@@ -20,7 +20,7 @@ export default {
   async mount(container, _data, { every, signal }) {
     await loadParts(import.meta.url, "./now.html", "./style.css", signal);
     await loadGate(signal);
-    const gate = createGate(signal), waiting = await createWaitingList(signal);
+    const gate = createGate(signal), waiting = await createWaitingList({}, signal);
     const page = tpl("tpl-now");
     const [word, reason] = [pick(page, "word"), pick(page, "reason")];
     pick(page, "gate").append(gate.el);

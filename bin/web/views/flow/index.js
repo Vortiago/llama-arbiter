@@ -15,7 +15,7 @@ export default {
   /** @param {HTMLElement} container @param {unknown} _data
    * @param {import("../../shell.js").Helpers} helpers */
   async mount(container, _data, { every, signal }) {
-    const [waiting] = await Promise.all([createWaitingList(signal), loadGate(signal),
+    const [waiting] = await Promise.all([createWaitingList({ limit: 4 }, signal), loadGate(signal),
       loadParts(import.meta.url, "./flow.html", "./style.css", signal)]);
     const root = /** @type {HTMLElement} */ (tpl("tpl-flow").firstElementChild);
     const host = pick(root, "stages");
