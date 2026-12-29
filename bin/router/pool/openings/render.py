@@ -1,7 +1,6 @@
 """An opening as text, from the backend's own template."""
 
 from ...protocol.body import common_prefix, template_route
-from ...transport import Overloaded, Rejected
 
 
 def render_block(system, tools, head, be, link, path, alive,
@@ -40,15 +39,10 @@ def render_block(system, tools, head, be, link, path, alive,
         return link.render(be, route, dict(extra, messages=opening + more),
                            alive)["prompt"]
 
-    # What every rendering the template accepts shares: a user turn next,
-    # and no turn next. Some templates refuse no turn ("No user query
-    # found in messages"); no real request takes it then, so the bound
-    # is another user turn, apart only in its text.
-    turn = said([{"role": "user", "content": "x"}])
-    try:
-        other = said([])
-    except Overloaded:
-        raise
-    except Rejected:
-        other = said([{"role": "user", "content": "y"}])
-    return common_prefix(turn, other)
+    # What every next turn shares. Before the first user message, only a
+    # user message comes next, so the bound is two that differ in their text:
+    # Mistral 5's template leaves the tools out when none follows. After it,
+    # the answer can come next too.
+    begun = any(message.get("role") == "user" for message in head)
+    return common_prefix(said([{"role": "user", "content": "x"}]),
+                         said([] if begun else [{"role": "user", "content": "y"}]))

@@ -70,6 +70,24 @@ class AnOpeningIsWhatEveryNextTurnShares(unittest.TestCase):
                          "<|im_start|>system\nrules<|im_end|>\n"
                          "<|im_start|>user\n")
 
+    @staticmethod
+    def tools_before_the_user(messages):
+        """Mistral 5's template: it writes the tools and the effort only
+        when a user message follows, and it accepts none."""
+        said = "[SYSTEM_PROMPT]rules[/SYSTEM_PROMPT]"
+        users = [m for m in messages if m.get("role") == "user"]
+        if users:
+            said += "[AVAILABLE_TOOLS][read_file][/AVAILABLE_TOOLS]"
+        return said + "".join(f"[INST]{m['content']}[/INST]" for m in users)
+
+    def test_a_bare_opening_holds_what_comes_before_the_user_message(self):
+        """Its opening ended before the tools: every new agent session read
+        about 2,900 tokens that the one before it had read too."""
+        self.assertEqual(self.block(self.tools_before_the_user, []),
+                         "[SYSTEM_PROMPT]rules[/SYSTEM_PROMPT]"
+                         "[AVAILABLE_TOOLS][read_file][/AVAILABLE_TOOLS]"
+                         "[INST]")
+
     def test_after_a_user_message_the_answer_shares_it(self):
         """A short system prompt makes no cut, and the first cut can follow
         a user message. The assistant's turn comes next there, so the

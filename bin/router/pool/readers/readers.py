@@ -43,21 +43,23 @@ class Readers:
         `alive` says the client left. A pin holds for pin_patience: it is
         worth a short wait, not an idle backend.
 
-        `ticket` is this request's wait ticket: the reason it waited is
-        snapshotted before each wait, while the queue and the pin still say it
-        (see Waiting.note_reason)."""
+        `ticket` is this request's wait ticket: a request does not pass an
+        older one (see _passes), and the reason it waited is snapshotted
+        before each wait, while the queue and the pin still say it (see
+        Waiting.note_reason)."""
         pool = self.pool
         patience = time.time() + pool.tuning.pin_patience
         spill = False              # set once the pin is given up on
         kept = set()               # free backends held back for generating
         while True:
             with pool.cv:
-                target = None
-                if not spill:
-                    target, spill = self._pinned_to(conv, tokens, path)
-                choices = [target] if target else [
-                    b for b in pool.backends if self._reads_for(b, conv, path)]
-                got = self._take_one(choices, conv, tokens, path, kept)
+                target, spill, choices = self._choices(conv, tokens, path, spill)
+                waiter = pool.waiting.waiters.get(ticket)
+                if waiter:
+                    waiter["asks"] = (path, spill)
+                got = self._take_one([b for b in choices
+                                      if not self._passes(b, ticket)],
+                                     conv, tokens, path, kept)
                 if got:
                     lines = self._said_kept(conv, kept, got)
                     break
@@ -77,6 +79,36 @@ class Readers:
         for line in lines:
             print(line, flush=True)
         return got
+
+    def _choices(self, conv, tokens, path, spill):
+        """The backends this turn may be read on now: the one that holds its
+        cache, or all that read for it once `spill` says that pin is given up.
+        Returns (that one or None, spill, the backends). Held under the lock."""
+        target = None
+        if not spill:
+            target, spill = self._pinned_to(conv, tokens, path)
+        return target, spill, [target] if target else [
+            b for b in self.pool.backends if self._reads_for(b, conv, path)]
+
+    def _passes(self, be, ticket):
+        """True when an older request waits that could take a slot on `be`
+        now: first come, first served. One that could not, because it is too
+        big, pinned elsewhere or held off by _owed, holds nobody back. Held
+        under the lock."""
+        if ticket is None:
+            return False
+        for older, w in self.pool.waiting.waiters.items():
+            if older >= ticket:
+                return False              # they are in order of arrival
+            if not w["asks"]:
+                continue                  # it waits for its own earlier turn
+            conv, tokens, (path, spill) = w["conv"], w["tokens"], w["asks"]
+            if (self.pool.slots.usable(be, tokens)
+                    and any(b is be for b in
+                            self._choices(conv, tokens, path, spill)[2])
+                    and not self._owed(be, conv, tokens, path)):
+                return True
+        return False
 
     def _pinned_to(self, conv, tokens, path):
         """The backend that holds this conversation, or None, and True when
