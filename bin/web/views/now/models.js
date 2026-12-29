@@ -23,9 +23,9 @@ function fillModel(row, m, card) {
   pick(row, "ctx").textContent = count(m.ctx);
   pick(row, "swap").textContent = secs(m.onCard.usual);
   pick(row, "swapPart").hidden = !card.has;
-  pick(row, "reserve").hidden = !card.has || Boolean(held);
+  pick(row, "hold").hidden = !card.has || Boolean(held);
   pick(row, "release").hidden = !held;
-  /** @type {HTMLButtonElement} */ (pick(row, "reserveButton")).disabled = Boolean(card.swap);
+  /** @type {HTMLButtonElement} */ (pick(row, "holdButton")).disabled = Boolean(card.swap);
 }
 
 /** @param {Model} m @param {AbortSignal} signal */
@@ -35,7 +35,7 @@ function buildModel(m, signal) {
   pick(row, "address").append(drawAddress(m.name));
   const said = pick(row, "said");
   for (const [slot, path, label] of [
-    ["reserveButton", `hold/${encodeURIComponent(m.name)}`, `Reserve the card for ${m.name}`],
+    ["holdButton", `hold/${encodeURIComponent(m.name)}`, `Hold the card for ${m.name}`],
     ["releaseButton", "release", `Release the card from ${m.name}`],
   ]) {
     const button = pick(row, slot);
