@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Backend with `arbiter serve` in place of llama-server. One slot.
 # A row launches it with SERVER_ARBITER, MODEL (the first shard), DRAFT (the
-# file of the draft block, or none), DRAFT_HEAD, DRAFT_N_MAX, CTX and the
-# sampling.
+# file of the draft block, or none), DRAFT_HEAD, DRAFT_N_MAX, CTX, UBATCH and
+# the sampling.
 set -euo pipefail
 source "$(dirname "$0")/common.sh"
 
@@ -24,6 +24,12 @@ args=(serve "$MODEL"
   --no-web)
 if [[ ${DRAFT:-none} != none ]]; then
   args+=(--draft "$DRAFT${DRAFT_HEAD:+,$DRAFT_HEAD}" --spec-k "${DRAFT_N_MAX:-2}")
+fi
+# UBATCH is how many tokens of a prompt one pass reads, as for llama-server. The
+# line has llama.cpp's name, so the config page shows it.
+if [[ -n ${UBATCH:-} ]]; then
+  args+=(--vk-chunk "$UBATCH")
+  echo "n_ubatch = $UBATCH" >&2
 fi
 
 # The kernels are for subgroups of 32 lanes.

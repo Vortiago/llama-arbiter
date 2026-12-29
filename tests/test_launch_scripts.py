@@ -12,6 +12,8 @@ import unittest
 from pathlib import Path
 
 BIN = Path(__file__).resolve().parent.parent / "bin"
+sys.path.insert(0, str(BIN))
+from router.store.backendlog import read_config  # noqa: E402
 
 # `nice` with no argument prints the niceness on Linux and nothing on macOS: ask ps then.
 FAKE_SERVER = ('#!/bin/sh\nn=$(nice 2>/dev/null); [ -n "$n" ] || n=$(ps -o ni= -p $$ | tr -d " ")\n'
@@ -404,6 +406,18 @@ class Arbiter(unittest.TestCase):
             self.assertEqual(code, 0, err)
             self.assertNotIn("--draft", out)
             self.assertNotIn("--spec-k", out)
+
+    def test_a_row_with_a_ubatch_sets_the_part_of_a_prompt(self):
+        code, out, err = launch("arbiter-nano.sh", **self.ROW, UBATCH="1024")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(flag(out, "--vk-chunk"), "1024")
+        self.assertEqual(read_config(err.splitlines()), {"n_ubatch": 1024})
+
+    def test_a_row_without_a_ubatch_leaves_the_part_to_arbiter(self):
+        code, out, err = launch("arbiter-nano.sh", **self.ROW)
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("--vk-chunk", out)
+        self.assertEqual(read_config(err.splitlines()), {})
 
     def test_it_writes_in_the_folder_its_row_names(self):
         with tempfile.TemporaryDirectory() as run:
