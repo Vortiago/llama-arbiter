@@ -70,16 +70,20 @@ class Ledger:
         if not keep_slot:
             record["slot"] = None
         record.pop("using", None)
-        record["inflight"] = False
-        record["last"] = time.time()
+        Ledger._at_rest(record)
 
     def release(self, be, record=None):
         """The turn on this backend has ended. With no pin, this only stops
         counting the turn: a lent claim."""
         be["claims"].busy -= 1
         if record:
-            record["inflight"] = False
-            record["last"] = time.time()
+            self._at_rest(record)
+
+    @staticmethod
+    def _at_rest(record):
+        """No turn is in flight on the pin."""
+        record["inflight"] = False
+        record["last"] = time.time()
 
     # Generate claims.
 
@@ -98,7 +102,7 @@ class Ledger:
 
     def refuse(self, be, slot):
         """The restore into `slot` failed. The carry gives the slot back."""
-        be["claims"].busy -= 1
+        self.release(be)
         be["claims"].handed.discard(slot)
 
     # Save claims.
@@ -118,14 +122,15 @@ class Ledger:
 
     def _free_slots(self, be, skip=None):
         """The slots of this backend that no claim holds, those the last poll
-        saw idle first. `skip` leaves out one conversation's own claim."""
+        saw idle, then those it saw working. `skip` leaves out one
+        conversation's own claim."""
         claims = be["claims"]
         taken = self._turn_slots(be, skip) | set(claims.saving) | claims.handed
         ids = self._ids(be)
         working = self._working(be)
         free = [i for i in ids if i not in taken]
-        return ([i for i in free if i not in working]
-                + [i for i in free if i in working])
+        return ([i for i in free if i not in working],
+                [i for i in free if i in working])
 
     def pick_slot(self, be, conv):
         """The slot a read of this conversation takes on this backend, or
@@ -140,7 +145,8 @@ class Ledger:
                     and record["slot"] not in claims.saving
                     and record["slot"] not in claims.handed):
                 return record["slot"]
-            free = self._free_slots(be, skip=conv)
+            idle, working = self._free_slots(be, skip=conv)
+            free = idle or working
             return free[0] if free else None
 
     def free_to_generate(self, be):
@@ -149,8 +155,8 @@ class Ledger:
         room = be["slots"] - be["claims"].busy
         if room <= 0:
             return []
-        working = self._working(be)
-        return [i for i in self._free_slots(be) if i not in working][:room]
+        idle, _ = self._free_slots(be)
+        return idle[:room]
 
     def usable(self, be, tokens):
         """True if this backend is up, has a free slot, and is big enough. A
