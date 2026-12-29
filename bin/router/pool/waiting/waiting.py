@@ -31,6 +31,7 @@ class Waiting:
                 "conv": conv, "tokens": tokens,
                 "images": images, "image_tokens": image_tokens_,
                 "reason": None,        # note_reason sets it during the wait
+                "asks": None,          # Readers.acquire sets it: see _passes
                 "since": time.time()}
             return self.last_ticket
 
@@ -40,6 +41,7 @@ class Waiting:
         queue, or None when it never had to wait."""
         with self.pool.cv:
             waiter = self.waiters.pop(ticket, None)
+            self.pool.cv.notify_all()      # a younger one may go now
             return (waiter or {}).get("reason")
 
     def note_reason(self, ticket):
