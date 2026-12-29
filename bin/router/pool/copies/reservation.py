@@ -5,31 +5,47 @@ from ...identity import copy_is_current, worth_keeping
 
 
 @dataclass(frozen=True)
-class Policy:
-    """Why a caller parks, and so which rules its reservation keeps."""
+class SweepPark:
+    """The router parks a conversation no turn holds. `allowed` is its rule:
+    the record is idle on the backend, worth a copy, and no other park holds
+    it."""
 
     name: str
-    hold: bool      # set `parking`, and refuse one already set
-    fresh: bool     # refuse a copy that is already of this turn
-    worth: bool     # refuse a cache shorter to read than to copy
-    idle: bool      # refuse a record a turn uses or another backend has
-    recheck: bool   # queued: check the slot and the generation again
-    settle: bool    # False: a restore reads the copy at once
+    fresh: bool         # refuse a copy that is already of this turn
+    queued: bool        # it runs later: check the slot and generation again
+    hold = True         # set `parking`, and refuse one already set
+    settle = True       # the copy leaves the page cache
+
+    def permits(self, pool, conv, record, be):
+        return allowed(pool, conv, record, be, self)
+
+
+@dataclass(frozen=True)
+class OwnerPark:
+    """A turn parks its own conversation. The turn owns the record, so the
+    idle and worth rules do not apply."""
+
+    name: str
+    fresh: bool         # refuse a copy that is already of this turn
+    hold: bool          # False: the turn's lease holds the slot all through
+    settle: bool        # False: a restore reads the copy at once
+    queued = False
+
+    def permits(self, pool, conv, record, be):
+        if self.hold and record.get("parking"):
+            return False
+        return not (self.fresh and copy_is_current(record))
 
 
 # Before a request lands (ensure_parked), and at a stop or a drain (park_all).
-SWEEP = Policy("sweep", hold=True, fresh=True, worth=True, idle=True,
-               recheck=False, settle=True)
-# What a read the client gave up on got through (park_partial). Its turn
-# still holds the record, and the copy is worth the read it saves.
-PARTIAL = Policy("partial", hold=True, fresh=True, worth=False, idle=False,
-                 recheck=False, settle=True)
+SWEEP = SweepPark("sweep", fresh=True, queued=False)
 # After the reply, on the worker (park_later).
-LATER = Policy("later", hold=True, fresh=False, worth=True, idle=False,
-               recheck=True, settle=True)
-# The read a handoff carries to a generator. The turn holds the record.
-CARRY = Policy("carry", hold=False, fresh=False, worth=False, idle=False,
-               recheck=False, settle=False)
+LATER = SweepPark("later", fresh=False, queued=True)
+# What a read the client gave up on got through (park_partial). It can run
+# after the turn released its slot, so it holds the record.
+PARTIAL = OwnerPark("partial", fresh=True, hold=True, settle=True)
+# The read a handoff carries to a generator.
+CARRY = OwnerPark("carry", fresh=False, hold=False, settle=False)
 
 
 @dataclass(frozen=True)
@@ -39,7 +55,7 @@ class Reservation:
     conv: str
     be: dict
     slot: int
-    policy: Policy
+    policy: SweepPark | OwnerPark
     generation: int         # the backend's restart count at the reservation
 
 
@@ -49,15 +65,16 @@ def _idle(pool, conv, record, be):
             and record.get("backend") == be["name"])
 
 
-def allowed(pool, conv, record, be, policy):
-    """The policy's rules hold for this record on `be`. Held under the lock."""
-    if policy.hold and record.get("parking"):
+def allowed(pool, conv, record, be, park):
+    """The rule for a sweep park of this record on `be`. Held under the
+    lock."""
+    if record.get("parking"):
         return False        # a copy is running: two of them write one file
-    if policy.fresh and copy_is_current(record):
+    if park.fresh and copy_is_current(record):
         return False        # a save from a slot it has left deletes the copy
-    if policy.worth and not worth_keeping(record, pool.tuning):
+    if not worth_keeping(record, pool.tuning):
         return False
-    return not policy.idle or _idle(pool, conv, record, be)
+    return _idle(pool, conv, record, be)
 
 
 def reserve(pool, conv, be, policy, slot=None):
@@ -68,7 +85,7 @@ def reserve(pool, conv, be, policy, slot=None):
     if record is None:
         return None
     slot = record.get("slot") if slot is None else slot
-    if slot is None or not allowed(pool, conv, record, be, policy):
+    if slot is None or not policy.permits(pool, conv, record, be):
         return None
     if policy.hold:
         record["parking"] = True
@@ -80,7 +97,7 @@ def still_good(pool, reservation):
     and the backend has not restarted. take_slot can give the slot to another
     conversation while the job waits, and a restart keeps the record's slot
     claim. Held under the lock."""
-    if not reservation.policy.recheck:
+    if not reservation.policy.queued:
         return True
     record = pool.pins.get(reservation.conv)
     be = reservation.be
