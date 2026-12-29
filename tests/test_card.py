@@ -29,6 +29,9 @@ class Recorder:
         self.rows.append(dict({k: v for k, v in fields.items() if v is not None},
                               event=event))
 
+    def flush(self):
+        pass
+
 
 class Scheduler(unittest.TestCase):
     card_time = 30.0
@@ -353,6 +356,39 @@ class IdleGrace(Scheduler):
         other, out = self.work("beta")
         other.join(0.3)
         self.assertEqual(out.get("result"), (None, "beta"))
+
+
+class UsualSwap(Scheduler):
+    """The usual swap time of each model: read at start, then again after
+    each swap, from what `usual` returns. Never on each status()."""
+
+    def test_without_a_reader_there_are_no_usual_swaps(self):
+        self.assertEqual(self.card.status()["usual_swap"], {})
+        self.assertIsNone(self.card.learn_usual_swap())
+
+    def test_the_usual_swaps_are_read_again_after_each_swap(self):
+        reads = []
+
+        def usual():
+            reads.append(1)
+            return {"beta": float(len(reads))}
+        self.card = Card(MODELS, loaded="alpha", swap=self.swap, usual=usual,
+                         idle=self.idle, events=self.events)
+        self.card.learn_usual_swap().join(5)
+        self.assertEqual(self.card.status()["usual_swap"], {"beta": 1.0})
+        self.card.status()
+        self.assertEqual(len(reads), 1, "status() reads nothing")
+        t, out = self.work("beta")
+        t.join(5)
+        self.assertTrue(wait_for(lambda: self.card.status()["usual_swap"] == {"beta": 2.0}))
+
+    def test_a_reader_that_fails_keeps_the_last_usual_swaps(self):
+        def usual():
+            raise OSError("no log")
+        self.card = Card(MODELS, loaded="alpha", swap=self.swap, usual=usual,
+                         events=self.events)
+        self.card.learn_usual_swap().join(5)
+        self.assertEqual(self.card.status()["usual_swap"], {})
 
 
 class Hold(Scheduler):

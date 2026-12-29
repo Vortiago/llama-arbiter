@@ -274,9 +274,19 @@ class CardWiring(TwoModels):
         self.cmd.chmod(0o755)
         self.env = {"CARD_TURNS": "1", "SWAP_CMD": str(self.cmd), "RUN": str(self.root)}
 
-    def card(self, **env):
+    def card(self, stats=None, **env):
         import router.__main__ as main
-        return main.card_for(self.models, dict(self.env, **env), Recorder())
+        return main.card_for(self.models, dict(self.env, **env), Recorder(), stats)
+
+    def test_the_usual_swaps_come_from_the_stats(self):
+        class Stats:
+            def usual_swap(self):
+                return {"beta": 21.5}
+        card = self.card(Stats())
+        self.assertTrue(wait_for(lambda: card.status()["usual_swap"] == {"beta": 21.5}))
+
+    def test_without_stats_there_are_no_usual_swaps(self):
+        self.assertEqual(self.card().status()["usual_swap"], {})
 
     def test_without_card_turns_there_is_no_card(self):
         self.assertIsNone(self.card(CARD_TURNS="0"))

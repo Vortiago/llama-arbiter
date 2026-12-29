@@ -47,14 +47,16 @@ def park_everything(models, tuning):
           flush=True)
 
 
-def card_for(models, env, events):
+def card_for(models, env, events, stats=None):
     """The Card when CARD_TURNS=1, else None.
 
     The models take turns on one card. The router starts with the model
     named in RUN/card-loaded, which start-all.sh starts too, or else the
     default. A swap parks the old model's caches, runs SWAP_CMD OLD NEW
     (bin/swap-model.sh: stop the old model's backends, start the new
-    model's), and waits until the new model's pool sees them up."""
+    model's), and waits until the new model's pool sees them up. The usual
+    swap times come from `stats` (store/stats.py), at the start and after
+    each swap."""
     if env.get("CARD_TURNS") != "1":
         return None
     state = run_dir(env) / "card-loaded"
@@ -73,10 +75,17 @@ def card_for(models, env, events):
             raise RuntimeError(f"the {new} backends did not come up in {ready:.0f} s")
         state.write_text(new + "\n")
 
+    def usual():
+        events.flush()                  # the swap just made is in the log
+        return stats.usual_swap()
+
     state.write_text(loaded + "\n")
-    return Card(list(models.pools), loaded, swap,
+    card = Card(list(models.pools), loaded, swap,
                 card_time=float(env.get("CARD_TIME") or 900),
-                idle=float(env.get("CARD_IDLE") or 60), events=events)
+                idle=float(env.get("CARD_IDLE") or 60), events=events,
+                usual=usual if stats else None)
+    card.learn_usual_swap()
+    return card
 
 
 if __name__ == "__main__":
@@ -90,7 +99,11 @@ if __name__ == "__main__":
     MODELS, BACKENDS_FROM, PORT = build()
     POOL = MODELS.default_pool
     MODELS.adopt()
-    MODELS.card = card_for(MODELS, os.environ, POOL.events)
+    stats = None
+    if POOL.events.on:
+        stats = ModelStats(POOL.events, list(MODELS.pools), MODELS.default)
+        stats.read_in_background()
+    MODELS.card = card_for(MODELS, os.environ, POOL.events, stats)
 
     stopping = threading.Event()
 
@@ -124,10 +137,6 @@ if __name__ == "__main__":
     for pool in MODELS.pools.values():
         pool.watch.wait_first_poll(60)
     print(f"[router] listening on {args.host}:{args.port}", flush=True)
-    stats = None
-    if POOL.events.on:
-        stats = ModelStats(POOL.events, list(MODELS.pools), MODELS.default)
-        stats.read_in_background()
     server = Server((args.host, args.port), Handler, models=MODELS, port=PORT,
                     stats=stats, benches=run_dir(os.environ) / "exp",
                     passed=passed_paths(), names=own_names(),

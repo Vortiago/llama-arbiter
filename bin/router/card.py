@@ -47,9 +47,10 @@ ALIVE_EVERY = 1.0
 
 class Card:
     def __init__(self, models, loaded, swap, card_time=900.0, idle=60.0, events=None,
-                 hold_seconds=1800.0):
+                 hold_seconds=1800.0, usual=None):
         """`models` in the router's order. swap(old, new) loads the new model
-        and raises if it did not come up."""
+        and raises if it did not come up. usual() returns the usual swap
+        time of each model (learn_usual_swap)."""
         if loaded not in models:
             raise ValueError(f"loaded model {loaded!r} is not one of {list(models)}")
         self.models = list(models)
@@ -75,6 +76,8 @@ class Card:
         self.hold_until = None                        # when that hold ends by itself
         self.hold_seconds = float(hold_seconds)       # how long a hold lasts by default
         self.left = {}                                # key -> (arrival, when its client left)
+        self.usual = usual
+        self.usual_swap = {}                          # model -> its usual swap seconds
 
     def _deadline(self):
         """When the loaded model closes: at the end of its card time, or at
@@ -243,7 +246,27 @@ class Card:
                           error=error)
         print(f"[router] swap {old} -> {new}: "
               + ("done" if error is None else error) + f" in {seconds} s", flush=True)
+        self.learn_usual_swap()
         self.cv.notify_all()
+
+    def learn_usual_swap(self):
+        """Read the usual swap times again, on a thread: a first read of the
+        event log takes seconds. Returns the thread, or None with no
+        usual()."""
+        if self.usual is None:
+            return None
+
+        def run():
+            try:
+                usual = dict(self.usual())
+            except Exception as e:   # noqa: BLE001 - keep the last ones
+                print(f"[router] reading the usual swap times failed: {e}", flush=True)
+                return
+            with self.cv:
+                self.usual_swap = usual
+        thread = threading.Thread(target=run, daemon=True)
+        thread.start()
+        return thread
 
     def swap_seconds(self):
         """Seconds spent swapping since the start, the running swap
@@ -264,7 +287,7 @@ class Card:
                     "swap_since": self.swap_since, "hold_since": self.hold_since,
                     "hold_until": self.hold_until, "hold_seconds": self.hold_seconds,
                     "running": self.running, "card_time": self.card_time, "idle": self.idle,
-                    "next": self._next(),
+                    "next": self._next(), "usual_swap": dict(self.usual_swap),
                     "closes_in": (None if self.held == self.loaded or deadline is None
                                   else round(max(0.0, deadline - now), 1)),
                     "waiting": {m: len(t) for m, t in self.waiting.items()},
