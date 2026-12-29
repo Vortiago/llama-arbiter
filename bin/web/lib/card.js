@@ -62,7 +62,7 @@ export function cardOf(now, at) {
 function swapOf(card, usual, at) {
   if (!card.swap_to) return null;
   const sofar = Math.max(0, at - (card.swap_since ?? at));
-  return { sofar, usual, share: usual ? Math.min(1, sofar / usual) : 0 };
+  return { sofar, usual, share: usual ? clamp(sofar / usual) : 0 };
 }
 
 /** @param {import("./status.js").Card} card @param {number} at @returns {CardHold | null} */
