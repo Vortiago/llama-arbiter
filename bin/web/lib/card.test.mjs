@@ -122,3 +122,12 @@ test("the model on the card is down while no backend answers; a held one stays h
   assert.deepEqual(away({ held: "a", hold_until: 10 })[0], ["held", "Held", "hold"]);
   assert.deepEqual(away({})[1], ["off", "Off", "idle"]);
 });
+
+test("several models and no card: the reading's model is the first with a backend up", () => {
+  const two = now({ card: undefined, models: [{ name: "a" }, { name: "b" }],
+    backends: [backend({ name: "gpu_a", model: "a", up: false }), backend({ name: "gpu_b", model: "b" })] });
+  assert.equal(cardOf(two, 0).model, "b");
+  const none = now({ card: undefined, models: [{ name: "a" }, { name: "b" }],
+    backends: [backend({ name: "gpu_a", model: "a", up: false }), backend({ name: "gpu_b", model: "b", up: false })] });
+  assert.equal(cardOf(none, 0).model, "a");
+});

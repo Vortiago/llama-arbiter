@@ -38,7 +38,8 @@ export function cardOf(now, at) {
   if (!card) {
     const all = models.map((m) => ({ ...m, place: /** @type {Place} */ ("on"), ...looksOf(m, "on", "On"),
       why: null, waiting: 0, waited: 0, usual: null }));
-    return { has: false, model: all[0].name, models: all, swap: null, hold: null };
+    const up = all.find((m) => m.backends.some((be) => be.up)) ?? all[0];
+    return { has: false, model: up.name, models: all, swap: null, hold: null };
   }
   const usual = (/** @type {string} */ name) => card.usual_swap?.[name] ?? null;
   /** @param {string} name @returns {Place} */
