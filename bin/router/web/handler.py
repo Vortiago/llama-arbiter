@@ -1,20 +1,21 @@
 """The public port: what it serves and what it refuses."""
 
-import hmac, http.client, http.server, io, ipaddress, json, os, select, socket
+import hmac, http.server, io, ipaddress, json, os, select, socket
 import threading, time
 import urllib.parse
 from pathlib import Path
-from ..identity import client_facts, client_kind, session_key, short_key
+from ..identity import client_facts, client_kind, session_key
 from ..card import SwapFailed
 from ..models import Unanswered
 from ..pool.turn import Ask, Wait
+from ..protocol.reply import Reply
 from ..protocol.body import fields_of, request_shape
-from ..protocol.sse import _say, wait_comment, wants_ping
+from ..protocol.sse import _say, wait_comment
 from ..protocol.systemone import SYSTEMONE, Refused, systemone_body, systemone_plan
 from ..store.benches import read_runs
-from ..transport import Gone, said_in
 from .config import CONFIG_FILES, client_config, host_only
 from .live import NAMES, parts_of
+from .relay import ClientLeft, left, relay
 
 def passed_paths(env=None):
     """The paths a client may reach through the router, for this run.
@@ -139,15 +140,6 @@ def is_a_view(rel):
     return bool(rel) and "/" not in rel and "." not in rel
 
 
-class ClientLeft(Gone, BrokenPipeError):
-    """The client is gone, so its reply goes nowhere. Never the backend's
-    fault. A broken pipe too, which is what the server already takes for a
-    client that hung up."""
-
-    def __init__(self):
-        super().__init__("while its reply was being sent")
-
-
 class ClientWriter(io.BufferedIOBase):
     """The one way out to a client, for one thread at a time: a chunk frame
     carries its own length, so half a frame makes the rest of the stream
@@ -191,10 +183,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.streaming = False                 # a stream has already begun
         self.stop_ping = None                  # how to stop watching the client
         self.line = None                       # the call to a backend, if any
-        self.timings = None                    # the reply's own timings, if any
-        self.usage = None                      # an anthropic reply's usage
-        self.reply_facts = None                # its tool calls and stop reason
-        self.system_fingerprint = None         # what the backend says it is
+        self.counted = None                    # the head went out: with a length, or chunked
         self.went = "closed its end"           # why the client stopped waiting
         self.kind = client_kind(self.headers)  # which client program asked
         self.facts = client_facts(self.headers)   # what it says about itself
@@ -555,7 +544,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self._error(503, "no backend is up"
                                    + (f" for model {pool.model}" if pool.model else ""))
             try:
-                return self._forward(pool, be, None, None, body)
+                return self._forward(pool.link, be, body)
             finally:
                 self.settle()
 
@@ -592,6 +581,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     # and settle reads the other two.
     stop_ping = None                           # how to stop watching the client
     line = None
+    counted = None
     gone = False                               # nothing more can reach it
 
     def lost(self, err):
@@ -644,14 +634,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.line.close()
             self.line = None
 
-    def relay(self, pool, be, fields, conv, body=None, prefilled=None, begun=None):
+    def relay(self, link, be, fields, body=None, prefilled=None, begun=None):
         waited = self.wait.fields()
         if not self.streaming:
             self._attend()
         elif waited["wait_ms"]:
             # The headers went out before the wait ended.
             self._chunk(wait_comment(waited))
-        self._forward(pool, be, fields, conv, body, prefilled, begun)
+        strip = False
+        if self.streaming:
+            asked, strip = self.ask.dialect.for_stream(fields)
+            if asked is not fields:
+                fields, body = asked, None
+        if body is None:
+            body = json.dumps(fields).encode()
+        return self._forward(link, be, body, prefilled, begun, strip)
 
     def fail(self, code, message):
         """Say the turn cannot be served. Once a stream has begun there is no
@@ -676,6 +673,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-cache")
         self.send_header("Transfer-Encoding", "chunked")
         self.end_headers()
+        self.counted = False
         if opening:
             self._chunk(opening)
 
@@ -736,167 +734,73 @@ class Handler(http.server.BaseHTTPRequestHandler):
         except Exception:
             pass                               # the client left
 
-    def _send_whole_reply(self, pool, be, conv, upstream, prefilled):
-        """Send a whole reply, with what the read pass prefilled taken out of
-        its cache hits (as_cache_write). The usage changes its length, so it
-        is read whole first: a reply that is not streamed is short."""
-        with upstream:
-            body, reply = self.ask.dialect.read_whole(upstream.read(), prefilled)
-            self._took(reply)
-            self.send_response(upstream.status)
-            for k, v in upstream.headers.items():
-                if k.lower() not in DROP_HEADERS:
-                    self.send_header(k, v)
-            self.send_header("Content-Length", str(len(body)))
-            self._wait_headers()
-            self.end_headers()
-            self.wfile.write(body)
-        if reply.usage is not None:
-            self._note_usage(pool, be, conv, reply.usage)
-
-    def _took(self, reply):
-        self.timings = reply.timings
-        self.reply_facts = reply.facts
-        self.system_fingerprint = reply.fingerprint
-
-    def _note_usage(self, pool, be, conv, usage):
-        """Log the usage the client was told."""
-        pool.events.write(
-            "usage", backend=be["name"],
-            conv=short_key(conv) if conv else None,
-            path=self.path.split("?")[0],
-            **self.ask.dialect.usage_event(usage))
-        self.usage = usage
-
-    def _forward(self, pool, be, fields, conv, body, prefilled=None, begun=None):
-        """Send the backend's answer on to the client. `prefilled` is what a
-        read pass wrote, which the reply does not report as a cache hit.
-        `fields` is the request a turn parsed, and `body` the bytes that say
-        it, or None when the router changed it. `begun` is called once, when
-        the prompt is read and the reply begins. Raises Gone when the client
-        has left. The caller settles."""
-        opened = self.streaming
-
-        def begins():
-            nonlocal begun
-            if begun:
-                begun()
-                begun = None
-
-        def left():
-            return (Gone("while its prompt was being read") if begun
-                    else ClientLeft())
-
-        def connected(sock):
-            # A descriptor of its own. The reply's own is closed when the
-            # reply ends, and its number may then be another connection's.
-            self.line = socket.socket(fileno=os.dup(sock.fileno()))
-            if self.gone:
-                raise ClientLeft()
-
-        headers = onward(self.headers, self.server.names)
+    def _forward(self, link, be, body, prefilled=None, begun=None, strip=False):
+        """Ask the backend and send its answer on to the client (web/relay.py).
+        Returns the Reply. Raises Gone when the client has left. The caller
+        settles."""
         # llama-server 404s on a trailing slash, which a base url ending in
         # /v1 joined with /models produces.
         path, sep, query = self.path.partition("?")
         target = (path.rstrip("/") or "/") + sep + query
-        dialect = self.ask.dialect
-        strip = False
-        if opened:
-            asked, strip = dialect.for_stream(fields)
-            if asked is not fields:
-                fields, body = asked, None
-        if body is None:
-            body = json.dumps(fields).encode()
         try:
-            upstream = pool.link.open(
-                be, target, body or None, headers, self.command,
-                self.server.port.forward_timeout, connected)
+            upstream = link.open(be, target, body or None,
+                                 onward(self.headers, self.server.names),
+                                 self.command, self.server.port.forward_timeout,
+                                 self._connected)
         except Exception as e:
             if self.gone:
-                raise left() from e
-            # With `opened` the status line went out long ago. A second HTTP
-            # response inside the chunked body poisons the connection.
-            if opened:
-                return self._say_and_end(f"{be['name']}: {e}")
-            return self._error(502, f"{be['name']}: {e}")
-
+                raise left(begun) from e
+            self.broke(f"{be['name']}: {e}")
+            return Reply()
         if upstream.status >= 400:
-            shape = request_shape(fields_of(body))
-            print(f"[router] {be['name']} refused {self.path.split('?')[0]} "
-                  f"with {upstream.status}: {shape}", flush=True)
-            if opened:
-                # No status left to send, and a refusal body is not an event.
-                with upstream:
-                    reason = said_in(upstream.read()) or upstream.reason
-                return self._say_and_end(f"{be['name']}: {reason}")
-        elif not opened:
-            begins()                           # a whole reply comes at once
+            print(f"[router] {be['name']} refused {path} with "
+                  f"{upstream.status}: {request_shape(fields_of(body))}",
+                  flush=True)
+        return relay(self, upstream, dialect=self.ask.dialect, name=be["name"],
+                     prefilled=prefilled, strip=strip, begun=begun,
+                     whole=path in INFERENCE)
 
-        if (not opened and path in INFERENCE
-                and (upstream.headers.get("Content-Type")
-                     or "").startswith("application/json")):
-            return self._send_whole_reply(pool, be, conv, upstream, prefilled)
+    def _connected(self, sock):
+        # A descriptor of its own. The reply's own is closed when the reply
+        # ends, and its number may then be another connection's.
+        self.line = socket.socket(fileno=os.dup(sock.fileno()))
+        if self.gone:
+            raise ClientLeft()
 
-        with upstream:
-            # With `opened` the headers went out long ago.
-            length = None if opened else upstream.headers.get("Content-Length")
-            if not opened:
-                self.send_response(upstream.status)
-                for k, v in upstream.headers.items():
-                    if k.lower() not in DROP_HEADERS:
-                        self.send_header(k, v)
-                if length:
-                    self.send_header("Content-Length", length)
-                else:
-                    self.send_header("Transfer-Encoding", "chunked")
-                self._wait_headers()
-                self.end_headers()
+    # -- the sink the relay writes to. See web/relay.py.
 
-            # read1 returns what arrived. read waits for a full buffer.
-            read = getattr(upstream, "read1", upstream.read)
+    def head(self, status, headers, length):
+        self.send_response(status)
+        for k, v in headers.items():
+            if k.lower() not in DROP_HEADERS:
+                self.send_header(k, v)
+        if length is None:
+            self.send_header("Transfer-Encoding", "chunked")
+        else:
+            self.send_header("Content-Length", str(length))
+        self.counted = length is not None
+        self._wait_headers()
+        self.end_headers()
 
-            put = self.wfile.write if length else self._chunk
-            streamed = wants_ping(upstream.headers.get("Content-Type"), length)
-            if streamed and not self.stop_ping:
-                # The backend can be quiet for an hour, and a client drops a
-                # stream quiet for five minutes.
-                self._attend(dialect.ping)
+    def put(self, data):
+        if self.counted:
+            self.wfile.write(data)
+        else:
+            self._chunk(data)
 
-            # The stream began with the router's own message_start.
-            rewrite = (dialect.splice(prefilled, strip, streamed)
-                       if opened else None)
+    def keep_alive(self):
+        if not self.stop_ping:
+            self._attend(self.ask.dialect.ping)
 
-            try:
-                while True:
-                    chunk = read(8192)
-                    if not chunk:
-                        break
-                    if rewrite:
-                        chunk = rewrite.feed(chunk)
-                        if rewrite.began:
-                            begins()
-                        if not chunk:
-                            continue           # partial, or a dropped one
-                    put(chunk)
-                last = rewrite.tail() if rewrite else b""
-                if last:
-                    put(last)
-                if rewrite:
-                    reply = rewrite.reply()
-                    self._took(reply)
-                    if reply.usage is not None:
-                        self._note_usage(pool, be, conv, reply.usage)
-                self.settle()
-                if not length:
-                    self.wfile.write(b"0\r\n\r\n")
-            except (OSError, http.client.HTTPException) as err:
-                if self.gone:
-                    raise left() from err
-                # The backend went away mid-reply. The status line is on the
-                # wire, so there is no second reply: reaching _route's handler
-                # wrote a whole HTTP response inside the one in flight.
-                print(f"[router] {be['name']} stopped mid-reply: {err}", flush=True)
-                if not length:
-                    self._say_and_end(f"{be['name']}: {err}")
-                else:
-                    self.close_connection = True   # body short of its count
+    def end(self):
+        self.settle()
+        if not self.counted:
+            self.wfile.write(b"0\r\n\r\n")
+
+    def broke(self, message):
+        if self.counted is None:
+            self._error(502, message)          # no status line went out yet
+        elif self.counted:
+            self.close_connection = True       # the body is short of its count
+        else:
+            self._say_and_end(message)

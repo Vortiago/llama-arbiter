@@ -147,3 +147,15 @@ Which of the two chat protocols a client speaks: Anthropic on
 path. It owns every shape that differs: the keep-alive, the opening event,
 an error inside a stream, the usage names, and how a reply is read.
 _Avoid_: protocol check, `"/messages" in path`, flavour, API kind
+
+**Reply record**:
+What a relayed reply said of itself: its timings, the usage the client was
+told, its facts (tool calls, why it stopped) and the backend's fingerprint.
+The relay returns it, and the turn writes it into its records.
+_Avoid_: result, response stats, reply attributes on the Client
+
+**Sink**:
+Where the relay writes a reply's bytes: the port's socket in production, a
+buffer in a test. It sends the head, frames the body, keeps a quiet stream
+alive and ends the reply.
+_Avoid_: writer, output, socket as a name for the seam

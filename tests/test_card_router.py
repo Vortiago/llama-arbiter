@@ -336,8 +336,9 @@ class AStreamThatDidNotWaitSaysNothingOfIt(unittest.TestCase):
         handler.wfile = io.BytesIO()
         handler.streaming = True
         handler.wait = router.Wait()
+        handler.ask = router.Ask("/v1/chat/completions", b"{}")
         handler._forward = lambda *args, **kwargs: None
-        handler.relay(None, {"name": "b0"}, {}, "c1")
+        handler.relay(None, {"name": "b0"}, {})
         self.assertEqual(handler.wfile.getvalue(), b"")
 
 
