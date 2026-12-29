@@ -55,19 +55,11 @@ class Ledger:
     # Read claims.
 
     def claim_read(self, be, slot, record=None):
-        """A turn reads in `slot`. Its pin, when it has one, names the slot."""
+        """A turn reads in `slot`. Its pin, when it has one, names the slot.
+        With no pin, this only counts the turn: a lent claim taken back."""
         be["claims"].busy += 1
         if record is not None:
             record.update(using=slot, inflight=True)
-
-    def lend(self, be):
-        """The turn waits elsewhere and keeps its slot. The backend may read
-        its next prompt in another one meanwhile."""
-        be["claims"].busy -= 1
-
-    def take_back(self, be):
-        """End a lend: the turn counts against the backend again."""
-        be["claims"].busy += 1
 
     @staticmethod
     def end_read(record, keep_slot=False):
@@ -82,7 +74,8 @@ class Ledger:
         record["last"] = time.time()
 
     def release(self, be, record=None):
-        """The turn on this backend has ended."""
+        """The turn on this backend has ended. With no pin, this only stops
+        counting the turn: a lent claim."""
         be["claims"].busy -= 1
         if record:
             record["inflight"] = False
@@ -123,7 +116,7 @@ class Ledger:
 
     # Which slots are free.
 
-    def free_slots(self, be, skip=None):
+    def _free_slots(self, be, skip=None):
         """The slots of this backend that no claim holds, those the last poll
         saw idle first. `skip` leaves out one conversation's own claim."""
         claims = be["claims"]
@@ -147,7 +140,7 @@ class Ledger:
                     and record["slot"] not in claims.saving
                     and record["slot"] not in claims.handed):
                 return record["slot"]
-            free = self.free_slots(be, skip=conv)
+            free = self._free_slots(be, skip=conv)
             return free[0] if free else None
 
     def free_to_generate(self, be):
@@ -157,7 +150,7 @@ class Ledger:
         if room <= 0:
             return []
         working = self._working(be)
-        return [i for i in self.free_slots(be) if i not in working][:room]
+        return [i for i in self._free_slots(be) if i not in working][:room]
 
     def usable(self, be, tokens):
         """True if this backend is up, has a free slot, and is big enough. A

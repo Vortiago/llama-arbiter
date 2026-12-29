@@ -26,13 +26,13 @@ class ReaderLease:
         """The turn waits for a generator and keeps its slot. The backend
         reads its next prompt in another one. Held under the lock."""
         if self.backend is not None and not self.lent:
-            self.pool.ledger.lend(self.backend)
+            self.pool.ledger.release(self.backend)
             self.lent = True
 
     def take_back(self):
         """End a lend. Held under the lock."""
         if self.lent:
-            self.pool.ledger.take_back(self.backend)
+            self.pool.ledger.claim_read(self.backend, None)
             self.lent = False
 
     def give_back(self, keep_slot=False):
