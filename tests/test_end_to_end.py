@@ -1879,11 +1879,11 @@ class AWaitTooLongForAGeneratorIsOverloaded(EndToEnd):
     overloaded, which a client sends again after a backoff. A 502 said the
     router had failed, though only the queue was long."""
 
-    def ask(self, url, stream):
+    def ask(self, url, stream, path="/v1/messages"):
         parts = urllib.parse.urlsplit(url)
         conn = http.client.HTTPConnection(parts.hostname, parts.port, timeout=30)
         self.addCleanup(conn.close)
-        conn.request("POST", "/v1/messages", json.dumps(
+        conn.request("POST", path, json.dumps(
             {"model": "q", "stream": stream, "max_tokens": 16,
              "messages": [{"role": "user", "content": "hi"}]}),
             {"content-type": "application/json",
@@ -1911,6 +1911,14 @@ class AWaitTooLongForAGeneratorIsOverloaded(EndToEnd):
         said = json.load(reply)
         self.assertEqual(said["type"], "error")
         self.assertEqual(said["error"]["type"], "overloaded_error")
+
+    def test_an_openai_whole_reply_is_a_529_in_its_own_shape(self):
+        reply = self.ask(self.busy_generator(), stream=False,
+                         path="/v1/chat/completions")
+        self.assertEqual(reply.status, 529)
+        said = json.load(reply)
+        self.assertNotIn("type", said)
+        self.assertIn("message", said["error"])
 
 
 class ABodyIsBoundedInTimeAndInTotal(EndToEnd):

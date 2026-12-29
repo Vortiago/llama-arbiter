@@ -44,8 +44,7 @@ class AnErrorEndsTheStreamInItsOwnProtocol(unittest.TestCase):
     message_start opened the stream in front of it."""
 
     def test_the_anthropic_stream_ends_in_an_error_event(self):
-        raw = router.ANTHROPIC.stream_error("cpu0_0: it went wrong",
-                                            "overloaded_error")
+        raw = router.ANTHROPIC.stream_error("cpu0_0: it went wrong", 529)
         self.assertEqual(router.read_event(raw), ("error", {
             "type": "error", "error": {"type": "overloaded_error",
                                        "message": "cpu0_0: it went wrong"}}))
@@ -54,6 +53,23 @@ class AnErrorEndsTheStreamInItsOwnProtocol(unittest.TestCase):
         raw = router.OPENAI.stream_error("cpu0_0: it went wrong")
         self.assertEqual(raw, b'data: {"error": {"message": '
                               b'"cpu0_0: it went wrong"}}\n\n')
+
+
+class AWholeErrorIsInItsOwnProtocol(unittest.TestCase):
+    """An OpenAI client got the anthropic error shape on a 529."""
+
+    def test_an_anthropic_529_says_overloaded(self):
+        self.assertEqual(json.loads(router.ANTHROPIC.error_body(529, "busy")), {
+            "type": "error", "error": {"type": "overloaded_error",
+                                       "message": "busy"}})
+
+    def test_any_other_anthropic_error_is_an_api_error(self):
+        said = json.loads(router.ANTHROPIC.error_body(503, "no backend"))
+        self.assertEqual(said["error"]["type"], "api_error")
+
+    def test_an_openai_error_has_only_its_message(self):
+        self.assertEqual(json.loads(router.OPENAI.error_body(529, "busy")),
+                         {"error": {"message": "busy"}})
 
 
 class TheUsageEventHasShortNames(unittest.TestCase):
