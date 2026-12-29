@@ -19,7 +19,7 @@ export function arcShare(now, state, swap, at) {
     const total = reading.reduce((n, t) => n + t.total, 0);
     return total ? 1 - reading.reduce((n, t) => n + t.left, 0) / total : 0;
   }
-  if (state.mode !== "reserve") return 0;
+  if (state.mode !== "hold") return 0;
   const until = now.card?.hold_until;
   return until ? Math.min(1, Math.max(0, until - at) / HOLD_SECONDS) : 1;
 }

@@ -69,7 +69,7 @@ export function modelsOf({ models, backends, card }) {
 export function modelState(m, now) {
   const down = m.on && !m.reserved && !m.backends.some((be) => be.up);
   const word = m.coming ? "Loading" : m.reserved ? "Reserved" : !m.on ? "Off" : down ? "Down" : now.card ? "On card" : "On";
-  return { word, mode: down ? "down" : m.on || m.coming ? "reserve" : "idle" };
+  return { word, mode: down ? "down" : m.on || m.coming ? "hold" : "idle" };
 }
 
 /** @typedef {{ key: string, conv: string, model: string | null, writing: boolean, total: number,
@@ -99,11 +99,11 @@ function sumRates(turns) {
   return known.length ? known.reduce((a, b) => a + b, 0) : null;
 }
 
-/** @typedef {"swap" | "write" | "read" | "reserve" | "down" | "idle"} Mode */
+/** @typedef {"swap" | "write" | "read" | "hold" | "drain" | "down" | "idle"} Mode */
 /** @typedef {{ mode: Mode, word: string, model: string, rate: number | null,
  *              reason: string | null, turns: Turn[] }} State */
 
-const WORDS = { swap: "Swapping", write: "Writing", read: "Reading", reserve: "Reserved", down: "Down", idle: "Idle" };
+const WORDS = { swap: "Swapping", write: "Writing", read: "Reading", hold: "Reserved", down: "Down", idle: "Idle" };
 
 /** What the card does now, in one word. A reserved card is not down while its
  * backends are away: a benchmark stops and starts them.
@@ -118,7 +118,7 @@ export function stateOf(now) {
   const mode = card?.swap_to ? "swap"
     : writers.length ? "write"
     : readers.length ? "read"
-    : card?.held ? "reserve"
+    : card?.held ? "hold"
     : own.some((be) => be.up) ? "idle" : "down";
   return { mode, word: WORDS[mode], model: (model ?? models[0]).name, turns,
     rate: mode === "write" ? sumRates(writers) : mode === "read" ? sumRates(readers) : null,

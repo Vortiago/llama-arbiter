@@ -31,7 +31,7 @@
 
   /* What the card does, as a colour. */
   [data-mode] { --tone: var(--dim); }
-  [data-mode="swap"], [data-mode="reserve"], [data-mode="move"] { --tone: var(--gate); }
+  [data-mode="swap"], [data-mode="hold"], [data-mode="drain"], [data-mode="move"] { --tone: var(--gate); }
   [data-mode="write"] { --tone: var(--reply); }
   [data-mode="read"] { --tone: var(--prompt); }
   [data-mode="down"] { --tone: var(--fault); }

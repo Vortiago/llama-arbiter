@@ -49,7 +49,7 @@ test("a swap comes before everything, and names the model that comes", () => {
 
 test("a reserved card with its backend away is reserved, not down", () => {
   const s = stateOf(now({ card: card({ held: "a" }), backends: [backend({ up: false, slots_detail: [reading] })] }));
-  assert.equal(s.mode, "reserve");
+  assert.equal(s.mode, "hold");
 });
 
 test("down: the card's model does not answer, and the reason is given", () => {
@@ -124,10 +124,10 @@ test("what a model does with the card, in a word", () => {
     const at = now({ card: card(over), ...(backends && { backends }) });
     return modelsOf(at).map((m) => modelState(m, at));
   };
-  assert.deepEqual(states({}), [{ word: "On card", mode: "reserve" }, { word: "Off", mode: "idle" }]);
-  assert.deepEqual(states({ swap_to: "b" }), [{ word: "Off", mode: "idle" }, { word: "Loading", mode: "reserve" }]);
-  assert.deepEqual(states({ held: "a" })[0], { word: "Reserved", mode: "reserve" });
+  assert.deepEqual(states({}), [{ word: "On card", mode: "hold" }, { word: "Off", mode: "idle" }]);
+  assert.deepEqual(states({ swap_to: "b" }), [{ word: "Off", mode: "idle" }, { word: "Loading", mode: "hold" }]);
+  assert.deepEqual(states({ held: "a" })[0], { word: "Reserved", mode: "hold" });
   assert.deepEqual(states({}, [backend({ up: false })])[0], { word: "Down", mode: "down" });
   const alone = now({ card: null });
-  assert.deepEqual(modelState(modelsOf(alone)[0], alone), { word: "On", mode: "reserve" });
+  assert.deepEqual(modelState(modelsOf(alone)[0], alone), { word: "On", mode: "hold" });
 });

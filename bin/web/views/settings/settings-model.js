@@ -51,7 +51,7 @@ export function settingsTable(backends, settings) {
 
 /** @param {Backend} be @param {Card | undefined} card @returns {BackendRow} */
 export function backendRow(be, card) {
-  if (be.draining) return { state: be.active && be.up ? "Draining" : "Drained", mode: "reserve", action: "resume" };
+  if (be.draining) return { state: be.active && be.up ? "Draining" : "Drained", mode: "drain", action: "resume" };
   if (be.up) return { state: "Serving", mode: "write", action: "drain" };
   if (card?.swap_to && card.swap_to === be.model) return { state: "Loading", mode: "swap", action: "drain" };
   if (card && card.loaded !== be.model) return { state: "Off", mode: "idle", action: "drain" };
