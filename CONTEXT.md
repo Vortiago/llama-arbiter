@@ -103,6 +103,26 @@ lease holds that claim too. The turn releases it at its end, and every
 claim it holds goes back once. It is not the pin. Short form: **lease**.
 _Avoid_: reader_released, holds_reader, `Slots.release`
 
+## The card
+
+**Card**:
+The one GPU that the models take turns on. One model is on it at a time.
+_Avoid_: GPU as a name for the role, device
+
+**Swap**:
+To change which model is on the card.
+_Avoid_: switch, load, reload
+
+**Card time**:
+How long one model keeps the card while other models wait. It starts when the
+model comes onto the card.
+_Avoid_: turn, shift, window
+
+**Card hold**:
+A time when only one model may use the card. The other models wait. It ends at
+its time or when it is released. Always written in full.
+_Avoid_: hold, reservation, reserve, lock
+
 ## What is kept
 
 **Park**:
@@ -142,7 +162,7 @@ opening there.
 _Avoid_: split, boundary, checkpoint
 
 **Hold**:
-What a slot has in it now, named by the cuts it covers.
+What a slot has in it now, named by the cuts it covers. Not a card hold.
 _Avoid_: contents, state
 
 **Want**:
