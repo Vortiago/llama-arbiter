@@ -115,9 +115,16 @@ class SeveralGenerators(unittest.TestCase):
         self.pool.ledger.claim_read(self.cpu, slot, conv)
         self.leases[conv] = ReaderLease(self.pool, self.cpu, conv, slot)
 
+    def queued(self):
+        """The places in the generate queue: those that wait, and those that
+        hold a slot and restore into it."""
+        with self.pool.cv:
+            return len(self.pool.generate_queue.places)
+
     def carry(self, conv, slot=0, alive=None):
-        """hand_off on a thread. Returns once the turn waits to generate,
-        or has its answer."""
+        """hand_off on a thread. Returns once the turn has its place in the
+        generate queue, or has its answer. A turn that claims a slot at once
+        never counts as waiting, so the count of waiting turns can miss it."""
         self.reading(conv, slot)
         alive = alive or (lambda: conv not in self.gone)
 
@@ -129,11 +136,10 @@ class SeveralGenerators(unittest.TestCase):
                 self.got[conv] = err
         thread = threading.Thread(target=run, daemon=True)
         self.threads.append(thread)
-        waiting = self.pool.status()["waiting_to_generate"]
+        before = self.queued()
         thread.start()
         for _ in range(300):
-            if (conv in self.got
-                    or self.pool.status()["waiting_to_generate"] > waiting):
+            if conv in self.got or self.queued() > before:
                 return thread
             time.sleep(0.01)
         self.fail(f"{conv} never began to wait")
