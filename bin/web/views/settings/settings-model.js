@@ -1,6 +1,7 @@
 // @ts-check
 // The settings each backend runs with, side by side. No DOM.
 import { count } from "../../lib/units.js";
+import { ctxOf } from "../../lib/status.js";
 
 /** @typedef {import("../../lib/status.js").Backend} Backend */
 /** @typedef {import("../../lib/status.js").Config} Config */
@@ -28,7 +29,7 @@ export function settingsTable(backends, settings) {
   /** @type {[string, boolean, (be: Backend) => string][]} */
   const rows = [
     ["Backend", false, (be) => be.name],
-    ["Context", false, (be) => count(be.n_ctx || of(be).n_ctx || null)],
+    ["Context", false, (be) => count(ctxOf([be], settings))],
     ["Batch", true, (be) => count(of(be).n_batch)],
     ["Ubatch", true, (be) => count(of(be).n_ubatch)],
     ["Threads", true, (be) => count(threadsOf(of(be)))],
