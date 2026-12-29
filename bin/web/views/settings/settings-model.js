@@ -55,7 +55,6 @@ export function backendRow(be, place) {
   if (be.draining) return { state: be.active && be.up ? "Draining" : "Drained", mode: "drain", action: "resume" };
   if (be.up) return { state: "On card", mode: "write", action: "drain" };
   if (place === "loading") return { state: "Loading", mode: "swap", action: "drain" };
-  if (place === "held") return { state: "Held", mode: "hold", action: "drain" };
   if (place === "off") return { state: "Off", mode: "idle", action: "drain" };
   return { state: "Down", mode: "down", action: "drain" };
 }

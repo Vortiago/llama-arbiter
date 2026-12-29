@@ -47,7 +47,7 @@ test("a backend's state, and what its button does", () => {
   assert.deepEqual(row({ draining: true, active: 1 }), ["Draining", "drain", "resume"]);
   assert.deepEqual(row({ up: false, model: "b" }, "off"), ["Off", "idle", "drain"]);
   assert.deepEqual(row({ up: false, model: "b" }, "loading"), ["Loading", "swap", "drain"]);
-  assert.deepEqual(row({ up: false }, "held"), ["Held", "hold", "drain"]);
+  assert.deepEqual(row({ up: false }, "held"), ["Down", "down", "drain"]);
   assert.deepEqual(row({ up: false }, null), ["Down", "down", "drain"]);
   assert.deepEqual(row({ up: false }), ["Down", "down", "drain"]);
   assert.deepEqual(row({ up: false, draining: true }), ["Drained", "drain", "resume"]);
