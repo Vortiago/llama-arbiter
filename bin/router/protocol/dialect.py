@@ -1,6 +1,7 @@
 """The dialect: which of the two chat protocols a client speaks, and the
 shapes that differ between them."""
 
+import json
 import os
 from functools import partial
 from .body import anthropic_effort, openai_effort
@@ -41,10 +42,21 @@ class Anthropic:
                         "stop_sequence": None,
                         "usage": {"input_tokens": 0, "output_tokens": 0}}})
 
-    def stream_error(self, message, kind="api_error"):
-        """The event that ends a begun stream with an error of type `kind`."""
-        return sse_event("error", {"type": "error",
-                                   "error": {"type": kind, "message": message}})
+    # The error types a turn can end in, by status, where one is not
+    # api_error. Claude Code sends an overloaded turn again after a backoff.
+    error_types = {529: "overloaded_error"}
+
+    def _error(self, code, message):
+        return {"type": "error", "error": {
+            "type": self.error_types.get(code, "api_error"), "message": message}}
+
+    def error_body(self, code, message):
+        """The body of a whole reply that says the turn failed with `code`."""
+        return json.dumps(self._error(code, message)).encode()
+
+    def stream_error(self, message, code=None):
+        """The event that ends a begun stream with an error."""
+        return sse_event("error", self._error(code, message))
 
     effort = staticmethod(anthropic_effort)
 
@@ -87,9 +99,13 @@ class OpenAI:
         """Nothing: a comment is legal at the head of this stream."""
         return b""
 
-    def stream_error(self, message, kind="api_error"):
-        """The data line that ends a begun stream with an error. This
-        protocol has no error type."""
+    def error_body(self, code, message):
+        """The body of a whole reply that says the turn failed. This protocol
+        has no error type."""
+        return json.dumps({"error": {"message": message}}).encode()
+
+    def stream_error(self, message, code=None):
+        """The data line that ends a begun stream with an error."""
         return sse_data({"error": {"message": message}})
 
     effort = staticmethod(openai_effort)

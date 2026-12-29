@@ -51,11 +51,6 @@ PASSED = frozenset({
 MODEL_LISTS = frozenset({"/models", "/v1/models"})
 
 
-# The anthropic error types a turn can end in, by status, where one is not
-# api_error. Claude Code sends an overloaded turn again after a backoff.
-ERROR_TYPES = {529: "overloaded_error"}
-
-
 # What a request waited for before a backend took it, on every reply to a
 # request that reached _route and whose status line went out after the wait.
 WAIT_HEADERS = {"queue_ms": "X-Router-Queue-Ms", "swap_ms": "X-Router-Swap-Ms",
@@ -409,18 +404,14 @@ class Handler(RouterPages, http.server.BaseHTTPRequestHandler):
         return self._forward(link, be, body, prefilled, begun, splice)
 
     def fail(self, code, message):
-        """Say the turn cannot be served. Once a stream has begun there is no
-        status line left to send, so the message goes in the stream. A 529
-        says overloaded, in the anthropic shape, which a client sends again."""
-        kind = ERROR_TYPES.get(code, "api_error")
+        """Say the turn cannot be served, in the protocol of its Ask. Once a
+        stream has begun there is no status line left to send, so the message
+        goes in the stream."""
         if self.streaming:
-            return self._say_and_end(message, kind)
-        if code not in ERROR_TYPES:
-            return self._error(code, message)
+            return self._say_and_end(message, code)
         _say(f"[router] {code} on {self.command} "
              f"{self.path.split('?')[0]}: {message}")
-        self._send(code, json.dumps({"type": "error", "error": {
-            "type": kind, "message": message}}).encode())
+        self._send(code, self.ask.dialect.error_body(code, message))
 
     def _open_stream(self, opening=b""):
         """Answer the client now, before the prompt is read: a read sends
@@ -480,12 +471,11 @@ class Handler(RouterPages, http.server.BaseHTTPRequestHandler):
             except OSError:
                 pass                           # the reply is over
 
-    def _say_and_end(self, message, kind="api_error"):
-        """Put an error into a stream that has already started, and close it.
-        An anthropic stream ends in its error event, of the type `kind`."""
+    def _say_and_end(self, message, code=None):
+        """Put an error into a stream that has already started, and close it."""
         self.settle()                      # no keep-alive after the last word
         print(f"[router] {message}", flush=True)
-        event = self.ask.dialect.stream_error(message, kind)
+        event = self.ask.dialect.stream_error(message, code)
         try:
             self._chunk(event)
             self.wfile.write(b"0\r\n\r\n")
