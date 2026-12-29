@@ -278,9 +278,12 @@ class CardWiring(TwoModels):
     def test_the_default_model_is_loaded_first(self):
         self.assertEqual(self.card().loaded, "alpha")
 
-    def test_card_turn_sets_the_turn_and_defaults_to_15_minutes(self):
-        self.assertEqual(self.card().turn, 900.0)
-        self.assertEqual(self.card(CARD_TURN="1200").turn, 1200.0)
+    def test_card_time_sets_the_card_time_and_defaults_to_15_minutes(self):
+        self.assertEqual(self.card().card_time, 900.0)
+        self.assertEqual(self.card(CARD_TIME="1200").card_time, 1200.0)
+
+    def test_the_old_name_card_turn_is_not_read(self):
+        self.assertEqual(self.card(CARD_TURN="1200").card_time, 900.0)
 
     def test_card_idle_sets_the_grace_and_defaults_to_a_minute(self):
         self.assertEqual(self.card().idle, 60.0)
@@ -343,8 +346,8 @@ class AStreamThatDidNotWaitSaysNothingOfIt(unittest.TestCase):
 
 
 class AStreamWaitingForItsModelIsKeptAlive(TwoModels):
-    """A request for the model off the card waits for its turn: up to a
-    whole turn (CARD_TURN, 900 s) plus the swap. A client drops a quiet
+    """A request for the model off the card waits for it: up to a whole
+    card time (CARD_TIME, 900 s) plus the swap. A client drops a quiet
     stream, so the stream opens and pings before that wait, not after it."""
 
     def setUp(self):

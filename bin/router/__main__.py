@@ -75,7 +75,7 @@ def card_for(models, env, events):
 
     state.write_text(loaded + "\n")
     return Card(list(models.pools), loaded, swap,
-                turn=float(env.get("CARD_TURN") or 900),
+                card_time=float(env.get("CARD_TIME") or 900),
                 idle=float(env.get("CARD_IDLE") or 60), events=events)
 
 

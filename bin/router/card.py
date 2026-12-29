@@ -5,22 +5,23 @@ one model. Each model keeps its own pool (router/models.py). A request for
 the loaded model goes on. A request for another model waits:
 
 - The swap runs when the loaded model has no request running: at once once
-  its turn is over, and during its turn after `idle` seconds with nothing
-  running, since an agent's next request follows its last reply within
-  seconds.
-- Each model has a turn of `turn` seconds from the moment it came onto the
-  card. Once its turn is over and another model waits, it takes no new
-  request, so its running ones end and the swap comes. A model swapped in
-  gets its whole turn, however long the others have waited.
+  its card time is over, and during its card time after `idle` seconds with
+  nothing running, since an agent's next request follows its last reply
+  within seconds.
+- Each model has a card time of `card_time` seconds from the moment it came
+  onto the card. Once its card time is over and another model waits, it
+  takes no new request, so its running ones end and the swap comes. A model
+  swapped in gets its whole card time, however long the others have
+  waited.
 - The next model is the one whose request has waited longest.
 - One swap serves every waiting request of that model.
 - A request waits with no deadline, as it does for a slot, until its client
   leaves. Then it leaves the queue, and is no reason to swap.
 - A failed swap answers its waiters with an error and loads the old model
   again.
-- A hold (a benchmark) goes first and closes the loaded model at once. Once
-  in, it keeps the card for its model, open to that model's requests, until
-  release().
+- A card hold (a benchmark) goes first and closes the loaded model at once.
+  Once in, it keeps the card for its model, open to that model's requests,
+  until release().
 
 The swap itself is the caller's (__main__): park the old model's caches,
 stop its backends and start the new model's.
@@ -37,7 +38,7 @@ class SwapFailed(Exception):
 
 
 class ClientGone(Exception):
-    """The client left while its request waited for its model's turn."""
+    """The client left while its request waited for its model."""
 
 
 # How often a waiting request looks whether its client is still there.
@@ -45,7 +46,7 @@ ALIVE_EVERY = 1.0
 
 
 class Card:
-    def __init__(self, models, loaded, swap, turn=900.0, idle=60.0, events=None):
+    def __init__(self, models, loaded, swap, card_time=900.0, idle=60.0, events=None):
         """`models` in the router's order. swap(old, new) loads the new model
         and raises if it did not come up."""
         if loaded not in models:
@@ -53,10 +54,10 @@ class Card:
         self.models = list(models)
         self.loaded = loaded
         self.swap = swap
-        self.turn = float(turn)
-        self.turn_started = time.monotonic()          # when the loaded model came on
+        self.card_time = float(card_time)
+        self.card_time_began = time.monotonic()       # when the loaded model came on
         self.idle = float(idle)
-        self.idle_since = self.turn_started           # when its last request ended
+        self.idle_since = self.card_time_began        # when its last request ended
         self.events = events or EventLog(on=False)
         self.cv = threading.Condition()
         self.running = 0
@@ -73,13 +74,13 @@ class Card:
         self.left = {}                                # key -> (arrival, when its client left)
 
     def _deadline(self):
-        """When the loaded model closes: at the end of its turn, or at once
-        for a hold that waits. None when no other model waits."""
+        """When the loaded model closes: at the end of its card time, or at
+        once for a card hold that waits. None when no other model waits."""
         if self.held not in (None, self.loaded):
-            return self.turn_started
+            return self.card_time_began
         if self._next() is None:
             return None
-        return self.turn_started + self.turn
+        return self.card_time_began + self.card_time
 
     def _next(self):
         """The model to load next: a hold's, else the one whose request
@@ -101,10 +102,10 @@ class Card:
         with self.cv:
             queue = want or self.loaded
             came = arrived = time.monotonic()
-            # A retry of a request whose client left within a turn keeps the
-            # first try's place. A swap that failed before it came is still
-            # no answer to it.
-            self.left = {k: v for k, v in self.left.items() if came - v[1] < self.turn}
+            # A retry of a request whose client left within a card time keeps
+            # the first try's place. A swap that failed before it came is
+            # still no answer to it.
+            self.left = {k: v for k, v in self.left.items() if came - v[1] < self.card_time}
             if key is not None and key in self.left:
                 arrived = self.left.pop(key)[0]
             bisect.insort(self.waiting[queue], arrived)
@@ -175,7 +176,7 @@ class Card:
             raise
         with self.cv:
             # release() leaves only for a hold that is in. One that came in
-            # after its release gives its turn back here.
+            # after its release gives its place back here.
             withdrawn = self.held != model or self.hold_count != mine
             if not withdrawn:
                 self.hold_entered = mine
@@ -224,7 +225,7 @@ class Card:
         took = ended - started
         self.swap_to = self.swap_began = self.swap_since = None
         self.swapped += took
-        self.turn_started = self.idle_since = ended
+        self.card_time_began = self.idle_since = ended
         if error is None:
             self.loaded = new
             self.failed.pop(new, None)
@@ -255,7 +256,7 @@ class Card:
                     # Times, not counts of seconds: a count changes on every
                     # read, and the streams send what changed.
                     "swap_since": self.swap_since, "hold_until": self.hold_until,
-                    "running": self.running, "turn": self.turn, "idle": self.idle,
+                    "running": self.running, "card_time": self.card_time, "idle": self.idle,
                     "next": self._next(),
                     "closes_in": (None if self.held == self.loaded or deadline is None
                                   else round(max(0.0, deadline - now), 1)),
