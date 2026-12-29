@@ -40,6 +40,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "bin"))
 
 from router.protocol.body import hoist_system, with_template_effort
+from router.protocol.dialect import ANTHROPIC
 
 COLUMNS = ("label", "round", "session", "turn", "start", "end", "extends", "skipped", "prompt_tokens", "read_n",
            "cache_n", "reread", "read_ms", "read_tok_s", "gen_n", "gen_ms", "gen_tok_s", "steps", "ms_per_step",
@@ -114,7 +115,7 @@ def prepared(recorded, max_new, seed, slot, as_router):
     recorded. The slot, the cache, the seed and the cap are added."""
     body = dict(recorded)
     if as_router:
-        body, _, _ = with_template_effort(hoist_system(body), "/v1/messages")
+        body, _, _ = with_template_effort(hoist_system(body), ANTHROPIC)
     cap = body.get("max_tokens")
     if max_new is not None:
         cap = max_new if cap is None else min(cap, max_new)

@@ -9,6 +9,7 @@ from .settings import Tuning
 from .store.events import EventLog
 from .store.stats import ModelStats
 from .web.handler import Handler, own_names, passed_paths
+from .web.port import PortSettings
 from .web.server import Server, Stamped
 
 def build(env=None):
@@ -27,7 +28,7 @@ def build(env=None):
                           block_dir=env.get("BLOCK_DIR"), events=events,
                           capture_dir=Path(env["CAPTURE"]) if env.get("CAPTURE")
                           else None)
-    return models, whence
+    return models, whence, PortSettings.of(tuning)
 
 
 def park_everything(models, tuning):
@@ -86,7 +87,7 @@ if __name__ == "__main__":
     parser.add_argument("--host", default="::")   # "::" means IPv6 and IPv4
     args = parser.parse_args()
     Server.address_family = socket.AF_INET6 if ":" in args.host else socket.AF_INET
-    MODELS, BACKENDS_FROM = build()
+    MODELS, BACKENDS_FROM, PORT = build()
     POOL = MODELS.default_pool
     MODELS.adopt()
     MODELS.card = card_for(MODELS, os.environ, POOL.events)
@@ -123,16 +124,14 @@ if __name__ == "__main__":
     for pool in MODELS.pools.values():
         pool.watch.wait_first_poll(60)
     print(f"[router] listening on {args.host}:{args.port}", flush=True)
-    server = Server((args.host, args.port), Handler)
-    server.pool = POOL
-    server.models = MODELS
+    stats = None
     if POOL.events.on:
-        server.stats = ModelStats(POOL.events, list(MODELS.pools), MODELS.default)
-        server.stats.read_in_background()
-    server.benches = run_dir(os.environ) / "exp"
-    server.passed = passed_paths()
-    server.names = own_names()
-    server.control_key = os.environ.get("ROUTER_CONTROL_KEY")
+        stats = ModelStats(POOL.events, list(MODELS.pools), MODELS.default)
+        stats.read_in_background()
+    server = Server((args.host, args.port), Handler, models=MODELS, port=PORT,
+                    stats=stats, benches=run_dir(os.environ) / "exp",
+                    passed=passed_paths(), names=own_names(),
+                    control_key=os.environ.get("ROUTER_CONTROL_KEY"))
     if not server.control_key:
         print("[router] ROUTER_CONTROL_KEY is unset: drain, resume and "
               "reset-rates are open (set it to require X-Router-Key)",

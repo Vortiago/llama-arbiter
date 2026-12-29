@@ -70,8 +70,7 @@ class Stream(unittest.TestCase):
 
             def status(self):
                 return self.now
-        server = router.Server(("127.0.0.1", 0), router.Handler)
-        server.models = Said()
+        server = router.Server(("127.0.0.1", 0), router.Handler, models=Said())
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.shutdown)
         return server.models, f"http://127.0.0.1:{server.server_address[1]}/router/live"

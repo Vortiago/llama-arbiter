@@ -297,8 +297,7 @@ class Endpoint(unittest.TestCase):
 
     def serve(self, benches):
         import router
-        server = router.Server(("127.0.0.1", 0), router.Handler)
-        server.benches = benches
+        server = router.Server(("127.0.0.1", 0), router.Handler, benches=benches)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.shutdown)
         return f"http://127.0.0.1:{server.server_address[1]}"

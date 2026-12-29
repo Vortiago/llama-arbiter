@@ -1,14 +1,7 @@
-"""Server-sent events, and the two chat protocols' shapes."""
+"""Server-sent events. protocol/dialect.py has the two chat protocols'
+shapes."""
 
-import json, os
-
-# A keep-alive must be in the client's protocol. A comment keeps an OpenAI
-# stream alive. An anthropic parser reports a stream with only comments as
-# ended before any data. That protocol has a ping event.
-PING = b": ping\n\n"
-
-
-ANTHROPIC_PING = b'event: ping\ndata: {"type": "ping"}\n\n'
+import json
 
 
 def wait_comment(fields):
@@ -16,16 +9,6 @@ def wait_comment(fields):
     protocols skip a comment line."""
     return (": router " + " ".join(f"{k}={v}" for k, v in fields.items())
             + "\n\n").encode()
-
-
-def anthropic(path):
-    """True for the endpoint that speaks the anthropic protocol."""
-    return "/messages" in (path or "")
-
-
-def ping_for(path):
-    """The keep-alive this endpoint's client understands."""
-    return ANTHROPIC_PING if anthropic(path) else PING
 
 
 def sse_event(name, data):
@@ -49,23 +32,6 @@ def read_event(raw):
     except ValueError:
         return None, None
     return (name, fields) if isinstance(fields, dict) else (None, None)
-
-
-def opening_event(path, fields):
-    """The event a stream of this protocol must begin with, or nothing.
-
-    An anthropic stream that has only pinged has begun no message, and the
-    client reports a 502. The id is invented. AnthropicSplice moves the real
-    usage onto the closing message_delta."""
-    if not anthropic(path):
-        return b""
-    model = fields.get("model") if isinstance(fields, dict) else None
-    return sse_event("message_start", {
-        "type": "message_start",
-        "message": {"id": "msg_" + os.urandom(12).hex(), "type": "message",
-                    "role": "assistant", "model": model or "unknown",
-                    "content": [], "stop_reason": None, "stop_sequence": None,
-                    "usage": {"input_tokens": 0, "output_tokens": 0}}})
 
 
 def wants_ping(content_type, content_length):
