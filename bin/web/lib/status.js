@@ -11,7 +11,7 @@
 /** @typedef {{ name: string, url: string, model: string | null, slots: number, n_ctx: number | null,
  *              busy: number, up: boolean, served: number, active: number, draining: boolean,
  *              down_reason: string | null, prefill: boolean | string[], generate: boolean | string[],
- *              node: number | null, stats?: { accept?: number }, slots_detail?: Slot[] }} Backend */
+ *              node: number | null, engine?: string, stats?: { accept?: number }, slots_detail?: Slot[] }} Backend */
 /** Times are unix seconds on the router's clock. `hold_seconds` is the default card hold
  * length. `usual_swap` is the median swap to each model, in seconds.
  * @typedef {{ models: string[], loaded: string, swap_to: string | null, held: string | null,
