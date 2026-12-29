@@ -6,6 +6,7 @@ import { reconcileList } from "../../lib/render.js";
 import { listen } from "../../lib/feed.js";
 import { waitingOf } from "../../lib/status.js";
 import { count, span } from "../../lib/units.js";
+import { shownOf } from "./shown.js";
 
 /** @typedef {import("../../lib/status.js").Waiting} Waiting */
 
@@ -24,11 +25,18 @@ function build(w) {
   return row;
 }
 
-/** @param {AbortSignal} signal */
-export async function createWaitingList(signal) {
+/** @param {{ limit?: number | null }} props the most rows to show; the rest fold into a count
+ * @param {AbortSignal} signal */
+export async function createWaitingList({ limit = null }, signal) {
   await loadParts(import.meta.url, "./waiting-list.html", "./waiting-list.css", signal);
   const el = /** @type {HTMLElement} */ (tpl("tpl-waiting-list").firstElementChild);
-  const rows = pick(el, "rows");
-  listen(["now"], ({ now }) => reconcileList(rows, waitingOf(now), (w) => w.key, build, fill), signal);
+  const [rows, more, total] = ["rows", "more", "total"].map((s) => pick(el, s));
+  listen(["now"], ({ now }) => {
+    const shown = shownOf(waitingOf(now), limit);
+    reconcileList(rows, shown.rows, (w) => w.key, build, fill);
+    total.textContent = shown.total ? count(shown.total) : "";
+    more.textContent = `${count(shown.more)} more`;
+    more.hidden = !shown.more;
+  }, signal);
   return { el };
 }
