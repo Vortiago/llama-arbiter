@@ -22,9 +22,8 @@ class Carry:
     GenerateQueue.hand_off makes one for each turn, once it has a place in the
     queue. The ways out of run are hand_off's.
 
-    This moves a pin from one slot to another, so it writes `backend`, `slot`,
-    `using`, `inflight` and `last`, and the reader's `busy`. There is no lock
-    here: see Pool."""
+    This moves a pin from one slot to another, through the Ledger. There is
+    no lock here: see Pool."""
 
     def __init__(self, pool, conv, place, alive, deadline, remove):
         self.pool = pool
@@ -133,8 +132,8 @@ class Carry:
             record = pool.pins.get(self.conv)
             if not record or not copy_is_current(record):
                 return False               # nothing to wait on yet; try again
-            self._let_go_of_read(record)
-            self.source["busy"] -= 1       # the reader takes the next prompt
+            pool.ledger.lend(self.source)  # the reader takes the next prompt
+            pool.ledger.end_read(record)
             pool.dashboard.flow.note(self.conv, "generate-queue")
             pool.cv.notify_all()
         return True
@@ -173,7 +172,7 @@ class Carry:
             got = self.queue.claim_generator(self.place)
             if got is None:
                 self._let_go_for_the_wait()
-            self.source["busy"] -= 1       # the reader takes the next prompt
+            pool.ledger.lend(self.source)  # the reader takes the next prompt
             pool.dashboard.flow.note(self.conv, "generate-queue")
             pool.cv.notify_all()
         self._settle_for_the_wait()
@@ -188,23 +187,13 @@ class Carry:
         prompt is read there. Held, it sat idle: 1154 of 1310 long waits on
         prefill ended within 3 s of a carry out of the reader holding it."""
         if not generates(self.source, self.path):
-            self._let_go_of_read(self.pool.pins.get(self.conv) or {})
+            self.pool.ledger.end_read(self.pool.pins.get(self.conv))
             self.released = True
 
     def _settle_for_the_wait(self):
         """The wait can be long, so the copy leaves the page cache."""
         if self.released:
             self.pool.store.settle(self.copy)
-
-    @staticmethod
-    def _let_go_of_read(record):
-        """Leave a parked read's pin holding no slot, so the next prompt can
-        be read there. The pin then names only the copy. Held under the lock:
-        the caller lowers `busy` in the same hold."""
-        record["slot"] = None
-        record.pop("using", None)
-        record["inflight"] = False
-        record["last"] = time.time()
 
     # The wait, and the restore.
 
@@ -219,7 +208,7 @@ class Carry:
             if self.released:
                 raise reader_released(err)
             with self.pool.cv:
-                self.source["busy"] += 1
+                self.pool.ledger.take_back(self.source)
             raise
 
     def _restore(self, target, slot):
@@ -248,7 +237,7 @@ class Carry:
             if retry:
                 self._let_go_for_the_wait()
             else:
-                self.source["busy"] += 1   # its slot is still claimed
+                self.pool.ledger.take_back(self.source)
         self._settle_for_the_wait()
         return retry
 
@@ -257,17 +246,10 @@ class Carry:
         pool, conv = self.pool, self.conv
         with pool.cv:
             self.queue.note_refusals(self.place, target)
-            target["handed"].discard(slot)
             record = pool.pins.get(conv)
             if record:
                 pool.slots.end_claims(target, slot, conv)
-                record["backend"] = target["name"]
-                record["slot"] = slot
-                # Both: `slot` is where the cache is, `using` is what this
-                # turn was handed. Slots._turn_slots answers from `using`, so
-                # without it a carried turn is invisible to the next chooser.
-                record["using"] = slot
-                record["inflight"] = True
+            pool.ledger.land(target, slot, record)
             pool.dashboard.note_file("moved", conv, target, slot, self.size)
             pool.dashboard.flow.note(conv, "generate", target["name"], slot)
             pool.cv.notify_all()
@@ -290,7 +272,7 @@ class Carry:
         if self.released:
             raise reader_released(Overloaded(self._impatience()))
         with self.pool.cv:
-            self.source["busy"] += 1       # its slot is still claimed
+            self.pool.ledger.take_back(self.source)
             gone = not self.queue.untried_generators(self.place)
         if not generates(self.source, self.path):
             raise Overloaded(self._impatience())
@@ -304,11 +286,8 @@ class Carry:
         lowered. The slot and the copy both still hold the prompt, so the
         pin keeps naming both."""
         with self.pool.cv:
-            record = self.pool.pins.get(self.conv)
-            if record:
-                record.pop("using", None)
-                record["inflight"] = False
-                record["last"] = time.time()
+            self.pool.ledger.end_read(self.pool.pins.get(self.conv),
+                                      keep_slot=True)
             self.pool.cv.notify_all()
 
     def _impatience(self):

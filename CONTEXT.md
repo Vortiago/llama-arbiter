@@ -82,6 +82,17 @@ The record that ties a conversation to the backend and slot holding its cache.
 The router sends the next turn where the pin says.
 _Avoid_: assignment, binding, lease, affinity
 
+**Claim**:
+What holds a slot while work uses it: a turn that reads or generates in it,
+a save that reads it, or a carried turn handed it before its restore lands.
+A slot with no claim is free.
+_Avoid_: lock, reservation, booking
+
+**Slot ledger**:
+The one record of every claim on the slots of a backend. Every answer to
+"which slot is free" reads it. Short form: **ledger**.
+_Avoid_: busy count, slot accounts
+
 ## What is kept
 
 **Park**:

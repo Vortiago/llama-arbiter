@@ -24,7 +24,7 @@ class TwoRequestsNeverShareASlot(unittest.TestCase):
 
     def taking(self, conv):
         self.pool.slots.take(self.be, conv, tokens=10)
-        return self.pool.slots.pick_slot(self.be, conv)
+        return self.pool.ledger.pick_slot(self.be, conv)
 
     def test_two_conversations_are_given_different_slots(self):
         self.assertNotEqual(self.taking("one"), self.taking("two"))
@@ -47,7 +47,7 @@ class TwoRequestsNeverShareASlot(unittest.TestCase):
     def test_a_conversation_keeps_the_slot_its_cache_is_in(self):
         self.pool.slots.take(self.be, "keeper", tokens=10)
         self.pool.pins["keeper"]["slot"] = 1
-        self.assertEqual(self.pool.slots.pick_slot(self.be, "keeper"), 1)
+        self.assertEqual(self.pool.ledger.pick_slot(self.be, "keeper"), 1)
 
     def test_a_slot_comes_back_when_the_request_ends(self):
         first = self.taking("one")
@@ -97,21 +97,21 @@ class WhichSlotReadIt(unittest.TestCase):
                                       {"id": 1, "busy": False, "phase": "idle"}])
 
     def test_it_takes_a_slot_that_is_free(self):
-        self.assertEqual(self.pool.slots.pick_slot(self.cpu, "a"), 1)
+        self.assertEqual(self.pool.ledger.pick_slot(self.cpu, "a"), 1)
 
     def test_it_keeps_the_slot_this_conversation_already_has(self):
         """Reading there extends the cache instead of starting again."""
         self.pool.pins["a"] = pin("cpu1_0", slot=0)
-        self.assertEqual(self.pool.slots.pick_slot(self.cpu, "a"), 0)
+        self.assertEqual(self.pool.ledger.pick_slot(self.cpu, "a"), 0)
 
     def test_it_ignores_a_slot_held_on_another_backend(self):
         self.pool.pins["a"] = pin("elsewhere", slot=0)
-        self.assertEqual(self.pool.slots.pick_slot(self.cpu, "a"), 1)
+        self.assertEqual(self.pool.ledger.pick_slot(self.cpu, "a"), 1)
 
     def test_it_falls_back_to_the_first_slot(self):
         """Nothing polled yet, or every slot busy. The backend queues it."""
         self.cpu["slots_detail"] = []
-        self.assertEqual(self.pool.slots.pick_slot(self.cpu, "a"), 0)
+        self.assertEqual(self.pool.ledger.pick_slot(self.cpu, "a"), 0)
 
     def test_the_read_pass_names_no_slot_of_its_own(self):
         """Which slot to read into is the turn's to decide, and it adds the

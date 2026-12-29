@@ -52,7 +52,7 @@ class Recall(unittest.TestCase):
         recall read that claim as `already here` and refused, so the
         conversation read cold until the carry's restore landed. The requested
         slot, not the claim, decides."""
-        self.gpu["handed"] = {0}      # a carry holds the record's own slot
+        self.pool.ledger.claim_generate(self.gpu, 0)   # a carry holds its slot
         post = linked(self.pool, FakeLink())
         self.assertTrue(self.pool.copies.recall("conv1", self.gpu, 1))
         self.assertEqual(post.ops(), ["restore"])

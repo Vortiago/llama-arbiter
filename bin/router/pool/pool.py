@@ -2,7 +2,7 @@
 them."""
 
 import threading, time
-from collections import Counter, OrderedDict
+from collections import OrderedDict
 from ..settings import Tuning
 from ..store.events import EventLog
 from ..store.files import adopt_files, shelf_of
@@ -13,7 +13,7 @@ from .dashboard import Dashboard
 from .handoff import GenerateQueue
 from .openings import Openings
 from .readers import Readers
-from .slots import Holds, Slots
+from .slots import Claims, Holds, Ledger, Slots
 from .waiting import Waiting
 from .watch import Watch
 
@@ -54,18 +54,11 @@ class Pool:
         # Every call to a backend goes through here. A test hands in a Link
         # that answers without a socket.
         self.link = link or Link(post_timeout=self.tuning.post_timeout)
-        self.backends = [dict(b, slots=1, n_ctx=0, busy=0, up=False, served=0, model="",
+        self.backends = [dict(b, slots=1, n_ctx=0, up=False, served=0, model="",
                               stats={}, slots_detail=[], slot_prev={}, misses=0,
                               cache={}, draining=False, down_reason=None,
-                              # slot id -> how many saves are reading it.
-                              saving=Counter(),
-                              # Slots a carried turn was handed before its
-                              # restore lands and it is recorded as `using`.
-                              handed=set(),
-                              # Bumped on every restart. A save queued before
-                              # one cannot write a slot the fresh backend now
-                              # holds, even though its record kept the claim.
-                              generation=0,
+                              # Read and written by the Ledger alone.
+                              claims=Claims(),
                               # When it last refused a restore that a peer
                               # then took, or None. See
                               # GenerateQueue._refused_lately.
@@ -76,6 +69,7 @@ class Pool:
         self.copies = Copies(self)
         self.generate_queue = GenerateQueue(self)
         self.slots = Slots(self)
+        self.ledger = Ledger(self)
         self.holds = Holds(self)
         self.waiting = Waiting(self)
         self.readers = Readers(self)
@@ -137,7 +131,7 @@ class Pool:
         stop = time.time() + deadline
         while True:
             with self.cv:
-                quiet = be["busy"] <= 0
+                quiet = self.ledger.busy(be) <= 0
                 if quiet or time.time() > stop:
                     break
                 self.cv.wait(0.2)

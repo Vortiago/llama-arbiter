@@ -41,7 +41,8 @@ class WhereToGenerate(unittest.TestCase):
             be.update(up=True, slots=1, n_ctx=150000)
 
     def fill(self, be):
-        be["busy"] = be["slots"]
+        for slot in range(be["slots"]):
+            self.pool.ledger.claim_read(be, slot)
 
     def test_the_gpu(self):
         self.assertEqual(generates_on(self.pool, 1000, self.cpu), ["gpu"])
@@ -137,7 +138,7 @@ class AnInstanceThatDoesNotGenerate(unittest.TestCase):
         the read is parked on disk and the slot given back, so waiting costs
         nothing but time and the prefiller reads the next prompt meanwhile."""
         self.pool.pins["a"] = pin("pre", slot=0)
-        self.pre["busy"] = 1               # it holds the read to start with
+        self.pool.ledger.claim_read(self.pre, 0, self.pool.pins["a"])
         self.gen.update(up=False)          # no generator to carry it to
         gave_up = []
         # `alive` is what ends the wait, so answer False on the second ask.
@@ -153,7 +154,8 @@ class AnInstanceThatDoesNotGenerate(unittest.TestCase):
                 "a", self.pre, 1000, alive=alive),
             "it generated on an instance set not to")
         self.assertTrue(gave_up, "it never waited at all")
-        self.assertEqual(self.pre["busy"], 0, "the reader was left holding")
+        self.assertEqual(self.pool.ledger.busy(self.pre), 0,
+                         "the reader was left holding")
         self.assertEqual(self.pool.pins["a"]["parked"], "a.park",
                          "the read was not kept while it waited")
 

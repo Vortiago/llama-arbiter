@@ -35,8 +35,8 @@ class Copies:
     A copy is part of a conversation's pin, so this reads and writes the
     pins: `parked`, `bytes`, `parked_at` and `parked_turn` are its own
     fields, it holds a record still with `parking`, and it moves `backend`
-    and `slot` after a recall or a lost slot. It also counts the saves that
-    read a slot, in the backend's `saving`.
+    and `slot` after a recall or a lost slot. A save claims the slot it reads
+    in the Ledger.
 
     There is no lock here: see Pool."""
 
@@ -82,28 +82,21 @@ class Copies:
             if claim and (record is None or record.get("inflight")
                           or record.get("backend") != be["name"]
                           or record.get("slot") != slot
-                          or generation != be["generation"]):
+                          or generation != pool.ledger.generation(be)):
                 if record:
                     # The job is skipped, so give back the claim park_later
                     # took: nothing else does.
                     record["parking"] = False
                 pool.cv.notify_all()
                 return False
-            # Counted, not a set: two pins can name one slot, so two saves of
-            # it can overlap. A set let whichever finished first drop the
-            # claim, and the slot was handed out while the other copy was
-            # still being read out of it.
-            be["saving"][slot] += 1
+            pool.ledger.claim_save(be, slot)
             return True
 
     def _let_go_of_slot(self, conv, be, slot):
         """This save reads the slot no more."""
         pool = self.pool
         with pool.cv:
-            if be["saving"][slot] <= 1:
-                del be["saving"][slot]     # the last writer lets it go
-            else:
-                be["saving"][slot] -= 1
+            pool.ledger.release_save(be, slot)
             record = pool.pins.get(conv)
             if record:
                 # Whatever happened, and whatever turn the record is on now.

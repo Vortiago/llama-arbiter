@@ -116,10 +116,10 @@ class Dashboard:
                     "openings": openings,
                     "disk": self._disk(openings, mounts)}
 
-    @staticmethod
-    def _backend_row(be, config):
+    def _backend_row(self, be, config):
         """One backend, as the dashboard lists it. Held under the lock."""
-        keys = ("name", "url", "model", "slots", "n_ctx", "busy", "up", "served",
+        busy = self.pool.ledger.busy(be)
+        keys = ("name", "url", "model", "slots", "n_ctx", "up", "served",
                 "stats", "slots_detail", "cache", "draining", "down_reason")
         detail = be.get("slots_detail") or []
         return dict({k: be[k] for k in keys},
@@ -129,8 +129,9 @@ class Dashboard:
                     generate=be.get("generate", True),
                     node=be.get("node"),
                     config=config or {},
+                    busy=busy,
                     active=(sum(1 for s in detail if s["busy"]) if detail
-                            else be["busy"]))
+                            else busy))
 
     def _disk(self, openings, mounts):
         """The slot files and the disks they are on. Held under the lock."""

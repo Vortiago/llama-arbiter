@@ -137,7 +137,7 @@ class TheReplyBeginsWithItsFirstEvent(OneBackend):
         self.finished()
         self.assertEqual(self.gpu.saves, [])
         self.assertEqual(self.the_pool.pins["c1"]["slot"], 0)
-        self.assertEqual(self.backend(self.the_pool, "gpu")["busy"], 0)
+        self.assertEqual(self.the_pool.ledger.busy(self.backend(self.the_pool, "gpu")), 0)
 
 
 class AClientThatLeavesDuringTheOneCall(OneBackend):
@@ -155,7 +155,7 @@ class AClientThatLeavesDuringTheOneCall(OneBackend):
         self.assertTrue(wait_for(lambda: self.gpu.cancelled == 1),
                         "the backend went on reading for nobody")
         self.finished()
-        self.assertEqual(self.backend(self.the_pool, "gpu")["busy"], 0)
+        self.assertEqual(self.the_pool.ledger.busy(self.backend(self.the_pool, "gpu")), 0)
         self.assertEqual(self.gpu.saves, ["quitter.park"])
 
     @staticmethod

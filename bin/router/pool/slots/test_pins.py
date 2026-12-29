@@ -49,8 +49,9 @@ class PinIsAbsolute(unittest.TestCase):
             [{"name": "gpu", "url": "http://gpu", "pref": 0},
              {"name": "cpu", "url": "http://cpu", "pref": 1}], watch=False)
         self.gpu, self.cpu = self.pool.backends
-        self.gpu.update(up=True, slots=1, busy=1, n_ctx=150000)   # occupied
-        self.cpu.update(up=True, slots=3, busy=0, n_ctx=150000)   # wide open
+        self.gpu.update(up=True, slots=1, n_ctx=150000)
+        self.pool.ledger.claim_read(self.gpu, 0)                  # occupied
+        self.cpu.update(up=True, slots=3, n_ctx=150000)           # wide open
         self.pool.pins["conv1"] = pin("gpu", slot=0, tokens=5000)
 
     def take(self):
@@ -63,7 +64,7 @@ class PinIsAbsolute(unittest.TestCase):
 
     def free_the_pin(self):
         with self.pool.cv:
-            self.gpu["busy"] = 0
+            self.pool.ledger.release(self.gpu)
             self.pool.cv.notify_all()
 
     def test_waits_for_its_own_backend_while_another_is_free(self):

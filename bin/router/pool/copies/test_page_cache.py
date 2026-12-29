@@ -87,8 +87,8 @@ class ASlotFileLeavesThePageCache(unittest.TestCase):
         self.pool.tuning = replace(self.pool.tuning, handoff=True)
         self.cpu.update(prefill=True, generate=False)
         self.gpu.update(prefill=False, generate=True)
-        self.pool.pins["c"] = pin("cpu", slot=0, inflight=True)
-        self.cpu["busy"] = 1
+        self.pool.pins["c"] = pin("cpu", slot=0)
+        self.pool.ledger.claim_read(self.cpu, 0, self.pool.pins["c"])
         self.assertIs(self.pool.generate_queue.hand_off("c", self.cpu, 1000), self.gpu)
         self.assertEqual(self.store.settled, [("c.park", ["save", "restore"])])
 
@@ -110,8 +110,8 @@ class ASlotFileLeavesThePageCache(unittest.TestCase):
         self.pool.tuning = replace(self.pool.tuning, handoff=True)
         self.cpu.update(prefill=True, generate=False)
         self.gpu.update(prefill=False, generate=True)
-        self.pool.pins["d"] = pin("cpu", slot=0, inflight=True)
-        self.cpu["busy"] = 1
+        self.pool.pins["d"] = pin("cpu", slot=0)
+        self.pool.ledger.claim_read(self.cpu, 0, self.pool.pins["d"])
         self.assertIs(self.pool.generate_queue.hand_off("d", self.cpu, 1000),
                       self.gpu)
         self.assertEqual(held, [1, 1, 1])

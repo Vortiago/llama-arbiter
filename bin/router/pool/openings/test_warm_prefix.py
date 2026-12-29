@@ -102,7 +102,8 @@ class WarmPrefix(PrefixCase, unittest.TestCase):
         elsewhere does not stop it."""
         for slot in self.cpu["slots_detail"]:
             slot["busy"] = True
-        self.cpu["busy"] = 3
+        for slot in range(3):
+            self.pool.ledger.claim_read(self.cpu, slot)
         post = linked(self.pool, self.talker())
         self.assertTrue(self.warm(post, system="rules"))
         self.assertIn("k1", self.pool.openings.shelf.files)

@@ -47,7 +47,7 @@ class ParkWorker:
             record["parking"] = True       # hold it still while it copies
             # The generation travels with the job. A restart between now and
             # the worker waking bumps the backend's, and the save is skipped.
-            generation = be["generation"]
+            generation = pool.ledger.generation(be)
             # Under the lock, so a stop sentinel cannot overtake the
             # job: an unbounded Queue.put never blocks.
             self.jobs.put((conv, be, slot, remove, ticket, generation))
@@ -101,7 +101,8 @@ class ParkWorker:
         ones in its way itself."""
         with self.pool.cv:
             return (self.jobs.unfinished_tasks == 0
-                    and not any(be["saving"] for be in self.pool.backends))
+                    and not any(self.pool.ledger.copying(be)
+                                for be in self.pool.backends))
 
     def drain(self, timeout=30.0):
         """Wait for the copies to land. For tests and for shutdown."""
