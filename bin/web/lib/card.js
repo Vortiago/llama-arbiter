@@ -11,7 +11,7 @@ import { modelsOf } from "./status.js";
 /** @typedef {"on" | "loading" | "held" | "off"} Place */
 /** @typedef {"loading" | "card held" | "card busy"} Why */
 /** `usual` is the median swap to this model, in seconds. `why` is null for a model on the card.
- * @typedef {{ name: string, place: Place, word: string, mode: Mode, why: Why | null,
+ * @typedef {import("./status.js").Model & { place: Place, word: string, mode: Mode, why: Why | null,
  *             waiting: number, waited: number, usual: number | null }} CardModel */
 /** @typedef {{ to: string, sofar: number, usual: number | null, share: number }} Swap */
 /** `left` is null for a card hold with no end. `share` is the part of its length that is left.
@@ -33,7 +33,7 @@ export function cardOf(now, at) {
   if (!card) {
     const all = models.map((m) => {
       const on = m.backends.some((be) => be.up);
-      return { name: m.name, place: /** @type {Place} */ (on ? "on" : "off"), word: on ? "On" : "Off",
+      return { ...m, place: /** @type {Place} */ (on ? "on" : "off"), word: on ? "On" : "Off",
         mode: /** @type {Mode} */ (on ? "hold" : "idle"), why: null, waiting: 0, waited: 0, usual: null };
     });
     return { has: false, model: (all.find((m) => m.place === "on") ?? all[0]).name, models: all,
@@ -48,9 +48,9 @@ export function cardOf(now, at) {
   const whyOf = (name, place) => place === "loading" ? "loading"
     : place !== "off" ? null
     : card.held && card.held !== name ? "card held" : "card busy";
-  const all = models.map(({ name }) => {
-    const place = placeOf(name);
-    return { name, place, word: WORDS[place], mode: MODES[place], why: whyOf(name, place),
+  const all = models.map((m) => {
+    const { name } = m, place = placeOf(name);
+    return { ...m, place, word: WORDS[place], mode: MODES[place], why: whyOf(name, place),
       waiting: card.waiting[name] ?? 0, waited: card.oldest_wait[name] ?? 0, usual: usual(name) };
   });
   return { has: true, model: card.swap_to ?? card.loaded, models: all,

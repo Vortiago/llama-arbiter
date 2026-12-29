@@ -102,7 +102,7 @@ const WORDS = { swap: "Swapping", write: "Writing", read: "Reading", hold: "Held
 export function stateOf(now, card) {
   const turns = turnsOf(now);
   const writers = turns.filter((t) => t.writing), readers = turns.filter((t) => !t.writing);
-  const own = modelsOf(now).find((m) => m.name === card.model)?.backends ?? [];
+  const own = card.models.find((m) => m.name === card.model)?.backends ?? [];
   /** @type {Mode} */
   const mode = card.swap ? "swap"
     : writers.length ? "write"

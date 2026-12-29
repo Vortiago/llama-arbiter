@@ -4,7 +4,7 @@
  * not a backend: so one instance that reads and writes is one gate, and a
  * router with separate readers needs no other rule. No DOM.
  */
-import { modelsOf, startName, turnsOf } from "../../lib/status.js";
+import { startName, turnsOf } from "../../lib/status.js";
 
 /** @typedef {import("../../lib/status.js").Said} Said */
 /** @typedef {import("../../lib/status.js").Now} Now */
@@ -29,7 +29,7 @@ function placeOf(key) {
  * @param {Now} now @param {import("../../lib/card.js").Reading} card @param {string[]} kept
  * @returns {(Place & { key: string, model: string })[]} */
 export function placesOf(now, card, kept) {
-  const models = modelsOf(now);
+  const { models } = card;
   const running = card.swap ? [] : turnsOf(now).map((t) => t.key);
   const own = models.find((m) => m.name === card.model) ?? models[0];
   const names = own.backends.map((be) => be.name);

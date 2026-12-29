@@ -3,25 +3,24 @@
 import { pick, tpl } from "../../lib/templates.js";
 import { reconcileList } from "../../lib/render.js";
 import { listen, routerNow } from "../../lib/feed.js";
-import { modelsOf } from "../../lib/status.js";
 import { cardOf } from "../../lib/card.js";
 import { drawAddress } from "../../lib/address.js";
 import { count, secs, span } from "../../lib/units.js";
 import { control } from "../../lib/control.js";
 
-/** @typedef {import("../../lib/status.js").Model & { onCard: import("../../lib/card.js").CardModel }} Model */
+/** @typedef {import("../../lib/card.js").CardModel} Model */
 /** @typedef {import("../../lib/card.js").Reading} Reading */
 
 /** @param {Element} row @param {Model} m @param {Reading} card */
 function fillModel(row, m, card) {
   const held = card.hold?.model === m.name ? card.hold : null;
-  const down = m.onCard.place === "on" && !m.backends.some((be) => be.up);
-  /** @type {HTMLElement} */ (row).dataset.mode = down ? "down" : m.onCard.mode;
-  pick(row, "state").textContent = down ? "Down" : m.onCard.word;
+  const down = m.place === "on" && !m.backends.some((be) => be.up);
+  /** @type {HTMLElement} */ (row).dataset.mode = down ? "down" : m.mode;
+  pick(row, "state").textContent = down ? "Down" : m.word;
   pick(row, "queue").textContent = held?.left != null ? `${span(held.left)} left`
-    : m.onCard.waiting ? `${m.onCard.waiting} waiting` : "";
+    : m.waiting ? `${m.waiting} waiting` : "";
   pick(row, "ctx").textContent = count(m.ctx);
-  pick(row, "swap").textContent = secs(m.onCard.usual);
+  pick(row, "swap").textContent = secs(m.usual);
   pick(row, "swapPart").hidden = !card.has;
   pick(row, "hold").hidden = !card.has || Boolean(held);
   pick(row, "release").hidden = !held;
@@ -49,8 +48,7 @@ function buildModel(m, signal) {
 export function wireModels(host, signal) {
   listen(["now", "clock"], ({ now }) => {
     const card = cardOf(now, routerNow());
-    const models = modelsOf(now).map((m, i) => ({ ...m, onCard: card.models[i] }));
-    reconcileList(host, models, (m) => m.name, (m) => {
+    reconcileList(host, card.models, (m) => m.name, (m) => {
       const row = buildModel(m, signal);
       fillModel(row, m, card);
       return row;

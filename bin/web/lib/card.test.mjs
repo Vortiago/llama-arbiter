@@ -110,3 +110,8 @@ test("a router with one model and no card: the model is on while a backend answe
   const down = cardOf(now({ models: undefined, card: undefined, backends: [backend({ model: "solo", up: false })] }), 0);
   assert.deepEqual(down.models.map((m) => [m.place, m.word, m.mode]), [["off", "Off", "idle"]]);
 });
+
+test("each model on the card carries its backends and context", () => {
+  assert.deepEqual(cardOf(now(), 0).models.map((m) => [m.name, m.backends.map((be) => be.name), m.ctx]),
+    [["a", ["gpu_a"], 1000], ["b", ["gpu_b"], 1000], ["c", ["gpu_c"], 1000]]);
+});
