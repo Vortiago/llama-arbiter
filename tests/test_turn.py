@@ -21,7 +21,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "bin"))
 
 import router
 from router.pool.copies import LATER, PARTIAL
-from router.pool.handoff import ReaderLease
+from router.pool.slots import ReaderLease
+from router.testing import in_flight
 
 
 class SANDBOX:
@@ -179,7 +180,7 @@ def with_system(rules, said="hello"):
 def parked_copy(name="c1.park"):
     """A pin whose cache is on disk and in no slot."""
     return {"backend": "cpu", "slot": None, "parked": name, "bytes": 1 << 20,
-            "turns": 1, "parked_turn": 1, "inflight": False,
+            "turns": 1, "parked_turn": 1,
             "parking": False, "last": 0.0,
             "tokens": 1000, "moved": None}
 
@@ -591,10 +592,10 @@ class APrefillSlotIsNeverLeftHeld(unittest.TestCase):
                   FakeClient(alive=False))
 
         self.assertEqual(pool.ledger.busy(pool.backends[0]), 0)
-        # `inflight` is the other half of holding a slot. Left set, the pin is
-        # skipped by ensure_parked, park_all and the drain report, and no
-        # other conversation can be given that slot.
-        self.assertFalse(pool.pins["c1"]["inflight"])
+        # The read claim is the other half of holding a slot. Left set, the
+        # pin is skipped by ensure_parked, park_all and the drain report, and
+        # no other conversation can be given that slot.
+        self.assertFalse(pool.ledger.in_flight("c1"))
 
     def test_the_read_it_finished_is_kept(self):
         """The read is the expensive half, and it completed. A turn that ends
@@ -654,10 +655,11 @@ class ATurnWithNoFreeSlotWaits(unittest.TestCase):
         pool.backends[0].update(slots=1,
                                 slots_detail=[{"id": 0, "busy": False}])
         pool.pins["first"] = parked_copy()
-        # `inflight` with `busy` at 0 is the window hand_off opens: the source
-        # gives its count back when the prompt is parked, and the pin holds
-        # the slot until the restore lands on the generator.
-        pool.pins["first"].update(slot=0, using=0, inflight=True)
+        # A read claim with `busy` at 0 is the window hand_off opens: the
+        # source gives its count back when the prompt is parked, and the turn
+        # holds the slot until the restore lands on the generator.
+        pool.pins["first"]["slot"] = 0
+        in_flight(pool, "first", 0)
         client = FakeClient()
 
         turn = threading.Thread(
@@ -672,7 +674,7 @@ class ATurnWithNoFreeSlotWaits(unittest.TestCase):
         self.assertEqual(client.failed, [], "it was refused instead")
 
         with pool.cv:                          # the turn ahead finishes
-            pool.pins["first"]["inflight"] = False
+            pool.ledger.end_read("first", keep_slot=True)
             pool.cv.notify_all()
         turn.join(10)
 
@@ -684,7 +686,8 @@ class ATurnWithNoFreeSlotWaits(unittest.TestCase):
         pool.backends[0].update(slots=1,
                                 slots_detail=[{"id": 0, "busy": False}])
         pool.pins["first"] = parked_copy()
-        pool.pins["first"].update(slot=0, using=0, inflight=True)
+        pool.pins["first"]["slot"] = 0
+        in_flight(pool, "first", 0)
         client = FakeClient()
         turn = threading.Thread(
             target=pool.turn,
@@ -695,7 +698,7 @@ class ATurnWithNoFreeSlotWaits(unittest.TestCase):
         self.assertTrue(client.asked.wait(10), "the turn never queued")
         time.sleep(0.2)
         with pool.cv:
-            pool.pins["first"]["inflight"] = False
+            pool.ledger.end_read("first", keep_slot=True)
             pool.cv.notify_all()
         turn.join(10)
         self.assertGreaterEqual(client.wait.queue, 0.2)
@@ -1410,8 +1413,8 @@ class ACpuGeneratesOnlyTypedTurns(unittest.TestCase):
         and the copy it parked is what travels - it is not read again."""
         pool, gpu, cpu = self.duo(draining=True)
         pool.pins["c1"] = parked_copy(name=None)      # not parked yet
-        pool.pins["c1"].update(backend="cpu", slot=0, using=0, inflight=True)
-        pool.ledger.claim_read(cpu, 0)
+        pool.pins["c1"].update(backend="cpu", slot=0)
+        pool.ledger.claim_read(cpu, 0, "c1")
         got = []
 
         def wait():
@@ -1429,13 +1432,13 @@ class ACpuGeneratesOnlyTypedTurns(unittest.TestCase):
                 break
             time.sleep(0.01)
         self.assertEqual(pool.ledger.busy(cpu), 0, "the cpu slot was not given back")
-        self.assertFalse(pool.pins["c1"]["inflight"],
+        self.assertFalse(pool.ledger.in_flight("c1"),
                          "the pin still claims its read slot")
         self.assertIsNotNone(pool.ledger.pick_slot(cpu, "asker"),
                              "the freed cpu slot was not handed out")
         typed = pool.readers.acquire("asker", 10, path=router.SYSTEMONE)
         self.assertTrue(typed, "a typed turn could not read on the cpu")
-        self.assertIs(typed[0], cpu, "the typed turn did not take the cpu")
+        self.assertIs(typed.backend, cpu, "the typed turn did not take the cpu")
 
         gpu.update(up=True, draining=False)           # the generator appears
         with pool.cv:
@@ -1569,17 +1572,17 @@ class ATurnThatCannotBeCarriedReadsWhereItGenerates(unittest.TestCase):
     def test_a_chat_with_no_conversation_reads_on_the_gpu(self):
         pool, cpu, gpu = self.pair()
         got = pool.readers.acquire(None, 10, path="/v1/chat/completions")
-        self.assertIs(got[0], gpu, "it was read where it cannot be answered")
+        self.assertIs(got.backend, gpu, "it was read where it cannot be answered")
 
     def test_a_chat_with_a_conversation_still_reads_on_the_cpu(self):
         pool, cpu, gpu = self.pair()
         got = pool.readers.acquire("c1", 10, path="/v1/chat/completions")
-        self.assertIs(got[0], cpu)
+        self.assertIs(got.backend, cpu)
 
     def test_a_typed_turn_with_no_conversation_reads_on_the_cpu(self):
         pool, cpu, gpu = self.pair()
         got = pool.readers.acquire(None, 10, path=router.SYSTEMONE)
-        self.assertIs(got[0], cpu)
+        self.assertIs(got.backend, cpu)
 
     def test_with_the_gpu_draining_it_waits_and_never_takes_the_cpu(self):
         pool, cpu, gpu = self.pair()
@@ -1691,8 +1694,8 @@ class AWaitForAGeneratorHasADeadline(unittest.TestCase):
         gpu.update(up=True, n_ctx=150000, draining=draining)
         cpu.update(up=True, n_ctx=150000)
         pool.pins["c1"] = parked_copy(name=None)
-        pool.pins["c1"].update(backend="cpu", slot=0, using=0, inflight=True)
-        pool.ledger.claim_read(cpu, 0)  # the read holds it
+        pool.pins["c1"].update(backend="cpu", slot=0)
+        pool.ledger.claim_read(cpu, 0, "c1")  # the read holds it
         return pool, gpu, cpu
 
     def check_it_gave_up(self, pool, gpu, cpu):
@@ -1731,7 +1734,7 @@ class AWaitForAGeneratorHasADeadline(unittest.TestCase):
         self.assertEqual(pool.ledger.busy(cpu), 0)
         self.assertEqual(pool.ledger.busy(gpu), 0)
         self.assertNotIn("c1", pool.waiting.turns)
-        self.assertFalse(pool.pins["c1"]["inflight"])
+        self.assertFalse(pool.ledger.in_flight("c1"))
         self.assertTrue(pool.pins["c1"]["parked"], "the read was not kept")
 
 
@@ -1789,7 +1792,7 @@ class AFaultInTheWaitGivesTheReaderBackOnce(unittest.TestCase):
         self.assertEqual(pool.ledger.busy(cpu), 0)
         self.assertEqual(pool.ledger.busy(gpu), 1)
         self.assertNotIn("c1", pool.waiting.turns)
-        self.assertFalse(pool.pins["c1"]["inflight"])
+        self.assertFalse(pool.ledger.in_flight("c1"))
 
     def test_a_fault_while_no_generator_is_up_is_counted_once(self):
         pool = make_pool([
@@ -1835,7 +1838,7 @@ class AFaultInTheWaitGivesTheReaderBackOnce(unittest.TestCase):
                   client)
         self.assertEqual([code for code, _ in client.failed], [502])
         self.assertEqual(pool.ledger.busy(cpu), 0)
-        self.assertFalse(pool.pins["c1"]["inflight"])
+        self.assertFalse(pool.ledger.in_flight("c1"))
 
 
 class ASlotGivenBackIsNotSavedAgain(unittest.TestCase):

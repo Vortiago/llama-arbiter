@@ -43,7 +43,6 @@ from ..protocol.dialect import dialect_of
 from ..protocol.reply import Reply
 from ..sizing import request_cost
 from ..transport import Gone, Overloaded
-from .handoff import ReaderLease
 
 
 def capture(directory, conv, body, keep):
@@ -324,8 +323,8 @@ class Turn:
             return client.fail(503, "no backend can serve this request"
                                if client.alive()
                                else "the client left while waiting for a backend")
-        be, slot = got
-        lease = ReaderLease(pool, be, conv)
+        lease = got
+        be, slot = lease.backend, lease.slot
         serving = be
         answered = False                       # a generator began the reply
         left = False                           # the client gave up

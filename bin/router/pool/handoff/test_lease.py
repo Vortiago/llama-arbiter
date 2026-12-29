@@ -4,7 +4,7 @@ import unittest
 from dataclasses import replace
 
 import router
-from router.pool.handoff import ReaderLease
+from router.pool.slots import ReaderLease
 from router.testing import FakeLink, SANDBOX, linked, make_pool, pin
 
 
@@ -16,17 +16,31 @@ class TheLease(unittest.TestCase):
                               watch=False)
         self.cpu = self.pool.backends[0]
         self.cpu.update(up=True, n_ctx=150000)
-        self.pool.slots.take(self.cpu, "a", tokens=10)
+        self.lease = self.pool.slots.take(self.cpu, "a", tokens=10)
         self.pool.slots.note_slot("a", 0)
-        self.lease = ReaderLease(self.pool, self.cpu, "a")
 
     def busy(self):
         return self.pool.ledger.busy(self.cpu)
 
+    def test_the_take_that_claims_the_slot_makes_the_lease(self):
+        self.assertIsInstance(self.lease, ReaderLease)
+        self.assertIs(self.lease.backend, self.cpu)
+        self.assertEqual(self.lease.slot, 0)
+        self.assertEqual(self.busy(), 1)
+        self.assertFalse(hasattr(self.pool.slots, "release"),
+                         "a slot goes back through its lease only")
+
+    def test_acquire_answers_the_lease(self):
+        self.lease.release()
+        lease = self.pool.readers.acquire("b", 10)
+        self.assertIsInstance(lease, ReaderLease)
+        self.assertIs(lease.backend, self.cpu)
+        self.assertTrue(self.pool.ledger.in_flight("b"))
+
     def test_release_gives_the_slot_back(self):
         self.lease.release()
         self.assertEqual(self.busy(), 0)
-        self.assertFalse(self.pool.pins["a"]["inflight"])
+        self.assertFalse(self.pool.ledger.in_flight("a"))
 
     def test_a_second_release_does_nothing(self):
         self.lease.release()
@@ -46,7 +60,7 @@ class TheLease(unittest.TestCase):
             self.lease.lend()
             self.lease.lend()
         self.assertEqual(self.busy(), 0)
-        self.assertTrue(self.pool.pins["a"]["inflight"], "the turn kept its slot")
+        self.assertTrue(self.pool.ledger.in_flight("a"), "the turn kept its slot")
         self.lease.release()
         self.assertEqual(self.busy(), 0)
 
@@ -56,7 +70,7 @@ class TheLease(unittest.TestCase):
             self.lease.give_back(keep_slot=True)
         self.assertEqual(self.busy(), 0)
         self.assertEqual(self.pool.pins["a"]["slot"], 0, "its cache is still there")
-        self.assertFalse(self.pool.pins["a"]["inflight"])
+        self.assertFalse(self.pool.ledger.in_flight("a"))
         self.assertEqual(self.pool.ledger.pick_slot(self.cpu, "b"), 0)
 
 
@@ -78,7 +92,7 @@ class EveryHandoffPathReleasesTheReaderOnce(unittest.TestCase):
             be.update(up=True, slots=1, n_ctx=150000)
         self.link = linked(self.pool, FakeLink(written=200_000_000))
         self.pool.pins["a"] = pin("cpu", slot=0)
-        self.pool.ledger.claim_read(self.cpu, 0, self.pool.pins["a"])
+        self.pool.ledger.claim_read(self.cpu, 0, "a")
         self.lease = ReaderLease(self.pool, self.cpu, "a")
         self.other = 0                     # replies the gpu runs for others
 
@@ -99,7 +113,9 @@ class EveryHandoffPathReleasesTheReaderOnce(unittest.TestCase):
         self.assertEqual(self.pool.ledger.busy(self.cpu), 0, "the reader")
         self.assertEqual(self.pool.ledger.busy(self.gpu), self.other,
                          "the generator")
-        self.assertFalse(self.pool.pins["a"]["inflight"])
+        self.assertEqual(self.pool.ledger.pick_slot(self.gpu, "b"), 0,
+                         "the generator slot is still handed")
+        self.assertFalse(self.pool.ledger.in_flight("a"))
         return got
 
     def test_nothing_is_carried(self):
@@ -144,6 +160,14 @@ class EveryHandoffPathReleasesTheReaderOnce(unittest.TestCase):
         self.cpu["generate"] = True
         self.generator_busy()
         self.pool.generate_queue.wait_to_generate = self.fault
+        self.assertIsInstance(self.end(), RuntimeError)
+
+    def test_a_fault_after_the_generator_slot_is_claimed(self):
+        self.pool.dashboard.flow.note = self.fault
+        self.assertIsInstance(self.end(), RuntimeError)
+
+    def test_a_fault_after_the_restore_landed_but_before_the_move(self):
+        self.pool.generate_queue.note_refusals = self.fault
         self.assertIsInstance(self.end(), RuntimeError)
 
     @staticmethod

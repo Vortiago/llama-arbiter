@@ -79,7 +79,8 @@ _Avoid_: worker, lane, seat
 
 **Pin**:
 The record that ties a conversation to the backend and slot holding its cache.
-The router sends the next turn where the pin says.
+The router sends the next turn where the pin says. It holds no claim: the
+ledger does.
 _Avoid_: assignment, binding, lease, affinity
 
 **Claim**:
@@ -90,14 +91,17 @@ _Avoid_: lock, reservation, booking
 
 **Slot ledger**:
 The one record of every claim on the slots of a backend. Every answer to
-"which slot is free" reads it. Short form: **ledger**.
-_Avoid_: busy count, slot accounts
+"which slot is free" reads it. It also says which turn reads in which slot,
+and so which conversation has a turn in flight. Short form: **ledger**.
+_Avoid_: busy count, slot accounts, `inflight` or `using` on the pin
 
 **Reader lease**:
-A turn's claim on the slot its prompt was read in. The handoff may lend it,
-give it back or move it to a generator. The turn releases it at its end,
-and it goes back once. It is not the pin. Short form: **lease**.
-_Avoid_: reader_released, holds_reader
+A turn's claim on the slot its prompt was read in. The take that claims the
+slot makes it. The handoff may lend it, give it back or move it to a
+generator. From the claim of a generator slot until the restore lands, the
+lease holds that claim too. The turn releases it at its end, and every
+claim it holds goes back once. It is not the pin. Short form: **lease**.
+_Avoid_: reader_released, holds_reader, `Slots.release`
 
 ## What is kept
 
@@ -107,11 +111,17 @@ can take the slot.
 _Avoid_: save, evict, spill, persist
 
 **Park reservation**:
-The right to park one conversation from one slot. Copies gives it by the
-rules of the caller's policy: sweep, partial, later or carry. It holds
-the pin still until the park ends, whatever the park does. Short form:
-**reservation**.
-_Avoid_: setting `parking` by hand
+The right to park one conversation from one slot. A park is one of two
+kinds:
+- A sweep park: the router parks a conversation no turn holds (sweep,
+  later). The record must be idle on the backend, worth a copy, and held by
+  no other park. `allowed` is this one rule.
+- An owner park: a turn parks its own conversation (partial, carry). The
+  turn owns the record, so the idle and worth rules do not apply.
+
+It holds the pin still until the park ends, whatever the park does. Short
+form: **reservation**.
+_Avoid_: setting `parking` by hand, one flag per caller
 
 **Parked copy**:
 What a park leaves on disk. Short form: **copy**.

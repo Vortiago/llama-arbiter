@@ -3,7 +3,7 @@ import threading
 import unittest
 from dataclasses import replace
 
-from router.testing import SANDBOX, make_pool, pin
+from router.testing import SANDBOX, in_flight, make_pool, pin
 from router.pool.copies import LATER
 
 
@@ -21,13 +21,12 @@ class Bookkeeping(unittest.TestCase):
         record = self.pool.pins["conv1"]
         self.assertEqual(record["backend"], "cpu")
         self.assertEqual(record["tokens"], 500)
-        self.assertTrue(record["inflight"])
+        self.assertTrue(self.pool.ledger.in_flight("conv1"))
         self.assertIsNone(record["slot"])
 
     def test_releasing_marks_the_conversation_idle(self):
-        self.pool.slots.take(self.cpu, "conv1", tokens=500)
-        self.pool.slots.release(self.cpu, "conv1")
-        self.assertFalse(self.pool.pins["conv1"]["inflight"])
+        self.pool.slots.take(self.cpu, "conv1", tokens=500).release()
+        self.assertFalse(self.pool.ledger.in_flight("conv1"))
 
     def test_noting_a_slot_records_where_the_conversation_landed(self):
         self.pool.slots.take(self.cpu, "conv1", tokens=500)
@@ -58,7 +57,7 @@ class PinIsAbsolute(unittest.TestCase):
     def take(self):
         got = {}
         thread = threading.Thread(
-            target=lambda: got.update(be=self.pool.readers.acquire("conv1", 5000)[0]))
+            target=lambda: got.update(be=self.pool.readers.acquire("conv1", 5000).backend))
         thread.daemon = True
         thread.start()
         return got, thread
@@ -131,10 +130,10 @@ class ThePinRecordSurvivesTheNextTurn(unittest.TestCase):
 
     def turn(self, opening):
         """One whole turn, through the calls the request path makes."""
-        self.pool.slots.take(self.cpu, "a", tokens=1000)
+        lease = self.pool.slots.take(self.cpu, "a", tokens=1000)
         self.pool.slots.note_slot("a", 0)
         self.pool.holds.note("a", self.cpu, self.cuts(opening))
-        self.pool.slots.release(self.cpu, "a")
+        lease.release()
 
     def test_a_changed_opening_is_noticed_on_the_turn_after_it(self):
         self.turn("tools-v1")
@@ -169,7 +168,7 @@ class ThePinRecordSurvivesTheNextTurn(unittest.TestCase):
         """Several readers index these fields directly."""
         self.pool.slots.take(self.cpu, "fresh", tokens=10)
         record = self.pool.pins["fresh"]
-        for field in ("backend", "slot", "tokens", "last", "inflight",
+        for field in ("backend", "slot", "tokens", "last",
                       "turns", "parked", "bytes"):
             self.assertIn(field, record, field)
 
@@ -210,7 +209,8 @@ class TheOldestPinThatCanGoIsEvicted(unittest.TestCase):
         self.assertNotIn("newer", self.pool.pins)
 
     def test_an_inflight_record_is_not_evicted(self):
-        self.pool.pins["reading"] = pin("cpu", slot=0, inflight=True)
+        self.pool.pins["reading"] = pin("cpu", slot=0)
+        in_flight(self.pool, "reading")
         self.pool.pins["newer"] = pin("cpu", slot=0)
         self.pool.slots.take(self.cpu, "fresh", tokens=10)
         self.assertIn("reading", self.pool.pins, "a turn mid-read lost its pin")
@@ -230,7 +230,8 @@ class TheOldestPinThatCanGoIsEvicted(unittest.TestCase):
         self.assertNotIn("idle", self.pool.pins)
 
     def test_eviction_gives_up_when_nothing_may_go(self):
-        self.pool.pins["reading"] = pin("cpu", slot=0, inflight=True)
+        self.pool.pins["reading"] = pin("cpu", slot=0)
+        in_flight(self.pool, "reading")
         self.pool.pins["writing"] = pin("cpu", slot=0)
         self.assertTrue(self.pool.copies.reserve("writing", self.cpu, LATER))
         self.pool.slots.take(self.cpu, "fresh", tokens=10)

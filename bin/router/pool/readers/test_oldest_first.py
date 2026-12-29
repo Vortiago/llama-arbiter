@@ -6,6 +6,11 @@ import unittest
 from router.testing import make_pool, pin
 
 
+def where(lease):
+    """(backend, slot) of the lease a read took, or None."""
+    return (lease.backend, lease.slot) if lease else None
+
+
 class TheOldestRequestGoesFirst(unittest.TestCase):
     """Each waiter looks again once a second, and the first to look after a
     slot freed took it. In 33 hours of logs 56% of the turns passed an older
@@ -33,8 +38,8 @@ class TheOldestRequestGoesFirst(unittest.TestCase):
 
         def run():
             try:
-                got.append(self.pool.readers.acquire(conv, tokens, alive,
-                                                     ticket=ticket))
+                got.append(where(self.pool.readers.acquire(
+                    conv, tokens, alive, ticket=ticket)))
             finally:
                 self.pool.waiting.end(ticket)
 
@@ -52,8 +57,8 @@ class TheOldestRequestGoesFirst(unittest.TestCase):
         """A younger request that looks once. Returns what it got."""
         ticket = self.pool.waiting.begin(conv, tokens)
         try:
-            return self.pool.readers.acquire(conv, tokens, lambda: False,
-                                             ticket=ticket)
+            return where(self.pool.readers.acquire(conv, tokens, lambda: False,
+                                                   ticket=ticket))
         finally:
             self.pool.waiting.end(ticket)
 

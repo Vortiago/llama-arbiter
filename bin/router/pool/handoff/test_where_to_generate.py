@@ -3,8 +3,8 @@ import unittest
 from dataclasses import replace
 
 import router
-from router.pool.handoff import ReaderLease
-from router.testing import FakeLink, SANDBOX, linked, make_pool, pin, with_link
+from router.pool.slots import ReaderLease
+from router.testing import FakeLink, SANDBOX, in_flight, linked, make_pool, pin, with_link
 
 
 def generates_on(pool, tokens, source, path=None):
@@ -131,7 +131,7 @@ class AnInstanceThatDoesNotGenerate(unittest.TestCase):
             be.update(up=True, slots=1, n_ctx=150000)
 
     def test_it_is_still_where_a_new_prompt_is_read(self):
-        self.assertEqual(self.pool.readers.acquire("a", 1000)[0]["name"], "pre")
+        self.assertEqual(self.pool.readers.acquire("a", 1000).backend["name"], "pre")
 
     def test_it_waits_rather_than_generate_where_it_is_set_not_to(self):
         """The old fallback was "answering slowly beats not answering", which
@@ -139,7 +139,7 @@ class AnInstanceThatDoesNotGenerate(unittest.TestCase):
         the read is parked on disk and the slot given back, so waiting costs
         nothing but time and the prefiller reads the next prompt meanwhile."""
         self.pool.pins["a"] = pin("pre", slot=0)
-        self.pool.ledger.claim_read(self.pre, 0, self.pool.pins["a"])
+        self.pool.ledger.claim_read(self.pre, 0, "a")
         self.gen.update(up=False)          # no generator to carry it to
         gave_up = []
         # `alive` is what ends the wait, so answer False on the second ask.
@@ -189,7 +189,8 @@ class TheHandoffCanBeTurnedOff(unittest.TestCase):
         for be in self.pool.backends:
             be.update(up=True, slots=1, n_ctx=150000,
                       slots_detail=[{"id": 0, "busy": False, "phase": "idle"}])
-        self.pool.pins["a"] = pin("cpu1_0", slot=0, inflight=True)
+        self.pool.pins["a"] = pin("cpu1_0", slot=0)
+        in_flight(self.pool, "a")
         self.was = SANDBOX.tuning
 
     def tearDown(self):

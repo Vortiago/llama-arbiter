@@ -39,7 +39,7 @@ class DrainABackend(unittest.TestCase):
 
     def test_work_goes_to_the_other_backend_while_it_drains(self):
         self.pool.drain("gpu")
-        self.assertEqual(self.pool.readers.acquire("a", 1000)[0]["name"], "cpu")
+        self.assertEqual(self.pool.readers.acquire("a", 1000).backend["name"], "cpu")
 
     def test_a_turn_waits_for_a_backend_that_restarts(self):
         """A drain is a restart, so the backend is down for a while and comes
@@ -84,7 +84,7 @@ class DrainABackend(unittest.TestCase):
 
     def test_it_waits_for_work_in_flight_to_finish(self):
         """A request already running must be allowed to end."""
-        self.pool.slots.take(self.gpu, "a", tokens=10)          # gpu busy = 1
+        lease = self.pool.slots.take(self.gpu, "a", tokens=10)  # gpu busy = 1
         done = threading.Event()
 
         def drain():
@@ -93,7 +93,7 @@ class DrainABackend(unittest.TestCase):
 
         threading.Thread(target=drain, daemon=True).start()
         self.assertFalse(done.wait(0.3))                   # still waiting
-        self.pool.slots.release(self.gpu, "a")
+        lease.release()
         self.assertTrue(done.wait(3.0))
 
     def test_it_gives_up_waiting_rather_than_hanging(self):

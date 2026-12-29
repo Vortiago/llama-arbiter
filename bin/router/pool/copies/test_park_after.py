@@ -54,7 +54,7 @@ class ParkAfterGenerating(unittest.TestCase):
         """park then acquire then recall is the whole round trip."""
         self.pool.pins["a"] = pin("gpu", slot=0)
         self.park(self.gpu, "a", self.saver())
-        be, _ = self.pool.readers.acquire("a", 1000)
+        be = self.pool.readers.acquire("a", 1000).backend
         self.assertEqual(be["name"], "cpu")
         post = linked(self.pool, FakeLink())
         self.assertTrue(self.pool.copies.recall("a", be, 1))

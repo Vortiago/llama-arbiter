@@ -21,9 +21,10 @@ class TwoRequestsNeverShareASlot(unittest.TestCase):
         self.be = self.pool.backends[0]
         self.be.update(slots=2, slots_detail=[{"id": 0, "busy": False},
                                               {"id": 1, "busy": False}])
+        self.leases = {}
 
     def taking(self, conv):
-        self.pool.slots.take(self.be, conv, tokens=10)
+        self.leases[conv] = self.pool.slots.take(self.be, conv, tokens=10)
         return self.pool.ledger.pick_slot(self.be, conv)
 
     def test_two_conversations_are_given_different_slots(self):
@@ -40,8 +41,8 @@ class TwoRequestsNeverShareASlot(unittest.TestCase):
         """A conversation with no pin yet has no record when the slot is
         picked. Its claim must still be made, or the next turn is handed
         the slot it is reading in."""
-        _, first = self.pool.slots.take(self.be, "one", tokens=10)
-        _, second = self.pool.slots.take(self.be, "two", tokens=10)
+        first = self.pool.slots.take(self.be, "one", tokens=10).slot
+        second = self.pool.slots.take(self.be, "two", tokens=10).slot
         self.assertNotEqual(first, second)
 
     def test_a_conversation_keeps_the_slot_its_cache_is_in(self):
@@ -51,7 +52,7 @@ class TwoRequestsNeverShareASlot(unittest.TestCase):
 
     def test_a_slot_comes_back_when_the_request_ends(self):
         first = self.taking("one")
-        self.pool.slots.release(self.be, "one")
+        self.leases["one"].release()
         self.assertEqual(self.taking("two"), first)
 
 

@@ -241,7 +241,7 @@ class TheLogFollowsWhatThePoolDecided(unittest.TestCase):
 
     def test_a_park_and_a_recall_record_the_copy_moving(self):
         self.pool.pins["conv1"] = {"backend": "cpu", "slot": 0,
-                                   "inflight": True, "parked": None}
+                                   "parked": None}
         self.pool.link = QuietLink(SANDBOX.tuning.park_floor + 1)
         self.assertTrue(self.pool.copies.reserve_and_park(
             "conv1", self.pool.backends[0], PARTIAL, 0, remove=lambda n: None))

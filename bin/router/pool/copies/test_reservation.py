@@ -3,7 +3,8 @@ the reservation whatever happens."""
 import unittest
 
 from router.pool.copies import CARRY, LATER, PARTIAL, SWEEP
-from router.testing import FakeLink, make_pool, pin, with_link
+from router.pool.copies.reservation import OwnerPark, SweepPark
+from router.testing import FakeLink, in_flight, make_pool, pin, with_link
 
 
 class Rules(unittest.TestCase):
@@ -42,20 +43,26 @@ class Rules(unittest.TestCase):
             self.assertIsNone(self.reserve(policy, 0), policy.name)
         self.assertTrue(self.reserve(LATER))
 
+    def test_two_kinds_of_park(self):
+        self.assertEqual([type(p) for p in (SWEEP, LATER, PARTIAL, CARRY)],
+                         [SweepPark, SweepPark, OwnerPark, OwnerPark])
+
     def test_a_short_cache_is_not_stored(self):
         self.pool.pins["a"]["tokens"] = 10
         for policy in (SWEEP, LATER):
             self.assertIsNone(self.reserve(policy), policy.name)
+        self.assertTrue(self.reserve(CARRY, 0))
         self.assertTrue(self.reserve(PARTIAL, 0))
 
     def test_a_record_in_use_is_parked_only_by_its_turn(self):
-        self.pool.pins["a"]["inflight"] = True
-        for policy in (SWEEP,):
+        in_flight(self.pool, "a", 0)
+        for policy in (SWEEP, LATER):
             self.assertIsNone(self.reserve(policy), policy.name)
+        self.assertTrue(self.reserve(CARRY, 0))
         self.assertTrue(self.reserve(PARTIAL, 0))
 
     def test_a_record_on_another_backend_is_not_swept_here(self):
-        for policy in (SWEEP,):
+        for policy in (SWEEP, LATER):
             self.assertIsNone(self.reserve(policy, be=self.gpu), policy.name)
 
     def test_no_slot_no_reservation(self):
@@ -122,7 +129,7 @@ class TheSaveEndsTheReservation(unittest.TestCase):
     def test_a_save_now_does_not_check_again(self):
         """Only a queued save waits long enough for its slot to move."""
         reservation = self.pool.copies.reserve("a", self.cpu, SWEEP)
-        self.pool.pins["a"]["inflight"] = True
+        in_flight(self.pool, "a")
         self.assertTrue(with_link(self.pool, FakeLink(written=200_000_000))
                         .copies.park(reservation))
 

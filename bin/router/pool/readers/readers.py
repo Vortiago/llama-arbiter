@@ -36,7 +36,7 @@ class Readers:
 
     def acquire(self, conv, tokens, alive=None, path=None, ticket=None):
         """Take a slot on the backend holding this conversation. Answers
-        (backend, slot), or None.
+        the turn's ReaderLease, or None.
 
         A busy box is a queue, not a refusal, so the wait has no deadline. It
         ends when a slot frees, when no backend can serve the request, or when
@@ -212,7 +212,8 @@ class Readers:
         pool = self.pool
         for w in pool.waiting.waiters.values():
             other = pool.pins.get(w["conv"]) if w["conv"] != conv else None
-            if (self.holds_here(other, be) and not other.get("inflight")
+            if (self.holds_here(other, be)
+                    and not pool.ledger.in_flight(w["conv"])
                     and w["tokens"] <= be["n_ctx"]):
                 return True
         return False
@@ -223,16 +224,15 @@ class Readers:
         lock."""
         pool = self.pool
         ends = []
-        names = {b["name"]: b for b in pool.backends}
-        for name, other in pool.pins.items():
-            reader = names.get(other.get("backend"))
-            if (name == conv or not other.get("inflight") or other.get("stays")
-                    or reader is None or reader is be
+        for reader, name, slot in pool.ledger.turns_in_flight():
+            other = pool.pins.get(name)
+            if (name == conv or other is None or other.get("stays")
+                    or reader is be
                     or not self._read_rate(reader)
                     or all(peer is not be for peer in
                            pool.generate_queue.generators(0, reader, path))):
                 continue
-            left = self._read_left(reader, other)
+            left = self._read_left(reader, slot, other)
             if left is not None:          # else it generates where it was read
                 ends.append(left / self._read_rate(reader))
         return min(ends, default=None)
@@ -251,12 +251,12 @@ class Readers:
         return tokens
 
     @staticmethod
-    def _read_left(reader, record):
+    def _read_left(reader, slot_id, record):
         """What a turn in flight on `reader` still has to read, or None when
         it is generating there. The slot's own count once a poll shows it
         reading, the turn's estimate before that."""
         slot = next((s for s in reader.get("slots_detail") or []
-                     if s.get("id") == record.get("using")), None)
+                     if s.get("id") == slot_id), None)
         phase = slot.get("phase") if slot else None
         if phase == "generating":
             return None
@@ -268,15 +268,16 @@ class Readers:
         """Note which free backends this turn was kept off, once it has a
         reader. Returns the lines to print once the lock is let go, so a
         print cannot stall a turn on the condition every turn waits on."""
-        kept.discard(got[0]["name"])
+        reader = got.backend["name"]
+        kept.discard(reader)
         said = []
         for name in sorted(kept):
             self.pool.events.write("keep",
                                    conv=short_key(conv) if conv else None,
-                                   backend=name, reader=got[0]["name"])
+                                   backend=name, reader=reader)
             said.append(
                 f"[router] {short_key(conv) if conv else 'a turn'} reads on "
-                f"{got[0]['name']}: {name} is kept free to generate")
+                f"{reader}: {name} is kept free to generate")
         return said
 
     def on_node(self, node):

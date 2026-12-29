@@ -5,7 +5,7 @@ import unittest
 from dataclasses import replace
 
 import router
-from router.pool.handoff import ReaderLease
+from router.pool.slots import ReaderLease
 from router.testing import FakeLink, SANDBOX, linked, make_pool, pin
 
 
@@ -50,9 +50,8 @@ class TwoCarriedTurnsNeverShareASlot(unittest.TestCase):
                                       {"id": 1, "busy": False}])
 
     def carried(self, conv):
-        self.pool.slots.take(self.cpu, conv, tokens=10)
+        lease = self.pool.slots.take(self.cpu, conv, tokens=10)
         self.pool.slots.note_slot(conv, 0)
-        lease = ReaderLease(self.pool, self.cpu, conv)
         self.assertIs(self.pool.generate_queue.hand_off(conv, lease, 10), self.gpu)
         return self.pool.pins[conv]["slot"]
 
@@ -60,7 +59,7 @@ class TwoCarriedTurnsNeverShareASlot(unittest.TestCase):
         self.assertNotEqual(self.carried("first"), self.carried("second"))
 
     def test_a_second_carry_does_not_take_the_slot_the_last_was_handed(self):
-        """The first carry is inside its restore, so it has not set `using`.
+        """The first carry is inside its restore, so it holds no read claim yet.
         Without a per-backend `handed`, the second is told the same slot and
         its restore overwrites the first's cache."""
         post = RestoreHangs(written=1 << 30)
@@ -99,6 +98,7 @@ class SeveralGenerators(unittest.TestCase):
         self.link = linked(self.pool, FakeLink(written=200_000_000))
         self.gone = set()
         self.got = {}
+        self.leases = {}
         self.threads = []
 
     def tearDown(self):
@@ -112,28 +112,34 @@ class SeveralGenerators(unittest.TestCase):
         """A turn that has read its prompt in this cpu slot."""
         self.pool.pins[conv] = pin("cpu", slot=slot)
         self.pool.waiting.turns[conv] = conv
-        self.pool.ledger.claim_read(self.cpu, slot, self.pool.pins[conv])
+        self.pool.ledger.claim_read(self.cpu, slot, conv)
+        self.leases[conv] = ReaderLease(self.pool, self.cpu, conv, slot)
+
+    def queued(self):
+        """The places in the generate queue: those that wait, and those that
+        hold a slot and restore into it."""
+        with self.pool.cv:
+            return len(self.pool.generate_queue.places)
 
     def carry(self, conv, slot=0, alive=None):
-        """hand_off on a thread. Returns once the turn waits to generate,
-        or has its answer."""
+        """hand_off on a thread. Returns once the turn has its place in the
+        generate queue, or has its answer. A turn that claims a slot at once
+        never counts as waiting, so the count of waiting turns can miss it."""
         self.reading(conv, slot)
         alive = alive or (lambda: conv not in self.gone)
 
         def run():
             try:
-                lease = ReaderLease(self.pool, self.cpu, conv)
                 self.got[conv] = self.pool.generate_queue.hand_off(
-                    conv, lease, 1000, alive=alive)
+                    conv, self.leases[conv], 1000, alive=alive)
             except Exception as err:
                 self.got[conv] = err
         thread = threading.Thread(target=run, daemon=True)
         self.threads.append(thread)
-        waiting = self.pool.status()["waiting_to_generate"]
+        before = self.queued()
         thread.start()
         for _ in range(300):
-            if (conv in self.got
-                    or self.pool.status()["waiting_to_generate"] > waiting):
+            if conv in self.got or self.queued() > before:
                 return thread
             time.sleep(0.01)
         self.fail(f"{conv} never began to wait")
@@ -142,7 +148,8 @@ class SeveralGenerators(unittest.TestCase):
         """The generator a carried turn from the cpu claims a slot on."""
         with self.pool.cv:
             place = self.pool.generate_queue._join(1000, self.cpu)
-            got = self.pool.generate_queue.claim_generator(place)
+            got = self.pool.generate_queue.claim_generator(
+                place, ReaderLease(self.pool, self.cpu, None))
             self.pool.generate_queue._leave(place)
         return got and got[0]
 
@@ -243,7 +250,7 @@ class SeveralGenerators(unittest.TestCase):
         until a poll found it down."""
         link = self.refusing("gen0")
         self.carry("a").join(10)
-        self.pool.slots.release(self.gen1, "a")  # a's reply is written
+        self.leases["a"].release()               # a's reply is written
         self.carry("b", slot=1).join(10)
         self.assertIs(self.got["b"], self.gen1)
         self.assertEqual([call[1] for call in link.calls
@@ -280,7 +287,7 @@ class SeveralGenerators(unittest.TestCase):
         self.hold(self.gen1)               # another reply runs
         self.carry("a")
         self.wait_for_refusals(link, 1)
-        self.assertFalse(self.pool.pins["a"]["inflight"])
+        self.assertFalse(self.pool.ledger.in_flight("a"))
         self.assertEqual(self.pool.ledger.pick_slot(self.cpu, "x"), 0,
                          "another turn cannot read in the reader's slot")
 
@@ -311,7 +318,7 @@ class SeveralGenerators(unittest.TestCase):
     def test_the_mark_lapses_once_the_polls_could_see_a_crash(self):
         self.refusing("gen0")
         self.carry("a").join(10)
-        self.pool.slots.release(self.gen1, "a")  # a's reply is written
+        self.leases["a"].release()               # a's reply is written
         self.gen0["refused_at"] -= self.pool.generate_queue._refusal_lapse() + 1
         self.assertFalse(self.pool.generate_queue._refused_lately(self.gen0))
         self.assertIs(self.first_claim(), self.gen0)

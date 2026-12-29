@@ -24,7 +24,8 @@ class Carry:
     queue. The ways out of run are hand_off's.
 
     The turn's lease says who holds the reader's slot: Carry lends it, gives
-    it back or moves it. Only a reader that may not answer this path is given
+    it back or moves it. The lease also holds the generator slot from its
+    claim until the restore lands, so every way out gives that back. Only a reader that may not answer this path is given
     back for the wait, so a way out that answers on `source` finds the prompt
     still in the slot. There is no lock here: see Pool."""
 
@@ -63,7 +64,7 @@ class Carry:
                 if self._restore(target, slot):
                     break
                 got = None
-                if not self._may_try_a_peer(target, slot):
+                if not self._may_try_a_peer(target):
                     return self._failed(f"{target['name']} refused the restore")
             self._arrive(target, slot, time.time() - queued)
             return target
@@ -162,7 +163,7 @@ class Carry:
         pool = self.pool
         with pool.cv:
             self._find_copy()
-            got = self.queue.claim_generator(self.place)
+            got = self.queue.claim_generator(self.place, self.lease)
             if got is None:
                 self._let_go_for_the_wait()
             self.lease.lend()              # the reader takes the next prompt
@@ -190,15 +191,14 @@ class Carry:
 
     def _wait_for_slot(self):
         """Wait in the queue for a generator slot."""
-        return self.queue.wait_to_generate(self.place, self.alive,
-                                           self.deadline)
+        return self.queue.wait_to_generate(self.place, self.lease,
+                                           self.alive, self.deadline)
 
     def _restore(self, target, slot):
         """Put the carried copy into the generator slot. False when the
         generator refused it. The restore writes over the slot, as a read
         landing here would, so the cache in it is parked first. A save that
-        throws is a refusal too: the slot and the busy count the carry took
-        must still go back, or the generator keeps a slot no turn holds."""
+        throws is a refusal too."""
         try:
             self.pool.copies.parks.ensure_parked(target, self.conv, self.remove)
             with self.pool.store.loading():
@@ -209,11 +209,12 @@ class Carry:
             return False
         return True
 
-    def _may_try_a_peer(self, target, slot):
+    def _may_try_a_peer(self, target):
         """Give back the slot of a restore that failed. True when the turn
         waits again for a peer it has not tried."""
         with self.pool.cv:
-            retry = self.queue.refused(self.place, target, slot)
+            self.lease.drop_generator()
+            retry = self.queue.refused(self.place, target)
             if retry:
                 self._let_go_for_the_wait()
         self._settle_for_the_wait()
@@ -226,7 +227,7 @@ class Carry:
             self.queue.note_refusals(self.place, target)
             if pool.pins.get(conv):
                 pool.slots.end_claims(target, slot, conv)
-            self.lease.move(target, slot)
+            self.lease.move()
             pool.dashboard.note_file("moved", conv, target, slot, self.size)
             pool.dashboard.flow.note(conv, "generate", target["name"], slot)
             pool.cv.notify_all()

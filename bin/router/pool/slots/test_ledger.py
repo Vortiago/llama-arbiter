@@ -21,7 +21,7 @@ class Accounts(unittest.TestCase):
         self.ledger = self.pool.ledger
 
     def read(self):
-        self.pool.slots.take(self.be, "turn", tokens=10)
+        self.lease = self.pool.slots.take(self.be, "turn", tokens=10)
         self.pool.pins["turn"]["slot"] = 0
 
     def save(self):
@@ -55,25 +55,27 @@ class Accounts(unittest.TestCase):
     def test_a_read_counts_until_it_is_released(self):
         self.read()
         self.assertEqual(self.ledger.busy(self.be), 1)
-        self.pool.slots.release(self.be, "turn")
+        self.lease.release()
         self.assertEqual(self.ledger.busy(self.be), 0)
         self.assertEqual(self.answers(), (0, [0, 1]))
 
-    def test_a_refused_restore_gives_back_its_count_and_its_slot(self):
+    def test_a_restore_that_did_not_land_gives_back_its_count_and_slot(self):
         self.hand()
-        self.ledger.refuse(self.be, 0)
+        self.ledger.end_generate(self.be, 0)
         self.assertEqual(self.ledger.busy(self.be), 0)
         self.assertEqual(self.answers(), (0, [0, 1]))
 
-    def test_a_landed_restore_is_held_by_the_pin(self):
-        """The handed claim ends when the restore lands, and the pin's
+    def test_a_landed_restore_is_held_by_the_read_claim(self):
+        """The handed claim ends when the restore lands, and the turn's read
         claim takes over without a gap."""
         self.pool.pins["carried"] = {"backend": "cpu", "slot": 3,
-                                     "inflight": False, "parked": None}
+                                     "parked": None}
         self.hand()
-        self.ledger.land(self.be, 0, self.pool.pins["carried"])
+        self.ledger.land(self.be, 0, "carried")
         self.assertEqual(self.answers(), (1, [1]))
         self.assertEqual(self.ledger.busy(self.be), 1)
+        self.assertTrue(self.ledger.in_flight("carried"))
+        self.assertEqual(self.pool.pins["carried"]["slot"], 0)
 
     def test_a_slot_two_saves_read_is_held_until_both_end(self):
         self.save()
@@ -83,6 +85,37 @@ class Accounts(unittest.TestCase):
         self.ledger.release_save(self.be, 0)
         self.assertFalse(self.ledger.copying(self.be))
         self.assertEqual(self.answers(), (0, [0, 1]))
+
+    def test_the_read_claim_is_the_ledgers_not_the_pins(self):
+        self.read()
+        self.assertTrue(self.ledger.in_flight("turn"))
+        self.assertEqual(self.ledger.turns_in_flight(), [(self.be, "turn", 0)])
+        self.assertNotIn("using", self.pool.pins["turn"])
+        self.assertNotIn("inflight", self.pool.pins["turn"])
+        self.ledger.release(self.be, "turn")
+        self.assertFalse(self.ledger.in_flight("turn"))
+        self.assertEqual(self.ledger.turns_in_flight(), [])
+
+    def test_a_counted_claim_names_no_turn(self):
+        self.ledger.claim_read(self.be, 0)
+        self.assertEqual(self.ledger.busy(self.be), 1)
+        self.assertEqual(self.ledger.turns_in_flight(), [])
+        self.assertEqual(self.answers(), (0, [0]))
+
+    def test_a_restart_keeps_the_slot_of_a_turn_in_flight(self):
+        self.read()
+        self.pool.pins["done"] = {"backend": "gen", "slot": 1, "parked": None,
+                                  "parking": False}
+        self.pool.slots.forget_slots("gen")
+        self.assertEqual(self.pool.pins["turn"]["slot"], 0)
+        self.assertIsNone(self.pool.pins["done"]["slot"])
+        self.assertEqual(self.ledger.pick_slot(self.be, "other"), 1)
+
+    def test_a_forgotten_conversation_holds_no_slot(self):
+        self.read()
+        self.pool.slots.forget("turn")
+        self.assertFalse(self.ledger.in_flight("turn"))
+        self.assertEqual(self.ledger.pick_slot(self.be, "other"), 0)
 
     def test_the_dashboard_reports_the_count(self):
         self.read()

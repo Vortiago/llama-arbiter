@@ -4,6 +4,7 @@ import time
 import unittest
 
 import router
+from router.pool.slots import ReaderLease
 from router.testing import SANDBOX, make_pool, pin
 
 
@@ -58,7 +59,9 @@ class WhoIsWaiting(unittest.TestCase):
                     500, self.pool.backends[1])
             started.set()
             try:
-                self.pool.generate_queue.wait_to_generate(place, lambda: not len(seen))
+                self.pool.generate_queue.wait_to_generate(
+                    place, ReaderLease(self.pool, self.pool.backends[1], None),
+                    lambda: not len(seen))
             finally:
                 with self.pool.cv:
                     self.pool.generate_queue._leave(place)

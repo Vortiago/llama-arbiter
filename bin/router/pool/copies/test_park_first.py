@@ -7,7 +7,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import router
-from router.testing import FakeLink, SANDBOX, linked, make_pool, pin, with_link
+from router.testing import FakeLink, SANDBOX, in_flight, linked, make_pool, pin, with_link
 from router.pool.copies import PARTIAL
 
 
@@ -114,7 +114,8 @@ class ParkBeforeAdmitting(SlotDirCase):
         self.assertEqual(self.pool.pins["old"]["parked_turn"], 4)
 
     def test_skips_a_conversation_that_is_working(self):
-        self.pool.pins["busy"] = pin("cpu", slot=0, last=1.0, inflight=True)
+        self.pool.pins["busy"] = pin("cpu", slot=0, last=1.0)
+        in_flight(self.pool, "busy")
         post = linked(self.pool, self.saver())
         self.pool.copies.parks.ensure_parked(self.cpu, "new")
         self.assertEqual(post.calls, [])
@@ -136,26 +137,26 @@ class ParkBeforeAdmitting(SlotDirCase):
         next save overwrites under the same name."""
         copy = self.slot_dir() / "old.park"
         copy.write_bytes(b"state")
-        self.pool.slots.take(self.cpu, "old", tokens=10)
+        lease = self.pool.slots.take(self.cpu, "old", tokens=10)
         self.pool.pins["old"]["parked"] = "old.park"
-        self.pool.slots.release(self.cpu, "old")
+        lease.release()
         self.assertEqual(self.pool.pins["old"]["parked"], "old.park")
         self.assertTrue(copy.exists(), "the only copy on disk was deleted")
 
     def test_the_copy_is_not_restored_over_a_slot_that_still_holds_it(self):
         """Which is what made deleting it look necessary."""
-        self.pool.slots.take(self.cpu, "old", tokens=10)
+        lease = self.pool.slots.take(self.cpu, "old", tokens=10)
         self.pool.pins["old"]["parked"] = "old.park"
         self.pool.pins["old"]["slot"] = 0
-        self.pool.slots.release(self.cpu, "old")
+        lease.release()
         self.assertFalse(
             with_link(self.pool, self.saver()).copies.recall("old", self.cpu, 0))
 
     def test_a_turn_with_no_copy_deletes_nothing(self):
         stranger = self.slot_dir() / "someone-else.park"
         stranger.write_bytes(b"state")
-        self.pool.slots.take(self.cpu, "old", tokens=10)
-        self.pool.slots.release(self.cpu, "old")
+        lease = self.pool.slots.take(self.cpu, "old", tokens=10)
+        lease.release()
         self.assertTrue(stranger.exists())
 
 
@@ -178,7 +179,8 @@ class ParkBeforeAdmitting(SlotDirCase):
         counts it before anything else instead."""
         removed = []
         half = SANDBOX.tuning.park_budget // 2
-        self.pool.pins["early"] = pin("cpu", slot=0, last=1.0, inflight=True)
+        self.pool.pins["early"] = pin("cpu", slot=0, last=1.0)
+        in_flight(self.pool, "early")
         self.hold("later", half, last=2.0)
         copies = with_link(self.pool, self.saver(written=half + 1)).copies
         copies.reserve_and_park("early", self.cpu, PARTIAL, 0,
@@ -206,7 +208,8 @@ class ParkBeforeAdmitting(SlotDirCase):
         half = SANDBOX.tuning.park_budget // 2
         self.hold("old", half, last=1.0)
         self.hold("mid", half, last=2.0)
-        self.pool.pins["new"] = pin("cpu", slot=0, last=99.0, inflight=True)
+        self.pool.pins["new"] = pin("cpu", slot=0, last=99.0)
+        in_flight(self.pool, "new")
         copies = with_link(self.pool, self.saver(written=half)).copies
         copies.reserve_and_park("new", self.cpu, PARTIAL, 0,
                                 remove=removed.append)
@@ -216,7 +219,8 @@ class ParkBeforeAdmitting(SlotDirCase):
 
     def test_keeps_the_newest_even_when_it_spends_the_budget_alone(self):
         removed = []
-        self.pool.pins["new"] = pin("cpu", slot=0, last=99.0, inflight=True)
+        self.pool.pins["new"] = pin("cpu", slot=0, last=99.0)
+        in_flight(self.pool, "new")
         budget = SANDBOX.tuning.park_budget
         copies = with_link(self.pool, self.saver(written=budget * 2)).copies
         copies.reserve_and_park("new", self.cpu, PARTIAL, 0,
@@ -239,7 +243,8 @@ class ParkBeforeAdmitting(SlotDirCase):
         # it and drops the large copy somebody is still working in.
         self.hold("small_and_stale", half // 8, last=now - 3 * 86400)
         self.hold("big_and_fresh", half, last=now - 60)
-        self.pool.pins["new"] = pin("cpu", slot=0, last=now, inflight=True)
+        self.pool.pins["new"] = pin("cpu", slot=0, last=now)
+        in_flight(self.pool, "new")
         linked(self.pool, self.saver(written=half))
         self.pool.copies.reserve_and_park("new", self.cpu, PARTIAL, 0,
                               remove=removed.append)
@@ -269,7 +274,7 @@ class ParkBeforeAdmitting(SlotDirCase):
         post = linked(self.pool, self.saver())
         self.pool.copies.parks.ensure_parked(self.cpu, "new")
         self.assertEqual(post.calls, [], "a short prompt was copied to disk")
-        self.assertFalse(short["inflight"], "the turn was left reserved")
+        self.assertFalse(short["parking"], "the turn was left reserved")
 
     def test_a_long_prompt_still_is_copied(self):
         self.pool.pins["long"] = pin(

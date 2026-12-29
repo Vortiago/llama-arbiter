@@ -6,7 +6,7 @@ import unittest
 from dataclasses import replace
 
 import router
-from router.pool.handoff import ReaderLease
+from router.pool.slots import ReaderLease
 from router.pool.openings.plan import Plan, Prompt, Start
 from router.testing import FakeLink, make_pool, pin
 from router.pool.copies import PARTIAL
@@ -91,7 +91,7 @@ class ASlotFileLeavesThePageCache(unittest.TestCase):
         self.cpu.update(prefill=True, generate=False)
         self.gpu.update(prefill=False, generate=True)
         self.pool.pins["c"] = pin("cpu", slot=0)
-        self.pool.ledger.claim_read(self.cpu, 0, self.pool.pins["c"])
+        self.pool.ledger.claim_read(self.cpu, 0, "c")
         lease = ReaderLease(self.pool, self.cpu, "c")
         self.assertIs(self.pool.generate_queue.hand_off("c", lease, 1000), self.gpu)
         self.assertEqual(self.store.settled, [("c.park", ["save", "restore"])])
@@ -115,7 +115,7 @@ class ASlotFileLeavesThePageCache(unittest.TestCase):
         self.cpu.update(prefill=True, generate=False)
         self.gpu.update(prefill=False, generate=True)
         self.pool.pins["d"] = pin("cpu", slot=0)
-        self.pool.ledger.claim_read(self.cpu, 0, self.pool.pins["d"])
+        self.pool.ledger.claim_read(self.cpu, 0, "d")
         lease = ReaderLease(self.pool, self.cpu, "d")
         self.assertIs(self.pool.generate_queue.hand_off("d", lease, 1000),
                       self.gpu)
