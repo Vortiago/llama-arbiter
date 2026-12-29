@@ -25,8 +25,7 @@ class Bookkeeping(unittest.TestCase):
         self.assertIsNone(record["slot"])
 
     def test_releasing_marks_the_conversation_idle(self):
-        self.pool.slots.take(self.cpu, "conv1", tokens=500)
-        self.pool.slots.release(self.cpu, "conv1")
+        self.pool.slots.take(self.cpu, "conv1", tokens=500).release()
         self.assertFalse(self.pool.ledger.in_flight("conv1"))
 
     def test_noting_a_slot_records_where_the_conversation_landed(self):
@@ -58,7 +57,7 @@ class PinIsAbsolute(unittest.TestCase):
     def take(self):
         got = {}
         thread = threading.Thread(
-            target=lambda: got.update(be=self.pool.readers.acquire("conv1", 5000)[0]))
+            target=lambda: got.update(be=self.pool.readers.acquire("conv1", 5000).backend))
         thread.daemon = True
         thread.start()
         return got, thread
@@ -131,10 +130,10 @@ class ThePinRecordSurvivesTheNextTurn(unittest.TestCase):
 
     def turn(self, opening):
         """One whole turn, through the calls the request path makes."""
-        self.pool.slots.take(self.cpu, "a", tokens=1000)
+        lease = self.pool.slots.take(self.cpu, "a", tokens=1000)
         self.pool.slots.note_slot("a", 0)
         self.pool.holds.note("a", self.cpu, self.cuts(opening))
-        self.pool.slots.release(self.cpu, "a")
+        lease.release()
 
     def test_a_changed_opening_is_noticed_on_the_turn_after_it(self):
         self.turn("tools-v1")

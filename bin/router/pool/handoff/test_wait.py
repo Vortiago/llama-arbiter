@@ -5,7 +5,7 @@ import unittest
 from dataclasses import replace
 
 import router
-from router.pool.handoff import ReaderLease
+from router.pool.slots import ReaderLease
 from router.testing import FakeLink, SANDBOX, linked, make_pool, pin
 
 

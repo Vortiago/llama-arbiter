@@ -21,7 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "bin"))
 
 import router
 from router.pool.copies import LATER, PARTIAL
-from router.pool.handoff import ReaderLease
+from router.pool.slots import ReaderLease
 from router.testing import in_flight
 
 
@@ -1438,7 +1438,7 @@ class ACpuGeneratesOnlyTypedTurns(unittest.TestCase):
                              "the freed cpu slot was not handed out")
         typed = pool.readers.acquire("asker", 10, path=router.SYSTEMONE)
         self.assertTrue(typed, "a typed turn could not read on the cpu")
-        self.assertIs(typed[0], cpu, "the typed turn did not take the cpu")
+        self.assertIs(typed.backend, cpu, "the typed turn did not take the cpu")
 
         gpu.update(up=True, draining=False)           # the generator appears
         with pool.cv:
@@ -1572,17 +1572,17 @@ class ATurnThatCannotBeCarriedReadsWhereItGenerates(unittest.TestCase):
     def test_a_chat_with_no_conversation_reads_on_the_gpu(self):
         pool, cpu, gpu = self.pair()
         got = pool.readers.acquire(None, 10, path="/v1/chat/completions")
-        self.assertIs(got[0], gpu, "it was read where it cannot be answered")
+        self.assertIs(got.backend, gpu, "it was read where it cannot be answered")
 
     def test_a_chat_with_a_conversation_still_reads_on_the_cpu(self):
         pool, cpu, gpu = self.pair()
         got = pool.readers.acquire("c1", 10, path="/v1/chat/completions")
-        self.assertIs(got[0], cpu)
+        self.assertIs(got.backend, cpu)
 
     def test_a_typed_turn_with_no_conversation_reads_on_the_cpu(self):
         pool, cpu, gpu = self.pair()
         got = pool.readers.acquire(None, 10, path=router.SYSTEMONE)
-        self.assertIs(got[0], cpu)
+        self.assertIs(got.backend, cpu)
 
     def test_with_the_gpu_draining_it_waits_and_never_takes_the_cpu(self):
         pool, cpu, gpu = self.pair()

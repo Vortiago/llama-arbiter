@@ -1,20 +1,21 @@
 """The slots: which one a turn takes, and whose cache is in it."""
 
 import time
+from .lease import ReaderLease
 
 
 class Slots:
     """Take a slot for a turn, and keep the pins right about the slots.
 
-    A turn takes its slot through Readers.acquire and gives it back with
-    release. Which slot is free is the Ledger's to say. There is no lock
+    A turn takes its slot through Readers.acquire and gives it back through
+    the lease it gets. Which slot is free is the Ledger's to say. There is no lock
     here: see Pool."""
 
     def __init__(self, pool):
         self.pool = pool
 
     def take(self, be, conv, tokens=0):
-        """Claim a backend and a slot on it. Answers (backend, slot), or
+        """Claim a backend and a slot on it. Answers the ReaderLease, or
         None when every slot here is held: one another turn was handed, or one
         a copy is being read out of. Both are claimed under one hold of the
         lock, because asked as two questions a copy could start on the last
@@ -49,7 +50,7 @@ class Slots:
         if conv:
             pool.pins.move_to_end(conv)
             self._evict_pins()
-        return be, slot
+        return ReaderLease(pool, be, conv, slot)
 
     def _evict_pins(self):
         """Keep max_pins records, least recently used first to go. Never a
@@ -70,14 +71,6 @@ class Slots:
             dropped = pool.pins.pop(victim)
             if dropped.get("parked"):
                 pool.store.drop(dropped["parked"])   # its copy is orphaned
-
-    def release(self, be, conv=None):
-        """Give the backend back. The copy on disk stays: it is behind the
-        slot but still a prefix, and the next save replaces it."""
-        pool = self.pool
-        with pool.cv:
-            pool.ledger.release(be, conv)
-            pool.cv.notify_all()
 
     def forget(self, conv):
         """Drop what the router holds for a conversation it keeps nothing of:

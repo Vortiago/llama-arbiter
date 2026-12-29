@@ -24,9 +24,9 @@ class MidCopy:
 
     def saving(self, conv):
         """Run one turn of `conv`, then leave its copy mid-save."""
-        self.pool.slots.take(self.be, conv, tokens=10)
+        lease = self.pool.slots.take(self.be, conv, tokens=10)
         self.pool.ledger.pick_slot(self.be, conv)
-        self.pool.slots.release(self.be, conv)       # the client has its reply
+        lease.release()                              # the client has its reply
         self.saver = threading.Thread(target=self.pool.copies.parks.park_partial,
                                       args=(conv, self.be, 0), daemon=True)
         self.saver.start()

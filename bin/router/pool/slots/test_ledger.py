@@ -21,7 +21,7 @@ class Accounts(unittest.TestCase):
         self.ledger = self.pool.ledger
 
     def read(self):
-        self.pool.slots.take(self.be, "turn", tokens=10)
+        self.lease = self.pool.slots.take(self.be, "turn", tokens=10)
         self.pool.pins["turn"]["slot"] = 0
 
     def save(self):
@@ -55,7 +55,7 @@ class Accounts(unittest.TestCase):
     def test_a_read_counts_until_it_is_released(self):
         self.read()
         self.assertEqual(self.ledger.busy(self.be), 1)
-        self.pool.slots.release(self.be, "turn")
+        self.lease.release()
         self.assertEqual(self.ledger.busy(self.be), 0)
         self.assertEqual(self.answers(), (0, [0, 1]))
 

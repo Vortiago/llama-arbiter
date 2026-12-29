@@ -43,7 +43,7 @@ class AReadOnTheGeneratorEndsBeforeItIsNeeded(unittest.TestCase):
                                "prompt": left}]
 
     def reader(self, conv, tokens):
-        return self.pool.readers.acquire(conv, tokens)[0]["name"]
+        return self.pool.readers.acquire(conv, tokens).backend["name"]
 
     def test_with_nothing_in_flight_a_long_read_takes_the_gpu(self):
         self.assertEqual(self.reader("new", 100000), "gpu")
@@ -164,7 +164,7 @@ class AReadOnTheGeneratorEndsBeforeItIsNeeded(unittest.TestCase):
         got = {}
 
         def ask():
-            got["be"] = self.pool.readers.acquire("new", 100000)[0]["name"]
+            got["be"] = self.pool.readers.acquire("new", 100000).backend["name"]
 
         threading.Thread(target=ask, daemon=True).start()
         time.sleep(0.3)

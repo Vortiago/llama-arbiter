@@ -6,7 +6,7 @@ import unittest
 from dataclasses import replace
 
 import router
-from router.pool.handoff import ReaderLease
+from router.pool.slots import ReaderLease
 from router.pool.openings.plan import Plan, Prompt, Start
 from router.testing import FakeLink, make_pool, pin
 from router.pool.copies import PARTIAL

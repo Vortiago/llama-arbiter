@@ -5,7 +5,7 @@ import unittest
 from dataclasses import replace
 
 import router
-from router.pool.handoff import ReaderLease
+from router.pool.slots import ReaderLease
 from router.testing import FakeLink, SANDBOX, linked, make_pool, pin
 
 
@@ -50,9 +50,8 @@ class TwoCarriedTurnsNeverShareASlot(unittest.TestCase):
                                       {"id": 1, "busy": False}])
 
     def carried(self, conv):
-        self.pool.slots.take(self.cpu, conv, tokens=10)
+        lease = self.pool.slots.take(self.cpu, conv, tokens=10)
         self.pool.slots.note_slot(conv, 0)
-        lease = ReaderLease(self.pool, self.cpu, conv)
         self.assertIs(self.pool.generate_queue.hand_off(conv, lease, 10), self.gpu)
         return self.pool.pins[conv]["slot"]
 
@@ -99,6 +98,7 @@ class SeveralGenerators(unittest.TestCase):
         self.link = linked(self.pool, FakeLink(written=200_000_000))
         self.gone = set()
         self.got = {}
+        self.leases = {}
         self.threads = []
 
     def tearDown(self):
@@ -113,6 +113,7 @@ class SeveralGenerators(unittest.TestCase):
         self.pool.pins[conv] = pin("cpu", slot=slot)
         self.pool.waiting.turns[conv] = conv
         self.pool.ledger.claim_read(self.cpu, slot, conv)
+        self.leases[conv] = ReaderLease(self.pool, self.cpu, conv, slot)
 
     def carry(self, conv, slot=0, alive=None):
         """hand_off on a thread. Returns once the turn waits to generate,
@@ -122,9 +123,8 @@ class SeveralGenerators(unittest.TestCase):
 
         def run():
             try:
-                lease = ReaderLease(self.pool, self.cpu, conv)
                 self.got[conv] = self.pool.generate_queue.hand_off(
-                    conv, lease, 1000, alive=alive)
+                    conv, self.leases[conv], 1000, alive=alive)
             except Exception as err:
                 self.got[conv] = err
         thread = threading.Thread(target=run, daemon=True)
@@ -243,7 +243,7 @@ class SeveralGenerators(unittest.TestCase):
         until a poll found it down."""
         link = self.refusing("gen0")
         self.carry("a").join(10)
-        self.pool.slots.release(self.gen1, "a")  # a's reply is written
+        self.leases["a"].release()               # a's reply is written
         self.carry("b", slot=1).join(10)
         self.assertIs(self.got["b"], self.gen1)
         self.assertEqual([call[1] for call in link.calls
@@ -311,7 +311,7 @@ class SeveralGenerators(unittest.TestCase):
     def test_the_mark_lapses_once_the_polls_could_see_a_crash(self):
         self.refusing("gen0")
         self.carry("a").join(10)
-        self.pool.slots.release(self.gen1, "a")  # a's reply is written
+        self.leases["a"].release()               # a's reply is written
         self.gen0["refused_at"] -= self.pool.generate_queue._refusal_lapse() + 1
         self.assertFalse(self.pool.generate_queue._refused_lately(self.gen0))
         self.assertIs(self.first_claim(), self.gen0)

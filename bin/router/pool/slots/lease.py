@@ -4,15 +4,16 @@
 class ReaderLease:
     """A turn's claim on the slot its prompt was read in.
 
-    Turn takes one with its reader and passes it to hand_off. The handoff
-    lends it, gives it back or moves it to a generator. Turn calls release
-    at its end, whatever happened, and the claim goes back once. There is no
-    lock here: see Pool."""
+    Slots.take makes one with the claim, and the turn passes it to hand_off.
+    The handoff lends it, gives it back or moves it to a generator. Turn
+    calls release at its end, whatever happened, and the claim goes back
+    once. There is no lock here: see Pool."""
 
-    def __init__(self, pool, be, conv):
+    def __init__(self, pool, be, conv, slot=None):
         self.pool = pool
         self.conv = conv
         self.backend = be      # where the claim is, or None once given back
+        self.slot = slot       # the slot it holds there
         self.lent = False      # the backend does not count the turn meanwhile
 
     @property
@@ -54,7 +55,7 @@ class ReaderLease:
         lock."""
         self._uncount()
         self.pool.ledger.land(target, slot, self.conv)
-        self.backend, self.lent = target, False
+        self.backend, self.slot, self.lent = target, slot, False
 
     def release(self):
         """The turn has ended. Nothing happens after a give_back."""

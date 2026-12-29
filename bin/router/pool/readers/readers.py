@@ -36,7 +36,7 @@ class Readers:
 
     def acquire(self, conv, tokens, alive=None, path=None, ticket=None):
         """Take a slot on the backend holding this conversation. Answers
-        (backend, slot), or None.
+        the turn's ReaderLease, or None.
 
         A busy box is a queue, not a refusal, so the wait has no deadline. It
         ends when a slot frees, when no backend can serve the request, or when
@@ -268,15 +268,16 @@ class Readers:
         """Note which free backends this turn was kept off, once it has a
         reader. Returns the lines to print once the lock is let go, so a
         print cannot stall a turn on the condition every turn waits on."""
-        kept.discard(got[0]["name"])
+        reader = got.backend["name"]
+        kept.discard(reader)
         said = []
         for name in sorted(kept):
             self.pool.events.write("keep",
                                    conv=short_key(conv) if conv else None,
-                                   backend=name, reader=got[0]["name"])
+                                   backend=name, reader=reader)
             said.append(
                 f"[router] {short_key(conv) if conv else 'a turn'} reads on "
-                f"{got[0]['name']}: {name} is kept free to generate")
+                f"{reader}: {name} is kept free to generate")
         return said
 
     def on_node(self, node):

@@ -4,7 +4,7 @@ import unittest
 from dataclasses import replace
 
 import router
-from router.pool.handoff import ReaderLease
+from router.pool.slots import ReaderLease
 from router.testing import FakeLink, SANDBOX, linked, make_pool, pin
 
 
@@ -16,12 +16,26 @@ class TheLease(unittest.TestCase):
                               watch=False)
         self.cpu = self.pool.backends[0]
         self.cpu.update(up=True, n_ctx=150000)
-        self.pool.slots.take(self.cpu, "a", tokens=10)
+        self.lease = self.pool.slots.take(self.cpu, "a", tokens=10)
         self.pool.slots.note_slot("a", 0)
-        self.lease = ReaderLease(self.pool, self.cpu, "a")
 
     def busy(self):
         return self.pool.ledger.busy(self.cpu)
+
+    def test_the_take_that_claims_the_slot_makes_the_lease(self):
+        self.assertIsInstance(self.lease, ReaderLease)
+        self.assertIs(self.lease.backend, self.cpu)
+        self.assertEqual(self.lease.slot, 0)
+        self.assertEqual(self.busy(), 1)
+        self.assertFalse(hasattr(self.pool.slots, "release"),
+                         "a slot goes back through its lease only")
+
+    def test_acquire_answers_the_lease(self):
+        self.lease.release()
+        lease = self.pool.readers.acquire("b", 10)
+        self.assertIsInstance(lease, ReaderLease)
+        self.assertIs(lease.backend, self.cpu)
+        self.assertTrue(self.pool.ledger.in_flight("b"))
 
     def test_release_gives_the_slot_back(self):
         self.lease.release()
