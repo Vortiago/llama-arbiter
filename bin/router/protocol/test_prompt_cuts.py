@@ -114,7 +114,7 @@ class ToolsBelongToTheOpening(unittest.TestCase):
 
         render_block("rules", self.TOOLS,
                            [{"role": "user", "content": "hi"}],
-                           pool.backends[0], Rendering(), "/v1/messages",
+                           pool.backends[0], Rendering(), router.ANTHROPIC,
                            lambda: True)
         self.assertTrue(sent, "it rendered nothing")
         for payload in sent:

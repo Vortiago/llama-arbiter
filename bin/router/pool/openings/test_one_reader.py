@@ -47,7 +47,7 @@ class OneSessionReadsTheOpeningForAll(unittest.TestCase):
         cuts, messages, system, tools = router.prompt_cuts(
             self.body(opening, first))
         return self.pool.openings.warm_prefix(conv, cuts, messages, system, tools,
-                                     self.be, slot, "/v1/messages")
+                                     self.be, slot, router.ANTHROPIC)
 
     def test_only_one_of_them_reads_it(self):
         opening, reads, started = "R" * 40000, [], threading.Event()

@@ -69,7 +69,7 @@ class ASlotFileLeavesThePageCache(unittest.TestCase):
         self.assertTrue(self.pool.openings.builder.read(
             Plan("read", "k" * 16, upto=1),
             Prompt([{"role": "user", "content": "hi"}], "rules", [],
-                   self.cpu, 0, "/v1/messages", lambda: True)))
+                   self.cpu, 0, router.ANTHROPIC, lambda: True)))
         self.assertEqual([name for name, _ in self.store.settled],
                          ["base-" + "k" * 16 + ".park"])
         self.assertEqual(self.store.settled[0][1][-1], "save")
@@ -79,7 +79,7 @@ class ASlotFileLeavesThePageCache(unittest.TestCase):
             Plan("start", "d" * 16,
                  start=Start("the shared start", "k" * 16, None)),
             Prompt([{"role": "user", "content": "the shared start, then"}],
-                   "rules", [], self.cpu, 0, "/v1/messages", lambda: True)))
+                   "rules", [], self.cpu, 0, router.ANTHROPIC, lambda: True)))
         self.assertEqual([name for name, _ in self.store.settled],
                          ["deep-" + "d" * 16 + ".park"])
         self.assertEqual(self.store.settled[0][1][-1], "save")

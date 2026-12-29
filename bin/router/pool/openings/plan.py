@@ -11,7 +11,7 @@ class Prompt:
     tools: list
     be: dict
     slot: int
-    path: str
+    dialect: object                   # the request's protocol
     alive: object = None
     template: dict | None = None      # the request's template options
 

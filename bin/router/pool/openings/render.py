@@ -1,16 +1,14 @@
 """An opening as text, from the backend's own template."""
 
 from ...protocol.body import common_prefix
-from ...protocol.dialect import dialect_of
 
 
-def render_block(system, tools, head, be, link, path, alive,
+def render_block(system, tools, head, be, link, dialect, alive,
                  template=None, start=None):
     """One opening, as the backend's own template renders it: what two
     renderings that differ only after the opening share. /apply-template
     refuses anthropic tool_use and tool_result blocks, so an opening from
     /v1/messages goes through the anthropic route."""
-    dialect = dialect_of(path)
     route = dialect.template_route
     extra = {"tools": tools} if tools else {}
     # The request's template options. They can change the top of the

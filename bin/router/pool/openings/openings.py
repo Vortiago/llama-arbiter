@@ -28,12 +28,12 @@ class Openings:
         self.heads = {}
 
     def warm_prefix(self, conv, cuts, messages, system, tools, be, slot,
-                    path, alive=None, template=None):
+                    dialect, alive=None, template=None):
         """Load the opening this request shares into a slot on this backend,
         or read and save the one nobody has yet. Returns True when an
         opening was loaded."""
         pool = self.pool
-        prompt = Prompt(messages, system, tools, be, slot, path, alive, template)
+        prompt = Prompt(messages, system, tools, be, slot, dialect, alive, template)
         with pool.cv:
             if pool.slots.has_cache(conv):
                 return False       # its own cache is better

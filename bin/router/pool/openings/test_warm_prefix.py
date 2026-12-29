@@ -216,7 +216,7 @@ class WhatTheCachesDecided(unittest.TestCase):
         self.pool.pins["new"] = pin("cpu1_1", slot=None, inflight=True)
         post = linked(self.pool, FakeLink())
         self.pool.openings.warm_prefix("new", [(0, "k1"), (1, "k2")], [], "", [],
-                              self.cpu, 1, "/v1/chat/completions")
+                              self.cpu, 1, router.OPENAI)
         chose = self.pool.holds.choices.get("new")
         self.assertEqual(chose["cuts"], 2)
         self.assertEqual(chose["stored"], 0, "it loaded the system prompt")
@@ -232,7 +232,7 @@ class WhatTheCachesDecided(unittest.TestCase):
         # backend to overwrite one of its slots.
         linked(self.pool, FakeLink())
         self.pool.openings.warm_prefix("new", [(0, "k1"), (1, "k2")], [{}, {}], "", [],
-                              self.cpu, 1, "/v1/chat/completions")
+                              self.cpu, 1, router.OPENAI)
         self.assertEqual(self.pool.holds.choices["new"]["shared"], 1)
 
     def test_a_fork_is_logged_once_a_depth(self):

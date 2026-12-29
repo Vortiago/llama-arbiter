@@ -218,7 +218,7 @@ class TheLogFollowsWhatThePoolDecided(unittest.TestCase):
         self.pool.link = QuietLink()
         self.pool.openings.warm_prefix("child", [(0, "k1"), (3, "k2")],
                               [{"role": "user", "content": "x"}], "", [],
-                              self.pool.backends[0], 0, "/v1/chat/completions")
+                              self.pool.backends[0], 0, router.OPENAI)
         self.log.flush()
         forks = [r for r in rows_of(self.dir) if r["event"] == "fork"]
         self.assertEqual(len(forks), 1)

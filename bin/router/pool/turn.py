@@ -372,7 +372,7 @@ class Turn:
             loaded = (not recalled
                       and pool.openings.warm_prefix(
                           conv, cuts, messages, system, tools, be, slot,
-                          ask.path, alive=client.alive,
+                          ask.dialect, alive=client.alive,
                           template=(asked or {}).get("chat_template_kwargs")))
             if one_call:
                 fields, body = dict(fields, id_slot=slot), None

@@ -40,7 +40,7 @@ class StartCase(PrefixCase):
         cuts, messages, system, tools = router.prompt_cuts(
             {"messages": self.messages(case)})
         loaded = self.pool.openings.warm_prefix(conv, cuts, messages, system, tools,
-                                       self.cpu, 1, "/v1/chat/completions")
+                                       self.cpu, 1, router.OPENAI)
         return loaded, link
 
     def setUp(self):
@@ -159,7 +159,7 @@ class TheSharedStartAfterAShortSystemPrompt(TheSharedStartOfAMessage):
         cuts, messages, system, tools = router.prompt_cuts(
             {"messages": self.messages("case five")})
         self.pool.openings.warm_prefix("five", cuts, messages, system, tools,
-                              self.cpu, 1, "/v1/chat/completions",
+                              self.cpu, 1, router.OPENAI,
                               template={"enable_thinking": False})
         self.assertNotIn(made.files("save")[0], self.pool.link.files())
 

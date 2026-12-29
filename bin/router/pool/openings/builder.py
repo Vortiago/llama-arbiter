@@ -66,7 +66,7 @@ class Builder:
         try:
             block = render_block(prompt.system, prompt.tools,
                                  prompt.messages[:plan.upto], be, pool.link,
-                                 prompt.path, prompt.alive, prompt.template,
+                                 prompt.dialect, prompt.alive, prompt.template,
                                  start=text)
             # The zero-token reply's timings: tokens processed and cached.
             read = pool.link.prefill(be, block, slot, prompt.alive,

@@ -31,7 +31,7 @@ class AnOpeningIsRenderedByItsOwnProtocol(unittest.TestCase):
                 return {"prompt": "rendered"}
 
         render_block("rules", [], [{"role": "user", "content": "hi"}],
-                           pool.backends[0], Rendering(), "/v1/messages",
+                           pool.backends[0], Rendering(), router.ANTHROPIC,
                            lambda: True)
         self.assertEqual(set(asked), {"/v1/messages/apply-template"})
 
@@ -62,7 +62,7 @@ class AnOpeningIsWhatEveryNextTurnShares(unittest.TestCase):
                 return {"prompt": template(payload["messages"])}
 
         return render_block("rules", [], head, pool.backends[0],
-                                  Rendering(), "/v1/chat/completions",
+                                  Rendering(), router.OPENAI,
                                   lambda: True)
 
     def test_a_bare_opening_renders_on_a_template_that_wants_a_user(self):
@@ -120,7 +120,7 @@ class AnOpeningRendersWithTheRequestsTemplateOptions(unittest.TestCase):
 
         render_block("rules", [], [{"role": "user", "content": "hi"}],
                            pool.backends[0], Rendering(),
-                           "/v1/chat/completions", lambda: True,
+                           router.OPENAI, lambda: True,
                            template=self.KWARGS)
         self.assertEqual(sent, [self.KWARGS, self.KWARGS])
 
