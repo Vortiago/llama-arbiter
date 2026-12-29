@@ -1,8 +1,7 @@
 """Which caches are parked, and when."""
 
 import time
-from ...identity import copy_is_current, worth_keeping
-from .reservation import ALL, NOW, PARTIAL
+from .reservation import PARTIAL, SWEEP, allowed
 
 
 class Parks:
@@ -24,10 +23,8 @@ class Parks:
         and is worth a copy, each with its pin. One mid-turn or being copied
         is left out. Held under the lock."""
         return [(conv, p) for conv, p in self.pool.pins.items()
-                if p["backend"] == be["name"] and p["slot"] is not None
-                and not p["inflight"] and not p.get("parking")
-                and not copy_is_current(p)
-                and worth_keeping(p, self.pool.tuning)]
+                if p["slot"] is not None
+                and allowed(self.pool, p, be, SWEEP)]
 
     def wait_for_copy(self, conv, alive=None):
         """Wait while another turn's save of this conversation runs: a recall
@@ -36,7 +33,7 @@ class Parks:
         Returns False when the client left first."""
         pool = self.pool
         with pool.cv:
-            while (pool.pins.get(conv) or {}).get("parking"):
+            while self.copies.parking(conv):
                 if alive and not alive():
                     return False
                 pool.cv.wait(1.0)
@@ -57,7 +54,7 @@ class Parks:
                 if not at_risk:
                     return
                 conv, _ = min(at_risk, key=lambda item: item[1]["last"])
-                reservation = self.copies.reserve(conv, be, NOW)
+                reservation = self.copies.reserve(conv, be, SWEEP)
                 tried.add(conv)
             if reservation:
                 self.copies.park(reservation, remove)
@@ -96,7 +93,7 @@ class Parks:
         parked, tried = 0, set()
         while True:
             with pool.cv:
-                live = [(conv, p["slot"]) for conv, p in self.unparked(be)
+                live = [conv for conv, _ in self.unparked(be)
                         if conv not in tried]
                 if not live:
                     return parked, True
@@ -107,8 +104,8 @@ class Parks:
                     print(f"[router] out of time with {len(live)} cache(s) "
                           f"still in a slot on {be['name']}", flush=True)
                     return parked, False
-                conv, _ = live[0]
-                reservation = self.copies.reserve(conv, be, ALL)
+                conv = live[0]
+                reservation = self.copies.reserve(conv, be, SWEEP)
                 tried.add(conv)
             if reservation and self.copies.park(reservation, timeout=each):
                 parked += 1

@@ -108,7 +108,7 @@ _Avoid_: save, evict, spill, persist
 
 **Park reservation**:
 The right to park one conversation from one slot. Copies gives it by the
-rules of the caller's policy: now, all, partial, later or carry. It holds
+rules of the caller's policy: sweep, partial, later or carry. It holds
 the pin still until the park ends, whatever the park does. Short form:
 **reservation**.
 _Avoid_: setting `parking` by hand

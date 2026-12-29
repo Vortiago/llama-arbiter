@@ -2,7 +2,7 @@
 the reservation whatever happens."""
 import unittest
 
-from router.pool.copies import ALL, CARRY, LATER, NOW, PARTIAL
+from router.pool.copies import CARRY, LATER, PARTIAL, SWEEP
 from router.testing import FakeLink, make_pool, pin, with_link
 
 
@@ -21,13 +21,13 @@ class Rules(unittest.TestCase):
         return self.pool.copies.reserve("a", be or self.cpu, policy, slot)
 
     def test_a_reservation_holds_the_record(self):
-        got = self.reserve(NOW)
+        got = self.reserve(SWEEP)
         self.assertEqual((got.conv, got.be, got.slot), ("a", self.cpu, 0))
         self.assertTrue(self.pool.copies.parking("a"))
 
     def test_one_copy_at_a_time(self):
         self.assertTrue(self.reserve(LATER))
-        for policy in (NOW, ALL, PARTIAL, LATER):
+        for policy in (SWEEP, PARTIAL, LATER):
             self.assertIsNone(self.reserve(policy), policy.name)
 
     def test_a_carry_neither_holds_nor_waits_for_the_hold(self):
@@ -38,29 +38,29 @@ class Rules(unittest.TestCase):
 
     def test_a_copy_of_this_turn_is_not_written_again(self):
         self.pool.pins["a"].update(parked="a.park", parked_turn=1)
-        for policy in (NOW, ALL, PARTIAL):
+        for policy in (SWEEP, PARTIAL):
             self.assertIsNone(self.reserve(policy, 0), policy.name)
         self.assertTrue(self.reserve(LATER))
 
     def test_a_short_cache_is_not_stored(self):
         self.pool.pins["a"]["tokens"] = 10
-        for policy in (NOW, ALL, LATER):
+        for policy in (SWEEP, LATER):
             self.assertIsNone(self.reserve(policy), policy.name)
         self.assertTrue(self.reserve(PARTIAL, 0))
 
     def test_a_record_in_use_is_parked_only_by_its_turn(self):
         self.pool.pins["a"]["inflight"] = True
-        for policy in (NOW, ALL):
+        for policy in (SWEEP,):
             self.assertIsNone(self.reserve(policy), policy.name)
         self.assertTrue(self.reserve(PARTIAL, 0))
 
     def test_a_record_on_another_backend_is_not_swept_here(self):
-        for policy in (NOW, ALL):
+        for policy in (SWEEP,):
             self.assertIsNone(self.reserve(policy, be=self.gpu), policy.name)
 
     def test_no_slot_no_reservation(self):
         self.pool.pins["a"]["slot"] = None
-        for policy in (NOW, ALL, LATER):
+        for policy in (SWEEP, LATER):
             self.assertIsNone(self.reserve(policy), policy.name)
         self.assertEqual(self.reserve(PARTIAL, 0).slot, 0, "the slot it names")
 
@@ -121,7 +121,7 @@ class TheSaveEndsTheReservation(unittest.TestCase):
 
     def test_a_save_now_does_not_check_again(self):
         """Only a queued save waits long enough for its slot to move."""
-        reservation = self.pool.copies.reserve("a", self.cpu, NOW)
+        reservation = self.pool.copies.reserve("a", self.cpu, SWEEP)
         self.pool.pins["a"]["inflight"] = True
         self.assertTrue(with_link(self.pool, FakeLink(written=200_000_000))
                         .copies.park(reservation))
