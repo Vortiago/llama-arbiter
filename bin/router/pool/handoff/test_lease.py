@@ -113,6 +113,8 @@ class EveryHandoffPathReleasesTheReaderOnce(unittest.TestCase):
         self.assertEqual(self.pool.ledger.busy(self.cpu), 0, "the reader")
         self.assertEqual(self.pool.ledger.busy(self.gpu), self.other,
                          "the generator")
+        self.assertEqual(self.pool.ledger.pick_slot(self.gpu, "b"), 0,
+                         "the generator slot is still handed")
         self.assertFalse(self.pool.ledger.in_flight("a"))
         return got
 
@@ -158,6 +160,14 @@ class EveryHandoffPathReleasesTheReaderOnce(unittest.TestCase):
         self.cpu["generate"] = True
         self.generator_busy()
         self.pool.generate_queue.wait_to_generate = self.fault
+        self.assertIsInstance(self.end(), RuntimeError)
+
+    def test_a_fault_after_the_generator_slot_is_claimed(self):
+        self.pool.dashboard.flow.note = self.fault
+        self.assertIsInstance(self.end(), RuntimeError)
+
+    def test_a_fault_after_the_restore_landed_but_before_the_move(self):
+        self.pool.generate_queue.note_refusals = self.fault
         self.assertIsInstance(self.end(), RuntimeError)
 
     @staticmethod

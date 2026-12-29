@@ -40,7 +40,8 @@ class GenerateQueue:
     generator, and waiting for the dashboard. The Carry of each turn waits
     here for its slot.
 
-    A slot is claimed in the Ledger, and a refusal is noted in `refused_at`.
+    A slot is claimed for the turn's lease, and a refusal is noted in
+    `refused_at`.
     There is no lock here: see Pool."""
 
     def __init__(self, pool):
@@ -98,6 +99,7 @@ class GenerateQueue:
                          remove).run()
         finally:
             with pool.cv:
+                lease.drop_generator()     # a restore that did not land
                 lease.take_back()          # a lent slot is the turn's again
                 self._leave(place)
 
@@ -157,9 +159,9 @@ class GenerateQueue:
         for name in place.names:
             self.waits[name] += step
 
-    def wait_to_generate(self, place, alive, deadline=math.inf):
-        """Wait in the queue until a generator has a slot for this place.
-        Returns (backend, slot id), or None when the client left, the
+    def wait_to_generate(self, place, lease, alive, deadline=math.inf):
+        """Wait in the queue until a generator has a slot for this place, and
+        claim it for `lease`. Returns (backend, slot id), or None when the client left, the
         deadline passed, or no generator it may still try is up and the
         reader may answer this path itself.
 
@@ -175,7 +177,7 @@ class GenerateQueue:
                 # to the one behind it.
                 if alive is not None and not alive():
                     return None
-                got = self.claim_generator(place)
+                got = self.claim_generator(place, lease)
                 if got is not None:
                     return got
                 if (generates(source, path)
@@ -185,9 +187,10 @@ class GenerateQueue:
                     return None
                 self.pool.cv.wait(1.0)
 
-    def claim_generator(self, place):
+    def claim_generator(self, place, lease):
         """Claim a free generator slot for the turn at this place in the
-        generate queue, or None. A turn ahead in the queue that could take
+        generate queue, and hand the claim to its lease. Returns (backend,
+        slot), or None. A turn ahead in the queue that could take
         the same generator takes it first. Held under the lock.
 
         Among free peers, the one that needs no save goes first, then the
@@ -200,7 +203,7 @@ class GenerateQueue:
         be, slot = found
         # Under the same hold, or a second carry inside this window is handed
         # the same slot and its restore lands on the first's cache.
-        self.pool.ledger.claim_generate(be, slot)
+        lease.hold_generator(be, slot)
         # It has its slot, so it holds back no turn behind it from here.
         place.holding = True
         self._count_waits(place, -1)
@@ -241,12 +244,11 @@ class GenerateQueue:
                      if other is be)
         return self._refused_lately(be), needs_save, order
 
-    def refused(self, place, target, slot):
-        """The restore of this place's turn failed on `target`. Give the slot
-        back. True when a peer the turn has not tried may still take it:
-        the place then waits again from where it stood in the queue, not
-        from the back. Held under the lock."""
-        self.pool.ledger.refuse(target, slot)
+    def refused(self, place, target):
+        """The restore of this place's turn failed on `target`. True when a
+        peer the turn has not tried may still take it: the place then waits
+        again from where it stood in the queue, not from the back. Held under
+        the lock."""
         place.refused.add(target["name"])
         untried = self.untried_generators(place)
         if untried:

@@ -176,7 +176,8 @@ class TheFirstTurnToWaitGeneratesFirst(unittest.TestCase):
         def wait():
             try:
                 got = self.pool.generate_queue.wait_to_generate(
-                    place, lambda: name not in self.gone,
+                    place, ReaderLease(self.pool, self.cpu, name),
+                    lambda: name not in self.gone,
                     time.time() + patience)
                 self.got[name] = got and got[1]
             finally:
@@ -214,7 +215,8 @@ class TheFirstTurnToWaitGeneratesFirst(unittest.TestCase):
         with self.pool.cv:
             self.pool.ledger.release(self.gpu)  # freed, and nobody told yet
             place = self.pool.generate_queue._join(1000, self.cpu)
-            claimed = self.pool.generate_queue.claim_generator(place)
+            claimed = self.pool.generate_queue.claim_generator(
+                place, ReaderLease(self.pool, self.cpu, None))
             self.pool.generate_queue._leave(place)
         first.join(5)
         self.assertIsNone(claimed)

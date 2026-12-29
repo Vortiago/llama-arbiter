@@ -98,8 +98,9 @@ _Avoid_: busy count, slot accounts, `inflight` or `using` on the pin
 **Reader lease**:
 A turn's claim on the slot its prompt was read in. The take that claims the
 slot makes it. The handoff may lend it, give it back or move it to a
-generator. The turn releases it at its end, and it goes back once. It is
-not the pin. Short form: **lease**.
+generator. From the claim of a generator slot until the restore lands, the
+lease holds that claim too. The turn releases it at its end, and every
+claim it holds goes back once. It is not the pin. Short form: **lease**.
 _Avoid_: reader_released, holds_reader, `Slots.release`
 
 ## What is kept

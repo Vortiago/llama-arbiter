@@ -59,9 +59,9 @@ class Accounts(unittest.TestCase):
         self.assertEqual(self.ledger.busy(self.be), 0)
         self.assertEqual(self.answers(), (0, [0, 1]))
 
-    def test_a_refused_restore_gives_back_its_count_and_its_slot(self):
+    def test_a_restore_that_did_not_land_gives_back_its_count_and_slot(self):
         self.hand()
-        self.ledger.refuse(self.be, 0)
+        self.ledger.end_generate(self.be, 0)
         self.assertEqual(self.ledger.busy(self.be), 0)
         self.assertEqual(self.answers(), (0, [0, 1]))
 

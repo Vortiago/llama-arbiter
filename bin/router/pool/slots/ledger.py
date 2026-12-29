@@ -118,8 +118,8 @@ class Ledger:
             be["claims"].reading[conv] = slot
             record.update(backend=be["name"], slot=slot)
 
-    def refuse(self, be, slot):
-        """The restore into `slot` failed. The carry gives the slot back."""
+    def end_generate(self, be, slot):
+        """The restore into `slot` did not land. The carry gives it back."""
         self.release(be)
         be["claims"].handed.discard(slot)
 
