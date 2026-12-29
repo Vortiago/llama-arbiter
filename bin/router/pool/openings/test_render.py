@@ -13,11 +13,11 @@ class AnOpeningIsRenderedByItsOwnProtocol(unittest.TestCase):
     from /v1/messages has to be rendered by the route that converts them."""
 
     def test_the_anthropic_route_renders_an_anthropic_request(self):
-        self.assertEqual(router.template_route("/v1/messages"),
+        self.assertEqual(router.dialect_of("/v1/messages").template_route,
                          "/v1/messages/apply-template")
 
     def test_the_openai_route_renders_an_openai_request(self):
-        self.assertEqual(router.template_route("/v1/chat/completions"),
+        self.assertEqual(router.dialect_of("/v1/chat/completions").template_route,
                          "/apply-template")
 
     def test_the_builder_asks_the_route_the_request_came_in_on(self):

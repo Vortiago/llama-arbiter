@@ -1702,7 +1702,8 @@ class AnAnthropicStreamIsAMessageFromTheStart(EndToEnd):
         self.cpu.hold()
         reply = self.open_stream("oai", path="/v1/chat/completions")
         self.addCleanup(self.cpu.release)
-        self.assertEqual(reply.read(len(router.PING)), router.PING)
+        ping = router.OPENAI.ping
+        self.assertEqual(reply.read(len(ping)), ping)
 
 
 class SaidEvents:

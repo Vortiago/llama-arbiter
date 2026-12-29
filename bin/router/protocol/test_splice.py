@@ -15,7 +15,7 @@ class AnAnthropicStreamOpensWithAMessage(unittest.TestCase):
     opens with is all the client has to hold on to."""
 
     def opening(self, path="/v1/messages", **extra):
-        return router.opening_event(path, {
+        return router.dialect_of(path).opening({
             "model": "qwen3.8-flash-next-mtp", "stream": True, **extra})
 
     def test_the_anthropic_endpoint_opens_with_a_message_start(self):
@@ -56,7 +56,7 @@ class AnAnthropicStreamOpensWithAMessage(unittest.TestCase):
 
     def test_a_body_that_is_not_a_request_still_opens_a_stream(self):
         for fields in (None, [1, 2]):
-            self.assertTrue(router.opening_event("/v1/messages", fields))
+            self.assertTrue(router.ANTHROPIC.opening(fields))
 
 
 class TheBackendsMessageStartIsTakenOut(unittest.TestCase):

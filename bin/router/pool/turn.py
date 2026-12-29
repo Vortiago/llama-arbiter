@@ -42,7 +42,7 @@ from ..identity import conversation_id, once_key, prompt_key, short_key
 from ..protocol.systemone import SYSTEMONE_UP, answers, systemone_largest
 from ..protocol.body import (fields_of, hoist_system, prompt_cuts, read_only,
                              tool_errors, wants_stream, with_template_effort)
-from ..protocol.sse import opening_event
+from ..protocol.dialect import dialect_of
 from ..sizing import request_cost
 from ..transport import Gone, Overloaded, holds_reader
 
@@ -210,6 +210,11 @@ class Ask:
 
     naming = cached_property(name_conversation)
 
+    @cached_property
+    def dialect(self):
+        """The chat protocol the client speaks, chosen once from the path."""
+        return dialect_of(self.path)
+
 
 class Turn:
     """One prompt the client sends, and the reply it gets."""
@@ -275,7 +280,7 @@ class Turn:
         # Before anything reads the prompt: the effort changes its first
         # line, so the cuts and the read pass must see it.
         fields, effort, asked_effort = with_template_effort(
-            fields, ask.path, pool.tuning.effort_map)
+            fields, ask.dialect, pool.tuning.effort_map)
         # A body nothing changed goes on as the bytes the client sent.
         body = ask.body if fields is ask.fields else None
         cuts, messages, system, tools = prompt_cuts(fields, pool.tuning)
@@ -283,7 +288,7 @@ class Turn:
         start = time.time()
         asked = read_only(fields)
         if asked is not None and wants_stream(fields):
-            client.open(opening_event(ask.path, fields))
+            client.open(ask.dialect.opening(fields))
 
         ticket = pool.waiting.begin(conv, tokens, images, image_charge)
         mine = False

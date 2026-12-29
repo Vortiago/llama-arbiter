@@ -4,7 +4,6 @@ goes to."""
 import time
 from .card import ClientGone
 from .protocol.body import wants_stream
-from .protocol.sse import opening_event
 from .pool.pool import Pool
 from .settings import model_tuning
 from .store.files import Store, store_for
@@ -112,7 +111,7 @@ class Models:
                 # The wait can be a whole turn and a swap, and a client drops a
                 # quiet stream. turn.run's own open is then a no-op.
                 if wants_stream(ask.fields):
-                    client.open(opening_event(ask.path, ask.fields))
+                    client.open(ask.dialect.opening(ask.fields))
                 try:
                     model = self.card.enter(want, alive=client.alive,
                                             key=ask.naming[0])

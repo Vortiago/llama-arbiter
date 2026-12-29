@@ -301,9 +301,9 @@ class AStepLeavesTheFieldsAsTheyWere(unittest.TestCase):
         for name, step in (
                 ("hoist", router.hoist_system),
                 ("anthropic effort", lambda fields:
-                    router.with_template_effort(fields, "/v1/messages", efforts)),
+                    router.with_template_effort(fields, router.ANTHROPIC, efforts)),
                 ("openai effort", lambda fields:
-                    router.with_template_effort(fields, "/v1/completions", efforts)),
+                    router.with_template_effort(fields, router.OPENAI, efforts)),
                 ("cuts", router.prompt_cuts),
                 ("read pass", router.read_only)):
             with self.subTest(step=name):

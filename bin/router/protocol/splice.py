@@ -1,6 +1,7 @@
 """Rewriting a backend's stream on its way to the client."""
 
 import json, re
+from .reply import Reply
 from .sse import read_event, sse_event
 
 # SSE ends an event with a blank line. sse.py reads \r\n as well, so the
@@ -139,6 +140,11 @@ class AnthropicSplice(Splice):
         self.output_tokens = None
         self.thinking_tokens = None
 
+    def reply(self):
+        """The Reply, once the stream has ended."""
+        return Reply(timings=self.timings or None, usage=self.reported or None,
+                     facts=self.facts())
+
     def facts(self):
         """What the reply did, for the request event: the tool calls it
         made, why it stopped, and the tokens it wrote and thought, as far as
@@ -249,6 +255,12 @@ class OaiUsageSplice(Splice):
         self.usage = {}
         self.timings = {}
         self.system_fingerprint = None
+
+    def reply(self):
+        """The Reply, once the stream has ended."""
+        usage = self.usage if isinstance(self.usage, dict) else None
+        return Reply(timings=self.timings or None, usage=usage or None,
+                     fingerprint=self.system_fingerprint)
 
     def _one(self, raw):
         line = raw.strip()

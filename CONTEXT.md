@@ -140,3 +140,10 @@ to arrive, the bodies read at once, the keep-alive interval and the longest
 a backend may take to answer. One set for every model. A turn's calls to a
 backend go through its own pool's link.
 _Avoid_: server config, global tuning
+
+**Dialect**:
+Which of the two chat protocols a client speaks: Anthropic on
+`/v1/messages`, OpenAI everywhere else. The Ask has it, chosen once from the
+path. It owns every shape that differs: the keep-alive, the opening event,
+an error inside a stream, the usage names, and how a reply is read.
+_Avoid_: protocol check, `"/messages" in path`, flavour, API kind

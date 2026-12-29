@@ -12,7 +12,7 @@ class TheAnthropicEffortSetsTheTemplate(unittest.TestCase):
     PATH = "/v1/messages"
 
     def effort(self, fields):
-        sent, effort, _ = router.with_template_effort(fields, self.PATH)
+        sent, effort, _ = router.with_template_effort(fields, router.dialect_of(self.PATH))
         return fields, sent, effort
 
     def test_low_and_medium_reach_the_template(self):
@@ -51,7 +51,7 @@ class TheOpenaiEffortAgreesWithTheServer(unittest.TestCase):
     PATH = "/v1/chat/completions"
 
     def effort(self, fields):
-        sent, effort, _ = router.with_template_effort(fields, self.PATH)
+        sent, effort, _ = router.with_template_effort(fields, router.dialect_of(self.PATH))
         return sent, effort
 
     def test_low_moves_into_the_template_setting(self):
@@ -82,7 +82,8 @@ class TheOpenaiEffortAgreesWithTheServer(unittest.TestCase):
         system = [{"role": "system", "content": "r" * 3000},
                   {"role": "user", "content": "hi"}]
         top = router.with_template_effort(
-            {"messages": system, "reasoning_effort": "medium"}, self.PATH)[0]
+            {"messages": system, "reasoning_effort": "medium"},
+            router.dialect_of(self.PATH))[0]
         kwarg = {"messages": system, "chat_template_kwargs": {
             "reasoning_effort": "medium"}}
         self.assertEqual(router.prompt_cuts(top)[0],
@@ -99,7 +100,7 @@ class AnEffortMapGivesTheTemplateALevelItKnows(unittest.TestCase):
     MAP = (("medium", "high"), ("high", "xhigh"))
 
     def effort(self, path, fields, effort_map=MAP):
-        sent, effort, asked = router.with_template_effort(fields, path,
+        sent, effort, asked = router.with_template_effort(fields, router.dialect_of(path),
                                                           effort_map)
         return fields, sent, effort, asked
 

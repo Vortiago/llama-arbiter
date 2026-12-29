@@ -17,7 +17,8 @@ class TheKeysOfARequestNeverChange(unittest.TestCase):
         """Named as a turn names them: the conversation from the request as
         it came, the cuts from the request the backend gets."""
         came = router.fields_of(json.dumps(request).encode())
-        sent = router.with_template_effort(router.hoist_system(came), path)[0]
+        sent = router.with_template_effort(router.hoist_system(came),
+                                           router.dialect_of(path))[0]
         return router.conversation_id(came), router.prompt_cuts(sent)[0]
 
     def test_an_openai_request(self):

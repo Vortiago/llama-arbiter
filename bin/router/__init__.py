@@ -55,7 +55,7 @@ from .protocol.body import (IGNORED_KEYS, SYSTEM_ROLES, closes,
                             leading_system,
                             message_shape, prompt_cuts, read_only,
                             tool_errors, with_template_effort,
-                            request_shape, template_route, text_of,
+                            request_shape, text_of,
                             wants_stream, without_ignored)
 from .protocol.splice import (AnthropicSplice, OaiUsageSplice, read_oai,
                               reply_facts, take_timings, wants_usage,
@@ -66,8 +66,9 @@ from .protocol.systemone import (SYSTEMONE, SYSTEMONE_LETTERS,
                                  systemone_body, systemone_options,
                                  systemone_plan, systemone_read,
                                  systemone_says)
-from .protocol.sse import (ANTHROPIC_PING, PING, anthropic, opening_event,
-                           ping_for, read_event, sse_event, wants_ping)
+from .protocol.dialect import ANTHROPIC, OPENAI, dialect_of
+from .protocol.reply import Reply
+from .protocol.sse import read_event, sse_event, wants_ping
 from .settings import MODEL_SETTINGS, Tuning, model_tuning
 from .sizing import (HEADER_B64, VISION, image_size, image_tokens, images_in,
                      request_cost, token_estimate)
@@ -84,14 +85,14 @@ from .web.server import Server, Stamped
 from .models import Models, asked_model, build_models, store_for
 from .pool.turn import model_fields
 
-__all__ = ["ANTHROPIC_PING", "AnthropicSplice", "Ask", "CONFIG_FILES",
+__all__ = ["ANTHROPIC", "AnthropicSplice", "Ask", "CONFIG_FILES",
     "CacheWatch", "DEFAULT_BACKENDS", "DROP_HEADERS", "EventLog", "Flow",
     "GPU_CMD", "Gone", "HEADER_B64", "Handler", "History", "IGNORED_KEYS",
-    "INFERENCE", "MIME", "Machine", "OaiUsageSplice", "PASSED", "PING",
+    "INFERENCE", "MIME", "Machine", "OaiUsageSplice", "OPENAI", "PASSED", "Reply",
     "Overloaded", "Pool", "PortSettings", "RATE_FLOOR", "Refused", "Rejected", "SHELF_MARKS", "SYSTEMONE",
     "SYSTEMONE_LETTERS", "SYSTEMONE_RUBRIC", "SYSTEMONE_UP", "SYSTEM_ROLES",
     "Server", "Stamped", "Store", "Tuning", "Turn", "VISION", "WEB",
-    "accepted_positions", "adopt_files", "answers", "anthropic", "by_place",
+    "accepted_positions", "adopt_files", "answers", "by_place",
     "cache_event", "capture", "client_config", "client_facts", "client_kind", "closes",
     "common_prefix", "content_size", "conversation_id", "copy_is_current",
     "counters", "cpu_times", "deepest_shared", "default_provider",
@@ -99,8 +100,8 @@ __all__ = ["ANTHROPIC_PING", "AnthropicSplice", "Ask", "CONFIG_FILES",
     "host_only", "how_started", "http_post", "http_post_watched", "image_size",
     "image_tokens", "images_in", "last_used", "leading_system",
     "message_shape", "name_conversation", "node_busy", "node_meminfo",
-    "noul_criteria", "on_the_page", "opening_event", "opening_key",
-    "own_names", "parse_cpulist", "passed_paths", "per_second", "ping_for", "prefills",
+    "noul_criteria", "on_the_page", "opening_key",
+    "own_names", "parse_cpulist", "passed_paths", "per_second", "prefills", "dialect_of",
     "prompt_cuts", "prompt_key", "read_backend_table", "read_config",
     "read_table", "models_in", "model_tuning", "MODEL_SETTINGS",
     "read_event", "read_nodes", "read_oai", "read_only", "read_vision",
@@ -109,7 +110,7 @@ __all__ = ["ANTHROPIC_PING", "AnthropicSplice", "Ask", "CONFIG_FILES",
     "request_cost", "request_shape", "resident_bytes", "said", "said_in",
     "session_key", "shelf_of", "short_key", "slot_state", "sse_event",
     "stats", "systemone_body", "systemone_options", "systemone_plan",
-    "systemone_read", "systemone_says", "template_route", "text_of",
+    "systemone_read", "systemone_says", "text_of",
     "timing_fields", "token_estimate", "trim_openings", "wants_ping",
     "wants_stream", "wants_usage", "with_cache_write", "with_usage", "without_ignored",
     "worth_keeping", "Models", "asked_model", "build_models", "store_for",
