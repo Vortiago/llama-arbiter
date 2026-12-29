@@ -106,7 +106,7 @@ conversation sooner.
 # Speed work to test on the GPU box
 
 This page lists the speed ideas for Qwen3.8-Flash-Next (`qwen4exp`, Q8_0) that
-need a card to test. The CPU box (llm-lab, one EPYC 7502P, no card) found them
+need a card to test. The CPU box (one EPYC 7502P, no card) found them
 and could not measure them. That box measured the CPU backend only: the result
 is the patch series in `patches/cpu/`, reported in `docs/PERF.md` and
 `patches/README.md`. `tools/get-llama.sh` builds llama.cpp with that series,
@@ -119,9 +119,9 @@ The GPU box runs the arbiter at about 130k context on one 16 GiB card, with
 recurrent state and the KV cache are on the card. All 48 expert layers are in
 RAM. The CPU box runs about 250k context.
 
-## Results on koishi
+## Results on the test machine
 
-koishi is the GPU box: two Xeon Gold 6150 sockets of 18 cores, an RTX A4000
+The test machine is the GPU box: two Xeon Gold 6150 sockets of 18 cores, an RTX A4000
 16 GiB, ctx 150000. Measured on 7 October 2026 with the pin, core CPU
 patches only. Generate is three chat prompts of 256 tokens at temperature
 0, through one test server on node 0, in alternating rounds.
@@ -154,7 +154,7 @@ patches only. Generate is three chat prompts of 256 tokens at temperature
   `GGML_OP_OFFLOAD_MIN_BATCH` of 32, against 68 and 112 with it at 1000000,
   where the experts run on the CPU and the rest on the card. That is about
   twice a CPU-only reader on the same socket. `bin/qwen-mtp.sh` now sets it.
-  This settles N3 and N4 for koishi: a larger ubatch or a prefetch only
+  This settles N3 and N4 for the test machine: a larger ubatch or a prefetch only
   hides an upload it is cheaper not to make. X1 is the CPU patch that gains.
 - **N6, `--backend-sampling`:** +2 to +5% generate at temperature 1.0, the
   same acceptance. A grammar request falls back to the CPU sampler, and a
@@ -237,7 +237,7 @@ on the GPU box only:
 
 - `BENCH` (or the `BENCH_DIR` variable), `MODELS`, `MODEL` and `DRAFT`, to that
   box's paths. Copy `prompt-8k.txt` and `wiki.test.raw` from
-  `/home/atle/llama-arbiter-bench` on llm-lab into `BENCH`.
+  `~/llama-arbiter-bench` on the CPU box into `BENCH`.
 - `CTX`, to the backend's own context, about 131072.
 - In `COMMON`, `--device none` becomes `-ngl 99 --n-cpu-moe 48` (or that box's
   `NGL` and `N_CPU_MOE`).
@@ -585,7 +585,7 @@ applies by default: X1, X3, I4A, I4B, M3, W1, W2, K3, U4 and K1. Optional sets
 apply only when `CPU_OPTIONAL` names them: I1 and Q1. `patches/README.md`
 gives each patch with its tier.
 
-| branch, in `/home/atle/local_llm/llama.cpp` | holds |
+| branch, in `~/local_llm/llama.cpp` | holds |
 |---|---|
 | `perf/base` | master `8e1642198` and the arbiter's server patches (`B-main`) |
 | `perf/stack` | `perf/base` + X1, X3, I4A, I4B, M3 (stack1) |
@@ -598,12 +598,12 @@ gives each patch with its tier.
 | `perf/K1-sparse-fa-tiled-prefill` | `perf/U4-batch1-decode-attn` + K1, with the bit-exact fix |
 
 Each candidate has its own `perf/<id>-*` branch and worktree
-`/home/atle/local_llm/llama.cpp-perf-<id>-*`.
+`~/local_llm/llama.cpp-perf-<id>-*`.
 
 ## Method
 
 `tools/perf-ab.py` measures one build at a time and appends every rep to
-`/home/atle/llama-arbiter-bench/perf-results.tsv`. Each run starts its own
+`~/llama-arbiter-bench/perf-results.tsv`. Each run starts its own
 process, so two builds never share the CPU.
 
 | test | what it runs | metric |
@@ -846,7 +846,7 @@ short context. U4 stays in core. Its gain is at depth: the 32k depth read is
 
 ### The expert matmul microbenchmark
 
-`/home/atle/llama-arbiter-bench/microbench/` times the expert matmuls of the
+`~/llama-arbiter-bench/microbench/` times the expert matmuls of the
 model alone: 512 Q8_0 experts, gate and up, then down. It runs four builds in
 three rounds, pinned to the 32 physical cores:
 

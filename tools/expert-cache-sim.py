@@ -17,7 +17,7 @@ half because the benefit adds up per pair).
 A cache is fixed, so only the counts matter, not the order: every metric is a
 sum over the hot pairs of per-pair counts from the scoring half.
 
-    tools/expert-cache-sim.py /mnt/storage/qwen-experiment/run/exp/expertstats/gpu0_0
+    tools/expert-cache-sim.py run/exp/expertstats/gpu0_0
     tools/expert-cache-sim.py BASE --range code=2026-10-15T09:00:2026-10-15T12:00 \
         --range prose=2026-10-15T13:00:2026-10-15T15:00
 

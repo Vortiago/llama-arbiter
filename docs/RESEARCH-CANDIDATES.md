@@ -1,9 +1,9 @@
-# New speed-up candidates for qwen4exp on koishi
+# New speed-up candidates for qwen4exp on the test machine
 
 Research only: no code changed, nothing measured. Collected on 2026-10-07.
 
 The model is Qwen3.8-Flash-Next at Q8_0 with an f16 KV cache. The machine is
-koishi: 2x Xeon Gold 6150 (AVX-512 F/BW/VL, no VNNI, no AMX), an RTX A4000
+The test machine: 2x Xeon Gold 6150 (AVX-512 F/BW/VL, no VNNI, no AMX), an RTX A4000
 16 GB on PCIe gen3 x8, and the pin `8e1642198`.
 
 This list leaves out every item that `docs/GPU-FOLLOWUPS.md`, `docs/PERF.md`
@@ -19,7 +19,7 @@ known item, the entry says so.
   **forum** claim comes from a PR comment, a discussion or a fork README.
 - Numbers are quoted as the source gives them. A line marked "my arithmetic"
   is an estimate, not a measurement.
-- Reference figures for koishi, from `docs/GPU-FOLLOWUPS.md`:
+- Reference figures for the test machine, from `docs/GPU-FOLLOWUPS.md`:
   - A 4-token verify step takes about 143 ms. The CPU and llama.cpp take
     105 ms, CUDA graph execution 23.4 ms, and host time in CUDA calls 10.5 ms.
   - The CPU expert matmuls take 82% of a 2000-token prompt and 74% of a
@@ -67,7 +67,7 @@ known item, the entry says so.
   first token of a 4-17 token continuation fell from 0.8-1.1 s to
   0.25-0.4 s, with identical outputs. "The same mechanism cost 0.2-0.4 s per
   request at `-ub 256`."
-- **Applies to koishi: yes, likely.**
+- **Applies to the test machine: yes, likely.**
   - The gpu backend runs `--backend-sampling`, which was deployed for +2 to
     +5% generate.
   - In the pin, `llama_set_sampler` sets `sched_need_reserve = true` when it
@@ -106,11 +106,11 @@ known item, the entry says so.
   - PixelML, vLLM on GPUs: accepted length 1.844 / 2.997 / 3.367 / 3.825 at
     k = 1 / 3 / 4 / 6. k = 3 and k = 4 were "indistinguishable"; k = 1 and
     k = 6 were worse.
-- **Applies to koishi: yes.**
+- **Applies to the test machine: yes.**
   - `docs/PERF.md` measured MTP against `--draft none` only on the CPU box,
     where MTP was worth 4.7 to 72.3%.
-  - H6 of `docs/GPU-FOLLOWUPS.md` plans an n-max sweep on koishi, but no
-    `--draft none` baseline in the gpu layout. On koishi a 4-token verify
+  - H6 of `docs/GPU-FOLLOWUPS.md` plans an n-max sweep on the test machine, but no
+    `--draft none` baseline in the gpu layout. On the test machine a 4-token verify
     reads more distinct experts than one token does (see R7).
 - **Phase:** generation.
 - **Effort:** flags: `--draft none` against n-max 1, 2 and 3, over many
@@ -146,7 +146,7 @@ known item, the entry says so.
   - In a discussion of ik #2396, rrubberr reports (**forum**) for MoE on dual
     Cascade Lake that the second socket gives "at best ~1.3x over NUMA
     isolate".
-- **Applies to koishi: partly. Check first.**
+- **Applies to the test machine: partly. Check first.**
   - The four backends share one page cache of the GGUF. The gpu backend is
     bound to node 0, and two CPU backends run on node 1. A page lives on the
     node that first touched it. Part of the gpu backend's expert reads may
@@ -190,8 +190,8 @@ known item, the entry says so.
   fastllm: "16K chunk prefill 吞吐由 1496.44 提升至 1791.38 tokens/s", on
   2x RTX 3090 Ti with a synthetic model. That is a commit message, and the
   engines agent read it; I did not.
-- **Applies to koishi: yes, in reverse.**
-  - koishi runs every prefill expert on the CPU, because op offload is off
+- **Applies to the test machine: yes, in reverse.**
+  - The test machine runs every prefill expert on the CPU, because op offload is off
     (`GGML_OP_OFFLOAD_MIN_BATCH=1000000`). The card waits for most of a
     prompt.
   - The useful direction here is the opposite of Strata's: the card takes
@@ -234,8 +234,8 @@ known item, the entry says so.
     arithmetic. He estimates the doorbell at "~5 milliseconds per token".
     That is **unverified**: it was not built, because stream memops fail on
     Windows WDDM.
-- **Applies to koishi: yes.** Linux supports stream memops.
-  - koishi's nsys showed 48 graph launches of 114 us (5.4 ms) and 10.5 ms of
+- **Applies to the test machine: yes.** Linux supports stream memops.
+  - The test machine's nsys showed 48 graph launches of 114 us (5.4 ms) and 10.5 ms of
     host time in CUDA calls a step.
   - The local queued copies (`exp/verifygpu`) already cut synchronisations
     from 404 to 78 a step for about +2%. The ceiling left is therefore
@@ -262,7 +262,7 @@ known item, the entry says so.
   `mtp-Qwen3.8-Flash-Next-Q8_0.gguf` is F32 of 10240 = 4 x 2560.
 - **Claimed gain:** none published. Strata gives no acceptance figure for
   either form.
-- **Applies to koishi: yes.** If the vLLM form is the reference, the
+- **Applies to the test machine: yes.** If the vLLM form is the reference, the
   llama.cpp draft may accept less than it could. If it is not, nothing
   changes.
 - **Phase:** generation (draft acceptance).
@@ -306,8 +306,8 @@ known item, the entry says so.
   - Keep-7 experts (**forum**, ik discussion #2106, as the engines agent
     reported it; I did not open it): +10% generation at 92.4% top-1
     agreement.
-- **Applies to koishi: yes, but lossy.** These target the exact cost on
-  koishi: CPU bytes per verify step. They change the output, so they need
+- **Applies to the test machine: yes, but lossy.** These target the exact cost on
+  the test machine: CPU bytes per verify step. They change the output, so they need
   the KLD and greedy gates. With MTP a capped verify accepts tokens from a
   changed model.
 - **Phase:** generation (SER and expert_used_count: both).
@@ -327,7 +327,7 @@ known item, the entry says so.
     https://github.com/ggml-org/llama.cpp/pull/12552
   - ik_llama.cpp PR #278 (**forum**-level numbers): "~0.5-1% in TG" on a
     Ryzen 7950X, about 20% slower on a 5975WX.
-- **What I checked on koishi:**
+- **What I checked on the test machine:**
   - `/boot/config-6.12.90+deb13.1-amd64` has `# CONFIG_READ_ONLY_THP_FOR_FS is not set`.
   - THP is `[always]`, and shmem THP is `[never]`.
   - The model is on ext4.
@@ -342,7 +342,7 @@ known item, the entry says so.
     `VM_HUGEPAGE` mapping then reads ahead in PMD-size folios. I did not
     read that code.
   - **(c)** hugetlbfs with #12552.
-- **Applies to koishi:** perhaps. A 4-token verify reads about 480 experts of
+- **Applies to the test machine:** perhaps. A 4-token verify reads about 480 experts of
   5 MB each, so about 1280 4-KiB pages per expert. No source measured
   Skylake.
   - A tmpfs copy uses RAM in place of the page cache. All four backends
@@ -367,7 +367,7 @@ known item, the entry says so.
   - Ryzen AI Max+ 395 iGPU, temperature 1.0: accepted 52.8% to 59.9%,
     output 41.1 to 44.9 tok/s (+9%).
   - RTX 3060: acceptance 62.1% to 68.0%, but decode within noise.
-- **Applies to koishi:** for requests with temperature > 0 only. The
+- **Applies to the test machine:** for requests with temperature > 0 only. The
   `--backend-sampling` tests ran at temperature 1.0, so such requests exist.
   Greedy requests do not change.
 - **Phase:** generation.
@@ -392,7 +392,7 @@ known item, the entry says so.
   - Message boundary, 2x RTX 3080: first edit from 17.236 s to 11.527 s.
     The doc itself says this "is a COMBINED boundary-policy and chunk-size
     comparison, not the isolated benefit".
-- **Applies to koishi:** perhaps. The router already keeps layered prompt
+- **Applies to the test machine:** perhaps. The router already keeps layered prompt
   caches. Check whether llama-server's context checkpoints for a hybrid
   model land at the turn boundaries the router reuses, or only near the
   prompt end.
@@ -410,8 +410,8 @@ known item, the entry says so.
 - **New evidence:** the PR's numbers are on "2x Xeon Gold 6262 (Cascade
   Lake, 24 cores per socket)", OLMoE 1B-7B Q5_K_M: 30.08 / 30.30 to
   38.01 / 38.33. One socket (`numactl -N 0 -m 0`): 28.43 / 29.67 to
-  32.91 / 32.91. That is the closest hardware to koishi.
-- **Applies to koishi:** perhaps. It does not apply to the pin (conflict in
+  32.91 / 32.91. That is the closest hardware to the test machine.
+- **Applies to the test machine:** perhaps. It does not apply to the pin (conflict in
   `ggml-cpu.c:1333`), and it touches the same code as the local
   `mul_mat_id` patches.
 - **Phase:** generation.
@@ -431,7 +431,7 @@ known item, the entry says so.
   33%"; average accuracy drop "only 0.5%". Measured on 2x Xeon Platinum
   8452Y (AMX) with an A100 40GB or an RTX 4080, on DeepSeek-V3, V2.5 and
   Qwen2-57B.
-- **Applies to koishi: partly.** The ceiling is the GPU share of a step,
+- **Applies to the test machine: partly.** The ceiling is the GPU share of a step,
   about 23 ms of 143. It changes the model's output, and the MTP head was
   trained without it. It is untested on GDN or sparse attention.
 - **Phase:** generation.
@@ -447,7 +447,7 @@ known item, the entry says so.
     an RTX 4090: pp512 +5.5%, kernel "487 to 304 us per instance".
   - #29187, fused GDN alpha/beta projections, handles Q8_0 (open; **applies
     to the pin**): https://github.com/ggml-org/llama.cpp/pull/29187. On
-    koishi `ssm_alpha` and `ssm_beta` are Q8_0 [2560, 48].
+    the test machine `ssm_alpha` and `ssm_beta` are Q8_0 [2560, 48].
   - #29353, chunked GDN kernel (open; does not apply, conflict in
     `mma.cuh`): https://github.com/ggml-org/llama.cpp/pull/29353. Claim:
     RTX 3090, Qwen3.6-35B-A3B, 2048 tokens, 4,435.95 to 5,489.94 (+23.76%),
@@ -455,7 +455,7 @@ known item, the entry says so.
   - #21897, concurrent CUDA streams for linear attention (open; does not
     apply): https://github.com/ggml-org/llama.cpp/pull/21897. Claim: 5090,
     gemma4, 1.07x.
-- **Applies to koishi:** yes, the GDN layers run on the A4000 (sm_86). But
+- **Applies to the test machine:** yes, the GDN layers run on the A4000 (sm_86). But
   the card holds about 17% of a prompt and 23% of a verify step, so the gain
   is a fraction of that.
 - **Phase:** both, mostly prefill.
@@ -474,7 +474,7 @@ known item, the entry says so.
   - #29768, recapture at once after a stable replay (open; **applies to the
     pin**): https://github.com/ggml-org/llama.cpp/pull/29768. Claim:
     +0.3 to +1.3% on a 5090.
-- **Applies to koishi:** #29986 only where a routed `MUL_MAT_ID` runs on
+- **Applies to the test machine:** #29986 only where a routed `MUL_MAT_ID` runs on
   CUDA. Check with `GGML_SCHED_DEBUG_REALLOC=1` whether the gpu backend
   re-reserves during a request.
 - **Phase:** both.
@@ -488,8 +488,8 @@ known item, the entry says so.
     Claim: "4-5% better performance for GLM-4.5-AIR with all routed experts
     left on the CPU".
   - Strata commit `8b5dd7a` (#783), no separate figure.
-- **Applies to koishi:** the idea does, because ggml-sched runs the CPU and
-  GPU splits one after the other. But on koishi the shared expert is one
+- **Applies to the test machine:** the idea does, because ggml-sched runs the CPU and
+  GPU splits one after the other. But on the test machine the shared expert is one
   640-wide Q8_0 FFN (about 5 MB), so the card's share to hide is small.
 - **Phase:** generation.
 - **Effort:** port.
@@ -507,11 +507,11 @@ known item, the entry says so.
     13.1 against 13.0 tok/s.
 - **What it does:** it removes the per-process private copy that rules out
   `-rtr` on this host.
-- **Applies to koishi: low.**
+- **Applies to the test machine: low.**
   - `docs/PERF.md` estimated a repack at about 4-5% of a prompt, with no
     generate gain.
   - The engines agent read that ik's `iqk_config.h` enables its AVX-512
-    paths only with VNNI. On koishi ik would run its AVX2 kernels.
+    paths only with VNNI. On the test machine ik would run its AVX2 kernels.
 - **Phase:** prefill.
 - **Effort:** port (a new ggml type and its kernels).
 - **Priority:** low.
@@ -527,8 +527,8 @@ known item, the entry says so.
     https://github.com/shyringo/qwen3.8-flash-next-in-c
   - fastllm commit `94461e1b4`: SwiGLU and the Q8_0 quantize in one pass,
     "单轮解码提升 3.6%". A later profile was "基本持平" (about flat).
-- **Applies to koishi:** perhaps. sergqwer found the CPU side barrier-bound
-  on a 16-core desktop with an expert cache. koishi reads its experts at 84
+- **Applies to the test machine:** perhaps. sergqwer found the CPU side barrier-bound
+  on a 16-core desktop with an expert cache. The test machine reads its experts at 84
   of 128 GB/s, so part of a step may be barriers. An op profile of barrier
   wait time would show it.
 - **Phase:** generation.
@@ -542,7 +542,7 @@ known item, the entry says so.
 - **Claimed gain:** `--mtp-q4` on an RTX 5070: "draft ms per window 2.55 ->
   2.23 (q4)", with tokens per step "2.64 -> 2.63". The catch-up skip has no
   figure.
-- **Applies to koishi:** a Q4_0 draft layer would cut draft time, which is
+- **Applies to the test machine:** a Q4_0 draft layer would cut draft time, which is
   small next to a 143 ms verify. `models/MTP/` already holds
   `mtp-Qwen3.8-Flash-Next-shared-Q4_K_M.gguf`; its origin is not checked
   here. Check whether
@@ -560,7 +560,7 @@ known item, the entry says so.
   the cost of the longer window.
 - **Claimed gain:** before the policy, "+6.4% tokens per step for +7% window
   time", so no net gain. No final figure.
-- **Applies to koishi:** low. `--spec-type ngram-mod,draft-mtp` lost 1.4 to
+- **Applies to the test machine:** low. `--spec-type ngram-mod,draft-mtp` lost 1.4 to
   4.8% on the CPU box, and the expert kernel is tuned for up to 4 tokens.
 - **Phase:** generation.
 - **Effort:** port.
@@ -575,7 +575,7 @@ known item, the entry says so.
 - **Claimed gain:** on an EPYC 7452 with 2x 22 GiB 2080 Ti, NVFP4: prefill
   919.43, decode 22.36, MTP=3 30.08 tok/s. That is a different quant and
   machine.
-- **Applies to koishi:** unverified. Its AVX-512 path on Skylake without
+- **Applies to the test machine:** unverified. Its AVX-512 path on Skylake without
   VNNI is unknown. Its NUMA backend does a "destructive NUMA repacking": a
   private copy for each process.
 - **Phase:** both.
@@ -589,7 +589,7 @@ known item, the entry says so.
 | #28118, speculative checkpoints kept on the device | https://github.com/ggml-org/llama.cpp/pull/28118 | The pin rolls `qwen4exp` back with in-graph recurrent snapshots (`llm_arch_supports_rs_rollback` lists `LLM_ARCH_QWEN4EXP`, and `n_rs_seq` comes from the speculative params). The host checkpoint runs only when the draft is longer than `n_rs_seq`. |
 | ik #2412 / #1669, per-step GDN state for MTP | https://github.com/ikawrakow/ik_llama.cpp/pull/2412 | The same reason. The pin already keeps the GDN state of each draft position. |
 | #28699, incremental pooled-key cache for the QSA indexer | https://github.com/ggml-org/llama.cpp/pull/28699 | The pin's k-pool input already re-pools only the blocks a ubatch completes (`new_pool_idxs`, `new_pool_rep`). |
-| #28671, radix-select TOP_K for CCCL below 3.4.3 | https://github.com/ggml-org/llama.cpp/pull/28671 | Applicable, and applied as core/0047. The pin's gate is CCCL >= 3.4.3 and koishi has 3.3.4, so the CUDA top-k fell into argsort + copy and sorted every column; the row's first reading compared against the PR's description (3.2). core/0047 compiles the radix-select for the CUB build and uses it for ncols >= 8192; test-backend-ops perf -o TOP_K median 1.91x on wide shapes, correctness 525/525. |
+| #28671, radix-select TOP_K for CCCL below 3.4.3 | https://github.com/ggml-org/llama.cpp/pull/28671 | Applicable, and applied as core/0047. The pin's gate is CCCL >= 3.4.3 and the test machine has 3.3.4, so the CUDA top-k fell into argsort + copy and sorted every column; the row's first reading compared against the PR's description (3.2). core/0047 compiles the radix-select for the CUB build and uses it for ncols >= 8192; test-backend-ops perf -o TOP_K median 1.91x on wide shapes, correctness 525/525. |
 | ik #2373 and #28875, a thin F32 GEMM for `hc_*_inject` | https://github.com/ikawrakow/ik_llama.cpp/pull/2373 | In this GGUF `hc_attn_inject` and `hc_ffn_inject` are Q8_0 [10240, 4], not F32. |
 | #30036, VNNI repack kernels for Q8_0 and Q4_0 | https://github.com/ggml-org/llama.cpp/pull/30036 | Every kernel needs AVX-VNNI or AVX512-VNNI. Its claim is on a 9950X: pp2048 53.84 to 209.10. |
 | ik_llama.cpp AVX-512 kernels in general | `ggml/src/iqk/iqk_config.h` (read by the engines agent) | `HAVE_FANCY_SIMD` needs AVX512-VNNI, so Skylake-SP takes the AVX2 path. |
@@ -626,7 +626,7 @@ known item, the entry says so.
   - The sergqwer README through WebFetch.
   - The pin's code for R1, R6 and the not-applicable rows.
   - Tensor types in the Q8_0 and MTP GGUF headers.
-  - The kernel config and the CUB version on koishi.
+  - The kernel config and the CUB version on the test machine.
 - I did not open the following myself. Their figures come from the agents'
   reading:
   - the arXiv papers (AcceptMoE, MoE-Spec, MoESD, EcoSpec, EVICT and the

@@ -248,7 +248,7 @@ class TheSameCaseAskedAgain(TypedCall):
     the same case is the same conversation, and its copy saves the read.
 
     The client never continues it, but it asks the same state again. On
-    koishi, 7 October 09:30 to 8 October 08:00: 278 of 440 typed-question
+    the test machine, 7 October 09:30 to 8 October 08:00: 278 of 440 typed-question
     copies were recalled, and a recalled call kept a cpu1 backend 47 s against
     94 s for a cold one. A park cost 1 s. The copy is kept on that evidence."""
 

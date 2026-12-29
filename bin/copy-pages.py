@@ -10,7 +10,7 @@ or this read pulls its missing pages onto this node.
 
 The copy is written in parallel chunks to a temporary name and renamed at the
 end, so a copy that stopped half way never looks complete. One stream wrote
-1 GB/s into /dev/shm on koishi, eight 5 GB/s (11 Dec 2026).
+1 GB/s into /dev/shm on the test machine, eight 5 GB/s (11 Dec 2026).
 """
 import os
 import sys

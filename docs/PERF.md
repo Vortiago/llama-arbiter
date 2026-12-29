@@ -28,7 +28,7 @@ The final stack is `perf/stack4`. `patches/cpu/` holds it in two tiers.
 Core is X1, X3, I4A, I4B, M3, W1, W2, K3, U4 and K1. The optional sets are I1
 and Q1. `patches/README.md` gives each patch with its tier.
 
-| branch, in `/home/atle/local_llm/llama.cpp` | holds |
+| branch, in `~/local_llm/llama.cpp` | holds |
 |---|---|
 | `perf/base` | master `8e1642198` and the arbiter's server patches (`B-main`) |
 | `perf/stack` | `perf/base` + X1, X3, I4A, I4B, M3 (stack1) |
@@ -41,12 +41,12 @@ and Q1. `patches/README.md` gives each patch with its tier.
 | `perf/K1-sparse-fa-tiled-prefill` | `perf/U4-batch1-decode-attn` + K1, with the bit-exact fix |
 
 Each candidate has its own `perf/<id>-*` branch and worktree
-`/home/atle/local_llm/llama.cpp-perf-<id>-*`.
+`~/local_llm/llama.cpp-perf-<id>-*`.
 
 ## Method
 
 `tools/perf-ab.py` measures one build at a time and appends every rep to
-`/home/atle/llama-arbiter-bench/perf-results.tsv`. Each run starts its own
+`~/llama-arbiter-bench/perf-results.tsv`. Each run starts its own
 process, so two builds never share the CPU.
 
 | test | what it runs | metric |
@@ -290,7 +290,7 @@ short context. U4 stays in core. Its gain is at depth: the 32k depth read is
 
 ### The expert matmul microbenchmark
 
-`/home/atle/llama-arbiter-bench/microbench/` times the expert matmuls of the
+`~/llama-arbiter-bench/microbench/` times the expert matmuls of the
 model alone: 512 Q8_0 experts, gate and up, then down. It runs four builds in
 three rounds, pinned to the 32 physical cores:
 

@@ -458,34 +458,6 @@ one pool per model, the default model's files in `RUN/slots`.
 - The event log has a `swap` event per swap. A `sample` event names its
   model and how many of its backends were up.
 
-### Moving koishi to one table
-
-Before: Qwen3.8 in `run/` and `/mnt/nvme/qwen-blocks`, Qwen4 in `run-qwen4/`
-and `/mnt/nvme/qwen4-blocks`, the router in `run-router/`, `MODEL_SET` in
-`config.local.sh`. After: one `RUN`, Qwen3.8 the default.
-
-1. Stop everything: `./stop-all.sh` with the old checkout and config. Check
-   that no `llama-server` and no router is left (`pgrep -a llama-server`).
-2. Mark Qwen3.8's files as the default model's:
-   `echo qwen3.8-flash-next-mtp > run/slots/default-model`.
-3. Move Qwen4's files into the folders of its alias:
-   - `mkdir -p run/slots/qwen4-35b-a3b-mtp /mnt/nvme/qwen-blocks/qwen4-35b-a3b-mtp`
-   - `mv run-qwen4/slots/* run/slots/qwen4-35b-a3b-mtp/`
-   - `mv /mnt/nvme/qwen4-blocks/* /mnt/nvme/qwen-blocks/qwen4-35b-a3b-mtp/`
-     (the pins move with the blocks).
-4. Keep the event logs of both: they are per day, so move
-   `run-qwen4/cache-events-*.jsonl` aside and keep `run/`'s. Rows written
-   before this branch carry no `model` field and count as Qwen3.8's in the
-   models view.
-5. Put the proposed config (`config.koishi-card-turns.sh`) in place of
-   `config.local.sh`, and write the JSON table it names.
-6. `echo qwen4-35b-a3b-mtp > run/card-loaded` if Qwen4 should come up
-   first. Then `./start-all.sh`.
-7. Check: `/v1/models` lists both models with their status, and a request
-   for the other model swaps (the router log says `swap A -> B: done`).
-
-`run-qwen4/` and `run-router/` can go once the new setup has run a day.
-
 ## Tests
 
     python3 -m unittest discover -s tests -p "test_*.py"

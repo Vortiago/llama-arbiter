@@ -1213,7 +1213,7 @@ class ASwapWaitsForTheNewBackend(EndToEnd):
 class TheFirstPoll(EndToEnd):
     """The router answers no turn before its first poll of every backend.
     A turn 3 s after a start got 503 "no backend is up yet" with the
-    backend up (koishi, 11 Dec 2026)."""
+    backend up (the test machine, 11 Dec 2026)."""
 
     def test_after_the_first_poll_an_up_backend_is_up(self):
         spec = self.stub("gpu", 0)
@@ -1231,7 +1231,7 @@ class TheFirstPoll(EndToEnd):
 class ADrainedBackendThatRestarts(EndToEnd):
     """A drain takes a backend out to restart it, and it comes back. A turn
     that arrives while it is down waits for it. It got 503 "no backend can
-    serve this request" on koishi, where one backend serves everything
+    serve this request" on the test machine, where one backend serves everything
     (11 Dec 2026)."""
 
     def test_a_turn_waits_while_the_drained_backend_restarts(self):
@@ -1256,7 +1256,7 @@ class ADrainedBackendThatRestarts(EndToEnd):
         """restart-backend.sh resumes as soon as the backend answers. The
         router's own poll had not seen it yet, so every waiting turn got 503
         "no backend can serve this request" at the moment of the resume
-        (koishi, 17 Dec 2026). The polls here are run by hand, so the resume
+        (the test machine, 17 Dec 2026). The polls here are run by hand, so the resume
         always comes before the next one."""
         pool = self.pool([self.stub("gpu", 0)], watch=False)
         be = self.backend(pool, "gpu")

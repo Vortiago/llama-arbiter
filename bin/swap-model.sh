@@ -8,7 +8,7 @@
 # old model's backends, which frees the card, and starts the new model's.
 #
 # The new model's backends prime their weights, every mirror copy included:
-# both models mirrored need more RAM than koishi has, so the page cache lost
+# both models mirrored need more RAM than the test machine has, so the page cache lost
 # some of them. Unprimed, the model read them a page at a time while it
 # generated: Qwen3.8 at 3 tok/s after a swap (11 Dec 2026). A row that sets
 # PRIME=0 skips it.

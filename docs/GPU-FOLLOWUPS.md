@@ -1,7 +1,7 @@
 # Speed work to test on the GPU box
 
 This page lists the speed ideas for Qwen3.8-Flash-Next (`qwen4exp`, Q8_0) that
-need a card to test. The CPU box (llm-lab, one EPYC 7502P, no card) found them
+need a card to test. The CPU box (one EPYC 7502P, no card) found them
 and could not measure them. That box measured the CPU backend only: the result
 is the patch series in `patches/cpu/`, reported in `docs/PERF.md` and
 `patches/README.md`. `tools/get-llama.sh` builds llama.cpp with that series,
@@ -14,9 +14,9 @@ The GPU box runs the arbiter at about 130k context on one 16 GiB card, with
 recurrent state and the KV cache are on the card. All 48 expert layers are in
 RAM. The CPU box runs about 250k context.
 
-## Results on koishi
+## Results on the test machine
 
-koishi is the GPU box: two Xeon Gold 6150 sockets of 18 cores (AVX-512
+The test machine is the GPU box: two Xeon Gold 6150 sockets of 18 cores (AVX-512
 F/BW/VL, no VNNI), an RTX A4000 16 GiB on PCIe gen3 x8, ctx 150000. Every row
 is one A/B in one session, the rounds alternating. "CPU run" is a CPU-only
 server bound to node 0; "GPU run" is the gpu backend's layout (experts in RAM,
@@ -265,7 +265,7 @@ core/0043-0044 queue a CPU split behind the GPU split's host gate (agent
 doorbell2, +1.0% generate on rel3); core/0045-0046 split a prefill ubatch's
 experts between the card and the CPU (agent prefillsplit, +37% read on the gpu
 backend); core/0047 radix-selects a wide top_k when CUB DeviceTopK is
-unavailable (CCCL before 3.4.3, which is koishi's 3.3.4) - the QSA indexer's
+unavailable (CCCL before 3.4.3, which is the test machine's 3.3.4) - the QSA indexer's
 top_k over pooled keys, wide at long context. test-backend-ops perf -o TOP_K,
 us/run against the argsort fallback: median 1.91x over 66 shapes with
 ncols >= 8192 (ncols 131072 up to 10x), below the threshold unchanged;
@@ -391,7 +391,7 @@ on the GPU box only:
 
 - `BENCH` (or the `BENCH_DIR` variable), `MODELS`, `MODEL` and `DRAFT`, to that
   box's paths. Copy `prompt-8k.txt` and `wiki.test.raw` from
-  `/home/atle/llama-arbiter-bench` on llm-lab into `BENCH`.
+  `~/llama-arbiter-bench` on the CPU box into `BENCH`.
 - `CTX`, to the backend's own context, about 131072.
 - In `COMMON`, `--device none` becomes `-ngl 99 --n-cpu-moe 48` (or that box's
   `NGL` and `N_CPU_MOE`).
