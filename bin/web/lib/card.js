@@ -13,7 +13,7 @@ import { modelsOf } from "./status.js";
 /** `usual` is the median swap to this model, in seconds. `why` is null for a model on the card.
  * @typedef {import("./status.js").Model & { place: Place, word: string, mode: Mode, why: Why | null,
  *             waiting: number, waited: number, usual: number | null }} CardModel */
-/** @typedef {{ to: string, sofar: number, usual: number | null, share: number }} Swap */
+/** @typedef {{ sofar: number, usual: number | null, share: number }} Swap */
 /** `left` is null for a card hold with no end. `share` is the part of its length that is left.
  * @typedef {{ model: string, left: number | null, share: number }} CardHold */
 /** `has` is false for a router with one model and no card. `model` has the card or gets it.
@@ -62,7 +62,7 @@ export function cardOf(now, at) {
 function swapOf(card, usual, at) {
   if (!card.swap_to) return null;
   const sofar = Math.max(0, at - (card.swap_since ?? at));
-  return { to: card.swap_to, sofar, usual, share: usual ? Math.min(1, sofar / usual) : 0 };
+  return { sofar, usual, share: usual ? Math.min(1, sofar / usual) : 0 };
 }
 
 /** @param {import("./status.js").Card} card @param {number} at @returns {CardHold | null} */

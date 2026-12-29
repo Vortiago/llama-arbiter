@@ -10,8 +10,8 @@ import { progress, span } from "../../lib/units.js";
  * @returns {Wait | null} null when the model is on the card */
 export function waitOf(card, model, since, at) {
   const m = card.models.find((x) => x.name === model);
-  if (!card.has || !m?.why) return null;
+  if (!m?.why) return null;
   const { swap } = card;
-  if (swap && swap.to === model) return { word: "Swapping", says: progress(swap.sofar, swap.usual), why: "", lit: Math.floor(7 * swap.share) };
+  if (swap && m.why === "loading") return { word: "Swapping", says: progress(swap.sofar, swap.usual), why: "", lit: Math.floor(7 * swap.share) };
   return { word: "Waiting", says: span(Math.max(0, at - since)), lit: 0, why: m.why };
 }

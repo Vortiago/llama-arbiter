@@ -47,9 +47,9 @@ test("the model that has or gets the card", () => {
 
 test("how far a swap is, against its usual time", () => {
   const swap = (/** @type {any} */ over, /** @type {number} */ at) => cardOf(now({ card: card({ swap_since: 1000, ...over }) }), at).swap;
-  assert.deepEqual(swap({ swap_to: "b" }, 1057), { to: "b", sofar: 57, usual: 100, share: 0.57 });
+  assert.deepEqual(swap({ swap_to: "b" }, 1057), { sofar: 57, usual: 100, share: 0.57 });
   assert.equal(swap({ swap_to: "b" }, 1300)?.share, 1);
-  assert.deepEqual(swap({ swap_to: "c" }, 1057), { to: "c", sofar: 57, usual: null, share: 0 });
+  assert.deepEqual(swap({ swap_to: "c" }, 1057), { sofar: 57, usual: null, share: 0 });
   assert.equal(swap({}, 1057), null);
 });
 
@@ -59,7 +59,7 @@ test("a clock a little behind the router's does not count below zero", () => {
 
 test("a router with no usual swap times yet", () => {
   const reading = cardOf(now({ card: card({ swap_to: "b", swap_since: 1000, usual_swap: {} }) }), 1010);
-  assert.deepEqual(reading.swap, { to: "b", sofar: 10, usual: null, share: 0 });
+  assert.deepEqual(reading.swap, { sofar: 10, usual: null, share: 0 });
   assert.deepEqual(reading.models.map((m) => m.usual), [null, null, null]);
 });
 
