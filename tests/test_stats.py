@@ -15,7 +15,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "bin"))
 
 from router.store.events import EventLog
-from router.store.stats import ModelStats, RANGES
+from router.store.stats import ModelStats, RANGES, usual_swap
 
 HOUR = 3600
 NOW = 1_000_000 * HOUR + 30 * 60      # half past the hour, so buckets are easy to name
@@ -38,6 +38,27 @@ def sample(ts, model=None, seconds=60.0, up=1):
         row["model"] = model
     row.update(seconds=seconds, up=up, machine={"cpu": 1})
     return row
+
+
+def swap(ts, to, seconds, ok=True):
+    return {"ts": ts, "event": "swap", "from": "x", "to": to, "ok": ok,
+            "seconds": seconds}
+
+
+class UsualSwap(unittest.TestCase):
+    """usual_swap over swap rows as ModelStats keeps them: (ts, fields)."""
+
+    def rows(self, *swaps):
+        return [(r["ts"], r) for r in swaps]
+
+    def test_only_the_last_30_days_count(self):
+        rows = self.rows(swap(NOW - 31 * 86400, "beta", 50.0), swap(NOW - 10, "beta", 20.0))
+        self.assertEqual(usual_swap(rows, NOW), {"beta": 20.0})
+        self.assertEqual(usual_swap(rows, NOW, days=40), {"beta": 35.0})
+
+    def test_a_failed_swap_does_not_count(self):
+        rows = self.rows(swap(NOW - 10, "beta", 600.0, ok=False))
+        self.assertEqual(usual_swap(rows, NOW), {})
 
 
 class Stats(unittest.TestCase):
@@ -120,6 +141,20 @@ class Stats(unittest.TestCase):
         self.assertEqual([(w["ts"], w["to"], w["seconds"]) for w in s["swaps"]],
                          [(NOW - 100, "beta", 21.7), (NOW - 50, "alpha", 17.1)])
         self.assertEqual(s["swaps"][0]["waiters"], 2)
+
+    def test_the_usual_swap_is_the_median_of_the_good_swaps_to_each_model(self):
+        self.write([swap(NOW - 31 * 86400, "beta", 99.0),       # too old to keep
+                    swap(NOW - 30.5 * 86400, "beta", 99.0),     # kept, past 30 days
+                    swap(NOW - 900, "beta", 20.0),
+                    swap(NOW - 800, "beta", 30.0, ok=False),
+                    swap(NOW - 700, "beta", 24.0),
+                    swap(NOW - 600, "beta", 22.0),
+                    swap(NOW - 500, "alpha", 10.0),
+                    swap(NOW - 400, "alpha", 13.0)])
+        self.assertEqual(self.stats.usual_swap(now=NOW), {"beta": 22.0, "alpha": 11.5})
+
+    def test_no_swaps_is_no_usual_swap(self):
+        self.assertEqual(self.stats.usual_swap(now=NOW), {})
 
     def test_reads_only_what_was_appended_and_never_half_a_line(self):
         self.write([request(NOW + 1, gen=1)])

@@ -108,8 +108,8 @@ class Models:
         model = self.card.enter(want, wait=False)
         if model is None:
             with client.wait.timed(self.card.swap_seconds):
-                # The wait can be a whole turn and a swap, and a client drops a
-                # quiet stream. turn.run's own open is then a no-op.
+                # The wait can be a whole card time and a swap, and a client
+                # drops a quiet stream. turn.run's own open is then a no-op.
                 if wants_stream(ask.fields):
                     client.open(ask.dialect.opening(ask.fields))
                 try:

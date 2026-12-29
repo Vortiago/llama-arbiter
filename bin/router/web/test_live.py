@@ -2,6 +2,7 @@
 changes."""
 import json
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -81,9 +82,21 @@ class Stream(unittest.TestCase):
         reply.readline()
         return name.removeprefix("event: "), json.loads(data.removeprefix("data: "))
 
+    def test_sends_the_router_clock_first_on_each_connection(self):
+        _, url = self.serve()
+        for _ in range(2):
+            before = time.time()
+            with urllib.request.urlopen(url + "?parts=now", timeout=10) as reply:
+                name, clock = self.event(reply)
+                self.assertEqual(self.event(reply)[0], "now")
+            self.assertEqual((name, list(clock)), ("clock", ["at"]))
+            self.assertGreaterEqual(clock["at"], before)
+            self.assertLessEqual(clock["at"], time.time())
+
     def test_sends_only_the_part_that_changed(self):
         models, url = self.serve()
         with urllib.request.urlopen(url, timeout=10) as reply:
+            self.assertEqual(self.event(reply)[0], "clock")
             first = {self.event(reply)[0] for _ in range(6)}
             self.assertEqual(first, {"now", "turns", "machine", "history",
                                      "caches", "settings"})
@@ -94,6 +107,7 @@ class Stream(unittest.TestCase):
     def test_sends_only_the_parts_asked_for(self):
         models, url = self.serve()
         with urllib.request.urlopen(url + "?parts=caches,now", timeout=10) as reply:
+            self.assertEqual(self.event(reply)[0], "clock")
             self.assertEqual({self.event(reply)[0] for _ in range(2)}, {"now", "caches"})
             models.now = status(history={"step": 11}, waiting=1)
             self.assertEqual(self.event(reply)[0], "now")
