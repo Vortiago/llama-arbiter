@@ -126,9 +126,10 @@ class RouterPages:
         return self._send(200 if ok else 409, json.dumps(report).encode())
 
     def _hold(self, rest):
-        """POST /router/hold/<model>[?seconds=N]: take the card for one model
-        until POST /router/release, or N seconds (default 1800). For a
-        benchmark on a shared card: running turns finish, the others wait."""
+        """POST /router/hold/<model>[?seconds=N]: a card hold for one model
+        until POST /router/release, or N seconds (default: the card's
+        hold_seconds). For a benchmark on a shared card: running turns
+        finish, the others wait."""
         if not self._control():
             return
         if self.command != "POST":
@@ -143,7 +144,7 @@ class RouterPages:
             return self._error(404, f"no model called {model}")
         query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
         try:
-            seconds = float(query.get("seconds", ["1800"])[0])
+            seconds = float(query.get("seconds", [card.hold_seconds])[0])
         except ValueError:
             seconds = None
         # threading.Timer cannot wait inf seconds, and 0 ends the hold at once.

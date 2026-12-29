@@ -46,7 +46,8 @@ ALIVE_EVERY = 1.0
 
 
 class Card:
-    def __init__(self, models, loaded, swap, card_time=900.0, idle=60.0, events=None):
+    def __init__(self, models, loaded, swap, card_time=900.0, idle=60.0, events=None,
+                 hold_seconds=1800.0):
         """`models` in the router's order. swap(old, new) loads the new model
         and raises if it did not come up."""
         if loaded not in models:
@@ -70,7 +71,9 @@ class Card:
         self.held = None                              # the model a hold keeps
         self.hold_count = 0                           # holds so far, to time each out
         self.hold_entered = 0                         # the hold number that is in
+        self.hold_since = None                        # when that hold took the card
         self.hold_until = None                        # when that hold ends by itself
+        self.hold_seconds = float(hold_seconds)       # how long a hold lasts by default
         self.left = {}                                # key -> (arrival, when its client left)
 
     def _deadline(self):
@@ -152,10 +155,12 @@ class Card:
                 self.idle_since = time.monotonic()
             self.cv.notify_all()
 
-    def hold(self, model, seconds=1800.0):
+    def hold(self, model, seconds=None):
         """Take the card for `model` and keep it until release(), or until
-        `seconds` pass: a benchmark that dies must not keep the others
-        waiting. Returns once the model is loaded. One hold at a time."""
+        `seconds` (default hold_seconds) pass: a benchmark that dies must not
+        keep the others waiting. Returns once the model is loaded. One card
+        hold at a time."""
+        seconds = self.hold_seconds if seconds is None else seconds
         with self.cv:
             if self.held is not None:
                 raise ValueError(f"the card is held for {self.held} already")
@@ -180,7 +185,8 @@ class Card:
             withdrawn = self.held != model or self.hold_count != mine
             if not withdrawn:
                 self.hold_entered = mine
-                self.hold_until = time.time() + seconds
+                self.hold_since = time.time()
+                self.hold_until = self.hold_since + seconds
         if withdrawn:
             self.leave()
             raise ValueError(f"the hold for {model} was released before it took the card")
@@ -195,7 +201,7 @@ class Card:
         with self.cv:
             if self.held is None or which not in (None, self.hold_count):
                 return False
-            self.held = self.hold_until = None
+            self.held = self.hold_since = self.hold_until = None
             entered = self.hold_entered == self.hold_count
             self.cv.notify_all()
         if entered:
@@ -255,7 +261,8 @@ class Card:
                     "swap_to": self.swap_to, "held": self.held,
                     # Times, not counts of seconds: a count changes on every
                     # read, and the streams send what changed.
-                    "swap_since": self.swap_since, "hold_until": self.hold_until,
+                    "swap_since": self.swap_since, "hold_since": self.hold_since,
+                    "hold_until": self.hold_until, "hold_seconds": self.hold_seconds,
                     "running": self.running, "card_time": self.card_time, "idle": self.idle,
                     "next": self._next(),
                     "closes_in": (None if self.held == self.loaded or deadline is None

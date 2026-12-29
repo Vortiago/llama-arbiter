@@ -216,6 +216,12 @@ class CardInFrontOfTwoModels(TwoModels):
         self.assertEqual(client.failed[0][0], 503)
         self.assertEqual(seen, {"alive": client.alive, "key": "c1"})
 
+    def test_a_hold_without_seconds_lasts_the_cards_hold_seconds(self):
+        self.models.card.hold_seconds = 45.0
+        code, answer = self.post("/router/hold/beta")
+        self.assertEqual((code, answer["seconds"]), (200, 45.0))
+        self.post("/router/release")
+
     def test_a_hold_time_that_is_no_positive_finite_number_is_400(self):
         for seconds in ("0", "-5", "inf", "nan"):
             self.assertEqual(self.post(f"/router/hold/beta?seconds={seconds}")[0], 400,

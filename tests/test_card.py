@@ -419,6 +419,26 @@ class Hold(Scheduler):
         self.card.release()
         self.assertIsNone(self.card.status()["hold_until"])
 
+    def test_status_says_when_a_hold_took_the_card(self):
+        self.assertIsNone(self.card.status()["hold_since"])
+        before = time.time()
+        self.card.hold("beta", seconds=30)
+        since = self.card.status()["hold_since"]
+        self.assertGreaterEqual(since, before)
+        self.assertLessEqual(since, time.time())
+        self.card.release()
+        self.assertIsNone(self.card.status()["hold_since"])
+
+    def test_a_hold_lasts_the_cards_hold_seconds_by_default(self):
+        self.assertEqual(self.card.status()["hold_seconds"], 1800.0)
+        self.card = Card(MODELS, loaded="alpha", swap=self.swap, hold_seconds=40,
+                         events=self.events)
+        self.assertEqual(self.card.status()["hold_seconds"], 40.0)
+        self.card.hold("beta")
+        s = self.card.status()
+        self.assertAlmostEqual(s["hold_until"] - s["hold_since"], 40, delta=0.1)
+        self.card.release()
+
     def test_an_old_timer_does_not_end_a_newer_hold(self):
         self.card.hold("beta", seconds=0.3)
         self.card.release()
