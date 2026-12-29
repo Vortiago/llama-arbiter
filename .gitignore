@@ -30,7 +30,9 @@ docs/FUTURE-WORK.md
 # has, which backends it runs. config.local.example.sh is the tracked copy to
 # start from.
 config.local.sh
-backends.local.json
+# The backend table has the same data. The pattern also takes a second table
+# and the copies kept for a rollback.
+backends*.local.json*
 
 # Installed, not written.
 bin/web/node_modules/
