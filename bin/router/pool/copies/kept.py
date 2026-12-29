@@ -113,7 +113,7 @@ class Kept:
                 # gone longest without a turn, and `now` for every copy
                 # hides exactly that.
                 "last": row.get("last") or pool.store.mtime(name),
-                "inflight": False, "parking": False,
+                "parking": False,
                 "turns": row.get("turns", 1), "parked": name,
                 "bytes": row.get("bytes", 0),
                 # Without it every copy reads as age zero.

@@ -29,7 +29,7 @@ class HandOff(unittest.TestCase):
                         slots_detail=[{"id": 0, "busy": True, "phase": "reading"},
                                       {"id": 1, "busy": False, "phase": "idle"}])
         self.pool.pins["a"] = pin("cpu", slot=0)
-        self.pool.ledger.claim_read(self.cpu, 0, self.pool.pins["a"])
+        self.pool.ledger.claim_read(self.cpu, 0, "a")
         self.removed = []
         # This class is about the move, so it turns it on whatever the shipped
         # default is. TheHandoffCanBeTurnedOff covers the default.
@@ -153,9 +153,7 @@ class HandOff(unittest.TestCase):
         this conversation sent again, and kept the pin from eviction."""
         self.pool.ledger.claim_read(self.gpu, 0)
         self.assertIsNone(self.go(self.mover(), alive=lambda: False))
-        record = self.pool.pins["a"]
-        self.assertFalse(record["inflight"])
-        self.assertIsNone(record.get("using"))
+        self.assertFalse(self.pool.ledger.in_flight("a"))
 
     def test_the_reader_is_handed_back_before_the_wait_not_after(self):
         """The whole point. Three readers sat idle holding finished caches
@@ -174,7 +172,7 @@ class HandOff(unittest.TestCase):
                 if self.pool.ledger.busy(self.cpu) == 0:
                     with self.pool.cv:
                         seen["slot"] = self.pool.ledger.pick_slot(self.cpu, "b")
-                        seen["inflight"] = self.pool.pins["a"]["inflight"]
+                        seen["inflight"] = self.pool.ledger.in_flight("a")
                     freed.set()
                     break
                 time.sleep(0.01)
@@ -259,9 +257,9 @@ class HandOff(unittest.TestCase):
 
     def test_a_turn_read_on_the_generator_stays_there(self):
         self.gpu["prefill"] = True
-        self.pool.ledger.release(self.cpu, self.pool.pins["a"])
+        self.pool.ledger.release(self.cpu, "a")
         self.pool.pins["a"] = pin("gpu", slot=0)
-        self.pool.ledger.claim_read(self.gpu, 0, self.pool.pins["a"])
+        self.pool.ledger.claim_read(self.gpu, 0, "a")
         post = linked(self.pool, self.mover())
         lease = ReaderLease(self.pool, self.gpu, "a")
         self.assertIs(self.pool.generate_queue.hand_off("a", lease, 1000), self.gpu)

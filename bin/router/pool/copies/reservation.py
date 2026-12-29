@@ -43,12 +43,13 @@ class Reservation:
     generation: int         # the backend's restart count at the reservation
 
 
-def _idle(record, be):
+def _idle(pool, conv, record, be):
     """No turn uses the record, and it is on `be`."""
-    return not record.get("inflight") and record.get("backend") == be["name"]
+    return (not pool.ledger.in_flight(conv)
+            and record.get("backend") == be["name"])
 
 
-def allowed(pool, record, be, policy):
+def allowed(pool, conv, record, be, policy):
     """The policy's rules hold for this record on `be`. Held under the lock."""
     if policy.hold and record.get("parking"):
         return False        # a copy is running: two of them write one file
@@ -56,7 +57,7 @@ def allowed(pool, record, be, policy):
         return False        # a save from a slot it has left deletes the copy
     if policy.worth and not worth_keeping(record, pool.tuning):
         return False
-    return not policy.idle or _idle(record, be)
+    return not policy.idle or _idle(pool, conv, record, be)
 
 
 def reserve(pool, conv, be, policy, slot=None):
@@ -67,7 +68,7 @@ def reserve(pool, conv, be, policy, slot=None):
     if record is None:
         return None
     slot = record.get("slot") if slot is None else slot
-    if slot is None or not allowed(pool, record, be, policy):
+    if slot is None or not allowed(pool, conv, record, be, policy):
         return None
     if policy.hold:
         record["parking"] = True
@@ -83,7 +84,7 @@ def still_good(pool, reservation):
         return True
     record = pool.pins.get(reservation.conv)
     be = reservation.be
-    return (record is not None and _idle(record, be)
+    return (record is not None and _idle(pool, reservation.conv, record, be)
             and record.get("slot") == reservation.slot
             and reservation.generation == pool.ledger.generation(be))
 

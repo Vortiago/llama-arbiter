@@ -79,7 +79,8 @@ _Avoid_: worker, lane, seat
 
 **Pin**:
 The record that ties a conversation to the backend and slot holding its cache.
-The router sends the next turn where the pin says.
+The router sends the next turn where the pin says. It holds no claim: the
+ledger does.
 _Avoid_: assignment, binding, lease, affinity
 
 **Claim**:
@@ -90,8 +91,9 @@ _Avoid_: lock, reservation, booking
 
 **Slot ledger**:
 The one record of every claim on the slots of a backend. Every answer to
-"which slot is free" reads it. Short form: **ledger**.
-_Avoid_: busy count, slot accounts
+"which slot is free" reads it. It also says which turn reads in which slot,
+and so which conversation has a turn in flight. Short form: **ledger**.
+_Avoid_: busy count, slot accounts, `inflight` or `using` on the pin
 
 **Reader lease**:
 A turn's claim on the slot its prompt was read in. The handoff may lend it,

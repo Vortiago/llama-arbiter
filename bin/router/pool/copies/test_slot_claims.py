@@ -72,7 +72,7 @@ class ASlotBeingSavedIsNotHandedOut(MidCopy, unittest.TestCase):
 
 
 class OneFlagPerClaim(MidCopy, unittest.TestCase):
-    """`inflight` says this turn owns the pin and its slot. `parking` says a
+    """A read claim says this turn owns the pin and its slot. `parking` says a
     copy of the record is being written. They were one flag, and the two
     readings disagree: a turn is over when its client has the reply, a park
     runs on past that."""
@@ -85,7 +85,7 @@ class OneFlagPerClaim(MidCopy, unittest.TestCase):
         that asks `is a turn using this` gets the wrong answer."""
         self.saving("done")
 
-        self.assertFalse(self.pool.pins["done"]["inflight"],
+        self.assertFalse(self.pool.ledger.in_flight("done"),
                          "a finished turn still reads as holding its slot")
         self.assertTrue(self.pool.copies.parking("done"),
                         "nothing says a copy is being written")

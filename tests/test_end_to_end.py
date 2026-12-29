@@ -571,7 +571,7 @@ class ShutdownRoundTrip(EndToEnd):
         # writing. Waiting for the pin to be free is waiting for the turn to be
         # over, which is what a shutdown would be doing anyway.
         self.assertTrue(
-            wait_for(lambda: not self.first.pins["survivor"]["inflight"]),
+            wait_for(lambda: not self.first.ledger.in_flight("survivor")),
             "the turn was never finished with")
         # A file the pin map does not vouch for. Nothing knows whose cache it
         # is, so the next run must throw it away.

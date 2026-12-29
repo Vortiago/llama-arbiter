@@ -212,7 +212,8 @@ class Readers:
         pool = self.pool
         for w in pool.waiting.waiters.values():
             other = pool.pins.get(w["conv"]) if w["conv"] != conv else None
-            if (self.holds_here(other, be) and not other.get("inflight")
+            if (self.holds_here(other, be)
+                    and not pool.ledger.in_flight(w["conv"])
                     and w["tokens"] <= be["n_ctx"]):
                 return True
         return False
@@ -223,16 +224,15 @@ class Readers:
         lock."""
         pool = self.pool
         ends = []
-        names = {b["name"]: b for b in pool.backends}
-        for name, other in pool.pins.items():
-            reader = names.get(other.get("backend"))
-            if (name == conv or not other.get("inflight") or other.get("stays")
-                    or reader is None or reader is be
+        for reader, name, slot in pool.ledger.turns_in_flight():
+            other = pool.pins.get(name)
+            if (name == conv or other is None or other.get("stays")
+                    or reader is be
                     or not self._read_rate(reader)
                     or all(peer is not be for peer in
                            pool.generate_queue.generators(0, reader, path))):
                 continue
-            left = self._read_left(reader, other)
+            left = self._read_left(reader, slot, other)
             if left is not None:          # else it generates where it was read
                 ends.append(left / self._read_rate(reader))
         return min(ends, default=None)
@@ -251,12 +251,12 @@ class Readers:
         return tokens
 
     @staticmethod
-    def _read_left(reader, record):
+    def _read_left(reader, slot_id, record):
         """What a turn in flight on `reader` still has to read, or None when
         it is generating there. The slot's own count once a poll shows it
         reading, the turn's estimate before that."""
         slot = next((s for s in reader.get("slots_detail") or []
-                     if s.get("id") == record.get("using")), None)
+                     if s.get("id") == slot_id), None)
         phase = slot.get("phase") if slot else None
         if phase == "generating":
             return None

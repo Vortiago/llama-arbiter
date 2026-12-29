@@ -11,6 +11,8 @@ class Claims:
 
     # Turns counted against the backend's slots: reads, and carried turns.
     busy: int = 0
+    # Conversation -> the slot its turn in flight holds here.
+    reading: dict = field(default_factory=dict)
     # Slots a carried turn was handed before its restore lands.
     handed: set = field(default_factory=set)
     # Slot id -> how many saves read it. Two pins can name one slot, so two
@@ -23,10 +25,10 @@ class Claims:
 class Ledger:
     """Claim a slot for a read, a generate or a save, and release it.
 
-    Four accounts hold a slot: a turn's pin (`using`, while `inflight`), a
-    save that reads it, a carried turn handed it before its restore lands,
-    and the last poll. Every free-slot answer reads all four. There is no
-    lock here: see Pool."""
+    Four accounts hold a slot: a turn in flight (`reading`), a save that
+    reads it, a carried turn handed it before its restore lands, and the
+    last poll. Every free-slot answer reads all four. There is no lock
+    here: see Pool."""
 
     def __init__(self, pool):
         self.pool = pool
@@ -52,38 +54,52 @@ class Ledger:
         """The backend lost every slot."""
         be["claims"].generation += 1
 
+    def in_flight(self, conv):
+        """True while a turn of this conversation holds a read claim."""
+        return any(conv in be["claims"].reading for be in self.pool.backends)
+
+    def turns_in_flight(self):
+        """(backend, conversation, slot) for each turn in flight."""
+        return [(be, conv, slot) for be in self.pool.backends
+                for conv, slot in be["claims"].reading.items()]
+
     # Read claims.
 
-    def claim_read(self, be, slot, record=None):
-        """A turn reads in `slot`. Its pin, when it has one, names the slot.
-        With no pin, this only counts the turn: a lent claim taken back."""
+    def claim_read(self, be, slot, conv=None):
+        """A turn of `conv` reads in `slot`. With no conversation, this only
+        counts the turn: a lent claim taken back."""
         be["claims"].busy += 1
-        if record is not None:
-            record.update(using=slot, inflight=True)
+        if conv:
+            be["claims"].reading[conv] = slot
 
-    @staticmethod
-    def end_read(record, keep_slot=False):
-        """The pin no longer holds a slot for a turn in flight. `keep_slot`
-        leaves it naming the slot its cache is still in."""
+    def end_read(self, conv, keep_slot=False):
+        """The turn of `conv` no longer holds a slot. `keep_slot` leaves its
+        pin naming the slot its cache is still in."""
+        self._drop_read(conv)
+        record = self.pool.pins.get(conv) if conv else None
         if not record:
             return
         if not keep_slot:
             record["slot"] = None
-        record.pop("using", None)
-        Ledger._at_rest(record)
-
-    def release(self, be, record=None):
-        """The turn on this backend has ended. With no pin, this only stops
-        counting the turn: a lent claim."""
-        be["claims"].busy -= 1
-        if record:
-            self._at_rest(record)
-
-    @staticmethod
-    def _at_rest(record):
-        """No turn is in flight on the pin."""
-        record["inflight"] = False
         record["last"] = time.time()
+
+    def release(self, be, conv=None):
+        """The turn on this backend has ended. With no conversation, this
+        only stops counting the turn: a lent claim."""
+        be["claims"].busy -= 1
+        if conv:
+            self._drop_read(conv)
+            record = self.pool.pins.get(conv)
+            if record:
+                record["last"] = time.time()
+
+    def forget(self, conv):
+        """The router keeps nothing of `conv`, so its turn holds no slot."""
+        self._drop_read(conv)
+
+    def _drop_read(self, conv):
+        for be in self.pool.backends:
+            be["claims"].reading.pop(conv, None)
 
     # Generate claims.
 
@@ -92,13 +108,15 @@ class Ledger:
         be["claims"].busy += 1
         be["claims"].handed.add(slot)
 
-    def land(self, be, slot, record):
-        """The carried turn's restore landed. Its pin holds the slot now."""
+    def land(self, be, slot, conv):
+        """The carried turn's restore landed. Its read claim holds the slot
+        now, and its pin says the cache is there."""
         be["claims"].handed.discard(slot)
+        record = self.pool.pins.get(conv) if conv else None
         if record:
-            # Both: `slot` is where the cache is, `using` what the turn holds.
-            record.update(backend=be["name"], slot=slot, using=slot,
-                          inflight=True)
+            self._drop_read(conv)
+            be["claims"].reading[conv] = slot
+            record.update(backend=be["name"], slot=slot)
 
     def refuse(self, be, slot):
         """The restore into `slot` failed. The carry gives the slot back."""
@@ -170,11 +188,11 @@ class Ledger:
                 and claims.busy + copying < be["slots"]
                 and tokens <= be["n_ctx"])
 
-    def _turn_slots(self, be, skip=None):
+    @staticmethod
+    def _turn_slots(be, skip=None):
         """The slots on this backend a turn in flight holds."""
-        held = {p.get("using") for name, p in self.pool.pins.items()
-                if name != skip and p.get("inflight")
-                and p.get("backend") == be["name"]}
+        held = {slot for conv, slot in be["claims"].reading.items()
+                if conv != skip}
         held.discard(None)
         return held
 

@@ -3,7 +3,7 @@ the reservation whatever happens."""
 import unittest
 
 from router.pool.copies import CARRY, LATER, PARTIAL, SWEEP
-from router.testing import FakeLink, make_pool, pin, with_link
+from router.testing import FakeLink, in_flight, make_pool, pin, with_link
 
 
 class Rules(unittest.TestCase):
@@ -49,7 +49,7 @@ class Rules(unittest.TestCase):
         self.assertTrue(self.reserve(PARTIAL, 0))
 
     def test_a_record_in_use_is_parked_only_by_its_turn(self):
-        self.pool.pins["a"]["inflight"] = True
+        in_flight(self.pool, "a")
         for policy in (SWEEP,):
             self.assertIsNone(self.reserve(policy), policy.name)
         self.assertTrue(self.reserve(PARTIAL, 0))
@@ -122,7 +122,7 @@ class TheSaveEndsTheReservation(unittest.TestCase):
     def test_a_save_now_does_not_check_again(self):
         """Only a queued save waits long enough for its slot to move."""
         reservation = self.pool.copies.reserve("a", self.cpu, SWEEP)
-        self.pool.pins["a"]["inflight"] = True
+        in_flight(self.pool, "a")
         self.assertTrue(with_link(self.pool, FakeLink(written=200_000_000))
                         .copies.park(reservation))
 

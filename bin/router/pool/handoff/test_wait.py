@@ -28,7 +28,7 @@ class AReaderThatMayNotGenerateIsFreedForTheWait(unittest.TestCase):
             be.update(up=True, slots=1, n_ctx=150000)
         self.pool.pins["a"] = pin("cpu", slot=0)
         self.pool.waiting.turns["a"] = 1           # the turn is open
-        self.pool.ledger.claim_read(self.cpu, 0, self.pool.pins["a"])
+        self.pool.ledger.claim_read(self.cpu, 0, "a")
         self.lease = ReaderLease(self.pool, self.cpu, "a")
         self.pool.ledger.claim_read(self.gpu, 0)    # another turn generates
         self.removed = []
@@ -73,8 +73,7 @@ class AReaderThatMayNotGenerateIsFreedForTheWait(unittest.TestCase):
     def test_the_waiting_pin_claims_no_slot_on_the_reader(self):
         self.wait_for_the_line()
         record = self.pool.pins["a"]
-        self.assertFalse(record["inflight"])
-        self.assertIsNone(record.get("using"))
+        self.assertFalse(self.pool.ledger.in_flight("a"))
         self.assertIsNone(record["slot"])
         self.assertEqual(record["parked"], "a.park",
                          "the pin does not say where the copy is")
@@ -140,7 +139,7 @@ class AReaderThatMayNotGenerateIsFreedForTheWait(unittest.TestCase):
         self.hand.join(10)
         self.assertEqual(self.got, [None])
         self.assertEqual(self.pool.ledger.busy(self.cpu), 0)
-        self.assertFalse(self.pool.pins["a"]["inflight"])
+        self.assertFalse(self.pool.ledger.in_flight("a"))
         self.assertEqual(self.pool.generate_queue.waits["gpu"], 0)
 
 

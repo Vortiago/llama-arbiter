@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 
 import router
-from router.testing import FakeLink, SANDBOX, linked, make_pool, pin, with_link
+from router.testing import FakeLink, SANDBOX, in_flight, linked, make_pool, pin, with_link
 
 
 class ShutDownCleanly(unittest.TestCase):
@@ -67,7 +67,8 @@ class ShutDownCleanly(unittest.TestCase):
 
     def test_leaves_a_conversation_that_is_still_working(self):
         """Its slot is busy, so the save would wait for a turn we are ending."""
-        self.pool.pins["a"] = pin("gpu", slot=0, inflight=True)
+        self.pool.pins["a"] = pin("gpu", slot=0)
+        in_flight(self.pool, "a")
         post = linked(self.pool, self.saver())
         self.assertEqual(self.pool.copies.parks.park_all(), 0)
         self.assertEqual(post.calls, [])

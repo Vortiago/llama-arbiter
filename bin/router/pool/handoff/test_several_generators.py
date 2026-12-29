@@ -60,7 +60,7 @@ class TwoCarriedTurnsNeverShareASlot(unittest.TestCase):
         self.assertNotEqual(self.carried("first"), self.carried("second"))
 
     def test_a_second_carry_does_not_take_the_slot_the_last_was_handed(self):
-        """The first carry is inside its restore, so it has not set `using`.
+        """The first carry is inside its restore, so it holds no read claim yet.
         Without a per-backend `handed`, the second is told the same slot and
         its restore overwrites the first's cache."""
         post = RestoreHangs(written=1 << 30)
@@ -112,7 +112,7 @@ class SeveralGenerators(unittest.TestCase):
         """A turn that has read its prompt in this cpu slot."""
         self.pool.pins[conv] = pin("cpu", slot=slot)
         self.pool.waiting.turns[conv] = conv
-        self.pool.ledger.claim_read(self.cpu, slot, self.pool.pins[conv])
+        self.pool.ledger.claim_read(self.cpu, slot, conv)
 
     def carry(self, conv, slot=0, alive=None):
         """hand_off on a thread. Returns once the turn waits to generate,
@@ -280,7 +280,7 @@ class SeveralGenerators(unittest.TestCase):
         self.hold(self.gen1)               # another reply runs
         self.carry("a")
         self.wait_for_refusals(link, 1)
-        self.assertFalse(self.pool.pins["a"]["inflight"])
+        self.assertFalse(self.pool.ledger.in_flight("a"))
         self.assertEqual(self.pool.ledger.pick_slot(self.cpu, "x"), 0,
                          "another turn cannot read in the reader's slot")
 

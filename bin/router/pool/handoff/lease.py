@@ -19,9 +19,6 @@ class ReaderLease:
     def given_back(self):
         return self.backend is None
 
-    def _record(self):
-        return self.pool.pins.get(self.conv) if self.conv else None
-
     def _uncount(self):
         """The backend stops counting the turn, if it still does. True when
         it did."""
@@ -48,7 +45,7 @@ class ReaderLease:
         if self.backend is None:
             return
         self._uncount()
-        self.pool.ledger.end_read(self._record(), keep_slot)
+        self.pool.ledger.end_read(self.conv, keep_slot)
         self.backend, self.lent = None, False
 
     def move(self, target, slot):
@@ -56,7 +53,7 @@ class ReaderLease:
         the generate queue made there is this lease's now. Held under the
         lock."""
         self._uncount()
-        self.pool.ledger.land(target, slot, self._record())
+        self.pool.ledger.land(target, slot, self.conv)
         self.backend, self.lent = target, False
 
     def release(self):
@@ -66,6 +63,6 @@ class ReaderLease:
             if self.backend is None:
                 return
             self.take_back()
-            pool.ledger.release(self.backend, self._record())
+            pool.ledger.release(self.backend, self.conv)
             self.backend = None
             pool.cv.notify_all()

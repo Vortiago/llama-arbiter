@@ -26,7 +26,7 @@ class TheLease(unittest.TestCase):
     def test_release_gives_the_slot_back(self):
         self.lease.release()
         self.assertEqual(self.busy(), 0)
-        self.assertFalse(self.pool.pins["a"]["inflight"])
+        self.assertFalse(self.pool.ledger.in_flight("a"))
 
     def test_a_second_release_does_nothing(self):
         self.lease.release()
@@ -46,7 +46,7 @@ class TheLease(unittest.TestCase):
             self.lease.lend()
             self.lease.lend()
         self.assertEqual(self.busy(), 0)
-        self.assertTrue(self.pool.pins["a"]["inflight"], "the turn kept its slot")
+        self.assertTrue(self.pool.ledger.in_flight("a"), "the turn kept its slot")
         self.lease.release()
         self.assertEqual(self.busy(), 0)
 
@@ -56,7 +56,7 @@ class TheLease(unittest.TestCase):
             self.lease.give_back(keep_slot=True)
         self.assertEqual(self.busy(), 0)
         self.assertEqual(self.pool.pins["a"]["slot"], 0, "its cache is still there")
-        self.assertFalse(self.pool.pins["a"]["inflight"])
+        self.assertFalse(self.pool.ledger.in_flight("a"))
         self.assertEqual(self.pool.ledger.pick_slot(self.cpu, "b"), 0)
 
 
@@ -78,7 +78,7 @@ class EveryHandoffPathReleasesTheReaderOnce(unittest.TestCase):
             be.update(up=True, slots=1, n_ctx=150000)
         self.link = linked(self.pool, FakeLink(written=200_000_000))
         self.pool.pins["a"] = pin("cpu", slot=0)
-        self.pool.ledger.claim_read(self.cpu, 0, self.pool.pins["a"])
+        self.pool.ledger.claim_read(self.cpu, 0, "a")
         self.lease = ReaderLease(self.pool, self.cpu, "a")
         self.other = 0                     # replies the gpu runs for others
 
@@ -99,7 +99,7 @@ class EveryHandoffPathReleasesTheReaderOnce(unittest.TestCase):
         self.assertEqual(self.pool.ledger.busy(self.cpu), 0, "the reader")
         self.assertEqual(self.pool.ledger.busy(self.gpu), self.other,
                          "the generator")
-        self.assertFalse(self.pool.pins["a"]["inflight"])
+        self.assertFalse(self.pool.ledger.in_flight("a"))
         return got
 
     def test_nothing_is_carried(self):

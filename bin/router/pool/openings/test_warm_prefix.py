@@ -2,7 +2,7 @@
 import unittest
 
 import router
-from router.testing import FakeLink, SANDBOX, Said, linked, make_pool, pin
+from router.testing import FakeLink, SANDBOX, Said, in_flight, linked, make_pool, pin
 from .prefix_case import PrefixCase
 
 
@@ -213,7 +213,8 @@ class WhatTheCachesDecided(unittest.TestCase):
     def test_it_records_why_an_opening_was_not_cut_deeper(self):
         """The interesting case: a request shares only the system prompt."""
         self.pool.openings.shelf.files["k1"] = "base-k1.park"
-        self.pool.pins["new"] = pin("cpu1_1", slot=None, inflight=True)
+        self.pool.pins["new"] = pin("cpu1_1", slot=None)
+        in_flight(self.pool, "new")
         post = linked(self.pool, FakeLink())
         self.pool.openings.warm_prefix("new", [(0, "k1"), (1, "k2")], [], "", [],
                               self.cpu, 1, router.OPENAI)
@@ -225,7 +226,8 @@ class WhatTheCachesDecided(unittest.TestCase):
     def test_it_records_a_deeper_cut_when_a_slot_holds_one(self):
         self.pool.openings.shelf.files["k1"] = "base-k1.park"
         self.pool.holds.slots[("cpu1_1", 0)] = {"k1", "k2"}
-        self.pool.pins["new"] = pin("cpu1_1", slot=None, inflight=True)
+        self.pool.pins["new"] = pin("cpu1_1", slot=None)
+        in_flight(self.pool, "new")
         # The plan here is "load", which restores through the link. Without a
         # stand-in that is a real POST to http://cpu, swallowed by
         # Shelf.load's except, so the case passed while asking a live

@@ -24,7 +24,7 @@ class Parks:
         is left out. Held under the lock."""
         return [(conv, p) for conv, p in self.pool.pins.items()
                 if p["slot"] is not None
-                and allowed(self.pool, p, be, SWEEP)]
+                and allowed(self.pool, conv, p, be, SWEEP)]
 
     def wait_for_copy(self, conv, alive=None):
         """Wait while another turn's save of this conversation runs: a recall
