@@ -111,7 +111,8 @@ class AnOpenedStream(unittest.TestCase):
                        "timings": {"predicted_n": 1}})
         sink = Buffer(streaming=True)
         reply = relay(sink, Canned(content, usage, b"data: [DONE]\n\n"),
-                      dialect=router.OPENAI, name="gpu", strip=True)
+                      dialect=router.OPENAI, name="gpu",
+                      splice=router.OPENAI.for_stream({})[1])
         self.assertEqual(sink.body, content + b"data: [DONE]\n\n")
         self.assertEqual(reply, router.Reply(timings={"predicted_n": 1},
                                              usage={"prompt_tokens": 110},

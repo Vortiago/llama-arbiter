@@ -17,6 +17,11 @@ def sse_event(name, data):
             + json.dumps(data).encode() + b"\n\n")
 
 
+def sse_data(data):
+    """One unnamed SSE data frame."""
+    return b"data: " + json.dumps(data).encode() + b"\n\n"
+
+
 def read_event(raw):
     """The name and the json of one SSE event, or (None, None)."""
     name, data = None, []

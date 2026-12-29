@@ -2,7 +2,7 @@
 
 import json, re
 from .reply import Reply
-from .sse import read_event, sse_event
+from .sse import read_event, sse_data, sse_event
 
 # SSE ends an event with a blank line. sse.py reads \r\n as well, so the
 # framer has to: on \n\n alone a CRLF stream is never split at all.
@@ -90,8 +90,11 @@ def reply_facts(body):
         reply = json.loads(body)
     except ValueError:
         return None
-    if not isinstance(reply, dict):
-        return None
+    return facts_of(reply) if isinstance(reply, dict) else None
+
+
+def facts_of(reply):
+    """reply_facts, for a reply already parsed."""
     content = reply.get("content")
     usage = reply.get("usage") if isinstance(reply.get("usage"), dict) else {}
     details = usage.get("output_tokens_details")
@@ -102,6 +105,28 @@ def reply_facts(body):
             "stop_reason": reply.get("stop_reason"),
             "output_tokens": usage.get("output_tokens"),
             "thinking_tokens": details.get("thinking_tokens")}
+
+
+def read_anthropic(body, prefilled):
+    """A whole anthropic reply as the client gets it, with its usage
+    as_cache_write and without `timings`, and the Reply. Parsed once."""
+    try:
+        reply = json.loads(body)
+    except ValueError:
+        return body, Reply()
+    if not isinstance(reply, dict):
+        return body, Reply()
+    changed = "timings" in reply
+    timings = reply.pop("timings", None)
+    usage = reply.get("usage")
+    if isinstance(usage, dict):
+        written = as_cache_write(usage, prefilled)
+        if written is not usage:
+            reply["usage"] = usage = written
+            changed = True
+    if changed:
+        body = json.dumps(reply).encode()
+    return body, Reply.of(timings, usage, facts=facts_of(reply))
 
 
 def take_timings(body):
@@ -142,8 +167,7 @@ class AnthropicSplice(Splice):
 
     def reply(self):
         """The Reply, once the stream has ended."""
-        return Reply(timings=self.timings or None, usage=self.reported or None,
-                     facts=self.facts())
+        return Reply.of(self.timings, self.reported, facts=self.facts())
 
     def facts(self):
         """What the reply did, for the request event: the tool calls it
@@ -258,9 +282,8 @@ class OaiUsageSplice(Splice):
 
     def reply(self):
         """The Reply, once the stream has ended."""
-        usage = self.usage if isinstance(self.usage, dict) else None
-        return Reply(timings=self.timings or None, usage=usage or None,
-                     fingerprint=self.system_fingerprint)
+        return Reply.of(self.timings, self.usage,
+                        fingerprint=self.system_fingerprint)
 
     def _one(self, raw):
         line = raw.strip()
@@ -286,6 +309,5 @@ class OaiUsageSplice(Splice):
                 if self.strip:
                     return b""
                 if self.usage is not usage:
-                    return (b"data: " + json.dumps(
-                        dict(obj, usage=self.usage)).encode() + b"\n\n")
+                    return sse_data(dict(obj, usage=self.usage))
         return raw

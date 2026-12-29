@@ -16,3 +16,11 @@ class Reply:
     usage: dict | None = None
     facts: dict | None = None
     fingerprint: str | None = None
+
+    @classmethod
+    def of(cls, timings, usage, facts=None, fingerprint=None):
+        """A Reply, with an empty or non-object `timings` or `usage` as None."""
+        return cls(timings=timings if isinstance(timings, dict) and timings
+                   else None,
+                   usage=usage if isinstance(usage, dict) and usage else None,
+                   facts=facts, fingerprint=fingerprint)

@@ -132,27 +132,31 @@ class AStreamTheRouterOpened(unittest.TestCase):
     stream onto it."""
 
     def test_openai_asks_for_the_usage_and_takes_it_out_again(self):
-        fields, strip = router.OPENAI.for_stream({"stream": True})
+        fields, splice = router.OPENAI.for_stream({"stream": True})
         self.assertEqual(fields["stream_options"], {"include_usage": True})
-        self.assertTrue(strip)
+        self.assertTrue(splice(None, True).strip)
 
     def test_openai_leaves_the_usage_a_client_asked_for(self):
         asked = {"stream": True, "stream_options": {"include_usage": True}}
-        self.assertEqual(router.OPENAI.for_stream(asked), (asked, False))
+        fields, splice = router.OPENAI.for_stream(asked)
+        self.assertIs(fields, asked)
+        self.assertFalse(splice(None, True).strip)
 
     def test_anthropic_reports_usage_unasked(self):
         asked = {"stream": True}
-        self.assertEqual(router.ANTHROPIC.for_stream(asked), (asked, False))
+        fields, splice = router.ANTHROPIC.for_stream(asked)
+        self.assertIs(fields, asked)
+        self.assertIsInstance(splice(None, True), router.AnthropicSplice)
 
     def test_openai_reads_every_reply(self):
         for streamed in (True, False):
-            self.assertIsInstance(router.OPENAI.splice(None, True, streamed),
+            self.assertIsInstance(router.OPENAI.splice(None, streamed),
                                   router.OaiUsageSplice)
 
     def test_anthropic_rewrites_an_event_stream_only(self):
-        self.assertIsInstance(router.ANTHROPIC.splice(None, False, True),
+        self.assertIsInstance(router.ANTHROPIC.splice(None, True),
                               router.AnthropicSplice)
-        self.assertIsNone(router.ANTHROPIC.splice(None, False, False))
+        self.assertIsNone(router.ANTHROPIC.splice(None, False))
 
 
 if __name__ == "__main__":

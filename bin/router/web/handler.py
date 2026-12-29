@@ -399,14 +399,14 @@ class Handler(RouterPages, http.server.BaseHTTPRequestHandler):
         elif waited["wait_ms"]:
             # The headers went out before the wait ended.
             self._chunk(wait_comment(waited))
-        strip = False
+        splice = None
         if self.streaming:
-            asked, strip = self.ask.dialect.for_stream(fields)
+            asked, splice = self.ask.dialect.for_stream(fields)
             if asked is not fields:
                 fields, body = asked, None
         if body is None:
             body = json.dumps(fields).encode()
-        return self._forward(link, be, body, prefilled, begun, strip)
+        return self._forward(link, be, body, prefilled, begun, splice)
 
     def fail(self, code, message):
         """Say the turn cannot be served. Once a stream has begun there is no
@@ -492,7 +492,7 @@ class Handler(RouterPages, http.server.BaseHTTPRequestHandler):
         except Exception:
             pass                               # the client left
 
-    def _forward(self, link, be, body, prefilled=None, begun=None, strip=False):
+    def _forward(self, link, be, body, prefilled=None, begun=None, splice=None):
         """Ask the backend and send its answer on to the client (web/relay.py).
         Returns the Reply. Raises Gone when the client has left. The caller
         settles."""
@@ -515,7 +515,7 @@ class Handler(RouterPages, http.server.BaseHTTPRequestHandler):
                   f"{upstream.status}: {request_shape(fields_of(body))}",
                   flush=True)
         return relay(self, upstream, dialect=self.ask.dialect, name=be["name"],
-                     prefilled=prefilled, strip=strip, begun=begun,
+                     prefilled=prefilled, splice=splice, begun=begun,
                      whole=path in INFERENCE)
 
     def _connected(self, sock):
