@@ -5,6 +5,7 @@ import unittest
 from dataclasses import replace
 
 import router
+from router.pool.handoff import ReaderLease
 from router.testing import (FakeLink, SANDBOX, Said, linked, make_pool, pin,
                             with_link)
 
@@ -41,8 +42,9 @@ class HandOff(unittest.TestCase):
         return FakeLink(written=written, fail_on=fail_on)
 
     def go(self, post, alive=None):
+        lease = ReaderLease(self.pool, self.cpu, "a")
         return with_link(self.pool, post).generate_queue.hand_off(
-            "a", self.cpu, 1000, remove=self.removed.append, alive=alive)
+            "a", lease, 1000, remove=self.removed.append, alive=alive)
 
     def test_saves_here_and_restores_there(self):
         post = linked(self.pool, self.mover())
@@ -261,7 +263,8 @@ class HandOff(unittest.TestCase):
         self.pool.pins["a"] = pin("gpu", slot=0)
         self.pool.ledger.claim_read(self.gpu, 0, self.pool.pins["a"])
         post = linked(self.pool, self.mover())
-        self.assertIs(self.pool.generate_queue.hand_off("a", self.gpu, 1000), self.gpu)
+        lease = ReaderLease(self.pool, self.gpu, "a")
+        self.assertIs(self.pool.generate_queue.hand_off("a", lease, 1000), self.gpu)
         self.assertEqual(post.calls, [])
 
     def test_the_cache_the_generator_holds_is_parked_before_the_restore(self):

@@ -5,6 +5,7 @@ import unittest
 from dataclasses import replace
 
 import router
+from router.pool.handoff import ReaderLease
 from router.testing import FakeLink, SANDBOX, linked, make_pool, pin
 
 
@@ -51,7 +52,8 @@ class TwoCarriedTurnsNeverShareASlot(unittest.TestCase):
     def carried(self, conv):
         self.pool.slots.take(self.cpu, conv, tokens=10)
         self.pool.slots.note_slot(conv, 0)
-        self.assertIs(self.pool.generate_queue.hand_off(conv, self.cpu, 10), self.gpu)
+        lease = ReaderLease(self.pool, self.cpu, conv)
+        self.assertIs(self.pool.generate_queue.hand_off(conv, lease, 10), self.gpu)
         return self.pool.pins[conv]["slot"]
 
     def test_each_is_given_a_slot_of_its_own(self):
@@ -120,8 +122,9 @@ class SeveralGenerators(unittest.TestCase):
 
         def run():
             try:
+                lease = ReaderLease(self.pool, self.cpu, conv)
                 self.got[conv] = self.pool.generate_queue.hand_off(
-                    conv, self.cpu, 1000, alive=alive)
+                    conv, lease, 1000, alive=alive)
             except Exception as err:
                 self.got[conv] = err
         thread = threading.Thread(target=run, daemon=True)

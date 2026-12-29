@@ -20,6 +20,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "bin"))
 
 import router
+from router.pool.handoff import ReaderLease
 
 
 class SANDBOX:
@@ -577,7 +578,8 @@ class APrefillSlotIsNeverLeftHeld(unittest.TestCase):
         self.assertEqual(pool.ledger.busy(pool.backends[0]), 1)
 
         with self.assertRaises(router.Gone):
-            pool.generate_queue.hand_off("c1", pool.backends[0], 10, alive=lambda: False)
+            lease = ReaderLease(pool, pool.backends[0], "c1")
+            pool.generate_queue.hand_off("c1", lease, 10, alive=lambda: False)
 
     def test_a_turn_that_loses_its_client_before_the_handoff_holds_nothing(self):
         pool = reader_only()
@@ -629,7 +631,8 @@ class TheHandOffOutlivesItsGenerator(unittest.TestCase):
                 gpu["up"] = False
             return len(asked) < 3          # and then the client gives up
 
-        self.assertIsNone(pool.generate_queue.hand_off("c1", cpu, 10, alive=alive))
+        lease = ReaderLease(pool, cpu, "c1")
+        self.assertIsNone(pool.generate_queue.hand_off("c1", lease, 10, alive=alive))
         # Once, by hand_off. The turn's ending releases what it still holds,
         # and past a None it holds nothing.
         self.assertEqual(pool.ledger.busy(cpu), 0)
@@ -1301,7 +1304,8 @@ class ACpuGeneratesOnlyTypedTurns(unittest.TestCase):
             return False                  # the client gives up at once
 
         with self.assertRaises(router.Gone):
-            pool.generate_queue.hand_off("c1", cpu, 10, path="/v1/chat/completions",
+            lease = ReaderLease(pool, cpu, "c1")
+            pool.generate_queue.hand_off("c1", lease, 10, path="/v1/chat/completions",
                           alive=alive)
 
     def test_a_chat_handoff_that_loses_its_generator_answers_nowhere(self):
@@ -1322,7 +1326,8 @@ class ACpuGeneratesOnlyTypedTurns(unittest.TestCase):
                 gpu["up"] = False           # the generator goes away
             return len(asked) < 3           # and then the client gives up
 
-        self.assertIsNone(pool.generate_queue.hand_off("c1", cpu, 10,
+        lease = ReaderLease(pool, cpu, "c1")
+        self.assertIsNone(pool.generate_queue.hand_off("c1", lease, 10,
                                         path="/v1/chat/completions",
                                         alive=alive))
         self.assertEqual(pool.generate_queue.waits["gpu"], 0,
@@ -1344,7 +1349,8 @@ class ACpuGeneratesOnlyTypedTurns(unittest.TestCase):
 
         def wait():
             try:
-                pool.generate_queue.hand_off("c1", cpu, 10, path="/v1/chat/completions",
+                lease = ReaderLease(pool, cpu, "c1")
+                pool.generate_queue.hand_off("c1", lease, 10, path="/v1/chat/completions",
                               alive=lambda: not done)
             except router.Gone:
                 pass
@@ -1369,7 +1375,8 @@ class ACpuGeneratesOnlyTypedTurns(unittest.TestCase):
 
     def test_a_typed_turn_answers_where_it_was_read(self):
         pool, gpu, cpu = self.duo(draining=True)
-        self.assertIs(pool.generate_queue.hand_off("c1", cpu, 10, migrate=False,
+        lease = ReaderLease(pool, cpu, "c1")
+        self.assertIs(pool.generate_queue.hand_off("c1", lease, 10, migrate=False,
                                     path=router.SYSTEMONE), cpu)
 
     def test_a_wait_for_a_generator_gives_the_read_slot_back(self):
@@ -1385,7 +1392,8 @@ class ACpuGeneratesOnlyTypedTurns(unittest.TestCase):
 
         def wait():
             try:
-                got.append(pool.generate_queue.hand_off("c1", cpu, 10, path="/v1/chat/completions",
+                lease = ReaderLease(pool, cpu, "c1")
+                got.append(pool.generate_queue.hand_off("c1", lease, 10, path="/v1/chat/completions",
                                          alive=lambda: not got))
             except router.Gone:
                 got.append(None)
@@ -1665,7 +1673,8 @@ class AWaitForAGeneratorHasADeadline(unittest.TestCase):
 
     def check_it_gave_up(self, pool, gpu, cpu):
         with self.assertRaises(router.Overloaded):
-            pool.generate_queue.hand_off("c1", cpu, 10, path="/v1/chat/completions",
+            lease = ReaderLease(pool, cpu, "c1")
+            pool.generate_queue.hand_off("c1", lease, 10, path="/v1/chat/completions",
                           alive=lambda: True)
         # The reader went back for the wait and stays given back: another
         # turn may read in its slot by now.

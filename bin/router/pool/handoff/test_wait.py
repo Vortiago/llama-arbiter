@@ -5,6 +5,7 @@ import unittest
 from dataclasses import replace
 
 import router
+from router.pool.handoff import ReaderLease
 from router.testing import FakeLink, SANDBOX, linked, make_pool, pin
 
 
@@ -28,6 +29,7 @@ class AReaderThatMayNotGenerateIsFreedForTheWait(unittest.TestCase):
         self.pool.pins["a"] = pin("cpu", slot=0)
         self.pool.waiting.turns["a"] = 1           # the turn is open
         self.pool.ledger.claim_read(self.cpu, 0, self.pool.pins["a"])
+        self.lease = ReaderLease(self.pool, self.cpu, "a")
         self.pool.ledger.claim_read(self.gpu, 0)    # another turn generates
         self.removed = []
         self.link = linked(self.pool, FakeLink(written=200_000_000))
@@ -38,7 +40,7 @@ class AReaderThatMayNotGenerateIsFreedForTheWait(unittest.TestCase):
     def carry(self):
         try:
             self.got.append(self.pool.generate_queue.hand_off(
-                "a", self.cpu, 1000, remove=self.removed.append,
+                "a", self.lease, 1000, remove=self.removed.append,
                 alive=lambda: not self.gone.is_set()))
         except Exception as err:
             self.got.append(err)
@@ -113,7 +115,7 @@ class AReaderThatMayNotGenerateIsFreedForTheWait(unittest.TestCase):
         self.wait_for_the_line()
         self.free_the_gpu()
         self.assertIsInstance(self.got[0], router.Rejected)
-        self.assertTrue(self.got[0].reader_released)
+        self.assertTrue(self.lease.given_back)
         self.assertEqual(self.pool.ledger.busy(self.cpu), 0)
         self.assertEqual(self.pool.ledger.busy(self.gpu), 0)
 
@@ -127,7 +129,7 @@ class AReaderThatMayNotGenerateIsFreedForTheWait(unittest.TestCase):
             self.pool.slots.take(self.cpu, "b", tokens=10)  # the next read
         self.hand.join(10)
         self.assertIsInstance(self.got[0], router.Overloaded)
-        self.assertTrue(self.got[0].reader_released)
+        self.assertTrue(self.lease.given_back)
         self.assertEqual(self.pool.ledger.busy(self.cpu), 1, "the reader counts b alone")
 
     def test_a_client_that_leaves_ends_the_wait_holding_nothing(self):

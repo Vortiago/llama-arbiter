@@ -6,6 +6,7 @@ import unittest
 from dataclasses import replace
 
 import router
+from router.pool.handoff import ReaderLease
 from router.pool.openings.plan import Plan, Prompt, Start
 from router.testing import FakeLink, make_pool, pin
 
@@ -89,7 +90,8 @@ class ASlotFileLeavesThePageCache(unittest.TestCase):
         self.gpu.update(prefill=False, generate=True)
         self.pool.pins["c"] = pin("cpu", slot=0)
         self.pool.ledger.claim_read(self.cpu, 0, self.pool.pins["c"])
-        self.assertIs(self.pool.generate_queue.hand_off("c", self.cpu, 1000), self.gpu)
+        lease = ReaderLease(self.pool, self.cpu, "c")
+        self.assertIs(self.pool.generate_queue.hand_off("c", lease, 1000), self.gpu)
         self.assertEqual(self.store.settled, [("c.park", ["save", "restore"])])
 
     def test_every_restore_holds_the_write_downs_back(self):
@@ -112,7 +114,8 @@ class ASlotFileLeavesThePageCache(unittest.TestCase):
         self.gpu.update(prefill=False, generate=True)
         self.pool.pins["d"] = pin("cpu", slot=0)
         self.pool.ledger.claim_read(self.cpu, 0, self.pool.pins["d"])
-        self.assertIs(self.pool.generate_queue.hand_off("d", self.cpu, 1000),
+        lease = ReaderLease(self.pool, self.cpu, "d")
+        self.assertIs(self.pool.generate_queue.hand_off("d", lease, 1000),
                       self.gpu)
         self.assertEqual(held, [1, 1, 1])
         self.assertEqual(self.store.loads, 0)

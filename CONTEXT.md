@@ -93,6 +93,12 @@ The one record of every claim on the slots of a backend. Every answer to
 "which slot is free" reads it. Short form: **ledger**.
 _Avoid_: busy count, slot accounts
 
+**Reader lease**:
+A turn's claim on the slot its prompt was read in. The handoff may lend it,
+give it back or move it to a generator. The turn releases it at its end,
+and it goes back once. It is not the pin. Short form: **lease**.
+_Avoid_: reader_released, holds_reader
+
 ## What is kept
 
 **Park**:

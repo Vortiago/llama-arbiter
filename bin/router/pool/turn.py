@@ -44,7 +44,8 @@ from ..protocol.body import (fields_of, hoist_system, prompt_cuts, read_only,
                              tool_errors, wants_stream, with_template_effort)
 from ..protocol.sse import opening_event
 from ..sizing import request_cost
-from ..transport import Gone, Overloaded, holds_reader
+from ..transport import Gone, Overloaded
+from .handoff import ReaderLease
 
 
 def capture(directory, conv, body, keep):
@@ -321,6 +322,7 @@ class Turn:
                                if client.alive()
                                else "the client left while waiting for a backend")
         be, slot = got
+        lease = ReaderLease(pool, be, conv)
         serving = be
         answered = False                       # a generator began the reply
         left = False                           # the client gave up
@@ -378,7 +380,7 @@ class Turn:
                 pool.slots.note_slot(conv, slot)
                 started_handoff = time.time()
                 serving = pool.generate_queue.hand_off(
-                    conv, be, tokens, alive=client.alive,
+                    conv, lease, tokens, alive=client.alive,
                     migrate=not ask.plan, path=ask.path)
                 handoff_s = time.time() - started_handoff
                 if serving is None:
@@ -400,17 +402,14 @@ class Turn:
                   f"into {(serving or be)['name']} ({client.went})", flush=True)
             left = True
         except Overloaded as err:
-            if not holds_reader(err):
-                serving = None                 # nothing left to release
             client.settle()                    # before the stream's last word
             client.fail(529, str(err))
         except Exception as err:
-            if not holds_reader(err):
-                serving = None                 # nothing left to release
             client.settle()                    # before the stream's last word
             client.fail(502, f"{be['name']}: {err}")
         finally:
             client.settle()
+            serving = lease.backend            # None: the handoff gave it back
             parking = False
             try:
                 if serving is not None:
@@ -419,8 +418,7 @@ class Turn:
                 # so no other turn starts a save of this one.
                 if once:
                     pool.slots.forget(conv)
-                if serving is not None:
-                    pool.slots.release(serving, conv)
+                lease.release()
                 # After the release: these write the copy that is not behind.
                 # None: hand_off parked the read and gave the slot back, so
                 # what is in it now may be another turn's. A read that ended

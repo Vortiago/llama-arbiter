@@ -3,6 +3,7 @@ import unittest
 from dataclasses import replace
 
 import router
+from router.pool.handoff import ReaderLease
 from router.testing import FakeLink, SANDBOX, linked, make_pool, pin, with_link
 
 
@@ -149,9 +150,10 @@ class AnInstanceThatDoesNotGenerate(unittest.TestCase):
         # The read is parked before the second ask, so the ending is the None
         # that says the source is already released - not the Gone of a turn
         # that still holds its reader.
+        lease = ReaderLease(self.pool, self.pre, "a")
         self.assertIsNone(
             with_link(self.pool, FakeLink(written=200_000_000)).generate_queue.hand_off(
-                "a", self.pre, 1000, alive=alive),
+                "a", lease, 1000, alive=alive),
             "it generated on an instance set not to")
         self.assertTrue(gave_up, "it never waited at all")
         self.assertEqual(self.pool.ledger.busy(self.pre), 0,
@@ -166,7 +168,8 @@ class AnInstanceThatDoesNotGenerate(unittest.TestCase):
         ending releases the slot, and the log says why."""
         self.pool.pins["a"] = pin("pre", slot=None)     # nothing to carry
         with self.assertRaises(router.Rejected):
-            with_link(self.pool, FakeLink()).generate_queue.hand_off("a", self.pre, 1000)
+            lease = ReaderLease(self.pool, self.pre, "a")
+            with_link(self.pool, FakeLink()).generate_queue.hand_off("a", lease, 1000)
 
 
 class TheHandoffCanBeTurnedOff(unittest.TestCase):
@@ -195,14 +198,16 @@ class TheHandoffCanBeTurnedOff(unittest.TestCase):
     def test_it_stays_put_when_the_move_is_off(self):
         self.pool.tuning = replace(SANDBOX.tuning, handoff=False)
         post = linked(self.pool, FakeLink())
-        self.assertIs(self.pool.generate_queue.hand_off("a", self.cpu, 1000), self.cpu)
+        lease = ReaderLease(self.pool, self.cpu, "a")
+        self.assertIs(self.pool.generate_queue.hand_off("a", lease, 1000), self.cpu)
         self.assertEqual(post.calls, [], "it moved anyway")
 
     def test_it_moves_when_the_move_is_on(self):
         self.pool.tuning = replace(SANDBOX.tuning, handoff=True)
 
         post = linked(self.pool, FakeLink(written=200_000_000))
-        self.assertIs(self.pool.generate_queue.hand_off("a", self.cpu, 1000), self.gpu)
+        lease = ReaderLease(self.pool, self.cpu, "a")
+        self.assertIs(self.pool.generate_queue.hand_off("a", lease, 1000), self.gpu)
 
     def test_the_slot_it_moves_into_holds_nobody_else_after(self):
         """The restore overwrites the generator's slot. A claim left on it
@@ -210,5 +215,6 @@ class TheHandoffCanBeTurnedOff(unittest.TestCase):
         self.pool.tuning = replace(SANDBOX.tuning, handoff=True)
         self.pool.pins["old"] = pin("gpu0_0", slot=0, parked="old.park")
         linked(self.pool, FakeLink(written=200_000_000))
-        self.assertIs(self.pool.generate_queue.hand_off("a", self.cpu, 1000), self.gpu)
+        lease = ReaderLease(self.pool, self.cpu, "a")
+        self.assertIs(self.pool.generate_queue.hand_off("a", lease, 1000), self.gpu)
         self.assertIsNone(self.pool.pins["old"]["slot"])
