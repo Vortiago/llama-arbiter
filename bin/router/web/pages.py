@@ -220,7 +220,8 @@ class RouterPages:
 
     def _live(self, rest):
         """Push the status in named parts (web/live.py), each when it changes.
-        ?parts=now,turns asks for those alone."""
+        ?parts=now,turns asks for those alone. The first event, `clock`, is
+        the router's time: {"at": unix seconds}."""
         query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
         asked = query.get("parts", [",".join(NAMES)])[0].split(",")
         unknown = [name for name in asked if name not in NAMES]
@@ -230,12 +231,12 @@ class RouterPages:
         def read():
             parts = parts_of(self._models().status())
             return {name: parts[name] for name in asked}
-        self._push(read)
+        self._push(read, clock=True)
 
-    def _push(self, read):
+    def _push(self, read, clock=False):
         """Send read()'s {event name: value} as server-sent events, once a
-        second, each only when it changed. The client's EventSource
-        reconnects by itself."""
+        second, each only when it changed. With `clock`, a `clock` event
+        goes first. The client's EventSource reconnects by itself."""
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Cache-Control", "no-cache")
@@ -244,6 +245,9 @@ class RouterPages:
         self.close_connection = True
         sent = {}
         try:
+            if clock:
+                payload = json.dumps({"at": time.time()})
+                self.wfile.write(f"event: clock\ndata: {payload}\n\n".encode())
             while True:
                 for name, value in read().items():
                     payload = json.dumps(value)
