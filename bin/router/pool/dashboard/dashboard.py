@@ -2,7 +2,7 @@
 
 import time
 from collections import deque
-from ...backends import by_place
+from ...backends import by_place, engine
 from ...identity import short_key
 from ...store.files import shelf_of
 from ..machine import Flow
@@ -128,6 +128,7 @@ class Dashboard:
                     prefill=be.get("prefill", True),
                     generate=be.get("generate", True),
                     node=be.get("node"),
+                    engine=engine(be),
                     config=config or {},
                     busy=busy,
                     active=(sum(1 for s in detail if s["busy"]) if detail

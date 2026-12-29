@@ -47,6 +47,13 @@ test("threads and roles", () => {
   assert.equal(rolesOf(backend({ generate: ["/v1/messages"] })), "prefill, generate /v1/messages");
 });
 
+test("the engine sits after the backend, and never stands out", () => {
+  const backends = [backend({ engine: "llama.cpp" }), backend({ name: "b", engine: "llama.cpp" }), backend({ name: "c", engine: "arbiter-engine" })];
+  const rows = settingsTable(backends, {});
+  assert.deepEqual(rows.slice(0, 2).map((r) => r.name), ["Backend", "Engine"]);
+  assert.deepEqual(rows[1].cells, [{ says: "llama.cpp", odd: false }, { says: "llama.cpp", odd: false }, { says: "arbiter-engine", odd: false }]);
+});
+
 test("a backend's state, and what its button does", () => {
   const at = (/** @type {string} */ place, word = "", mode = "idle") => /** @type {any} */ ({ place, word, mode });
   const row = (over = {}, /** @type {any} */ m = at("on", "On card", "hold")) => { const r = backendRow(backend(over), m); return [r.state, r.mode, r.action]; };

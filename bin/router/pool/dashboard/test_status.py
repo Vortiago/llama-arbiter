@@ -54,6 +54,19 @@ class RecentRequests(unittest.TestCase):
         self.assertEqual(row["fingerprint"], "fp")
 
 
+class TheFeedNamesEachBackendsEngine(unittest.TestCase):
+    def test_the_engine_comes_from_the_launch(self):
+        pool = make_pool([
+            {"name": "a", "url": "http://a", "pref": 0,
+             "launch": "arbiter-nano.sh SERVER_ARBITER=arbiter"},
+            {"name": "b", "url": "http://b", "pref": 1,
+             "launch": "qwen-mtp.sh"},
+            {"name": "c", "url": "http://c", "pref": 2}], watch=False)
+        rows = {row["name"]: row["engine"] for row in pool.status()["backends"]}
+        self.assertEqual(rows, {"a": "arbiter-engine", "b": "llama.cpp",
+                                "c": "llama.cpp"})
+
+
 class TheDiskReportDrawsTheBudgetTheSweepsEnforce(unittest.TestCase):
     """PARK_BUDGET_GB and BLOCK_BUDGET_GB are the operator's to set, and the
     sweeps spend against them. A report drawn from the built-in defaults
