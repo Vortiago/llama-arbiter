@@ -130,8 +130,8 @@
 # at least one instance must generate every path. A reader set to
 # "generate": ["/v1/systemone"] answers a typed question where it read it,
 # because carrying the state to write one token costs a park and a recall.
-# Chat still moves to a generator. koishi's cpu readers run this way, and so
-# should the readers of any table that splits reading from generating:
+# Chat still moves to a generator. The readers of any table that splits
+# reading from generating should run this way:
 #
 #   pre0 :8080  "prefill": true,  "generate": ["/v1/systemone"]
 #   gen0 :8082  "prefill": false, "generate": true
@@ -148,24 +148,19 @@
 # whose turn moves there ends later. So a gpu that reads every path reads
 # short prompts and quiet-time long ones, and stays free for the rest.
 #
-# koishi runs gpu0_0 with "prefill": ["/v1/systemone"]. Before the rules
-# above, "prefill": true made it one reader among four: the router read on it
-# last, and a cpu reader kept the turn it read, so chat generated on a cpu at
-# 5-7 tok/s instead of the gpu. With them, the table to try is gpu0_0
-# "prefill": true, pref 0, and the three cpu readers at one shared pref 1.
-# It first went back
-# to false: the gpu read 120-token questions at 9.4 tokens/s, because each
-# batch copied the experts over PCIe. With GGML_OP_OFFLOAD_MIN_BATCH high
-# (bin/qwen-mtp.sh) it reads them at about 68, against 37 on a cpu socket.
+# A gpu whose experts are in RAM copies them over PCIe for each batch, so it
+# reads short prompts slowly. A high GGML_OP_OFFLOAD_MIN_BATCH
+# (bin/qwen-mtp.sh) leaves the experts of a short prompt on the CPU. A gpu
+# that only generates, beside a cpu that reads and generates:
 #
 #   [{"name": "gpu0_0", "url": "http://127.0.0.1:8080", "pref": 0,
 #     "prefill": false, "generate": true,  "node": 0},
 #    {"name": "cpu1_0", "url": "http://127.0.0.1:8081", "pref": 1,
 #     "prefill": true,  "generate": true,  "node": 1}]
 #
-# koishi runs the gpu backend on both sockets (core/0036): each socket's
-# threads read the experts from that socket's own copy of the model files.
-#   "launch": "qwen-mtp.sh BATCH=512 UBATCH=512 NODE=0,1 NUMA_MODE=distribute LLAMA_NUMA_MIRROR=1:/mnt/nvme/models/=/dev/shm/numa-mirror/qwen38/"
+# A gpu backend can use both sockets (core/0036): each socket's threads read
+# the experts from that socket's own copy of the model files.
+#   "launch": "qwen-mtp.sh BATCH=512 UBATCH=512 NODE=0,1 NUMA_MODE=distribute LLAMA_NUMA_MIRROR=1:/srv/models/=/dev/shm/numa-mirror/alpha/"
 # The same works for any launch script, with or without a card: a two-socket
 # CPU box takes the same NODE, NUMA_MODE and LLAMA_NUMA_MIRROR in its launch.
 # LLAMA_NUMA_MIRROR=node:from=to names where node's copy of each file under
@@ -175,12 +170,10 @@
 # /dev/shm must hold one copy of the model (default size: half the RAM). A
 # copy on disk also works; prime then reads it in and moves its pages to the
 # node (bin/place-pages.py). Both copies must be on their own node: a page
-# stays where it was first read, and Qwen4 ran 22% faster once every page was
-# on its node (koishi, 11 Dec 2026).
-# and one CPU reader per node (cpu0_0, cpu1_0), each at THREADS=17: at 18 a
-# reader and the gpu backend fill every logical CPU of the node, and the gpu
-# backend generated at half speed while the reader read. With node 1 to itself it
-# generated 10.9% faster and read prompts 29% faster than on node 0 alone.
+# stays where it was first read, and one model ran 22% faster once every page
+# was on its node.
+# Give a CPU reader beside a gpu backend fewer threads than its node has
+# cores. A reader on every core halved the speed of the gpu backend.
 # export ROUTER_BACKENDS=$ROOT/backends.local.json
 
 # Two models side by side. A row's "model" is the model's name, which a
@@ -232,215 +225,56 @@
 #                              # waits up to 2400 s for each backend's start.
 #
 # Each model's template knows its own effort levels, and refuses the others.
-# Qwen4's knows xhigh, high (its default), low and off; without a map the
-# router sent it medium as is, and cut xhigh to the default. koishi's table:
-#   {"models": {"qwen4-35b-a3b-mtp":
-#               {"effort_map": "medium=high,xhigh=xhigh,max=xhigh"}}, ...}
+# effort_map names the level the template gets for each level a client asks
+# for. A template that knows xhigh, high and low takes this one:
+#   {"models": {"alpha": {"effort_map": "medium=high,max=xhigh"}}, ...}
 #
-# koishi since 11 Dec 2026: CARD_TURNS=1, rows gpu_q38 (8081, Qwen3.8, CTX
-# 262144, DFlash2) and gpu_q4 (8080, Qwen4, CTX=307200, DRAFT=none,
-# N_CPU_MOE=38). DRAFT=none drafts with the MTP head in Qwen4's GGUF and
-# frees 1388 MiB, which buys the 300k context with 2 expert layers on the
-# card (run/exp/mtp-self, run/exp/ctx300k). A swap primes both NUMA copies
-# of the new model: 75-100 s for the Qwen models, 23-30 s for Bonsai.
-# koishi's third model, Bonsai 2.5 27B (prism-ml/Ternary-Bonsai-2.5-27B-GGUF),
-# is dense and sits on the card whole. Its KV costs 64 KiB a token at f16.
-# It runs the PTQ1_0-mtp file on its own build, llama.cpp-rel92-ptq1: rel9.2
-# + upstream PRs #29672/#29676 (PTQ1_0) + our fix for them (the PTQ1_0
-# mat-vec ignored our mmvq multi groups: drafts 3.6% accepted, NaNs). The
-# patches are cpu/optional/P1.
-#   gpu_bonsai 8082 qwen-mtp.sh ALIAS=bonsai-2.5-27b-mtp MODEL=.../PTQ1_0-mtp.gguf
-#     SERVER_MTP=.../llama.cpp-rel92-ptq1/build/bin/llama-server DRAFT_TYPE=mtp
-#     DRAFT=none N_CPU_MOE=0 NODE=0 CTX=129024 ...
-# PTQ1_0 holds the same ternary weights as Q2_0 in 5.5 GiB instead of 7.0
-# (KLD 0 against Q2_0), so f16 fits 129k instead of 106k: 70/57/51/44 tok/s
-# at 4k/32k/64k/100k, gen-bench 64-70 (Q2_0 f16: 47/42/38/36, 47). The user
-# allowed q8_0 KV for Bonsai alone; q8 fits 213k at 67/47/37/32/23 tok/s
-# to 164k, but koishi keeps f16 (run/exp/bonsai, 11 Dec 2026).
-# Since 16 Dec 2026 gpu_bonsai runs the PTQ1_0-mtp-d2t32k file on
-# llama.cpp-rel92-bonsai (P1 0003): the same model with a draft head cut to
-# the 32768 most used tokens (tools/slot-token-counts.py run/slots, then
-# tools/gguf-add-d2t.py ... 32768). +34 MiB of VRAM; 129k still fits.
-# The counts used are kept beside the model as <model>.token-counts.txt
-# (not in git: they come from private traffic). With them, gguf-add-d2t.py
-# remakes the same file for a new download of the same model.
-# 4k/32k depth 69.8/59.6 -> 73.7/62.3 tok/s, gen-bench 70.0/73.0 ->
-# 72.8/75.2 (temp 0/1), same temp-0 replies (run/exp/bonsai-opt/e2e/d2t).
-# Since 17 Dec 2026 gpu_bonsai's SERVER_MTP is exp-bonsai-batch3q, the tree of
-# P1 0001-0016 in the numbers of 94c8dd337, now 0001-0014 (verify-step
-# kernels, patches/README.md): gen-bench 77.6/80.5, depth 4k/32k 77.3/64.3
-# tok/s, same temp-0 replies as old 0001-0015.
-# Since 17 Dec 2026 every row sets DRAFT_N_MAX itself, so a new default can
-# not move it: gpu_bonsai 2 (its 3-token verify step is cheap: gen-bench
-# 79.5/84.5 against 77.7/81.5 tok/s at 3, depth 4k/32k 84.3/67.6 against
-# 77.0/64.1), gpu_q38 and gpu_q4 3 (not tested at 2 yet).
-# Since 19 Dec 2026 every row also sets NGRAM_N_MIN=4 NGRAM_N_MAX=16: it
-# drafts from the context first (ngram-mod, a 24-token match), the model
-# draft otherwise. The user wants it in normal use on every model. Upstream's
-# n-min 48 / n-max 64 drafted 57-64 tokens with about 5 accepted on Nano
-# (run/exp/nano-speed/card, 18 Dec).
-# Since 22 Dec 2026 gpu_q38, gpu_q4 and gpu_bonsai also set
-# TEMP=1.0 TOP_P=0.95 TOP_K=20 MIN_P=0.0 (gpu_nano sets its own). These are
-# the bin/common.sh defaults, so the launch lines do not change. Every row
-# sets its sampling itself: the benches send no sampling fields, and a change
-# to the defaults must not change a row.
-# Since 17 Dec 2026 gpu_bonsai's SERVER_MTP is exp-bonsai-batch6
-# (P1 0001-0021 in the old numbers, now 0001-0019):
-# at draft count 3, gen-bench 77.9/81.8 -> 80.4/84.3, depth 77.2/64.3 ->
-# 79.9/66.2 tok/s against batch3q, same temp-0 replies (e2e/batch6).
-# Since 17 Dec 2026 gpu_q4 also cuts its MTP draft head to the 32768 most
-# used tokens. The cut is a separate 71 MB shard, so the Qwen4 GGUF stays
-# as downloaded:
-#   gpu_q4 ... SERVER_MTP=.../exp-qwen-opt1/build/bin/llama-server
-#     LLAMA_ARG_SHARD=/mnt/nvme/qwen-opt/qwen4-d2t32k.gguf ...
-# The build is rel9.2 + the qwen4exp d2t port (as qwen35moe does, #29143).
-# Two rounds: gen-bench +2..+11% in 9 of 10 cells, depth step 38.8 -> 35.3
-# ms at 4k and 41.3 -> 37.6 at 32k, same temp-0 replies
-# (run/exp/qwen-opt/e2e/q4-d2t-r1).
-# Since 18 Dec 2026 06:16 gpu_q4's SERVER_MTP is the one build,
-# llama.cpp-rel10-one (core/0052 carries the d2t port), same shard. Two runs
-# in reverse order against exp-qwen-opt1: gen-bench 36.1/35.8 -> 36.1/35.9
-# ms/step, depth within the 5% A-A spread, prefill +0.6%, 338 MiB less VRAM
-# (run/exp/rel10-gate/e2e/q4). Temp-0 replies differ: KLD against rel9.2
-# at ubatch 4 is 0.0212, the same as rel9.2 ubatch 4 against its own
-# ubatch 512 (0.0210); PPL ratio 0.9998 (run/exp/rel10-gate/kld/q4).
-# Since 17 Dec 2026 gpu_bonsai's SERVER_MTP is exp-bonsai-batch7/bin-c3b
-# with LD_LIBRARY_PATH set to the same dir. That is the snapshot measured,
-# byte for byte. batch7 = batch6 + four fusions: grouped PTQ1_0 mat-vecs
-# across a reshape, RMS_NORM+MUL+Hadamard, one GET_ROWS for the GDN replay
-# gathers, and permute+Hadamard. Two runs in reverse order: 25.45 -> 25.2
-# ms/step, gen-bench 81.4/86.5 -> 82.1/87.1, depth 4k/32k 85.6/71.1 ->
-# 86.5/71.8 tok/s, same temp-0 replies (run/exp/bonsai-opt/e2e/batch7-r*).
-# Since 18 Dec 2026 09:49 gpu_q4 runs CTX=344064 (was 307200) and
-# gpu_bonsai CTX=133120 (was 129024): the one build frees 338 and 194 MiB.
-# Each is the largest multiple of 1024 that keeps 1024 MiB free at full
-# fill, one step under a start that came up 10 MiB short (q4 345088, Bonsai
-# 134144). Trained context: q4 1048576, Bonsai 262144. gpu_q38 stays at
-# its trained 262144 with about 2 GiB free (run/exp/rel10-gate/vram).
-# Since 18 Dec 2026 08:11 gpu_q38's row sets SERVER_MTP to the one build,
-# llama.cpp-rel10-one, itself (before, it came from config.local.sh). Two
-# runs in reverse order against rel9.2: gen-bench 69.2-69.5/69.6 -> 68.2/68.6
-# ms/step, depth and prefill equal or better, 102 MiB less VRAM
-# (run/exp/rel10-gate/e2e/q38). Temp-0 replies differ: KLD against rel9.2
-# at ubatch 4 is 0.0185, under rel9.2's own ubatch 4 vs 512 floor of 0.0215
-# (run/exp/rel10-gate/kld/q38).
-# Since 18 Dec 2026 05:09 gpu_bonsai's SERVER_MTP is the one build,
-# llama.cpp-rel10-one (e14727229 + core + I1 P1 Q1, tree 3f1fcc5a), with no
-# LD_LIBRARY_PATH: the binary's RUNPATH finds its own libs, and a path in
-# the row leaks into every test server started from that env. Two runs in
-# reverse order against batch7: same temp-0 replies, 25.23 -> 25.35
-# ms/step (+0.5%), gen-bench 81.8/86.9 -> 81.3/86.5, prefill equal, 194
-# MiB less VRAM at start (run/exp/rel10-gate/e2e/bonsai-one).
-# Since 22 Dec 2026 17:53 gpu_bonsai's SERVER_MTP is llama.cpp-rel11-one
-# (28c8a81a9 + core 0001-0058 + I1 P1 Q1, tree ad2993fa). Two runs in
-# reverse order against rel10-one: same temp-0 replies, depth -0.5 to -1.7%
-# ms/step, gen-bench -3.1/-1.6%, real-task step ms and prefill equal, same
-# VRAM (run/exp/rel11-gate/e2e/bonsai).
-# Since 22 Dec 2026 20:16 gpu_bonsai's SERVER_MTP is llama.cpp-rel12-one
-# (core 0001-0064, tree d8ecfc61), the build gpu_nano runs. Two runs in
-# reverse order against rel11-one: same temp-0 replies, same real-task
-# tokens, real-task step ms -0.06 to -0.14%, same VRAM
-# (run/exp/rel11-gate/e2e/bonsai-r12, bonsai-r12b).
-# Against rel10-one, rel11-one had the same temp-0 replies and VRAM on
-# gpu_q38 and gpu_q4, but measured slower in two runs each in reverse
-# order (run/exp/rel11-gate/e2e/q38, q4):
-#   q38: depth +0.5 to +1.1%, gen-bench +1.1/+0.4%, real tasks +0.2%
-#   q4:  depth +0.6 to +1.4%, gen-bench +1.4/+0.9%, real tasks +0.6 to +0.9%
-# A q38 profile finds no build cause: per-op times and OP_STATS counts are
-# equal; the gate gap was the ckpt restore time per start (e2e/q38-prof).
-# Since 22 Dec 2026 gpu_q38 (21:10) and gpu_q4 (21:16) also run
-# llama.cpp-rel12-one, so all four rows run the one build. One start each:
-# same temp-0 replies as the gate, same VRAM at start (14203 and 15195
-# MiB), same real-task tokens. Real-task step ms over all steps: q38 70.64
-# (gate starts 69.80-70.50), q4 37.37 (gate 37.26-37.78)
-# (run/exp/rel11-gate/e2e/q38-r12, q4-r12).
-# koishi's fourth model (18 Dec 2026): Mistral 5 Nano (NemoChonk Nano
-# 95B-A7B, arch nemochonk), as mistral5-nano-mtp on gpu_nano :8083.
-# BF16 trunk on the card, MXFP4 experts on the CPU, read from the mapped
-# files like the Qwen rows (no repack), with the same NUMA mirror. Its MTP
-# head loads from the draft file without its two duplicate heads, with the
-# main weights appended as shards, and no --model-draft. Since 19 Dec 2026
-# the row is Qwen4's knobs plus the build exp-nano-rsr (nano-one plus RS
-# rollback for nemochonk and a CPU sampling fill without -inf logits):
-#   gpu_nano 8083 qwen-mtp.sh SERVER_MTP=.../llama.cpp-rel12-one/build/bin/llama-server
-#     MODEL=/mnt/nvme/nano/mtp-noheads-NemoChonk-Nano-95B-A7B-Preview-BF16.gguf
-#     LLAMA_ARG_SHARD=<main 00001-of-00002>,<main 00002-of-00002>
-#     DRAFT_TYPE=mtp DRAFT=none DRAFT_N_MAX=2 CTX=262144 N_CPU_MOE=40
+# The words of a row, for three kinds of model. The paths, the context sizes
+# and N_CPU_MOE are examples.
+#
+# A MoE model with its experts in RAM, read from the mapped files, with one
+# copy of them on each of two sockets:
+#   qwen-mtp.sh MODEL=/srv/models/alpha-Q8_0.gguf MMPROJ=/srv/models/alpha-mmproj.gguf
+#     DRAFT_TYPE=mtp DRAFT=none DRAFT_N_MAX=3 CTX=150016 N_CPU_MOE=38
 #     BATCH=512 UBATCH=512 NODE=0,1 NUMA_MODE=distribute GOMP_SPINCOUNT=30000
-#     LLAMA_ARG_LOAD_MODE=none LLAMA_ARG_NO_HOST=1
-#     LLAMA_MOE_SPLIT=32 GGML_CUDA_REGISTER_HOST=1 CPU_MOE_DRAFT=0
-#     TEMP=1.0 TOP_P=1.0 TOP_K=0 MIN_P=0.005 VISION=0
-#     NGRAM_N_MIN=4 NGRAM_N_MAX=16
-# N_CPU_MOE=40 of 41 layers: the MTP layer's experts sit on the card.
-# Through the router, real tasks c01/r01/q01, seed 4242, effort high:
-#   nano-one, DRAFT_N_MAX=1, no mirror     19.3 / 18.7 / 18.6 tok/s
-#   nano-one, Qwen4 knobs, DRAFT_N_MAX=3   17.3 / 18.0 / 18.4
-#   nano-one, DRAFT_N_MAX=2, NGRAM         19.7 / 19.6 / 19.6
-#   exp-nano-rsr, same row                 29.6 / 31.5 / 33.3
-# The rsr build drops the per-step state checkpoint (~14 ms) and the
-# 262144-entry CPU sampling fill (~13 ms) from a ~95 ms step. Quality, 8
-# hard x2 tasks x 3 runs: mean 0.865 (nano-one) -> 0.934 (rsr), every
-# task equal or higher; gen 20 -> 31 tok/s (run/exp/nano/x2/nano-rsr-check*).
-# Greedy replies differ between the builds, but each differs from a greedy
-# run without drafting about as early: verify batches round differently.
-# Since 19 Dec 08:40 the experts are repacked at load and split per node
-# (halves patch: --load-mode none --no-host) in place of the mapped file
-# and its mirror. Hold h6, same row otherwise: c01/r01/q01 29.4/30.2/31.2
-# -> 36.0/33.7/34.3 tok/s, step 73 -> 63 ms, prefill +8%; a load takes
-# 65 s against 20 s. Generation speed wins over swap time (user, 19 Dec).
-# The repack kernel sums in another order, so replies differ.
-# Since 22 Dec 15:05 the build is exp-nano-mxfp4: rsr plus three changes to
-# the repacked MXFP4 gemv. They are a prefetch 4 KiB ahead, E8M0 scales by
-# vector, and one read of an expert's rows for up to 4 tokens. The outputs
-# are the same bits as rsr (the same tokens at seed 4242). Hold h9, the
-# same words otherwise, step ms c01 / r01 / q01, prefill tok/s:
-#   rsr (live before)        58.05 / 59.56 / 59.18   130 / 206 / 200
-#   prefetch + E8M0          56.04 / 57.19 / 56.84   146 / 218 / 211
-#   + 4 tokens per read      55.91 / 57.07 / 56.65   164 / 262 / 256
-#   the same with AVX-512    56.88 / 57.79 / 57.29   157 / 288 / 277
-#   rsr again                58.25 / 59.34 / 58.71   123 / 200 / 200
-# The third row went live: gen 38.75/36.00/36.59 -> 40.23/37.57/38.23 tok/s.
-# AVX-512 lowers the clock: faster prefill, slower generation, not taken.
-# Since 22 Dec 2026 19:39 the build is the one build llama.cpp-rel12-one
-# (28c8a81a9 + core 0001-0064 + I1 P1 Q1, tree d8ecfc61): the same gemv
-# (core 0059-0062), plus the Ministral 3 turn names (core 0063-0064). The
-# server now also takes a checkpoint at the last user turn of a prompt.
-# That costs about 0.1 s per prompt for the checkpoint at the user turn,
-# and a lost end checkpoint no longer means a full re-read. Two runs in
-# reverse order against exp-nano-mxfp4: same temp-0 replies, same VRAM,
-# 8k prefill equal, gen-bench 65.42 -> 65.53 ms/step at temp 0 and
-# 61.52 -> 61.09 at temp 1 (same tokens), real-task step parts equal within
-# the spread between starts. At temp 1 the real tasks give other tokens:
-# the prompt is read in two batches (run/exp/rel11-gate/e2e/nano-r12).
-# Its template knows low, high (default) and max, and raises on any other
-# level, so its table entry maps the rest:
-#   "mistral5-nano-mtp": {"effort_map": "medium=high,xhigh=max,max=max"}
-# prime reads the LLAMA_ARG_SHARD files too, so a swap reads all 59.9 GB.
+#     LLAMA_NUMA_MIRROR=1:/srv/models/=/dev/shm/numa-mirror/alpha/
+#     LLAMA_MOE_SPLIT=32 GGML_CUDA_REGISTER_HOST=1 GGML_MOE_AHEAD=8
+#     CPU_MOE_DRAFT=0 NGRAM_N_MIN=4 NGRAM_N_MAX=16
+#     TEMP=1.0 TOP_P=0.95 TOP_K=20 MIN_P=0.0
+# A dense model that is on the card whole:
+#   qwen-mtp.sh MODEL=/srv/models/beta.gguf MMPROJ=/srv/models/beta-mmproj.gguf
+#     DRAFT_TYPE=mtp DRAFT=none DRAFT_N_MAX=2 CTX=131072 N_CPU_MOE=0 NODE=0
+#     GGML_MOE_AHEAD=0 CPU_MOE_DRAFT=0 NGRAM_N_MIN=4 NGRAM_N_MAX=16
+#     TEMP=1.0 TOP_P=0.95 TOP_K=20 MIN_P=0.0
+# A MoE model whose experts are repacked at load and divided over the sockets.
+# It generates faster than from the mapped files, and loads slower. It has the
+# words of the first row, without LLAMA_NUMA_MIRROR and with:
+#     LLAMA_ARG_LOAD_MODE=none LLAMA_ARG_NO_HOST=1 GGML_MOE_AHEAD=0
 #
-# A build with core/0065 to 0102 needs these settings in the rows too. Every
-# row says them itself, also where the value is the default of qwen-mtp.sh.
-# The builds before it ignore GGML_MOE_AHEAD.
-#   gpu_q38, gpu_q4      GGML_MOE_AHEAD=8
-#   gpu_bonsai, gpu_nano GGML_MOE_AHEAD=0   (measured without it: Bonsai has
-#                        no experts, and the read-ahead does not know Nano's)
-#   gpu_nano             the draft head of the 32768 most used tokens, as the
-#                        last file of LLAMA_ARG_SHARD:
-#                        ...,/mnt/nvme/nano/d2t-32k-NemoChonk-Nano.gguf
-#                        tools/gguf-d2t-shard.py makes it (tools/README.md).
-# Page cache, all four models' files: Qwen3.8 135.4 GB (shard 3 is read
-# lazily and not counted), Qwen4 61.0, Nano 59.9, Bonsai 7.2: 263.5 GB of
-# 404 GB, beside about 22.5 GB of other use. With Qwen3.8 loaded its
-# node-1 copy in /dev/shm adds 134.5 GB, and about 16 GB of the other
-# models' files must leave the cache; a later swap reads them from disk
-# again. Loaded Qwen4 (+60.0 GB in /dev/shm) leaves 58 GB free, Nano
-# (+49.1 GB of repacked experts) 69 GB, Bonsai 118 GB.
-# Node 0 is the tighter limit. Each row's prime puts its first copy on node
-# 0 (201 GB): 263.5 GB with Nano, 203.6 GB without it (full already). So a
-# swap re-reads up to about 60 GB of evicted first copies from the NVMe,
-# about 40 s at the 1.6 GB/s of a prime (docs/LAYOUT.md: 125 GiB in 85 s).
-#
-# koishi sets CARD_TURN=900 (the default): one user switches models by the
-# kind of work, and a swap takes up to 100 s, so long turns beat short waits.
+# About these words:
+# - A row says its own value, also where it is the default. A change to a
+#   default then does not change the row.
+# - SERVER_MTP in a row wins over the one in this file. One build for every
+#   row is less to test.
+# - DRAFT=none with DRAFT_TYPE=mtp drafts with the MTP head in the model's own
+#   GGUF. That needs less VRAM than a draft file, and the rest can go to CTX.
+# - DRAFT_N_MAX: test 2 and 3. A model whose check of one more token is slow
+#   can be faster at 2.
+# - NGRAM_N_MIN and NGRAM_N_MAX draft from the context first, and the model's
+#   draft does the rest.
+# - GGML_MOE_AHEAD needs core/0065 to 0102. It is for a MoE model that reads
+#   its experts from the mapped files. Use 0 for the others.
+# - LLAMA_ARG_SHARD adds files to the model. It can hold the head of a split
+#   GGUF, and a smaller draft head for the 32768 most used tokens, which
+#   drafts faster. tools/slot-token-counts.py counts the tokens, and
+#   tools/gguf-add-d2t.py or tools/gguf-d2t-shard.py makes the head
+#   (tools/README.md). The counts come from your own conversations, so do not
+#   publish them.
+# - CTX: use the largest context that keeps some VRAM free when a conversation
+#   fills it. The use still grows a little after the start.
+# - A swap reads the new model's files again when the page cache lost them. For
+#   fast swaps, the files of every model must fit in RAM, beside the copy in
+#   /dev/shm.
 
 # The provider id in a generated client config. It names the machine, not
 # the model: one client can reach two of these. Default: the hostname.
@@ -449,12 +283,12 @@
 # Where a system block goes. Default: beside the rest of run/slots. Every new
 # session reads a block at its start. On a machine with two disks, put it on
 # the faster one.
-# export BLOCK_DIR=/mnt/nvme/qwen-blocks
+# export BLOCK_DIR=/mnt/nvme/blocks
 
 # Disk the conversation copies may take, in GB. One copy per live
 # conversation in RUN/slots, 0.2 to 5.4 GB each at ctx 150000 and up to
 # about 8.5 GB at ctx 262144. When full, the least recently used goes, which
-# costs a full re-read. Default 256. koishi: 144, for 16 full conversations.
+# costs a full re-read. Default 256.
 # Each model spends its own budget, so with two models the disk must hold the
 # sum. The router prints each budget and the sum at start.
 # export PARK_BUDGET_GB=256
@@ -480,8 +314,8 @@
 # from an IP address, localhost and the host name; from any other name, such
 # as a Tailscale or DNS name, the router passes the page's Origin on and the
 # backend refuses the chat ("Cross-origin request not allowed"). Exported,
-# because the router reads it. koishi sets its Tailscale name (22 Dec 2026).
-# export ROUTER_NAMES=koishi.example.ts.net
+# because the router reads it.
+# export ROUTER_NAMES=myhost.example.ts.net
 
 # Shared secret for the router's control endpoints. The router reads it to
 # gate /router/drain, /router/resume and /router/reset-rates, and
