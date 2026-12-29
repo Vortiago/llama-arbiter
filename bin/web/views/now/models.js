@@ -4,6 +4,7 @@ import { pick, tpl } from "../../lib/templates.js";
 import { reconcileList } from "../../lib/render.js";
 import { listen, routerNow } from "../../lib/feed.js";
 import { cardOf } from "../../lib/card.js";
+import { ctxOf } from "../../lib/status.js";
 import { drawAddress } from "../../lib/address.js";
 import { count, secs, span } from "../../lib/units.js";
 import { control } from "../../lib/control.js";
@@ -11,14 +12,15 @@ import { control } from "../../lib/control.js";
 /** @typedef {import("../../lib/card.js").CardModel} Model */
 /** @typedef {import("../../lib/card.js").Reading} Reading */
 
-/** @param {Element} row @param {Model} m @param {Reading} card */
-function fillModel(row, m, card) {
+/** @param {Element} row @param {Model} m @param {Reading} card
+ * @param {Record<string, import("../../lib/status.js").Config>} settings */
+function fillModel(row, m, card, settings) {
   const held = card.hold?.model === m.name ? card.hold : null;
   /** @type {HTMLElement} */ (row).dataset.mode = m.mode;
   pick(row, "state").textContent = m.word;
   pick(row, "queue").textContent = held?.left != null ? `${span(held.left)} left`
     : m.waiting ? `${m.waiting} waiting` : "";
-  pick(row, "ctx").textContent = count(m.ctx);
+  pick(row, "ctx").textContent = count(ctxOf(m.backends, settings));
   pick(row, "swap").textContent = secs(m.usual);
   pick(row, "swapPart").hidden = !card.has;
   pick(row, "hold").hidden = !card.has || Boolean(held);
@@ -45,12 +47,12 @@ function buildModel(m, signal) {
 
 /** @param {HTMLElement} host @param {AbortSignal} signal */
 export function wireModels(host, signal) {
-  listen(["now", "clock"], ({ now }) => {
+  listen(["now", "clock", "settings"], ({ now, settings }) => {
     const card = cardOf(now, routerNow());
     reconcileList(host, card.models, (m) => m.name, (m) => {
       const row = buildModel(m, signal);
-      fillModel(row, m, card);
+      fillModel(row, m, card, settings);
       return row;
-    }, (row, m) => fillModel(row, m, card));
+    }, (row, m) => fillModel(row, m, card, settings));
   }, signal);
 }

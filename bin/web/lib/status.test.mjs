@@ -1,7 +1,7 @@
 // @ts-check
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { modelsOf, startName, stateOf as stateWith, turnsOf, waitingOf as waitingWith } from "./status.js";
+import { ctxOf, modelsOf, startName, stateOf as stateWith, turnsOf, waitingOf as waitingWith } from "./status.js";
 import { cardOf } from "./card.js";
 
 const slot = (over = {}) => ({ id: 0, busy: false, phase: "idle", prompt: 0, done: 0, cached: 0,
@@ -107,4 +107,11 @@ test("one model with no models list and no card", () => {
 
 test("a turn that began from an opening says so, whatever the router calls it", () => {
   assert.deepEqual(["saved prompt", "recalled", "cold"].map(startName), ["opening", "recalled", "cold"]);
+});
+
+test("a model off the card keeps the context its backends last ran with", () => {
+  const be = (/** @type {any} */ over) => ({ name: "gpu_a", n_ctx: 0, ...over });
+  assert.equal(ctxOf([be({})], { gpu_a: { n_ctx: 133120 } }), 133120);
+  assert.equal(ctxOf([be({ n_ctx: 262144 })], { gpu_a: { n_ctx: 133120 } }), 262144);
+  assert.equal(ctxOf([be({})], {}), null);
 });

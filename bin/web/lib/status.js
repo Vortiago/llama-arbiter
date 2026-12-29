@@ -59,8 +59,15 @@ export function modelsOf({ models, backends }) {
   const names = models?.map((m) => m.name) ?? [backends.find((be) => be.model)?.model ?? "model"];
   return names.map((name) => {
     const own = models ? backends.filter((be) => be.model === name) : backends;
-    return { name, backends: own, ctx: Math.max(0, ...own.map((be) => be.n_ctx ?? 0)) || null };
+    return { name, backends: own, ctx: ctxOf(own) };
   });
+}
+
+/** A model's context. A stopped backend says 0, so the settings it last ran
+ * with stand in for it.
+ * @param {Backend[]} backends @param {Record<string, Config>} [settings] @returns {number | null} */
+export function ctxOf(backends, settings = {}) {
+  return Math.max(0, ...backends.map((be) => be.n_ctx || settings[be.name]?.n_ctx || 0)) || null;
 }
 
 /** @typedef {{ key: string, conv: string, model: string | null, writing: boolean, total: number,
