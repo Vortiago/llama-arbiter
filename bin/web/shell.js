@@ -32,7 +32,6 @@ import { loadCSS, every } from "./lib/templates.js";
 import { withTransition } from "./lib/render.js";
 import { wireTheme, wireErrorBar } from "./lib/chrome.js";
 import { wireState } from "./lib/header.js";
-import { readUsual } from "./lib/usual.js";
 
 const stage = /** @type {HTMLElement} */ (document.getElementById("stage"));
 
@@ -178,7 +177,6 @@ function onNavigate(event) {
 wireTheme();
 wireErrorBar();
 wireState();
-readUsual();
 
 // A bookmark from when the shell routed on the hash ("#/<id>") still opens its view.
 if (location.hash.startsWith("#/")) history.replaceState(null, "", viewUrl(location.hash.slice(2)));

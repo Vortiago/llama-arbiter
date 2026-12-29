@@ -2,10 +2,9 @@
 // A request on its way to a model that is not on the card: how long it has
 // waited, then how far the swap is. The model's address lights up with it.
 import { loadParts } from "../../lib/load.js";
-import { every, pick, tpl } from "../../lib/templates.js";
+import { pick, tpl } from "../../lib/templates.js";
 import { addressPath } from "../../lib/address.js";
-import { listen } from "../../lib/feed.js";
-import { routerNow } from "../../lib/usual.js";
+import { listen, routerNow } from "../../lib/feed.js";
 import { cardOf } from "../../lib/card.js";
 import { waitOf } from "./wait.js";
 
@@ -32,8 +31,7 @@ export async function createCardWait({ onChange }, signal) {
     el.hidden = !wait;
     onChange(Boolean(wait));
   }
-  listen(["now"], (said) => { now = said.now; draw(); }, signal);
-  every(() => { if (request) draw(); }, 1000, signal);
+  listen(["now", "clock"], (said) => { now = said.now; draw(); }, signal);
 
   return { el,
     /** @param {string} model */

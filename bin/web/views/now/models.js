@@ -2,12 +2,11 @@
 // The models, and Hold: the card for one of them alone, for a time.
 import { pick, tpl } from "../../lib/templates.js";
 import { reconcileList } from "../../lib/render.js";
-import { listen } from "../../lib/feed.js";
+import { listen, routerNow } from "../../lib/feed.js";
 import { modelsOf } from "../../lib/status.js";
 import { cardOf } from "../../lib/card.js";
 import { drawAddress } from "../../lib/address.js";
 import { count, secs, span } from "../../lib/units.js";
-import { routerNow } from "../../lib/usual.js";
 import { control } from "../../lib/control.js";
 
 /** @typedef {import("../../lib/status.js").Model & { onCard: import("../../lib/card.js").CardModel }} Model */
@@ -47,17 +46,13 @@ function buildModel(m, signal) {
 
 /** @param {HTMLElement} host @param {AbortSignal} signal */
 export function wireModels(host, signal) {
-  /** @type {import("../../lib/status.js").Now | null} */ let last = null;
-  const draw = () => {
-    if (!last) return;
-    const card = cardOf(last, routerNow());
-    const models = modelsOf(last).map((m, i) => ({ ...m, onCard: card.models[i] }));
+  listen(["now", "clock"], ({ now }) => {
+    const card = cardOf(now, routerNow());
+    const models = modelsOf(now).map((m, i) => ({ ...m, onCard: card.models[i] }));
     reconcileList(host, models, (m) => m.name, (m) => {
       const row = buildModel(m, signal);
       fillModel(row, m, card);
       return row;
     }, (row, m) => fillModel(row, m, card));
-  };
-  listen(["now"], ({ now }) => { last = now; draw(); }, signal);
-  return draw;
+  }, signal);
 }

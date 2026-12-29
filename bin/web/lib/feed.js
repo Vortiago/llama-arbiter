@@ -5,16 +5,30 @@
  * machine load does not draw the caches again.
  */
 
+import { moves } from "./moves.js";
+
 /** @typedef {import("./status.js").Said} Said */
 /** @typedef {keyof Said} Part */
 
 const PARTS = /** @type {const} */ (["now", "turns", "machine", "history", "caches", "settings"]);
-const RETRY_MS = 5000;
+const RETRY_MS = 5000, TICK_MS = 1000;
 
 /** @type {Partial<Said>} */ const said = {};
 /** @type {Set<{ parts: Part[], fn: (said: Said) => void }>} */ const listeners = new Set();
 /** @type {Set<Part>} */ const changed = new Set();
 /** @type {EventSource | null} */ let stream = null;
+/** @type {ReturnType<typeof setInterval> | 0} */ let ticker = 0;
+let ahead = 0;           // seconds the router's clock is ahead of this one
+
+/** The router's clock, in unix seconds. */
+export const routerNow = () => Date.now() / 1000 + ahead;
+
+/** The `clock` part comes once a second while something moves, and not otherwise. */
+function pace() {
+  const on = Boolean(said.link && said.now && moves(said.now));
+  if (on && !ticker) ticker = setInterval(() => take("clock", routerNow()), TICK_MS);
+  if (!on && ticker) { clearInterval(ticker); ticker = 0; }
+}
 
 /** @param {{ parts: Part[], fn: (said: Said) => void }} listener */
 function tell({ parts, fn }) {
@@ -28,6 +42,7 @@ function tell({ parts, fn }) {
 function take(part, value) {
   if (part === "link" && said.link === value) return;
   said[part] = value;
+  if (part === "now" || part === "link") pace();
   if (!changed.size) {
     requestAnimationFrame(() => {
       const news = new Set(changed);
@@ -48,6 +63,10 @@ function open() {
     if (es.readyState === EventSource.CLOSED) setTimeout(open, RETRY_MS);
   });
   for (const part of PARTS) es.addEventListener(part, (e) => take(part, JSON.parse(e.data)));
+  es.addEventListener("clock", (e) => {
+    ahead = JSON.parse(e.data).at - Date.now() / 1000;
+    take("clock", routerNow());
+  });
 }
 
 /** Call `fn` when all of `parts` are here, and again when one of them changes.

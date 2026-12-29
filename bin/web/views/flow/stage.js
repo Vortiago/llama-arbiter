@@ -5,7 +5,6 @@ import { reconcileList } from "../../lib/render.js";
 import { shelvesOf } from "../../lib/shelves.js";
 import { waitingOf } from "../../lib/status.js";
 import { count, progress } from "../../lib/units.js";
-import { routerNow } from "../../lib/usual.js";
 import { createGate } from "../../components/gate/gate.js";
 import { gateView } from "../../components/gate/view.js";
 import { createDirector } from "./director.js";
@@ -13,6 +12,7 @@ import { createJourney, goalOf, marksOf } from "./journey.js";
 import { createPainter } from "./paint.js";
 import { createShelf } from "./shelf.js";
 import { stepsOf, wordOf } from "./steps.js";
+import { routerNow } from "../../lib/feed.js";
 
 /** @typedef {import("../../lib/status.js").Said} Said */
 /** @typedef {import("./steps.js").Step} Step */
@@ -118,7 +118,10 @@ export function createStage(place, signal) {
     frame = requestAnimationFrame(run);
   }
   still.addEventListener("change", start, { signal });
-  signal.addEventListener("abort", () => cancelAnimationFrame(frame), { once: true });
+  // The page's size changes with no clock tick.
+  const resized = new ResizeObserver(() => start());
+  resized.observe(el);
+  signal.addEventListener("abort", () => { cancelAnimationFrame(frame); resized.disconnect(); }, { once: true });
 
   return { el, wait,
     /** @param {Said} next */
@@ -129,6 +132,6 @@ export function createStage(place, signal) {
       shelf.update(shelvesOf(next.caches, name).find((s) => s.name === name));
       start();
     },
-    /** What changes with the clock alone: a swap, and the size of the page. */
+    /** What changes with the clock alone: a swap, and a move that plays. */
     tick: start };
 }

@@ -3,10 +3,9 @@
 import { loadParts } from "../../lib/load.js";
 import { mount, pick, tpl } from "../../lib/templates.js";
 import { reconcileList, renderRegion } from "../../lib/render.js";
-import { listen } from "../../lib/feed.js";
+import { listen, routerNow } from "../../lib/feed.js";
 import { modelsOf } from "../../lib/status.js";
 import { cardOf } from "../../lib/card.js";
-import { routerNow } from "../../lib/usual.js";
 import { drawAddress } from "../../lib/address.js";
 import { gib, secs } from "../../lib/units.js";
 import { control } from "../../lib/control.js";

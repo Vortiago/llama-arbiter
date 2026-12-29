@@ -3,9 +3,8 @@
 import { loadParts } from "../../lib/load.js";
 import { mount, pick, tpl } from "../../lib/templates.js";
 import { reconcileList } from "../../lib/render.js";
-import { listen } from "../../lib/feed.js";
+import { listen, routerNow } from "../../lib/feed.js";
 import { cardOf } from "../../lib/card.js";
-import { routerNow } from "../../lib/usual.js";
 import { loadGate } from "../../components/gate/gate.js";
 import { createWaitingList } from "../../components/waiting-list/waiting-list.js";
 import { wireRuns } from "./runs.js";
@@ -16,7 +15,7 @@ export default {
   id: "flow",
   /** @param {HTMLElement} container @param {unknown} _data
    * @param {import("../../shell.js").Helpers} helpers */
-  async mount(container, _data, { every, signal }) {
+  async mount(container, _data, { signal }) {
     const [waiting] = await Promise.all([createWaitingList({ limit: 4 }, signal), loadGate(signal),
       loadParts(import.meta.url, "./flow.html", "./style.css", signal)]);
     const root = /** @type {HTMLElement} */ (tpl("tpl-flow").firstElementChild);
@@ -40,8 +39,8 @@ export default {
       if (waiting.el.parentElement !== all[0].wait) all[0].wait.append(waiting.el);
       for (const stage of all) stage.update(said);
     }, signal);
-    every(() => { for (const { stage } of stages.values()) stage.tick(); }, 1000, signal);
-    wireRuns(root, every, signal);
+    listen(["clock"], () => { for (const { stage } of stages.values()) stage.tick(); }, signal);
+    wireRuns(root, signal);
     mount(container, root);
   },
   unmount() {},

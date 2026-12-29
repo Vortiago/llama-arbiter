@@ -3,10 +3,9 @@
 import { loadParts } from "../../lib/load.js";
 import { pick, tpl } from "../../lib/templates.js";
 import { reconcileList } from "../../lib/render.js";
-import { listen } from "../../lib/feed.js";
+import { listen, routerNow } from "../../lib/feed.js";
 import { cardOf } from "../../lib/card.js";
 import { secs } from "../../lib/units.js";
-import { routerNow } from "../../lib/usual.js";
 
 /** @typedef {import("../../lib/card.js").CardModel} Model */
 

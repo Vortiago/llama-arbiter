@@ -2,10 +2,9 @@
 // The last turns on one time axis: what each waited, read and wrote.
 import { pick, tpl } from "../../lib/templates.js";
 import { reconcileList } from "../../lib/render.js";
-import { listen } from "../../lib/feed.js";
+import { listen, routerNow } from "../../lib/feed.js";
 import { time } from "../../lib/format.js";
 import { count, span } from "../../lib/units.js";
-import { routerNow } from "../../lib/usual.js";
 import { wirePicks } from "../../lib/picks.js";
 import { requestOf, runsOf } from "./runs-model.js";
 
@@ -34,8 +33,8 @@ const maker = (id, fill) => (item) => {
   return el;
 };
 
-/** @param {HTMLElement} root @param {import("../../shell.js").Helpers["every"]} every @param {AbortSignal} signal */
-export function wireRuns(root, every, signal) {
+/** @param {HTMLElement} root @param {AbortSignal} signal */
+export function wireRuns(root, signal) {
   const [lanes, picked, axis, none] = ["lanes", "picked", "axis", "noRuns"].map((s) => pick(root, s));
   /** @type {WeakMap<Element, Run>} */ const runs = new WeakMap();
   /** @type {import("../../lib/status.js").Said | null} */ let last = null;
@@ -83,6 +82,5 @@ export function wireRuns(root, every, signal) {
   }
 
   wirePicks(lanes, tellPicked, signal);
-  listen(["now", "turns"], (said) => { last = said; draw(); }, signal);
-  every(() => { if (last?.now.flow?.live.length) draw(); }, 1000, signal);
+  listen(["now", "turns", "clock"], (said) => { last = said; draw(); }, signal);
 }

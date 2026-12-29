@@ -61,6 +61,6 @@ a change.
 - `lib/chrome.js`: `wireErrorBar` does not send errors to `/api/client-errors`.
   No route here serves that path. The router forwards an unrouted path to a
   backend, instead of answering 404.
-- `shell.js`: it also starts the header's state line (`lib/header.js`) and reads
-  the usual swap times (`lib/usual.js`). It sets the page's title at the first
-  view too. The toolkit's issue numbers are removed.
+- `shell.js`: it also starts the header's state line (`lib/header.js`). It sets
+  the page's title at the first view too. The toolkit's issue numbers are
+  removed.

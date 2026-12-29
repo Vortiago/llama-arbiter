@@ -2,11 +2,10 @@
 // A card for each model: what it did in the range, and what it does now.
 import { pick, tpl } from "../../lib/templates.js";
 import { reconcileList } from "../../lib/render.js";
-import { listen } from "../../lib/feed.js";
+import { listen, routerNow } from "../../lib/feed.js";
 import { drawAddress } from "../../lib/address.js";
 import { relTime } from "../../lib/format.js";
 import { cardOf as readCard } from "../../lib/card.js";
-import { routerNow } from "../../lib/usual.js";
 import { cardOf, fastest, speedOf } from "./stats-model.js";
 
 /** @typedef {import("../../lib/stats.js").Stats} Stats */
