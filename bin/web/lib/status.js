@@ -102,16 +102,16 @@ const WORDS = { swap: "Swapping", write: "Writing", read: "Reading", hold: "Held
 export function stateOf(now, card) {
   const turns = turnsOf(now);
   const writers = turns.filter((t) => t.writing), readers = turns.filter((t) => !t.writing);
-  const own = card.models.find((m) => m.name === card.model)?.backends ?? [];
+  const own = card.models.find((m) => m.name === card.model);
   /** @type {Mode} */
   const mode = card.swap ? "swap"
     : writers.length ? "write"
     : readers.length ? "read"
     : card.hold ? "hold"
-    : own.some((be) => be.up) ? "idle" : "down";
+    : own && own.mode !== "down" ? "idle" : "down";
   return { mode, word: WORDS[mode], model: card.model, turns,
     rate: mode === "write" ? sumRates(writers) : mode === "read" ? sumRates(readers) : null,
-    reason: mode === "down" ? own.find((be) => be.down_reason)?.down_reason ?? null : null };
+    reason: mode === "down" ? own?.backends.find((be) => be.down_reason)?.down_reason ?? null : null };
 }
 
 /** @typedef {{ key: string, what: string, count: number, waited: number, tokens: number | null, why: string }} Waiting */

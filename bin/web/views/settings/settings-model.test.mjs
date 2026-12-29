@@ -41,14 +41,15 @@ test("threads and roles", () => {
 });
 
 test("a backend's state, and what its button does", () => {
-  const row = (over = {}, /** @type {any} */ place = "on") => { const r = backendRow(backend(over), place); return [r.state, r.mode, r.action]; };
+  const at = (/** @type {string} */ place, word = "", mode = "idle") => /** @type {any} */ ({ place, word, mode });
+  const row = (over = {}, /** @type {any} */ m = at("on", "On card", "hold")) => { const r = backendRow(backend(over), m); return [r.state, r.mode, r.action]; };
   assert.deepEqual(row(), ["On card", "write", "drain"]);
   assert.deepEqual(row({ draining: true }), ["Drained", "drain", "resume"]);
   assert.deepEqual(row({ draining: true, active: 1 }), ["Draining", "drain", "resume"]);
-  assert.deepEqual(row({ up: false, model: "b" }, "off"), ["Off", "idle", "drain"]);
-  assert.deepEqual(row({ up: false, model: "b" }, "loading"), ["Loading", "swap", "drain"]);
-  assert.deepEqual(row({ up: false }, "held"), ["Down", "down", "drain"]);
+  assert.deepEqual(row({ up: false, model: "b" }, at("off", "Off", "idle")), ["Off", "idle", "drain"]);
+  assert.deepEqual(row({ up: false, model: "b" }, at("loading", "Loading", "swap")), ["Loading", "swap", "drain"]);
+  assert.deepEqual(row({ up: false }, at("held", "Held", "hold")), ["Down", "down", "drain"]);
   assert.deepEqual(row({ up: false }, null), ["Down", "down", "drain"]);
-  assert.deepEqual(row({ up: false }), ["Down", "down", "drain"]);
+  assert.deepEqual(row({ up: false }, at("on", "Down", "down")), ["Down", "down", "drain"]);
   assert.deepEqual(row({ up: false, draining: true }), ["Drained", "drain", "resume"]);
 });

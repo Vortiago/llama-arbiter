@@ -48,13 +48,13 @@ export function settingsTable(backends, settings) {
 
 /** @typedef {{ state: string, mode: import("../../lib/status.js").Mode, action: "drain" | "resume" }} BackendRow */
 
-/** Down and draining are the backend's own. Otherwise it says where its model is on the card.
- * @param {Backend} be @param {import("../../lib/card.js").Place | null} place null with no card
+/** Draining is the backend's own. A backend that is up is on the card. Otherwise it
+ * says where its model is, and Down when its model should be on the card.
+ * @param {Backend} be @param {import("../../lib/card.js").CardModel | null} m its model
  * @returns {BackendRow} */
-export function backendRow(be, place) {
+export function backendRow(be, m) {
   if (be.draining) return { state: be.active && be.up ? "Draining" : "Drained", mode: "drain", action: "resume" };
   if (be.up) return { state: "On card", mode: "write", action: "drain" };
-  if (place === "loading") return { state: "Loading", mode: "swap", action: "drain" };
-  if (place === "off") return { state: "Off", mode: "idle", action: "drain" };
+  if (m?.place === "loading" || m?.place === "off") return { state: m.word, mode: m.mode, action: "drain" };
   return { state: "Down", mode: "down", action: "drain" };
 }

@@ -102,16 +102,24 @@ test("the card's times", () => {
   assert.deepEqual([reading.has, reading.cardTime, reading.idle, reading.holdSeconds], [true, 900, 60, 1800]);
 });
 
-test("a router with one model and no card: the model is on while a backend answers", () => {
+test("a router with one model and no card: the model is on, and down while no backend answers", () => {
   const solo = now({ models: undefined, card: undefined, backends: [backend({ model: "solo" })] });
   const reading = cardOf(solo, 0);
   assert.deepEqual([reading.has, reading.model, reading.swap, reading.hold, reading.cardTime], [false, "solo", null, null, null]);
   assert.deepEqual(reading.models.map((m) => [m.name, m.place, m.word, m.why]), [["solo", "on", "On", null]]);
   const down = cardOf(now({ models: undefined, card: undefined, backends: [backend({ model: "solo", up: false })] }), 0);
-  assert.deepEqual(down.models.map((m) => [m.place, m.word, m.mode]), [["off", "Off", "idle"]]);
+  assert.deepEqual(down.models.map((m) => [m.place, m.word, m.mode]), [["on", "Down", "down"]]);
 });
 
 test("each model on the card carries its backends and context", () => {
   assert.deepEqual(cardOf(now(), 0).models.map((m) => [m.name, m.backends.map((be) => be.name), m.ctx]),
     [["a", ["gpu_a"], 1000], ["b", ["gpu_b"], 1000], ["c", ["gpu_c"], 1000]]);
+});
+
+test("the model on the card is down while no backend answers; a held one stays held", () => {
+  const away = (/** @type {any} */ over) => cardOf(now({ card: card(over),
+    backends: [backend({ up: false }), backend({ name: "gpu_b", model: "b", up: false })] }), 0).models.map((m) => [m.place, m.word, m.mode]);
+  assert.deepEqual(away({})[0], ["on", "Down", "down"]);
+  assert.deepEqual(away({ held: "a", hold_until: 10 })[0], ["held", "Held", "hold"]);
+  assert.deepEqual(away({})[1], ["off", "Off", "idle"]);
 });

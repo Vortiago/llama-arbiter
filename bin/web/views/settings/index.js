@@ -78,9 +78,9 @@ function routerFacts(now, caches) {
 
 /** @param {HTMLElement} host @param {AbortSignal} signal */
 function wireBackends(host, signal) {
-  /** @param {Element} row @param {{ be: Backend, place: import("../../lib/card.js").Place | null }} item */
-  const fill = (row, { be, place }) => {
-    const { state, mode, action } = backendRow(be, place);
+  /** @param {Element} row @param {{ be: Backend, m: import("../../lib/card.js").CardModel | null }} item */
+  const fill = (row, { be, m }) => {
+    const { state, mode, action } = backendRow(be, m);
     const button = /** @type {HTMLButtonElement} */ (pick(row, "action"));
     /** @type {HTMLElement} */ (row).dataset.mode = mode;
     pick(row, "state").textContent = mode === "down" && be.down_reason ? `${state}: ${be.down_reason}` : state;
@@ -90,8 +90,8 @@ function wireBackends(host, signal) {
   };
   listen(["now"], ({ now }) => {
     const card = cardOf(now, routerNow());
-    const placeOf = (/** @type {Backend} */ be) => (card.has ? card.models.find((m) => m.name === be.model)?.place ?? null : null);
-    reconcileList(host, now.backends.map((be) => ({ be, place: placeOf(be) })), ({ be }) => be.name, (item) => {
+    const modelOf = (/** @type {Backend} */ be) => card.models.find((m) => m.name === be.model) ?? null;
+    reconcileList(host, now.backends.map((be) => ({ be, m: modelOf(be) })), ({ be }) => be.name, (item) => {
       const row = clone("tpl-settings-backend");
       const button = /** @type {HTMLButtonElement} */ (pick(row, "action"));
       pick(row, "name").textContent = item.be.name;

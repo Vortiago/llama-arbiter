@@ -14,9 +14,8 @@ import { control } from "../../lib/control.js";
 /** @param {Element} row @param {Model} m @param {Reading} card */
 function fillModel(row, m, card) {
   const held = card.hold?.model === m.name ? card.hold : null;
-  const down = m.place === "on" && !m.backends.some((be) => be.up);
-  /** @type {HTMLElement} */ (row).dataset.mode = down ? "down" : m.mode;
-  pick(row, "state").textContent = down ? "Down" : m.word;
+  /** @type {HTMLElement} */ (row).dataset.mode = m.mode;
+  pick(row, "state").textContent = m.word;
   pick(row, "queue").textContent = held?.left != null ? `${span(held.left)} left`
     : m.waiting ? `${m.waiting} waiting` : "";
   pick(row, "ctx").textContent = count(m.ctx);

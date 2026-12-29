@@ -27,16 +27,19 @@ const MODES = { on: "hold", loading: "swap", held: "hold", off: "idle" };
 
 const clamp = (/** @type {number} */ x) => Math.min(1, Math.max(0, x));
 
+/** A model on the card with no backend up is down. `on` is the word for a model on the card.
+ * @param {import("./status.js").Model} m @param {Place} place @param {string} on
+ * @returns {{ word: string, mode: Mode }} */
+const looksOf = (m, place, on) => place === "on" && !m.backends.some((be) => be.up) ? { word: "Down", mode: "down" }
+  : { word: place === "on" ? on : WORDS[place], mode: MODES[place] };
+
 /** @param {Now} now @param {number} at the router's clock, in unix seconds @returns {Reading} */
 export function cardOf(now, at) {
   const { card } = now, models = modelsOf(now);
   if (!card) {
-    const all = models.map((m) => {
-      const on = m.backends.some((be) => be.up);
-      return { ...m, place: /** @type {Place} */ (on ? "on" : "off"), word: on ? "On" : "Off",
-        mode: /** @type {Mode} */ (on ? "hold" : "idle"), why: null, waiting: 0, waited: 0, usual: null };
-    });
-    return { has: false, model: (all.find((m) => m.place === "on") ?? all[0]).name, models: all,
+    const all = models.map((m) => ({ ...m, place: /** @type {Place} */ ("on"), ...looksOf(m, "on", "On"),
+      why: null, waiting: 0, waited: 0, usual: null }));
+    return { has: false, model: all[0].name, models: all,
       swap: null, hold: null, cardTime: null, idle: null, holdSeconds: null };
   }
   const usual = (/** @type {string} */ name) => card.usual_swap?.[name] ?? null;
@@ -50,7 +53,7 @@ export function cardOf(now, at) {
     : card.held && card.held !== name ? "card held" : "card busy";
   const all = models.map((m) => {
     const { name } = m, place = placeOf(name);
-    return { ...m, place, word: WORDS[place], mode: MODES[place], why: whyOf(name, place),
+    return { ...m, place, ...looksOf(m, place, WORDS.on), why: whyOf(name, place),
       waiting: card.waiting[name] ?? 0, waited: card.oldest_wait[name] ?? 0, usual: usual(name) };
   });
   return { has: true, model: card.swap_to ?? card.loaded, models: all,
