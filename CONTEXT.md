@@ -120,8 +120,8 @@ _Avoid_: turn, shift, window
 
 **Card hold**:
 A time when only one model may use the card. The other models wait. It ends at
-its time or when it is released. Always written in full.
-_Avoid_: hold, reservation, reserve, lock
+its time or when it is released. Short form, where the card is clear: **hold**.
+_Avoid_: reservation, reserve, lock
 
 ## What is kept
 
