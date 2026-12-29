@@ -201,13 +201,12 @@ class EndToEnd(unittest.TestCase):
         """Put the real Handler in front of this pool. Returns its base url.
 
         `control_key` is the shared secret the control endpoints need; the
-        default None leaves them refused, which is what production does
-        without ROUTER_CONTROL_KEY."""
-        server = router.Server(("127.0.0.1", 0), router.Handler)
-        # The Handler reads the pool off its own server, so two servers in one
-        # process cannot take each other's.
-        server.pool = pool
-        server.control_key = control_key
+        default None leaves them open, which is what production does
+        without ROUTER_CONTROL_KEY. The port settings are the pool's."""
+        server = router.Server(("127.0.0.1", 0), router.Handler,
+                               models=router.Models.of(pool),
+                               port=router.PortSettings.of(pool.tuning),
+                               control_key=control_key)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         self.servers.append((server, thread))
@@ -588,7 +587,7 @@ class ShutdownRoundTrip(EndToEnd):
         pool = self.pool(self.spec)
         pool.adopt()
         for server, _ in self.servers:
-            server.pool = pool
+            server.models = router.Models.of(pool)
         return pool
 
     def test_the_copies_survive_and_the_pin_map_names_them(self):
@@ -2109,7 +2108,8 @@ class AClientThatStopsReadingIsGone(EndToEnd):
     def test_a_keep_alive_nobody_reads_ends_the_read(self):
         """The backend is still reading the prompt, so the keep-alive is the
         only writer. The anthropic ping is the longer one."""
-        self.only.tuning = replace(self.only.tuning, ping_every=0.001)
+        server = self.servers[-1][0]
+        server.port = replace(server.port, ping_every=0.001)
         self.gpu.hold()
         self.ask("/v1/messages")
         self.assertTrue(wait_for(lambda: self.busy() == 1),
@@ -2197,7 +2197,8 @@ class ABackendThatFailsMidReplyIsNamed(EndToEnd):
             quiet.wait(PATIENCE * 2)
 
         self.gpu.says = says
-        self.only.tuning = replace(self.only.tuning, forward_timeout=0.5)
+        server = self.servers[-1][0]
+        server.port = replace(server.port, forward_timeout=0.5)
         self.check("timed out")
 
     def test_one_that_resets_the_connection(self):

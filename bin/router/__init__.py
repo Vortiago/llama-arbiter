@@ -79,6 +79,7 @@ from .transport import Gone, Overloaded, Rejected, http_post, http_post_watched,
 from .web.config import CONFIG_FILES, client_config, default_provider, host_only
 from .web.handler import (DROP_HEADERS, INFERENCE, MIME, PASSED, WEB, Handler,
                           on_the_page, own_names, passed_paths)
+from .web.port import PortSettings
 from .web.server import Server, Stamped
 from .models import Models, asked_model, build_models, store_for
 from .pool.turn import model_fields
@@ -87,7 +88,7 @@ __all__ = ["ANTHROPIC_PING", "AnthropicSplice", "Ask", "CONFIG_FILES",
     "CacheWatch", "DEFAULT_BACKENDS", "DROP_HEADERS", "EventLog", "Flow",
     "GPU_CMD", "Gone", "HEADER_B64", "Handler", "History", "IGNORED_KEYS",
     "INFERENCE", "MIME", "Machine", "OaiUsageSplice", "PASSED", "PING",
-    "Overloaded", "Pool", "RATE_FLOOR", "Refused", "Rejected", "SHELF_MARKS", "SYSTEMONE",
+    "Overloaded", "Pool", "PortSettings", "RATE_FLOOR", "Refused", "Rejected", "SHELF_MARKS", "SYSTEMONE",
     "SYSTEMONE_LETTERS", "SYSTEMONE_RUBRIC", "SYSTEMONE_UP", "SYSTEM_ROLES",
     "Server", "Stamped", "Store", "Tuning", "Turn", "VISION", "WEB",
     "accepted_positions", "adopt_files", "answers", "anthropic", "by_place",

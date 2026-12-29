@@ -65,9 +65,8 @@ class TwoModels(EndToEnd):
                 raise RuntimeError(f"{new} did not start")
 
         self.models.card = Card(list(self.models.pools), "alpha", swap, idle=0)
-        server = router.Server(("127.0.0.1", 0), router.Handler)
-        server.pool = self.models.default_pool
-        server.models = self.models
+        server = router.Server(("127.0.0.1", 0), router.Handler,
+                               models=self.models)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         self.servers.append((server, thread))
@@ -338,7 +337,7 @@ class AStreamThatDidNotWaitSaysNothingOfIt(unittest.TestCase):
         handler.streaming = True
         handler.wait = router.Wait()
         handler._forward = lambda *args, **kwargs: None
-        handler.relay({"name": "b0"}, {}, "c1")
+        handler.relay(None, {"name": "b0"}, {}, "c1")
         self.assertEqual(handler.wfile.getvalue(), b"")
 
 
@@ -349,8 +348,8 @@ class AStreamWaitingForItsModelIsKeptAlive(TwoModels):
 
     def setUp(self):
         super().setUp()
-        pool = self.models.default_pool
-        pool.tuning = replace(pool.tuning, ping_every=0.2)
+        server = self.servers[-1][0]
+        server.port = replace(server.port, ping_every=0.2)
         self.models.card.hold("alpha", 60)       # beta waits until the release
         self.addCleanup(self.models.card.release)
 

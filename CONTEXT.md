@@ -131,3 +131,12 @@ Where it lives is the store's business. The default model's store is the run's
 slot and block directories. Every other model's store is a folder of its name
 in each.
 _Avoid_: disk, filesystem, storage, or slot directory, as a name for the store
+
+## The port
+
+**Port settings**:
+The limits of the public port: the largest body, how long a body may take
+to arrive, the bodies read at once, the keep-alive interval and the longest
+a backend may take to answer. One set for every model. A turn's calls to a
+backend go through its own pool's link.
+_Avoid_: server config, global tuning

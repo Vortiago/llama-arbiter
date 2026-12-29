@@ -19,8 +19,8 @@ whole turn run with no socket.
     alive()                False once the client has gone
     open(opening)          start the stream, with its protocol's opening event
     settle()               stop the keep-alive. Twice is safe
-    relay(be, fields, conv, body, prefilled, begun)
-                           ask this backend for the reply and send it to the
+    relay(pool, be, fields, conv, body, prefilled, begun)
+                           ask this backend of this pool for the reply and send it to the
                            client, with what the read pass prefilled reported
                            as a cache write. `body` is the bytes the client
                            sent, or None when `fields` is not what they say.
@@ -391,7 +391,7 @@ class Turn:
                                  slot if serving is be else None,
                                  client, start, timing)
             else:
-                client.relay(serving, fields, conv, body,
+                client.relay(pool, serving, fields, conv, body,
                              timing.get("prompt_n"),
                              begun if one_call else None)
         except Gone as gone:

@@ -162,10 +162,9 @@ class LiveRouter(LiveCase):
         return made
 
     def serve(self, pool):
-        server = router.Server(("127.0.0.1", 0), router.Handler)
-        # The Handler reads the pool off its own server, so two servers in one
-        # process cannot take each other's.
-        server.pool = pool
+        server = router.Server(("127.0.0.1", 0), router.Handler,
+                               models=router.Models.of(pool),
+                               port=router.PortSettings.of(pool.tuning))
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         self.http.append((server, thread))

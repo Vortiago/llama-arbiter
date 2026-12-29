@@ -6,7 +6,7 @@ import urllib.parse
 from pathlib import Path
 from ..identity import client_facts, client_kind, session_key, short_key
 from ..card import SwapFailed
-from ..models import Models
+from ..models import Unanswered
 from ..pool.turn import Ask, Wait
 from ..protocol.body import fields_of, request_shape
 from ..protocol.splice import (AnthropicSplice, OaiUsageSplice, read_oai,
@@ -229,10 +229,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return
                 if self.command != "POST":
                     return self._error(405, "post to reset the rates")
-                for pool in self._models().pools.values():
-                    pool.watch.rates.reset(True)
                 return self._send(200, json.dumps(
-                    {"rates_since": self._models().default_pool.watch.rates.since}).encode())
+                    {"rates_since": self._models().reset_rates()}).encode())
             if rest.startswith("config/"):
                 return self._config(rest[len("config/"):])
             return self._static(rest or "index.html")
@@ -260,9 +258,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         return self._send(200, json.dumps({"runs": runs}).encode())
 
     def _models(self):
-        """The models behind this port. A server given only `pool` serves
-        that pool as its one model."""
-        return self.server.models or Models.of(self.server.pool)
+        """The models behind this port."""
+        return self.server.models
 
     def _control(self):
         """The shared secret that guards the endpoints which change the pool.
@@ -343,14 +340,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         host = host_only(self.headers.get("Host"))
         if not host or kind not in CONFIG_FILES:
             return self._error(404, "no such config")
-        # The default model: a client that names it reaches it, and a name
-        # no model serves goes there too.
-        pool = self._models().default_pool
-        with pool.cv:
-            up = [be for be in pool.backends if be["up"]]
-            model = pool.model or next((be["model"] for be in up if be["model"]),
-                                       "qwen")
-            n_ctx = min([be["n_ctx"] for be in up if be["n_ctx"]], default=150000)
+        model, n_ctx = self._models().client_model()
         config = client_config(kind, host, model, n_ctx,
                                self.server.provider)
         if config is None:
@@ -462,37 +452,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def _pool_props(self, path):
         """Answer /props for the default model's pool and /slots for every
-        backend. One backend's answer makes the router look like a one-slot
-        server."""
+        backend. Each Models answer is None when no backend is up."""
         models = self._models()
-        everyone = models.backends() if path == "/slots" else models.default_pool.backends
-        live = [be for be in everyone if be["up"]]
-        if not live:
+        try:
+            said = models.slots() if path == "/slots" else models.props()
+        except Unanswered as err:
+            return self._error(502, f"{err} did not answer /props")
+        if said is None:
             return self._error(503, "no backend is up")
-
-        link = self.server.pool.link
-        if path == "/slots":
-            slots = []
-            for be in live:
-                part = link.slots(be, timeout=5)
-                # Each row as well as the list: a proxy in front of a backend
-                # answers 200 with whatever it likes, and assigning into a row
-                # that is not an object raised out of do_GET with no status
-                # line sent, so the client saw a reset rather than an answer.
-                for slot in part if isinstance(part, list) else ():
-                    if isinstance(slot, dict):
-                        slot["backend"] = be["name"]
-                        slots.append(slot)
-            return self._send(200, json.dumps(slots).encode())
-
-        props = link.props(live[0], timeout=5)
-        # Not `is None`: a proxy in front of a backend answers 200 with a list,
-        # and subscripting that raised out of do_GET with no status line sent,
-        # so the client saw a reset instead of this 502.
-        if not isinstance(props, dict):
-            return self._error(502, f"{live[0]['name']} did not answer /props")
-        props["total_slots"] = sum(be["slots"] for be in live)
-        return self._send(200, json.dumps(props).encode())
+        return self._send(200, json.dumps(said).encode())
 
     def _read_body(self, length):
         """Read one request body against a wall clock. read1 returns what has
@@ -500,7 +468,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         the whole body: a client that trickles a byte at a time is answered
         408 instead of holding a thread. A body short of its count is a 400.
         Returns None, having answered, in either case."""
-        deadline = time.monotonic() + self.server.pool.tuning.body_timeout
+        deadline = time.monotonic() + self.server.port.body_timeout
         chunks, left = [], length
         while left:
             try:
@@ -532,10 +500,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._error(400, "Content-Length is negative")
         # Checked before the body is read, or a header alone could ask
         # this process for arbitrary memory.
-        if length > self.server.pool.tuning.max_body:
+        if length > self.server.port.max_body:
             self.close_connection = True
             return self._error(413, f"body of {length} bytes; this router "
-                                    f"reads at most {self.server.pool.tuning.max_body}")
+                                    f"reads at most {self.server.port.max_body}")
         # Nothing here decodes chunked. Read as an empty body, the unread
         # chunks become the next request line on this connection.
         if "chunked" in (self.headers.get("Transfer-Encoding") or "").lower():
@@ -546,7 +514,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         # being read at once, or a hundred slow clients each pin max_body.
         # Held across the read and given back in the finally, whatever way
         # _read_body returns.
-        total = self.server.pool.tuning.body_total
+        total = self.server.port.body_total
         with self.server.body_lock:
             over = self.server.body_held + length > total
             if not over:
@@ -580,7 +548,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self._error(404, f"this router does not serve {path}")
             models = self._models()
             if models.named and path in MODEL_LISTS:
-                return self._send(200, json.dumps(self._model_list(models)).encode())
+                return self._send(200, json.dumps(models.model_list()).encode())
             # The tokenizer paths differ between models, so a body that
             # names a model reaches one of its backends.
             pool = models.select_for(Ask(path, body))
@@ -589,7 +557,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self._error(503, "no backend is up"
                                    + (f" for model {pool.model}" if pool.model else ""))
             try:
-                return self._forward(be, None, None, body)
+                return self._forward(pool, be, None, None, body)
             finally:
                 self.settle()
 
@@ -614,27 +582,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 Ask(path, body, session_key(self.headers), plan, sent), self)
         except SwapFailed as err:
             self.fail(503, str(err))         # in the stream, if one is open
-
-    def _model_list(self, models):
-        """/v1/models for every model the table names, the default first.
-        Each entry is what one of its backends says of itself. A model with
-        no backend up is listed with the standard fields alone: the status
-        page says that it is down."""
-        listed = []
-        for model, pool in models.pools.items():
-            up = next((be for be in pool.backends if be["up"]), None)
-            said = pool.link.models(up, timeout=5) if up else None
-            entry = next((dict(item) for item in (said or {}).get("data") or ()
-                          if isinstance(item, dict)), None)
-            entry = entry or {"object": "model", "created": 0,
-                              "owned_by": "llama-arbiter"}
-            entry["id"] = model
-            if models.card:
-                # As llama-server's own router mode says it.
-                entry["status"] = {"value": "loaded" if model == models.card.loaded
-                                   else "unloaded"}
-            listed.append(entry)
-        return {"object": "list", "data": listed}
 
     # -- the client a turn answers. See pool/turn.py for what each one owes.
 
@@ -699,14 +646,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.line.close()
             self.line = None
 
-    def relay(self, be, fields, conv, body=None, prefilled=None, begun=None):
+    def relay(self, pool, be, fields, conv, body=None, prefilled=None, begun=None):
         waited = self.wait.fields()
         if not self.streaming:
             self._attend()
         elif waited["wait_ms"]:
             # The headers went out before the wait ended.
             self._chunk(wait_comment(waited))
-        self._forward(be, fields, conv, body, prefilled, begun)
+        self._forward(pool, be, fields, conv, body, prefilled, begun)
 
     def fail(self, code, message):
         """Say the turn cannot be served. Once a stream has begun there is no
@@ -744,7 +691,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         the client leaves. `beat` is the keep-alive that fills a stream while
         it is quiet."""
         stop = threading.Event()
-        every = self.server.pool.tuning.ping_every
+        every = self.server.port.ping_every
         began = self.wrote = time.monotonic()
 
         def run():
@@ -797,7 +744,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         except Exception:
             pass                               # the client left
 
-    def _send_whole_reply(self, be, conv, upstream, prefilled):
+    def _send_whole_reply(self, pool, be, conv, upstream, prefilled):
         """Send a whole reply, with what the read pass prefilled taken out of
         its cache hits (as_cache_write). The usage changes its length, so it
         is read whole first: a reply that is not streamed is short."""
@@ -821,21 +768,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.wfile.write(body)
         if oai:
             if usage:
-                self._note_oai_usage(be, conv, usage)
+                self._note_oai_usage(pool, be, conv, usage)
             return
         try:
             usage = json.loads(body).get("usage")
         except (ValueError, AttributeError):
             return                             # not a reply: nothing to log
         if isinstance(usage, dict):
-            self._note_usage(be, conv, usage)
+            self._note_usage(pool, be, conv, usage)
 
-    def _note_usage(self, be, conv, usage):
+    def _note_usage(self, pool, be, conv, usage):
         """Log the anthropic usage the client was told, under short names."""
         names = {"input_tokens": "input", "output_tokens": "output",
                  "cache_read_input_tokens": "cache_read",
                  "cache_creation_input_tokens": "cache_write"}
-        self.server.pool.events.write(
+        pool.events.write(
             "usage", backend=be["name"],
             conv=short_key(conv) if conv else None,
             path=self.path.split("?")[0],
@@ -843,11 +790,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                if isinstance(usage.get(full), int)})
         self.usage = usage
 
-    def _note_oai_usage(self, be, conv, usage):
+    def _note_oai_usage(self, pool, be, conv, usage):
         """Log the openai usage the client was told."""
         details = usage.get("prompt_tokens_details")
         details = details if isinstance(details, dict) else {}
-        self.server.pool.events.write(
+        pool.events.write(
             "usage", backend=be["name"],
             conv=short_key(conv) if conv else None,
             path=self.path.split("?")[0],
@@ -855,7 +802,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             output=usage.get("completion_tokens"),
             cached=details.get("cached_tokens"))
 
-    def _forward(self, be, fields, conv, body, prefilled=None, begun=None):
+    def _forward(self, pool, be, fields, conv, body, prefilled=None, begun=None):
         """Send the backend's answer on to the client. `prefilled` is what a
         read pass wrote, which the reply does not report as a cache hit.
         `fields` is the request a turn parsed, and `body` the bytes that say
@@ -898,9 +845,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if body is None:
             body = json.dumps(fields).encode()
         try:
-            upstream = self.server.pool.link.open(
+            upstream = pool.link.open(
                 be, target, body or None, headers, self.command,
-                self.server.pool.tuning.forward_timeout, connected)
+                self.server.port.forward_timeout, connected)
         except Exception as e:
             if self.gone:
                 raise left() from e
@@ -925,7 +872,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if (not opened and path in INFERENCE
                 and (upstream.headers.get("Content-Type")
                      or "").startswith("application/json")):
-            return self._send_whole_reply(be, conv, upstream, prefilled)
+            return self._send_whole_reply(pool, be, conv, upstream, prefilled)
 
         with upstream:
             # With `opened` the headers went out long ago.
@@ -980,9 +927,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     self.timings = splice.timings or None
                     self.reply_facts = splice.facts()
                 if splice and splice.reported:
-                    self._note_usage(be, conv, splice.reported)
+                    self._note_usage(pool, be, conv, splice.reported)
                 if oai_tee and oai_tee.usage:
-                    self._note_oai_usage(be, conv, oai_tee.usage)
+                    self._note_oai_usage(pool, be, conv, oai_tee.usage)
                 self.settle()
                 if not length:
                     self.wfile.write(b"0\r\n\r\n")

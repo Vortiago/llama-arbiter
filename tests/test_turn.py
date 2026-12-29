@@ -69,7 +69,7 @@ class FakeClient:
     def settle(self):
         self.did.append("settle")
 
-    def relay(self, be, fields, conv, body=None, prefilled=None, begun=None):
+    def relay(self, pool, be, fields, conv, body=None, prefilled=None, begun=None):
         self.relayed.append((be["name"], conv))
         self.did.append("relay")
         # the body the backend was asked with
