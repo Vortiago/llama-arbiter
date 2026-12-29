@@ -5,7 +5,7 @@ source "$(dirname "$0")/common.sh"
 
 # Never copy the experts to the card. A batch of 32 tokens or more ran its
 # experts there, which uploads nearly all 120 GB of them for each ubatch. On
-# koishi's PCIe gen3 x8 the upload set the pace: 120-token prompts read at
+# the test machine's PCIe gen3 x8 the upload set the pace: 120-token prompts read at
 # 9.8 tok/s and 2000-token ones at 30, against 68 and 112 with the experts on
 # the CPU and the rest on the card. A generate step is 4 tokens and never
 # uploaded. A card on a faster link may want this back at 32.
@@ -31,7 +31,7 @@ ARGS=(
                        # Attention and KV on the card, experts in RAM. VRAM is
                        # the limit, not RAM. Raise it for a smaller card.
   --backend-sampling   # Sample on the card: +2 to +5% generate at temperature
-                       # 1.0 on koishi, the same acceptance. llama.cpp turns it
+                       # 1.0 on the test machine, the same acceptance. llama.cpp turns it
                        # off for a request with a grammar, and the grammar
                        # readout of /v1/systemone came back the same.
   --ctx-size "${CTX:-150000}"

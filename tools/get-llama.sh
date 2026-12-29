@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Fetch llama.cpp, apply the server patches in patches/, the core CPU speed
 # patches in patches/cpu/core/ and every optional set in patches/cpu/optional/,
-# and build llama-server. koishi builds it this way too.
+# and build llama-server.
 #
 #   tools/get-llama.sh                 clone, patch, build
 #   CPU_OPTIONAL="I1 Q1" tools/...     only the optional CPU sets I1 and Q1

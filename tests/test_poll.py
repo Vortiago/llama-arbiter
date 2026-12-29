@@ -68,7 +68,7 @@ class HowFastABackendReads(unittest.TestCase):
         self.assertIsNone(router.read_rate({}))
 
     def test_nothing_from_a_few_short_prompts(self):
-        """Per-request overhead dominates a short prompt. koishi's gpu read
+        """Per-request overhead dominates a short prompt. The test machine's gpu read
         46 tokens of smoke tests in 1.5 s, 30 tokens/s, and ranked below the
         cpus (35) it reads three times as fast as; never chosen, it never
         read enough to be measured again."""

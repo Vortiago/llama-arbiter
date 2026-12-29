@@ -32,8 +32,8 @@ import time
 import urllib.request
 from pathlib import Path
 
-BENCH = Path(os.environ.get("BENCH_DIR", "/home/atle/llama-arbiter-bench"))
-MODELS = Path("/home/atle/local_llm/models")
+BENCH = Path(os.environ.get("BENCH_DIR", Path.home() / "llama-arbiter-bench"))
+MODELS = Path.home() / "local_llm/models"
 MODEL = MODELS / "unsloth/Qwen3.8-Flash-Next-GGUF/Q8_0/Qwen3.8-Flash-Next-Q8_0-00001-of-00006.gguf"
 DRAFT = MODELS / "ggml-org/Qwen3.8-Flash-Next-GGUF/mtp-Qwen3.8-Flash-Next-Q8_0.gguf"
 TSV = BENCH / "perf-results.tsv"

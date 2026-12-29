@@ -501,7 +501,7 @@ class Prime(unittest.TestCase):
     """prime reads the weights before the server maps them. A model that
     LLAMA_NUMA_MIRROR mirrors has a copy per node, and each node maps its
     own. Unread, the copy came from disk a page at a time while the model
-    generated: Qwen3.8 at 3 tok/s after a swap (koishi, 11 Dec 2026)."""
+    generated: Qwen3.8 at 3 tok/s after a swap (the test machine, 11 Dec 2026)."""
 
     def test_the_mirror_copy_is_read_on_its_own_node(self):
         with tempfile.TemporaryDirectory() as tmp:

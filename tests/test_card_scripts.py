@@ -573,7 +573,7 @@ class Swap(unittest.TestCase):
     def test_a_swap_primes_the_new_model(self):
         # PRIME=0 left the weights the page cache lost on disk, and the
         # model read them a page at a time while it generated: 3 tok/s on
-        # koishi after a swap (11 Dec 2026).
+        # the test machine after a swap (11 Dec 2026).
         root = Path(tempfile.mkdtemp(prefix="swap-"))
         self.addCleanup(subprocess.run, ["rm", "-rf", str(root)])
         (root / "bin").mkdir()

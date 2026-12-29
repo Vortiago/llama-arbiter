@@ -7,7 +7,7 @@ Run it under `numactl --membind=<node>`, as prime does. It maps each file and
 reads in every page that is not cached: those come from disk onto the node.
 Then it moves every cached page that is on another node. A read alone never
 moves a page, so a copy read while its node was full kept part of its pages
-on the other node: Qwen4 generated 12% slower for it (koishi, 11 Dec 2026).
+on the other node: Qwen4 generated 12% slower for it (the test machine, 11 Dec 2026).
 
 A page another process maps stays where it is: start the server after this.
 """

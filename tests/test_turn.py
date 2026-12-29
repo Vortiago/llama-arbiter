@@ -727,7 +727,7 @@ class ACacheIsWrittenToDiskOnce(unittest.TestCase):
 class ASlotHoldsOneConversation(unittest.TestCase):
     """A turn that takes a slot overwrites what was in it. A pin that still
     claimed the slot was saved again before every later turn on that
-    backend, with another conversation's cache in it: on koishi, 3861
+    backend, with another conversation's cache in it: on the test machine, 3861
     copies of 229 conversations in one day, 3.3 TB written."""
 
     def resident(self, pool):
