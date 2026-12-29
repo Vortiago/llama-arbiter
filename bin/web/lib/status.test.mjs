@@ -1,7 +1,8 @@
 // @ts-check
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { modelState, modelsOf, startName, stateOf, swapOf, turnsOf, waitingOf } from "./status.js";
+import { ctxOf, modelsOf, startName, stateOf as stateWith, turnsOf, waitingOf as waitingWith } from "./status.js";
+import { cardOf } from "./card.js";
 
 const slot = (over = {}) => ({ id: 0, busy: false, phase: "idle", prompt: 0, done: 0, cached: 0,
   decoded: 0, whole: null, limit: null, pp_rate: null, tg_rate: null, ...over });
@@ -9,11 +10,13 @@ const backend = (over = {}) => ({ name: "gpu_a", url: "", model: "a", slots: 1, 
   up: true, served: 0, active: 0, draining: false, down_reason: null, prefill: true, generate: true,
   node: 0, stats: { accept: 54.1 }, slots_detail: [slot()], ...over });
 const card = (over = {}) => ({ models: ["a", "b"], loaded: "a", swap_to: null, held: null,
-  swap_since: null, hold_until: null, running: 0, turn: 900, idle: 60, next: null, closes_in: null,
+  swap_since: null, hold_since: null, hold_until: null, hold_seconds: 1800, usual_swap: {}, running: 0, card_time: 900, idle: 60, next: null, closes_in: null,
   waiting: { a: 0, b: 0 }, oldest_wait: { a: 0, b: 0 }, ...over });
-const now = (over = {}) => ({ backends: [backend(), backend({ name: "gpu_b", model: "b", up: false })],
+const now = (over = {}) => /** @type {any} */ ({ backends: [backend(), backend({ name: "gpu_b", model: "b", up: false })],
   models: [{ name: "a", default: true, backends: ["gpu_a"], up: true }, { name: "b", default: false, backends: ["gpu_b"], up: false }],
   card: card(), flow: { live: [], log: [] }, waiting_detail: [], ...over });
+const stateOf = (/** @type {any} */ n) => stateWith(n, cardOf(n, 0));
+const waitingOf = (/** @type {any} */ n) => waitingWith(n, cardOf(n, 0));
 const writing = slot({ busy: true, phase: "generating", whole: 200, cached: 190, done: 10, decoded: 50, limit: 8192, tg_rate: 27, pp_rate: 300 });
 const reading = slot({ busy: true, phase: "reading", whole: 200, cached: 100, done: 40, prompt: 60, pp_rate: 300, tg_rate: 27 });
 
@@ -47,9 +50,9 @@ test("a swap comes before everything, and names the model that comes", () => {
   assert.deepEqual([s.mode, s.model], ["swap", "b"]);
 });
 
-test("a reserved card with its backend away is reserved, not down", () => {
+test("a held card with its backend away is held, not down", () => {
   const s = stateOf(now({ card: card({ held: "a" }), backends: [backend({ up: false, slots_detail: [reading] })] }));
-  assert.equal(s.mode, "reserve");
+  assert.deepEqual([s.mode, s.word], ["hold", "Held"]);
 });
 
 test("down: the card's model does not answer, and the reason is given", () => {
@@ -91,43 +94,24 @@ test("waiting for the model that is being loaded says so", () => {
   assert.equal(row.why, "loading");
 });
 
-test("how far a swap is, against its usual time", () => {
-  const c = card({ swap_to: "b", swap_since: 1000 });
-  assert.deepEqual(swapOf(c, 100, 1057), { sofar: 57, usual: 100, share: 0.57 });
-  assert.equal(swapOf(c, 100, 1300)?.share, 1);
-  assert.deepEqual(swapOf(c, null, 1057), { sofar: 57, usual: null, share: 0 });
-  assert.equal(swapOf(card(), 100, 1057), null);
-});
-
-test("a clock a little behind the router's does not count below zero", () => {
-  assert.equal(swapOf(card({ swap_to: "b", swap_since: 1000 }), 100, 998)?.sofar, 0);
+test("waiting while another model holds the card says so", () => {
+  const [row] = waitingOf(now({ card: card({ held: "a", waiting: { a: 0, b: 1 }, oldest_wait: { a: 0, b: 5 } }) }));
+  assert.equal(row.why, "card held");
 });
 
 test("one model with no models list and no card", () => {
   const n = now({ models: undefined, card: undefined, backends: [backend({ model: "solo" }), backend({ name: "cpu", model: "solo", up: false })] });
-  assert.deepEqual(modelsOf(n).map((m) => [m.name, m.backends.length, m.on]), [["solo", 2, true]]);
+  assert.deepEqual(modelsOf(n).map((m) => [m.name, m.backends.length, "on" in m]), [["solo", 2, false]]);
   assert.equal(stateOf(n).mode, "idle");
-});
-
-test("which model is on the card", () => {
-  assert.deepEqual(modelsOf(now()).map((m) => [m.name, m.on, m.coming, m.reserved]), [["a", true, false, false], ["b", false, false, false]]);
-  const swap = modelsOf(now({ card: card({ swap_to: "b", held: "b" }) }));
-  assert.deepEqual(swap.map((m) => [m.on, m.coming, m.reserved]), [[false, false, false], [false, true, true]]);
 });
 
 test("a turn that began from an opening says so, whatever the router calls it", () => {
   assert.deepEqual(["saved prompt", "recalled", "cold"].map(startName), ["opening", "recalled", "cold"]);
 });
 
-test("what a model does with the card, in a word", () => {
-  const states = (/** @type {any} */ over, /** @type {any} */ backends = undefined) => {
-    const at = now({ card: card(over), ...(backends && { backends }) });
-    return modelsOf(at).map((m) => modelState(m, at));
-  };
-  assert.deepEqual(states({}), [{ word: "On card", mode: "reserve" }, { word: "Off", mode: "idle" }]);
-  assert.deepEqual(states({ swap_to: "b" }), [{ word: "Off", mode: "idle" }, { word: "Loading", mode: "reserve" }]);
-  assert.deepEqual(states({ held: "a" })[0], { word: "Reserved", mode: "reserve" });
-  assert.deepEqual(states({}, [backend({ up: false })])[0], { word: "Down", mode: "down" });
-  const alone = now({ card: null });
-  assert.deepEqual(modelState(modelsOf(alone)[0], alone), { word: "On", mode: "reserve" });
+test("a model off the card keeps the context its backends last ran with", () => {
+  const be = (/** @type {any} */ over) => ({ name: "gpu_a", n_ctx: 0, ...over });
+  assert.equal(ctxOf([be({})], { gpu_a: { n_ctx: 133120 } }), 133120);
+  assert.equal(ctxOf([be({ n_ctx: 262144 })], { gpu_a: { n_ctx: 133120 } }), 262144);
+  assert.equal(ctxOf([be({})], {}), null);
 });

@@ -37,7 +37,7 @@ export function ringAngle(glyphs, locked) {
 
 /** Chevrons lit, and glyphs the ring has turned to. The seventh chevron locks
  * when the model is on the card, whatever the clock says.
- * @param {import("../../lib/status.js").Swap | null} swap */
+ * @param {import("../../lib/card.js").Swap | null} swap */
 export function dial(swap) {
   if (!swap) return { lit: 7, turned: 7 };
   const lit = Math.min(6, Math.floor(swap.share * 7));

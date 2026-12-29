@@ -4,7 +4,7 @@
  * not a backend: so one instance that reads and writes is one gate, and a
  * router with separate readers needs no other rule. No DOM.
  */
-import { modelsOf, startName, turnsOf } from "../../lib/status.js";
+import { startName, turnsOf } from "../../lib/status.js";
 
 /** @typedef {import("../../lib/status.js").Said} Said */
 /** @typedef {import("../../lib/status.js").Now} Now */
@@ -26,11 +26,12 @@ function placeOf(key) {
 
 /** The slots that have a gate. `kept` are the keys shown until now: a slot that
  * went quiet keeps its gate, or its last reply would go with the turn.
- * @param {Now} now @param {string[]} kept @returns {(Place & { key: string, model: string })[]} */
-export function placesOf(now, kept) {
-  const models = modelsOf(now), coming = models.find((m) => m.coming);
-  const running = coming ? [] : turnsOf(now).map((t) => t.key);
-  const own = coming ?? models.find((m) => m.name === now.card?.loaded) ?? models.find((m) => m.on) ?? models[0];
+ * @param {Now} now @param {import("../../lib/card.js").Reading} card @param {string[]} kept
+ * @returns {(Place & { key: string, model: string })[]} */
+export function placesOf(now, card, kept) {
+  const { models } = card;
+  const running = card.swap ? [] : turnsOf(now).map((t) => t.key);
+  const own = models.find((m) => m.name === card.model) ?? models[0];
   const names = own.backends.map((be) => be.name);
   const idle = kept.find((key) => names.includes(placeOf(key).backend)) ?? `${names[0]}:0`;
   return (running.length ? running : [idle]).map((key) => ({ key, ...placeOf(key),

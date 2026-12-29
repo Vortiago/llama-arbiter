@@ -9,7 +9,7 @@ import { createRain } from "./rain.js";
 
 /** `move` is a turn whose cache goes to or from the disk.
  * @typedef {Omit<import("../../lib/status.js").State, "mode"> & { mode: import("../../lib/status.js").State["mode"] | "move" }} State */
-/** @typedef {import("../../lib/status.js").Swap} Swap */
+/** @typedef {import("../../lib/card.js").Swap} Swap */
 
 /** Slower than this and the ring looks stuck; the usual swap turns it seven times. */
 const SLOWEST_SPIN = 6;

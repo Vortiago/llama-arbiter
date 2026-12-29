@@ -3,8 +3,9 @@
 import { loadParts } from "../../lib/load.js";
 import { pick, tpl } from "../../lib/templates.js";
 import { reconcileList } from "../../lib/render.js";
-import { listen } from "../../lib/feed.js";
+import { listen, routerNow } from "../../lib/feed.js";
 import { waitingOf } from "../../lib/status.js";
+import { cardOf } from "../../lib/card.js";
 import { count, span } from "../../lib/units.js";
 import { shownOf } from "./shown.js";
 
@@ -32,7 +33,7 @@ export async function createWaitingList({ limit = null }, signal) {
   const el = /** @type {HTMLElement} */ (tpl("tpl-waiting-list").firstElementChild);
   const [rows, more, total] = ["rows", "more", "total"].map((s) => pick(el, s));
   listen(["now"], ({ now }) => {
-    const shown = shownOf(waitingOf(now), limit);
+    const shown = shownOf(waitingOf(now, cardOf(now, routerNow())), limit);
     reconcileList(rows, shown.rows, (w) => w.key, build, fill);
     total.textContent = shown.total ? count(shown.total) : "";
     more.textContent = `${count(shown.more)} more`;

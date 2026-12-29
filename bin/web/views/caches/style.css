@@ -1,8 +1,8 @@
 @layer components;
 @scope (.caches) {
   .axis { font-size: 13px; }
-  .strip { display: flex; height: 44px; background: var(--well); }
-  .strip button { flex: none; width: var(--size); height: 44px; min-width: 3px; padding: 0; border: 0; border-inline-end: 2px solid var(--panel); background: color-mix(in oklch, var(--prompt), var(--well) var(--faded)); }
+  .strip { display: flex; height: 44px; overflow: hidden; background: var(--well); }
+  .strip button { flex: 0 1 var(--size); min-width: 0; height: 44px; padding: 0; border: 0; box-shadow: inset -2px 0 var(--panel); background: color-mix(in oklch, var(--prompt), var(--well) var(--faded)); }
   .strip button[aria-current="true"] { background: var(--gate); }
   .strip button:focus-visible { outline-offset: -2px; }
 

@@ -16,7 +16,7 @@ wrote none. Each read goes on from where the last one stopped, so a call
 reads only what was appended.
 """
 
-import bisect, json, re, threading, time
+import bisect, json, re, statistics, threading, time
 from pathlib import Path
 
 # range -> (bucket seconds, buckets)
@@ -40,6 +40,9 @@ KIND = re.compile(r'"event":\s*"(sample|request|swap)"')
 # What the view shows of a swap.
 SWAP_FIELDS = ("from", "to", "ok", "seconds", "waiters", "oldest_wait", "error")
 
+# The usual swap time looks this many days back. KEEP holds them all.
+USUAL_DAYS = 30
+
 
 def add(rows, row):
     """Keep `rows` in time order: append, or insert by time the rare row
@@ -48,6 +51,16 @@ def add(rows, row):
         bisect.insort(rows, row, key=lambda r: r[0])
     else:
         rows.append(row)
+
+
+def usual_swap(swaps, now, days=USUAL_DAYS):
+    """{model: the median seconds of the swaps to it that worked}, over the
+    last `days`. `swaps` is [(ts, {field: value})] in time order."""
+    seconds = {}
+    for _, row in swaps[bisect.bisect_left(swaps, (now - days * 86400,)):]:
+        if row.get("ok") and row.get("to") and row.get("seconds") is not None:
+            seconds.setdefault(row["to"], []).append(row["seconds"])
+    return {model: round(statistics.median(v), 1) for model, v in seconds.items()}
 
 
 def percentiles(values):
@@ -139,6 +152,13 @@ class ModelStats:
         """The list a row of `model` goes in. A model no longer served is
         dropped."""
         return rows.get(model or self.default, [])
+
+    def usual_swap(self, now=None):
+        """The usual swap time of each model (usual_swap), read from the log."""
+        now = time.time() if now is None else now
+        with self.lock:
+            self._read(now)
+            return usual_swap(self.swaps, now)
 
     # ------------------------------------------------------------ summary
     def summary(self, range_name, now=None):

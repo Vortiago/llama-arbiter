@@ -12,16 +12,20 @@
  *              busy: number, up: boolean, served: number, active: number, draining: boolean,
  *              down_reason: string | null, prefill: boolean | string[], generate: boolean | string[],
  *              node: number | null, stats?: { accept?: number }, slots_detail?: Slot[] }} Backend */
-/** @typedef {{ models: string[], loaded: string, swap_to: string | null, held: string | null,
- *              swap_since: number | null, hold_until: number | null, running: number,
- *              turn: number, idle: number, next: string | null, closes_in: number | null,
+/** Times are unix seconds on the router's clock. `hold_seconds` is the default card hold
+ * length. `usual_swap` is the median swap to each model, in seconds.
+ * @typedef {{ models: string[], loaded: string, swap_to: string | null, held: string | null,
+ *              swap_since: number | null, hold_since: number | null, hold_until: number | null,
+ *              hold_seconds: number, usual_swap: Record<string, number>, running: number,
+ *              card_time: number, idle: number, next: string | null, closes_in: number | null,
  *              waiting: Record<string, number>, oldest_wait: Record<string, number> }} Card */
 /** @typedef {{ conv: string, since: number, waited: number, tokens: number, waiting_on: string,
  *              backend: string | null }} Waiter */
 /** @typedef {{ conv: string, stage: string, backend: string | null, slot: number | null }} FlowRow */
 /** @typedef {FlowRow & { at: number }} FlowEvent */
 /** @typedef {{ backends: Backend[], models?: { name: string, default: boolean }[], card?: Card,
- *              flow?: { live: FlowRow[], log: FlowEvent[] }, waiting_detail?: Waiter[] }} Now */
+ *              flow?: { live: FlowRow[], log: FlowEvent[] }, waiting?: number,
+ *              waiting_detail?: Waiter[] }} Now */
 /** @typedef {{ conv: string, at: number, started: string, took: number, waited: number,
  *              read: number | null, reused: number | null, gen_n?: number, tg?: number,
  *              backend: string, serving?: string, slot?: number, model?: string }} Request */
@@ -41,35 +45,29 @@
 /** @typedef {Kept & { models?: Kept[] }} Caches */
 /** @typedef {{ build?: string, system_info?: string, n_ctx?: number, n_batch?: number,
  *              n_ubatch?: number, n_slots?: number }} Config */
-/** `link` is the page's own: whether the stream is open.
- * @typedef {{ link: boolean, now: Now, turns: { recent_requests?: Request[], recent_files?: FileMove[] }, machine: Machine,
+/** `link` and `clock` are the page's own: whether the stream is open, and a
+ * redraw for the clock alone. Listeners read the time from `routerNow()` (lib/feed.js).
+ * @typedef {{ link: boolean, clock: number, now: Now, turns: { recent_requests?: Request[], recent_files?: FileMove[] }, machine: Machine,
  *             history: History, caches: Caches, settings: Record<string, Config> }} Said */
 
-/** @typedef {{ name: string, backends: Backend[], ctx: number | null, on: boolean,
- *              coming: boolean, reserved: boolean, waiting: number }} Model */
+/** @typedef {{ name: string, backends: Backend[], ctx: number | null }} Model */
 
-/** The models, and which one has the card. A router with one model lists none:
- * then the backends are its own, and it is always on.
+/** The models and their backends. A router with one model lists none: then the
+ * backends are its own. Where each model is on the card is lib/card.js's.
  * @param {Now} now @returns {Model[]} */
-export function modelsOf({ models, backends, card }) {
+export function modelsOf({ models, backends }) {
   const names = models?.map((m) => m.name) ?? [backends.find((be) => be.model)?.model ?? "model"];
   return names.map((name) => {
     const own = models ? backends.filter((be) => be.model === name) : backends;
-    return { name, backends: own,
-      ctx: Math.max(0, ...own.map((be) => be.n_ctx ?? 0)) || null,
-      on: card ? card.loaded === name && !card.swap_to : own.some((be) => be.up),
-      coming: card?.swap_to === name,
-      reserved: card?.held === name,
-      waiting: card?.waiting[name] ?? 0 };
+    return { name, backends: own, ctx: ctxOf(own) };
   });
 }
 
-/** What a model does with the card, and the mode that gives the word its colour.
- * @param {Model} m @param {Now} now */
-export function modelState(m, now) {
-  const down = m.on && !m.reserved && !m.backends.some((be) => be.up);
-  const word = m.coming ? "Loading" : m.reserved ? "Reserved" : !m.on ? "Off" : down ? "Down" : now.card ? "On card" : "On";
-  return { word, mode: down ? "down" : m.on || m.coming ? "reserve" : "idle" };
+/** A model's context. A stopped backend says 0, so the settings it last ran
+ * with stand in for it.
+ * @param {Backend[]} backends @param {Record<string, Config>} [settings] @returns {number | null} */
+export function ctxOf(backends, settings = {}) {
+  return Math.max(0, ...backends.map((be) => be.n_ctx || settings[be.name]?.n_ctx || 0)) || null;
 }
 
 /** @typedef {{ key: string, conv: string, model: string | null, writing: boolean, total: number,
@@ -99,30 +97,28 @@ function sumRates(turns) {
   return known.length ? known.reduce((a, b) => a + b, 0) : null;
 }
 
-/** @typedef {"swap" | "write" | "read" | "reserve" | "down" | "idle"} Mode */
+/** @typedef {"swap" | "write" | "read" | "hold" | "drain" | "down" | "idle"} Mode */
 /** @typedef {{ mode: Mode, word: string, model: string, rate: number | null,
  *              reason: string | null, turns: Turn[] }} State */
 
-const WORDS = { swap: "Swapping", write: "Writing", read: "Reading", reserve: "Reserved", down: "Down", idle: "Idle" };
+const WORDS = { swap: "Swapping", write: "Writing", read: "Reading", hold: "Held", down: "Down", idle: "Idle" };
 
-/** What the card does now, in one word. A reserved card is not down while its
+/** What the card does now, in one word. A held card is not down while its
  * backends are away: a benchmark stops and starts them.
- * @param {Now} now @returns {State} */
-export function stateOf(now) {
-  const { card } = now;
-  const models = modelsOf(now), turns = turnsOf(now);
+ * @param {Now} now @param {import("./card.js").Reading} card @returns {State} */
+export function stateOf(now, card) {
+  const turns = turnsOf(now);
   const writers = turns.filter((t) => t.writing), readers = turns.filter((t) => !t.writing);
-  const model = card ? models.find((m) => m.name === (card.swap_to ?? card.loaded)) : models.find((m) => m.on);
-  const own = (model ?? models[0]).backends;
+  const own = card.models.find((m) => m.name === card.model);
   /** @type {Mode} */
-  const mode = card?.swap_to ? "swap"
+  const mode = card.swap ? "swap"
     : writers.length ? "write"
     : readers.length ? "read"
-    : card?.held ? "reserve"
-    : own.some((be) => be.up) ? "idle" : "down";
-  return { mode, word: WORDS[mode], model: (model ?? models[0]).name, turns,
+    : card.hold ? "hold"
+    : own && own.mode !== "down" ? "idle" : "down";
+  return { mode, word: WORDS[mode], model: card.model, turns,
     rate: mode === "write" ? sumRates(writers) : mode === "read" ? sumRates(readers) : null,
-    reason: mode === "down" ? own.find((be) => be.down_reason)?.down_reason ?? null : null };
+    reason: mode === "down" ? own?.backends.find((be) => be.down_reason)?.down_reason ?? null : null };
 }
 
 /** @typedef {{ key: string, what: string, count: number, waited: number, tokens: number | null, why: string }} Waiting */
@@ -131,25 +127,13 @@ export function stateOf(now) {
 const WHY = { turn: "previous turn", big: "too large", pinned: "slot busy", prefill: "slot busy" };
 
 /** The turns with no slot yet, then the models with turns that wait for the card.
- * @param {Now} now @returns {Waiting[]} */
-export function waitingOf({ waiting_detail = [], card }) {
+ * @param {Now} now @param {import("./card.js").Reading} card @returns {Waiting[]} */
+export function waitingOf({ waiting_detail = [] }, card) {
   const turns = waiting_detail.map((w) => ({ key: `${w.conv} ${w.since}`, what: w.conv, count: 1,
     waited: w.waited, tokens: w.tokens, why: WHY[w.waiting_on] ?? w.waiting_on }));
-  const models = (card?.models ?? []).filter((m) => card?.waiting[m]).map((m) => ({ key: m, what: m,
-    count: card?.waiting[m] ?? 0, waited: card?.oldest_wait[m] ?? 0, tokens: null,
-    why: card?.swap_to === m ? "loading" : "card busy" }));
+  const models = card.models.filter((m) => m.waiting).map((m) => ({ key: m.name, what: m.name,
+    count: m.waiting, waited: m.waited, tokens: null, why: m.why ?? "" }));
   return [...turns, ...models];
-}
-
-/** @typedef {{ sofar: number, usual: number | null, share: number }} Swap */
-
-/** How far the swap is, against the time one to that model usually takes.
- * @param {Card | undefined} card @param {number | null} usual seconds
- * @param {number} at the router's clock, in unix seconds @returns {Swap | null} */
-export function swapOf(card, usual, at) {
-  if (!card?.swap_to) return null;
-  const sofar = Math.max(0, at - (card.swap_since ?? at));
-  return { sofar, usual, share: usual ? Math.min(1, sofar / usual) : 0 };
 }
 
 /** How a turn started. The router and its event log call an opening a saved prompt.

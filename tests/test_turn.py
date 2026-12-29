@@ -378,7 +378,7 @@ class ATurnHoistsALateSystemMessage(unittest.TestCase):
 
 
 class ACardInUse:
-    """A card another model's turn holds, so each turn has to wait for it."""
+    """A card another model holds, so each turn has to wait for it."""
 
     def enter(self, want=None, alive=None, wait=True, key=None):
         return want if wait else None

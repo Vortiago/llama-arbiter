@@ -3,8 +3,9 @@
 import { loadParts } from "../../lib/load.js";
 import { mount, pick, tpl } from "../../lib/templates.js";
 import { reconcileList, renderRegion } from "../../lib/render.js";
-import { listen } from "../../lib/feed.js";
+import { listen, routerNow } from "../../lib/feed.js";
 import { modelsOf } from "../../lib/status.js";
+import { cardOf } from "../../lib/card.js";
 import { drawAddress } from "../../lib/address.js";
 import { gib, secs } from "../../lib/units.js";
 import { control } from "../../lib/control.js";
@@ -64,21 +65,22 @@ function drawFacts(host, facts, klass) {
 }
 
 /** @param {Said["now"]} now @param {Said["caches"]} caches @returns {[string, string][]} */
-function routerFacts({ models, card }, caches) {
+function routerFacts(now, caches) {
+  const { models, card } = now;
   const each = models && models.length > 1 ? " per model" : "";
   const disk = (caches.models ?? [caches])[0]?.disk;
   return [
     ...(models ? [/** @type {[string, string]} */ (["Default model", models.find((m) => m.default)?.name ?? "–"])] : []),
-    ...(card ? /** @type {[string, string][]} */ ([["Card turn", secs(card.turn)], ["Card idle", secs(card.idle)], ["Reserve", "30 min"]]) : []),
+    ...(card ? /** @type {[string, string][]} */ ([["Card time", secs(card.card_time)], ["Card idle", secs(card.idle)], ["Hold", secs(card.hold_seconds)]]) : []),
     ...(disk ? /** @type {[string, string][]} */ ([["Copies", gib(disk.copies.budget, 0) + each], ["Openings", gib(disk.openings.budget, 0) + each]]) : []),
   ];
 }
 
 /** @param {HTMLElement} host @param {AbortSignal} signal */
 function wireBackends(host, signal) {
-  /** @param {Element} row @param {{ be: Backend, card: import("../../lib/status.js").Card | undefined }} item */
-  const fill = (row, { be, card }) => {
-    const { state, mode, action } = backendRow(be, card);
+  /** @param {Element} row @param {{ be: Backend, m: import("../../lib/card.js").CardModel | null }} item */
+  const fill = (row, { be, m }) => {
+    const { state, mode, action } = backendRow(be, m);
     const button = /** @type {HTMLButtonElement} */ (pick(row, "action"));
     /** @type {HTMLElement} */ (row).dataset.mode = mode;
     pick(row, "state").textContent = mode === "down" && be.down_reason ? `${state}: ${be.down_reason}` : state;
@@ -87,7 +89,9 @@ function wireBackends(host, signal) {
     button.ariaLabel = `${action} ${be.name}`;
   };
   listen(["now"], ({ now }) => {
-    reconcileList(host, now.backends.map((be) => ({ be, card: now.card })), ({ be }) => be.name, (item) => {
+    const card = cardOf(now, routerNow());
+    const modelOf = (/** @type {Backend} */ be) => card.models.find((m) => m.name === be.model) ?? null;
+    reconcileList(host, now.backends.map((be) => ({ be, m: modelOf(be) })), ({ be }) => be.name, (item) => {
       const row = clone("tpl-settings-backend");
       const button = /** @type {HTMLButtonElement} */ (pick(row, "action"));
       pick(row, "name").textContent = item.be.name;

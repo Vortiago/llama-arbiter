@@ -8,7 +8,7 @@
  *              card_s: number, gen_tps: Spread, pre_tps: Spread, clients: Record<string, number>, starts?: Record<string, number> }} Totals */
 /** `last_used` is a unix time in the last month.
  * @typedef {{ name: string, last_used: number | null, buckets: Buckets, totals: Totals }} ModelStats */
-/** @typedef {import("./usual.js").SwapRow} SwapRow */
+/** @typedef {{ from: string, to: string, ok: boolean, seconds: number, ts: number, error: string | null }} SwapRow */
 /** @typedef {{ range: string, step: number, start: number, end: number, now: number,
  *              models: ModelStats[], swaps: SwapRow[] }} Stats */
 

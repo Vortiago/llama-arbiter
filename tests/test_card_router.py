@@ -216,6 +216,12 @@ class CardInFrontOfTwoModels(TwoModels):
         self.assertEqual(client.failed[0][0], 503)
         self.assertEqual(seen, {"alive": client.alive, "key": "c1"})
 
+    def test_a_hold_without_seconds_lasts_the_cards_hold_seconds(self):
+        self.models.card.hold_seconds = 45.0
+        code, answer = self.post("/router/hold/beta")
+        self.assertEqual((code, answer["seconds"]), (200, 45.0))
+        self.post("/router/release")
+
     def test_a_hold_time_that_is_no_positive_finite_number_is_400(self):
         for seconds in ("0", "-5", "inf", "nan"):
             self.assertEqual(self.post(f"/router/hold/beta?seconds={seconds}")[0], 400,
@@ -268,9 +274,19 @@ class CardWiring(TwoModels):
         self.cmd.chmod(0o755)
         self.env = {"CARD_TURNS": "1", "SWAP_CMD": str(self.cmd), "RUN": str(self.root)}
 
-    def card(self, **env):
+    def card(self, stats=None, **env):
         import router.__main__ as main
-        return main.card_for(self.models, dict(self.env, **env), Recorder())
+        return main.card_for(self.models, dict(self.env, **env), Recorder(), stats)
+
+    def test_the_usual_swaps_come_from_the_stats(self):
+        class Stats:
+            def usual_swap(self):
+                return {"beta": 21.5}
+        card = self.card(Stats())
+        self.assertTrue(wait_for(lambda: card.status()["usual_swap"] == {"beta": 21.5}))
+
+    def test_without_stats_there_are_no_usual_swaps(self):
+        self.assertEqual(self.card().status()["usual_swap"], {})
 
     def test_without_card_turns_there_is_no_card(self):
         self.assertIsNone(self.card(CARD_TURNS="0"))
@@ -278,9 +294,12 @@ class CardWiring(TwoModels):
     def test_the_default_model_is_loaded_first(self):
         self.assertEqual(self.card().loaded, "alpha")
 
-    def test_card_turn_sets_the_turn_and_defaults_to_15_minutes(self):
-        self.assertEqual(self.card().turn, 900.0)
-        self.assertEqual(self.card(CARD_TURN="1200").turn, 1200.0)
+    def test_card_time_sets_the_card_time_and_defaults_to_15_minutes(self):
+        self.assertEqual(self.card().card_time, 900.0)
+        self.assertEqual(self.card(CARD_TIME="1200").card_time, 1200.0)
+
+    def test_the_old_name_card_turn_is_not_read(self):
+        self.assertEqual(self.card(CARD_TURN="1200").card_time, 900.0)
 
     def test_card_idle_sets_the_grace_and_defaults_to_a_minute(self):
         self.assertEqual(self.card().idle, 60.0)
@@ -343,8 +362,8 @@ class AStreamThatDidNotWaitSaysNothingOfIt(unittest.TestCase):
 
 
 class AStreamWaitingForItsModelIsKeptAlive(TwoModels):
-    """A request for the model off the card waits for its turn: up to a
-    whole turn (CARD_TURN, 900 s) plus the swap. A client drops a quiet
+    """A request for the model off the card waits for it: up to a whole
+    card time (CARD_TIME, 900 s) plus the swap. A client drops a quiet
     stream, so the stream opens and pings before that wait, not after it."""
 
     def setUp(self):

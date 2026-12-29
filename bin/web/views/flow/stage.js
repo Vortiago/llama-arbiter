@@ -5,7 +5,6 @@ import { reconcileList } from "../../lib/render.js";
 import { shelvesOf } from "../../lib/shelves.js";
 import { waitingOf } from "../../lib/status.js";
 import { count, progress } from "../../lib/units.js";
-import { routerNow } from "../../lib/usual.js";
 import { createGate } from "../../components/gate/gate.js";
 import { gateView } from "../../components/gate/view.js";
 import { createDirector } from "./director.js";
@@ -13,6 +12,7 @@ import { createJourney, goalOf, marksOf } from "./journey.js";
 import { createPainter } from "./paint.js";
 import { createShelf } from "./shelf.js";
 import { stepsOf, wordOf } from "./steps.js";
+import { routerNow } from "../../lib/feed.js";
 
 /** @typedef {import("../../lib/status.js").Said} Said */
 /** @typedef {import("./steps.js").Step} Step */
@@ -66,14 +66,14 @@ export function createStage(place, signal) {
 
   /** @returns {Scene & { view: import("../../components/gate/view.js").View }} */
   function look() {
-    const now = /** @type {Said} */ (said), view = gateView(now.now, now.link), scene = direct(now, routerNow());
+    const now = /** @type {Said} */ (said), at = routerNow(), view = gateView(now.now, now.link, at), scene = direct(now, at);
     return view.swap || !now.link ? { shown: null, move: null, joined: false, view } : { ...scene, view };
   }
 
   /** @param {ReturnType<typeof look>} scene @param {number} each */
   function tell(scene, each) {
     const { shown, move, view } = scene, { swap, state } = view;
-    const rows = stepsOf({ shown, move, swap, waiting: waitingOf(/** @type {Said} */ (said).now) });
+    const rows = stepsOf({ shown, move, swap, waiting: waitingOf(/** @type {Said} */ (said).now, view.card) });
     const doing = shown && shown.phase !== "done" ? shown.phase : null;
     const mode = move ? "move" : doing ?? (state.mode === "read" || state.mode === "write" ? "idle" : state.mode);
     el.dataset.mode = mode;
@@ -118,7 +118,10 @@ export function createStage(place, signal) {
     frame = requestAnimationFrame(run);
   }
   still.addEventListener("change", start, { signal });
-  signal.addEventListener("abort", () => cancelAnimationFrame(frame), { once: true });
+  // The page's size changes with no clock tick.
+  const resized = new ResizeObserver(() => start());
+  resized.observe(el);
+  signal.addEventListener("abort", () => { cancelAnimationFrame(frame); resized.disconnect(); }, { once: true });
 
   return { el, wait,
     /** @param {Said} next */
@@ -129,6 +132,6 @@ export function createStage(place, signal) {
       shelf.update(shelvesOf(next.caches, name).find((s) => s.name === name));
       start();
     },
-    /** What changes with the clock alone: a swap, and the size of the page. */
+    /** What changes with the clock alone: a swap, and a move that plays. */
     tick: start };
 }

@@ -2,6 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { setLocale } from "../../lib/format.js";
+import { count } from "../../lib/units.js";
 import { backendRow, rolesOf, settingsTable, threadsOf } from "./settings-model.js";
 
 setLocale("en");
@@ -27,6 +28,12 @@ test("each model has its own context, so none of them is odd", () => {
   assert.deepEqual(ctx?.cells.map((c) => c.odd), [false, false, false]);
 });
 
+test("a backend off the card keeps the context it last ran with", () => {
+  const ctx = settingsTable([backend({ up: false, n_ctx: 0 })], { gpu_a: config({ n_ctx: 133120 }) })
+    .find((r) => r.name === "Context");
+  assert.equal(ctx?.cells[0].says, count(133120));
+});
+
 test("a backend that never answered has dashes", () => {
   const batch = settingsTable([backend()], {}).find((r) => r.name === "Batch");
   assert.deepEqual(batch?.cells, [{ says: "–", odd: false }]);
@@ -41,12 +48,15 @@ test("threads and roles", () => {
 });
 
 test("a backend's state, and what its button does", () => {
-  const card = { loaded: "a", swap_to: null };
-  const row = (over = {}, c = card) => { const r = backendRow(backend(over), /** @type {any} */ (c)); return [r.state, r.mode, r.action]; };
-  assert.deepEqual(row(), ["Serving", "write", "drain"]);
-  assert.deepEqual(row({ draining: true }), ["Drained", "reserve", "resume"]);
-  assert.deepEqual(row({ draining: true, active: 1 }), ["Draining", "reserve", "resume"]);
-  assert.deepEqual(row({ up: false, model: "b" }), ["Off", "idle", "drain"]);
-  assert.deepEqual(row({ up: false }), ["Down", "down", "drain"]);
-  assert.deepEqual(row({ up: false, draining: true }), ["Drained", "reserve", "resume"]);
+  const at = (/** @type {string} */ place, word = "", mode = "idle") => /** @type {any} */ ({ place, word, mode });
+  const row = (over = {}, /** @type {any} */ m = at("on", "On card", "hold")) => { const r = backendRow(backend(over), m); return [r.state, r.mode, r.action]; };
+  assert.deepEqual(row(), ["On card", "write", "drain"]);
+  assert.deepEqual(row({ draining: true }), ["Drained", "drain", "resume"]);
+  assert.deepEqual(row({ draining: true, active: 1 }), ["Draining", "drain", "resume"]);
+  assert.deepEqual(row({ up: false, model: "b" }, at("off", "Off", "idle")), ["Off", "idle", "drain"]);
+  assert.deepEqual(row({ up: false, model: "b" }, at("loading", "Loading", "swap")), ["Loading", "swap", "drain"]);
+  assert.deepEqual(row({ up: false }, at("held", "Held", "hold")), ["Down", "down", "drain"]);
+  assert.deepEqual(row({ up: false }, null), ["Down", "down", "drain"]);
+  assert.deepEqual(row({ up: false }, at("on", "Down", "down")), ["Down", "down", "drain"]);
+  assert.deepEqual(row({ up: false, draining: true }), ["Drained", "drain", "resume"]);
 });

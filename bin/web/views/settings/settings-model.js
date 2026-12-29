@@ -1,9 +1,9 @@
 // @ts-check
 // The settings each backend runs with, side by side. No DOM.
 import { count } from "../../lib/units.js";
+import { ctxOf } from "../../lib/status.js";
 
 /** @typedef {import("../../lib/status.js").Backend} Backend */
-/** @typedef {import("../../lib/status.js").Card} Card */
 /** @typedef {import("../../lib/status.js").Config} Config */
 /** @typedef {{ name: string, cells: { says: string, odd: boolean }[] }} Row */
 
@@ -29,7 +29,7 @@ export function settingsTable(backends, settings) {
   /** @type {[string, boolean, (be: Backend) => string][]} */
   const rows = [
     ["Backend", false, (be) => be.name],
-    ["Context", false, (be) => count(be.n_ctx || null)],
+    ["Context", false, (be) => count(ctxOf([be], settings))],
     ["Batch", true, (be) => count(of(be).n_batch)],
     ["Ubatch", true, (be) => count(of(be).n_ubatch)],
     ["Threads", true, (be) => count(threadsOf(of(be)))],
@@ -49,11 +49,13 @@ export function settingsTable(backends, settings) {
 
 /** @typedef {{ state: string, mode: import("../../lib/status.js").Mode, action: "drain" | "resume" }} BackendRow */
 
-/** @param {Backend} be @param {Card | undefined} card @returns {BackendRow} */
-export function backendRow(be, card) {
-  if (be.draining) return { state: be.active && be.up ? "Draining" : "Drained", mode: "reserve", action: "resume" };
-  if (be.up) return { state: "Serving", mode: "write", action: "drain" };
-  if (card?.swap_to && card.swap_to === be.model) return { state: "Loading", mode: "swap", action: "drain" };
-  if (card && card.loaded !== be.model) return { state: "Off", mode: "idle", action: "drain" };
+/** Draining is the backend's own. A backend that is up is on the card. Otherwise it
+ * says where its model is, and Down when its model should be on the card.
+ * @param {Backend} be @param {import("../../lib/card.js").CardModel | null} m its model
+ * @returns {BackendRow} */
+export function backendRow(be, m) {
+  if (be.draining) return { state: be.active && be.up ? "Draining" : "Drained", mode: "drain", action: "resume" };
+  if (be.up) return { state: "On card", mode: "write", action: "drain" };
+  if (m?.place === "loading" || m?.place === "off") return { state: m.word, mode: m.mode, action: "drain" };
   return { state: "Down", mode: "down", action: "drain" };
 }
