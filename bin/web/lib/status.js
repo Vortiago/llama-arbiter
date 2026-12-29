@@ -12,16 +12,20 @@
  *              busy: number, up: boolean, served: number, active: number, draining: boolean,
  *              down_reason: string | null, prefill: boolean | string[], generate: boolean | string[],
  *              node: number | null, stats?: { accept?: number }, slots_detail?: Slot[] }} Backend */
-/** @typedef {{ models: string[], loaded: string, swap_to: string | null, held: string | null,
- *              swap_since: number | null, hold_until: number | null, running: number,
- *              turn: number, idle: number, next: string | null, closes_in: number | null,
+/** Times are unix seconds on the router's clock. `hold_seconds` is the default card hold
+ * length. `usual_swap` is the median swap to each model, in seconds.
+ * @typedef {{ models: string[], loaded: string, swap_to: string | null, held: string | null,
+ *              swap_since: number | null, hold_since: number | null, hold_until: number | null,
+ *              hold_seconds: number, usual_swap: Record<string, number>, running: number,
+ *              card_time: number, idle: number, next: string | null, closes_in: number | null,
  *              waiting: Record<string, number>, oldest_wait: Record<string, number> }} Card */
 /** @typedef {{ conv: string, since: number, waited: number, tokens: number, waiting_on: string,
  *              backend: string | null }} Waiter */
 /** @typedef {{ conv: string, stage: string, backend: string | null, slot: number | null }} FlowRow */
 /** @typedef {FlowRow & { at: number }} FlowEvent */
 /** @typedef {{ backends: Backend[], models?: { name: string, default: boolean }[], card?: Card,
- *              flow?: { live: FlowRow[], log: FlowEvent[] }, waiting_detail?: Waiter[] }} Now */
+ *              flow?: { live: FlowRow[], log: FlowEvent[] }, waiting?: number,
+ *              waiting_detail?: Waiter[] }} Now */
 /** @typedef {{ conv: string, at: number, started: string, took: number, waited: number,
  *              read: number | null, reused: number | null, gen_n?: number, tg?: number,
  *              backend: string, serving?: string, slot?: number, model?: string }} Request */

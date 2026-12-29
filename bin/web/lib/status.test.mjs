@@ -9,7 +9,7 @@ const backend = (over = {}) => ({ name: "gpu_a", url: "", model: "a", slots: 1, 
   up: true, served: 0, active: 0, draining: false, down_reason: null, prefill: true, generate: true,
   node: 0, stats: { accept: 54.1 }, slots_detail: [slot()], ...over });
 const card = (over = {}) => ({ models: ["a", "b"], loaded: "a", swap_to: null, held: null,
-  swap_since: null, hold_until: null, running: 0, turn: 900, idle: 60, next: null, closes_in: null,
+  swap_since: null, hold_until: null, running: 0, card_time: 900, idle: 60, next: null, closes_in: null,
   waiting: { a: 0, b: 0 }, oldest_wait: { a: 0, b: 0 }, ...over });
 const now = (over = {}) => ({ backends: [backend(), backend({ name: "gpu_b", model: "b", up: false })],
   models: [{ name: "a", default: true, backends: ["gpu_a"], up: true }, { name: "b", default: false, backends: ["gpu_b"], up: false }],
