@@ -2,6 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { setLocale } from "../../lib/format.js";
+import { count } from "../../lib/units.js";
 import { backendRow, rolesOf, settingsTable, threadsOf } from "./settings-model.js";
 
 setLocale("en");
@@ -25,6 +26,12 @@ test("each model has its own context, so none of them is odd", () => {
   const backends = [backend(), backend({ name: "b" }), backend({ name: "c", n_ctx: 1000 })];
   const ctx = settingsTable(backends, {}).find((r) => r.name === "Context");
   assert.deepEqual(ctx?.cells.map((c) => c.odd), [false, false, false]);
+});
+
+test("a backend off the card keeps the context it last ran with", () => {
+  const ctx = settingsTable([backend({ up: false, n_ctx: 0 })], { gpu_a: config({ n_ctx: 133120 }) })
+    .find((r) => r.name === "Context");
+  assert.equal(ctx?.cells[0].says, count(133120));
 });
 
 test("a backend that never answered has dashes", () => {

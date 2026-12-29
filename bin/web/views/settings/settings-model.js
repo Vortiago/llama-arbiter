@@ -28,7 +28,7 @@ export function settingsTable(backends, settings) {
   /** @type {[string, boolean, (be: Backend) => string][]} */
   const rows = [
     ["Backend", false, (be) => be.name],
-    ["Context", false, (be) => count(be.n_ctx || null)],
+    ["Context", false, (be) => count(be.n_ctx || of(be).n_ctx || null)],
     ["Batch", true, (be) => count(of(be).n_batch)],
     ["Ubatch", true, (be) => count(of(be).n_ubatch)],
     ["Threads", true, (be) => count(threadsOf(of(be)))],
