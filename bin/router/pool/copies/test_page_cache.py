@@ -9,6 +9,7 @@ import router
 from router.pool.handoff import ReaderLease
 from router.pool.openings.plan import Plan, Prompt, Start
 from router.testing import FakeLink, make_pool, pin
+from router.pool.copies import PARTIAL
 
 
 class SettleWatch(router.Store):
@@ -50,7 +51,8 @@ class ASlotFileLeavesThePageCache(unittest.TestCase):
 
     def test_a_park_settles_its_copy_after_the_save(self):
         self.pool.pins["c"] = pin("cpu", slot=0)
-        self.assertTrue(self.pool.copies.save_park("c", self.cpu, 0))
+        self.assertTrue(
+            self.pool.copies.reserve_and_park("c", self.cpu, PARTIAL, 0))
         self.assertEqual(self.store.settled, [("c.park", ["save"])])
 
     def test_a_recall_settles_the_copy_it_read(self):
@@ -123,5 +125,6 @@ class ASlotFileLeavesThePageCache(unittest.TestCase):
     def test_a_failed_save_settles_nothing(self):
         self.post.fail_on = "save"
         self.pool.pins["c"] = pin("cpu", slot=0)
-        self.assertFalse(self.pool.copies.save_park("c", self.cpu, 0))
+        self.assertFalse(
+            self.pool.copies.reserve_and_park("c", self.cpu, PARTIAL, 0))
         self.assertEqual(self.store.settled, [])

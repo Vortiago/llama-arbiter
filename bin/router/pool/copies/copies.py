@@ -7,6 +7,7 @@ from ...identity import short_key
 from ...transport import Rejected
 from .kept import Kept
 from .parks import Parks
+from .reservation import let_go, reserve, still_good
 from .worker import ParkWorker
 
 
@@ -30,13 +31,14 @@ class Copies:
 
     A turn calls forget_stale_park and recall before the read. `parks` says
     which caches to save and when, `worker` saves one after the reply, and
-    `kept` holds the disk to its budget. All of them save with save_park.
+    `kept` holds the disk to its budget. All of them reserve a park, then
+    park it.
 
     A copy is part of a conversation's pin, so this reads and writes the
     pins: `parked`, `bytes`, `parked_at` and `parked_turn` are its own
-    fields, it holds a record still with `parking`, and it moves `backend`
-    and `slot` after a recall or a lost slot. A save claims the slot it reads
-    in the Ledger.
+    fields, a reservation holds a record still with `parking`, and it moves
+    `backend` and `slot` after a recall or a lost slot. A save claims the
+    slot it reads in the Ledger.
 
     There is no lock here: see Pool."""
 
@@ -46,69 +48,61 @@ class Copies:
         self.parks = Parks(pool, self)
         self.worker = ParkWorker(pool, self)
 
-    def save_park(self, conv, be, slot, remove=None, timeout=None,
-                  settle=True, claim=False, generation=None):
-        """Write one cache to disk. Mark the pin only if it holds one.
-        `settle` false leaves the copy in the page cache for a restore that
-        follows at once; that caller settles it.
+    def reserve(self, conv, be, policy, slot=None):
+        """Reserve a park of `conv` from `slot`, by the rules of `policy`
+        (see reservation.py). Returns a Reservation for park, or None."""
+        with self.pool.cv:
+            return reserve(self.pool, conv, be, policy, slot)
 
-        `claim` re-checks, under the lock, that the record still names this
-        slot: a queued job waits, and take_slot can give its slot to another
-        conversation in the meantime. Saved anyway, the copy lands under the
-        wrong conversation's name. `park_partial` writes a slot its record
-        does not claim yet, so it leaves this off.
+    def reserve_and_park(self, conv, be, policy, slot=None, remove=None,
+                         timeout=None):
+        """Reserve and park at once. False when there is nothing to park."""
+        reservation = self.reserve(conv, be, policy, slot)
+        return bool(reservation) and self.park(reservation, remove, timeout)
 
-        `generation` is the backend's counter when the job was queued. A
-        restart bumps it, and the record keeps its slot claim across the
-        restart, so the claim alone would save what the fresh backend holds.
-        A queued job passes the generation it captured."""
+    def parking(self, conv):
+        """A copy of this conversation is being written."""
+        with self.pool.cv:
+            return bool((self.pool.pins.get(conv) or {}).get("parking"))
+
+    def park(self, reservation, remove=None, timeout=None):
+        """Write one reserved cache to disk. Mark the pin only if it holds
+        one. The reservation ends here, whatever happens."""
+        conv, be, slot = reservation.conv, reservation.be, reservation.slot
         remove = remove or self.pool.store.drop
-        if not self._claim_slot(conv, be, slot, claim, generation):
+        if not self._claim_slot(reservation):
             print(f"[router] {short_key(conv)}'s slot changed hands or the "
                   f"backend restarted while its copy waited, so nothing was "
                   f"saved", flush=True)
             return False
         try:
-            return self._park(conv, be, slot, remove, timeout, settle)
+            return self._park_slot(conv, be, slot, remove, timeout,
+                              reservation.policy.settle)
         finally:
-            self._let_go_of_slot(conv, be, slot)
+            self._let_go_of_slot(reservation)
 
-    def _claim_slot(self, conv, be, slot, claim, generation):
-        """Count this save as reading the slot. False when `claim` asks and
-        the record no longer names the slot."""
+    def _claim_slot(self, reservation):
+        """Count this save as reading the slot. False, with the reservation
+        ended, when a queued save finds its slot gone."""
         pool = self.pool
         with pool.cv:
-            record = pool.pins.get(conv)
-            if claim and (record is None or record.get("inflight")
-                          or record.get("backend") != be["name"]
-                          or record.get("slot") != slot
-                          or generation != pool.ledger.generation(be)):
-                if record:
-                    # The job is skipped, so give back the claim park_later
-                    # took: nothing else does.
-                    record["parking"] = False
+            if not still_good(pool, reservation):
+                let_go(pool, reservation)
                 pool.cv.notify_all()
                 return False
-            pool.ledger.claim_save(be, slot)
+            pool.ledger.claim_save(reservation.be, reservation.slot)
             return True
 
-    def _let_go_of_slot(self, conv, be, slot):
+    def _let_go_of_slot(self, reservation):
         """This save reads the slot no more."""
         pool = self.pool
         with pool.cv:
-            pool.ledger.release_save(be, slot)
-            record = pool.pins.get(conv)
-            if record:
-                # Whatever happened, and whatever turn the record is on now.
-                # Every path that starts a copy refuses one already running,
-                # so the writer here is the one that set this. Left behind, it
-                # refuses every later copy of this conversation for the life
-                # of the process.
-                record["parking"] = False
+            pool.ledger.release_save(reservation.be, reservation.slot)
+            let_go(pool, reservation)
             pool.cv.notify_all()
 
-    def _park(self, conv, be, slot, remove, timeout, settle):
-        """The save itself. save_park owns the claim on the slot."""
+    def _park_slot(self, conv, be, slot, remove, timeout, settle):
+        """The save itself. park owns the claim on the slot."""
         pool = self.pool
         began = time.time()
         saved = self._write(conv, be, slot, timeout)

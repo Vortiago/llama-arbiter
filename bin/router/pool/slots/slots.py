@@ -97,7 +97,7 @@ class Slots:
         The generation moves with the restart. A queued save's record keeps
         its claim across the restart (it is `parking`, skipped below), so the
         claim alone would let it write whatever the fresh backend now holds in
-        that slot. `save_park` compares the generation the job captured."""
+        that slot. A queued park compares the generation it reserved with."""
         pool = self.pool
         for be in pool.backends:
             if be["name"] == name:

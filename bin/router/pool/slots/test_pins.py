@@ -4,6 +4,7 @@ import unittest
 from dataclasses import replace
 
 from router.testing import SANDBOX, make_pool, pin
+from router.pool.copies import LATER
 
 
 class Bookkeeping(unittest.TestCase):
@@ -201,7 +202,8 @@ class TheOldestPinThatCanGoIsEvicted(unittest.TestCase):
         self.cpu.update(up=True, slots=1, n_ctx=150000)
 
     def test_a_parking_record_is_not_evicted(self):
-        self.pool.pins["old"] = pin("cpu", slot=0, parking=True)
+        self.pool.pins["old"] = pin("cpu", slot=0)
+        self.assertTrue(self.pool.copies.reserve("old", self.cpu, LATER))
         self.pool.pins["newer"] = pin("cpu", slot=0)
         self.pool.slots.take(self.cpu, "fresh", tokens=10)
         self.assertIn("old", self.pool.pins, "a record being copied was evicted")
@@ -229,7 +231,8 @@ class TheOldestPinThatCanGoIsEvicted(unittest.TestCase):
 
     def test_eviction_gives_up_when_nothing_may_go(self):
         self.pool.pins["reading"] = pin("cpu", slot=0, inflight=True)
-        self.pool.pins["writing"] = pin("cpu", slot=0, parking=True)
+        self.pool.pins["writing"] = pin("cpu", slot=0)
+        self.assertTrue(self.pool.copies.reserve("writing", self.cpu, LATER))
         self.pool.slots.take(self.cpu, "fresh", tokens=10)
         self.assertEqual(set(self.pool.pins), {"reading", "writing", "fresh"},
                          "max_pins must yield to a record in use")

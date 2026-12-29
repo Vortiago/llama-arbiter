@@ -54,14 +54,14 @@ class ASlotBeingSavedIsNotHandedOut(MidCopy, unittest.TestCase):
         self.saving("first")
         self.assertIsNone(self.pool.readers.acquire("second", 10, alive=lambda: False))
 
-    def test_the_save_is_claimed_by_save_park_and_not_its_callers(self):
-        """Five callers reach save_park. A claim each one has to remember is
+    def test_the_save_is_claimed_by_the_save_and_not_its_callers(self):
+        """Five callers reach Copies.park. A claim each one has to remember is
         a claim one of them forgets."""
         self.saving("first")
         self.assertTrue(self.pool.ledger.copying(self.be))
 
     def test_the_claim_and_the_slot_come_back_once_the_save_lands(self):
-        """save_park discards the claim in a finally, before the thread
+        """Copies.park discards the claim in a finally, before the thread
         ends, so the join is enough: no polling."""
         self.saving("first")
         self.link.release()
@@ -87,7 +87,7 @@ class OneFlagPerClaim(MidCopy, unittest.TestCase):
 
         self.assertFalse(self.pool.pins["done"]["inflight"],
                          "a finished turn still reads as holding its slot")
-        self.assertTrue(self.pool.pins["done"]["parking"],
+        self.assertTrue(self.pool.copies.parking("done"),
                         "nothing says a copy is being written")
         # The slot being copied out is still refused, by the claim that
         # means what it says. The other one is free and is the answer.
@@ -103,7 +103,7 @@ class OneFlagPerClaim(MidCopy, unittest.TestCase):
         self.link.release()
         self.saver.join(10)
 
-        self.assertFalse(self.pool.pins["c"]["parking"],
+        self.assertFalse(self.pool.copies.parking("c"),
                          "the copy that finished kept its claim")
 
     def test_a_turn_saving_over_its_own_slot_does_not_fill_the_backend(self):

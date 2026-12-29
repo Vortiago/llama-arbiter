@@ -20,6 +20,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "bin"))
 
 import router
+from router.pool.copies import LATER, PARTIAL
 from router.pool.handoff import ReaderLease
 
 
@@ -709,7 +710,8 @@ class ACacheIsWrittenToDiskOnce(unittest.TestCase):
         pool.pins["c1"] = parked_copy()
         pool.pins["c1"]["slot"] = 0
         pool.pins["c1"]["parked_turn"] = 0     # the copy is of an older turn
-        pool.pins["c1"]["parking"] = True      # a copy is running on it now
+        self.assertTrue(pool.copies.reserve("c1", pool.backends[0], PARTIAL),
+                        "a copy runs now")
 
         self.assertFalse(pool.copies.parks.park_partial("c1", pool.backends[0], 0))
         self.assertEqual(pool.link.ops(), [])
@@ -722,7 +724,9 @@ class ACacheIsWrittenToDiskOnce(unittest.TestCase):
         pool.backends[0]["prefill"] = False    # it cannot read the next turn
         pool.pins["c1"] = parked_copy()
         pool.pins["c1"]["slot"] = 0
-        pool.pins["c1"]["parking"] = True      # a copy is running on it now
+        pool.pins["c1"]["tokens"] = 100_000    # worth a copy
+        self.assertTrue(pool.copies.reserve("c1", pool.backends[0], LATER),
+                        "a copy runs now")
 
         self.assertFalse(pool.copies.worker.park_later(pool.backends[0], "c1", "t1"))
         self.assertTrue(pool.copies.worker.jobs.empty())

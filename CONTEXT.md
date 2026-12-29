@@ -106,6 +106,13 @@ To copy a conversation's cache out of its slot and onto disk, before anything
 can take the slot.
 _Avoid_: save, evict, spill, persist
 
+**Park reservation**:
+The right to park one conversation from one slot. Copies gives it by the
+rules of the caller's policy: now, all, partial, later or carry. It holds
+the pin still until the park ends, whatever the park does. Short form:
+**reservation**.
+_Avoid_: setting `parking` by hand
+
 **Parked copy**:
 What a park leaves on disk. Short form: **copy**.
 _Avoid_: conversation cache, live cache, state file, snapshot

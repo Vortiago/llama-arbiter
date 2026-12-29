@@ -4,6 +4,7 @@ import time
 from ...backends import generates
 from ...identity import copy_is_current, short_key
 from ...transport import Gone, Overloaded, Rejected
+from ..copies import CARRY
 
 
 def stay(source, why, path=None):
@@ -143,8 +144,8 @@ class Carry:
         slot = self._slot_read_in()
         if slot is None:
             return "its prompt is in no slot to carry"
-        if not self.pool.copies.save_park(self.conv, self.source, slot,
-                                          self.remove, settle=False):
+        if not self.pool.copies.reserve_and_park(self.conv, self.source, CARRY,
+                                                 slot, self.remove):
             return "the slot had already changed hands"
         return None
 
