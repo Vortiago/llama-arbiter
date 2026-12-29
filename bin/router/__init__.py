@@ -37,8 +37,8 @@ The modules, in the order a turn meets them:
     transport       how any of it reaches a backend
 """
 
-from .backends import (DEFAULT_BACKENDS, by_place, generates, prefills,
-                       models_in, read_backend_table, read_table)
+from .backends import (DEFAULT_BACKENDS, by_place, engine, generates,
+                       prefills, models_in, read_backend_table, read_table)
 from .identity import (SHELF_MARKS, client_facts, client_kind, conversation_id,
                        copy_is_current, file_safe, last_used, prompt_key,
                        session_key, short_key, worth_keeping)
@@ -95,7 +95,7 @@ __all__ = ["ANTHROPIC", "AnthropicSplice", "Ask", "CONFIG_FILES",
     "Overloaded", "Pool", "PortSettings", "RATE_FLOOR", "Refused", "Rejected", "SHELF_MARKS", "SYSTEMONE",
     "SYSTEMONE_LETTERS", "SYSTEMONE_RUBRIC", "SYSTEMONE_UP", "SYSTEM_ROLES",
     "Server", "Stamped", "Store", "Tuning", "Turn", "VISION", "WEB",
-    "accepted_positions", "adopt_files", "answers", "by_place",
+    "accepted_positions", "adopt_files", "answers", "by_place", "engine",
     "cache_event", "capture", "client_config", "client_facts", "client_kind", "closes",
     "common_prefix", "content_size", "conversation_id", "copy_is_current",
     "counters", "cpu_times", "deepest_shared", "default_provider",

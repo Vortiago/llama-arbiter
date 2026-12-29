@@ -131,3 +131,21 @@ class NamedByPlace(unittest.TestCase):
 
     def test_a_name_without_a_place_sorts_last(self):
         self.assertGreater(self.key("something"), self.key("cpu1_1"))
+
+
+class TheEngineIsNamedByTheLaunchScript(unittest.TestCase):
+    """A launch script whose name starts with `arbiter` starts arbiter-engine.
+    Every other script, and a row with no launch, runs llama.cpp."""
+
+    def test_an_arbiter_script_runs_arbiter_engine(self):
+        be = {"launch": "arbiter-nano.sh SERVER_ARBITER=arbiter CTX=1000"}
+        self.assertEqual(router.engine(be), "arbiter-engine")
+
+    def test_a_llama_server_script_runs_llama_cpp(self):
+        self.assertEqual(router.engine({"launch": "qwen-mtp.sh DRAFT_N_MAX=3"}),
+                         "llama.cpp")
+
+    def test_a_row_with_no_launch_runs_llama_cpp(self):
+        self.assertEqual(router.engine({}), "llama.cpp")
+        self.assertEqual(router.engine({"launch": None}), "llama.cpp")
+        self.assertEqual(router.engine({"launch": ""}), "llama.cpp")

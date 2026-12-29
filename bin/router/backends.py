@@ -268,6 +268,14 @@ def generates(be, path=None):
     return bool(said)
 
 
+def engine(be):
+    """The program that serves this row: "arbiter-engine" when its launch
+    script name starts with `arbiter`, else "llama.cpp"."""
+    words = (be.get("launch") or "").split()
+    return "arbiter-engine" if words and words[0].startswith("arbiter") \
+        else "llama.cpp"
+
+
 PLACE_RE = re.compile(r"(\d+)_(\d+)$")
 
 
