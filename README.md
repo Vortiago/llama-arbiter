@@ -519,6 +519,10 @@ lists what those tests found.
   have asked for them, over its size. A question asked once and never returned
   to goes before a conversation in daily use, however recently it was written.
   The copy just written is never the one dropped.
+- Requests that wait for a slot get it oldest first. Two rules come before
+  that. A conversation whose cache is still in the slot goes first, because
+  that saves a copy out and a load. An older request that cannot use the slot
+  does not hold it back from a younger one.
 - A read sends nothing for tens of minutes. The router holds the stream open
   with the keep-alive of that protocol: a comment for OpenAI, a `ping` event
   for anthropic.
