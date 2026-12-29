@@ -66,12 +66,12 @@ function drawFacts(host, facts, klass) {
 
 /** @param {Said["now"]} now @param {Said["caches"]} caches @returns {[string, string][]} */
 function routerFacts(now, caches) {
-  const { models } = now, card = cardOf(now, routerNow());
+  const { models, card } = now;
   const each = models && models.length > 1 ? " per model" : "";
   const disk = (caches.models ?? [caches])[0]?.disk;
   return [
     ...(models ? [/** @type {[string, string]} */ (["Default model", models.find((m) => m.default)?.name ?? "–"])] : []),
-    ...(card.has ? /** @type {[string, string][]} */ ([["Card time", secs(card.cardTime)], ["Card idle", secs(card.idle)], ["Hold", secs(card.holdSeconds)]]) : []),
+    ...(card ? /** @type {[string, string][]} */ ([["Card time", secs(card.card_time)], ["Card idle", secs(card.idle)], ["Hold", secs(card.hold_seconds)]]) : []),
     ...(disk ? /** @type {[string, string][]} */ ([["Copies", gib(disk.copies.budget, 0) + each], ["Openings", gib(disk.openings.budget, 0) + each]]) : []),
   ];
 }

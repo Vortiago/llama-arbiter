@@ -17,8 +17,7 @@ import { modelsOf } from "./status.js";
 /** `left` is null for a card hold with no end. `share` is the part of its length that is left.
  * @typedef {{ model: string, left: number | null, share: number }} CardHold */
 /** `has` is false for a router with one model and no card. `model` has the card or gets it.
- * @typedef {{ has: boolean, model: string, models: CardModel[], swap: Swap | null, hold: CardHold | null,
- *             cardTime: number | null, idle: number | null, holdSeconds: number | null }} Reading */
+ * @typedef {{ has: boolean, model: string, models: CardModel[], swap: Swap | null, hold: CardHold | null }} Reading */
 
 /** @type {Record<Place, string>} */
 const WORDS = { on: "On card", loading: "Loading", held: "Held", off: "Off" };
@@ -39,8 +38,7 @@ export function cardOf(now, at) {
   if (!card) {
     const all = models.map((m) => ({ ...m, place: /** @type {Place} */ ("on"), ...looksOf(m, "on", "On"),
       why: null, waiting: 0, waited: 0, usual: null }));
-    return { has: false, model: all[0].name, models: all,
-      swap: null, hold: null, cardTime: null, idle: null, holdSeconds: null };
+    return { has: false, model: all[0].name, models: all, swap: null, hold: null };
   }
   const usual = (/** @type {string} */ name) => card.usual_swap?.[name] ?? null;
   /** @param {string} name @returns {Place} */
@@ -57,8 +55,7 @@ export function cardOf(now, at) {
       waiting: card.waiting[name] ?? 0, waited: card.oldest_wait[name] ?? 0, usual: usual(name) };
   });
   return { has: true, model: card.swap_to ?? card.loaded, models: all,
-    swap: swapOf(card, usual(card.swap_to ?? ""), at), hold: holdOf(card, at),
-    cardTime: card.card_time, idle: card.idle, holdSeconds: card.hold_seconds };
+    swap: swapOf(card, usual(card.swap_to ?? ""), at), hold: holdOf(card, at) };
 }
 
 /** @param {import("./status.js").Card} card @param {number | null} usual @param {number} at @returns {Swap | null} */

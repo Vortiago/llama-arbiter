@@ -97,15 +97,14 @@ test("how many wait for each model, and the oldest wait", () => {
   assert.deepEqual(reading.models.map((m) => [m.waiting, m.waited]), [[0, 0], [2, 78], [0, 0]]);
 });
 
-test("the card's times", () => {
-  const reading = cardOf(now(), 0);
-  assert.deepEqual([reading.has, reading.cardTime, reading.idle, reading.holdSeconds], [true, 900, 60, 1800]);
+test("the reading has only what it derives from the card", () => {
+  assert.deepEqual(Object.keys(cardOf(now(), 0)).sort(), ["has", "hold", "model", "models", "swap"]);
 });
 
 test("a router with one model and no card: the model is on, and down while no backend answers", () => {
   const solo = now({ models: undefined, card: undefined, backends: [backend({ model: "solo" })] });
   const reading = cardOf(solo, 0);
-  assert.deepEqual([reading.has, reading.model, reading.swap, reading.hold, reading.cardTime], [false, "solo", null, null, null]);
+  assert.deepEqual([reading.has, reading.model, reading.swap, reading.hold], [false, "solo", null, null]);
   assert.deepEqual(reading.models.map((m) => [m.name, m.place, m.word, m.why]), [["solo", "on", "On", null]]);
   const down = cardOf(now({ models: undefined, card: undefined, backends: [backend({ model: "solo", up: false })] }), 0);
   assert.deepEqual(down.models.map((m) => [m.place, m.word, m.mode]), [["on", "Down", "down"]]);
