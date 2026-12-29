@@ -40,7 +40,7 @@ def launch(script, config="", shell=None, **row):
         config_file.write_text(config)
         env = {"PATH": os.environ["PATH"], "HOME": tmp, "RUN": tmp,
                "CONFIG_LOCAL": str(config_file),
-               "SERVER_MTP": str(server),
+               "SERVER_MTP": str(server), "SERVER_ARBITER": str(server),
                "MODEL_Q8": str(server), "MODEL2_Q8": str(server), "DRAFT": "draft.gguf", "NUMA_MODE": "off", "PRIME": "0",
                "VISION": "0", "PORT": "8282", "THREADS": "12", **(shell or {}),
                **row}
@@ -373,6 +373,53 @@ class ARowNamesItsModel(unittest.TestCase):
         code, _, err = launch("qwen-mtp.sh", MODEL=STAND_IN_MODEL, DRAFT="")
         self.assertNotEqual(code, 0)
         self.assertIn("sets DRAFT too, or DRAFT_TYPE=none", err)
+
+
+class Arbiter(unittest.TestCase):
+    """bin/arbiter-nano.sh starts `arbiter serve` from a row like the others."""
+
+    ROW = {"MODEL": STAND_IN_MODEL, "ALIAS": "beta", "DRAFT": "/w/block.gguf",
+           "ARBITER_VK_ALLOW": "1"}
+
+    def test_the_row_reaches_the_command_line(self):
+        code, out, err = launch("arbiter-nano.sh", **self.ROW, CTX="32768",
+                                DRAFT_N_MAX="3", TEMP="0.7", TOP_P="0.8",
+                                TOP_K="40", MIN_P="0.05")
+        self.assertEqual(code, 0, err)
+        self.assertIn(f" serve {STAND_IN_MODEL} ", out)
+        self.assertIn("--temp 0.7 --top-p 0.8 --top-k 40 --min-p 0.05", out)
+        said = {"--port": "8282", "--host": "127.0.0.1", "--alias": "beta",
+                "--ctx": "32768", "--draft": "/w/block.gguf", "--spec-k": "3"}
+        for name, value in said.items():
+            self.assertEqual(flag(out, name), value, name)
+
+    def test_the_draft_head_goes_with_the_draft(self):
+        _, out, _ = launch("arbiter-nano.sh", **self.ROW,
+                           DRAFT_HEAD="/w/head.gguf")
+        self.assertEqual(flag(out, "--draft"), "/w/block.gguf,/w/head.gguf")
+
+    def test_a_row_without_a_draft_drafts_nothing(self):
+        for words in ({"DRAFT": "none"}, {"DRAFT": "", "DRAFT_TYPE": "none"}):
+            code, out, err = launch("arbiter-nano.sh", **{**self.ROW, **words})
+            self.assertEqual(code, 0, err)
+            self.assertNotIn("--draft", out)
+            self.assertNotIn("--spec-k", out)
+
+    def test_it_writes_in_the_folder_its_row_names(self):
+        with tempfile.TemporaryDirectory() as run:
+            slots = Path(run) / "slots" / "beta"
+            code, out, err = launch("arbiter-nano.sh", **self.ROW, RUN=run,
+                                    SLOT_DIR=str(slots))
+            self.assertEqual(code, 0, err)
+            self.assertEqual(flag(out, "--slot-save-path"), str(slots))
+            self.assertTrue(slots.is_dir())
+
+    def test_only_a_row_that_allows_the_card_starts_it(self):
+        code, out, err = launch("arbiter-nano.sh",
+                                **{**self.ROW, "ARBITER_VK_ALLOW": ""})
+        self.assertNotEqual(code, 0)
+        self.assertEqual(out, "")
+        self.assertIn("ARBITER_VK_ALLOW", err)
 
 
 class TheSlotFolderIsTheRouters(unittest.TestCase):

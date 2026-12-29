@@ -232,6 +232,15 @@ class WithoutProcAndSs(unittest.TestCase):
         done = self.lib("ours 42", path, PROCFS="/no/such/proc")
         self.assertEqual(done.returncode, 0, done.stderr)
 
+    def test_ours_knows_arbiter_and_its_script_before_the_exec(self):
+        path = tools_only(self.tmp, ps='echo "$FAKE_PS"')
+        for said, code in (("/opt/arbiter serve /w/model.gguf", 0),
+                           ("bash /srv/bin/arbiter-nano.sh", 0),
+                           ("/opt/arbiter run /w/model.gguf", 1)):
+            done = self.lib("ours 42", path, PROCFS="/no/such/proc",
+                            FAKE_PS=said)
+            self.assertEqual(done.returncode, code, said)
+
     def test_ours_leaves_another_program_when_there_is_no_proc(self):
         path = tools_only(self.tmp, ps='echo "sleep 60"')
         done = self.lib("ours 42", path, PROCFS="/no/such/proc")
