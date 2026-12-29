@@ -15,6 +15,8 @@ __main__.build() asks for it.
 The modules, in the order a turn meets them:
 
     web.handler     the public port, and what it refuses
+    web.relay       a backend's reply, passed on to the client
+    web.pages       the dashboard and the control endpoints
     web.config      the client configs the dashboard offers
     pool.turn       the steps one turn follows, and the seam back to the client
     sizing          what the request costs in tokens
@@ -78,8 +80,9 @@ from .store.files import (Store, adopt_files, opening_key, shelf_of,
                           trim_openings)
 from .transport import Gone, Overloaded, Rejected, http_post, http_post_watched, said, said_in
 from .web.config import CONFIG_FILES, client_config, default_provider, host_only
-from .web.handler import (DROP_HEADERS, INFERENCE, MIME, PASSED, WEB, Handler,
-                          on_the_page, own_names, passed_paths)
+from .web.handler import (DROP_HEADERS, INFERENCE, PASSED, Handler, own_names,
+                          passed_paths)
+from .web.pages import MIME, WEB, on_the_page
 from .web.port import PortSettings
 from .web.server import Server, Stamped
 from .models import Models, asked_model, build_models, store_for
