@@ -3,6 +3,7 @@
 import { loadParts } from "../../lib/load.js";
 import { mount, pick, tpl } from "../../lib/templates.js";
 import { listen } from "../../lib/feed.js";
+import { routerNow } from "../../lib/usual.js";
 import { createGate, loadGate } from "../../components/gate/gate.js";
 import { gateView } from "../../components/gate/view.js";
 import { createWaitingList } from "../../components/waiting-list/waiting-list.js";
@@ -33,7 +34,7 @@ export default {
     /** @type {Said | null} */ let last = null;
     const draw = () => {
       if (!last) return;
-      const view = gateView(last.now, last.link);
+      const view = gateView(last.now, last.link, routerNow());
       word.textContent = view.state.word;
       reason.textContent = view.state.reason;
       reason.hidden = !view.state.reason;

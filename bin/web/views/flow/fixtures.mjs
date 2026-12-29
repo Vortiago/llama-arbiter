@@ -4,7 +4,8 @@
 export const slot = (over = {}) => ({ id: 0, busy: false, phase: "idle", prompt: 0, done: 0, cached: 0,
   decoded: 0, whole: null, limit: null, pp_rate: null, tg_rate: null, ...over });
 export const backend = (over = {}) => ({ name: "gpu_a", model: "a", up: true, slots_detail: [slot()], ...over });
-export const card = (over = {}) => ({ models: ["a", "b"], loaded: "a", swap_to: null, held: null, waiting: {}, oldest_wait: {}, ...over });
+export const card = (over = {}) => ({ models: ["a", "b"], loaded: "a", swap_to: null, swap_since: null, held: null,
+  hold_since: null, hold_until: null, hold_seconds: 1800, usual_swap: {}, waiting: {}, oldest_wait: {}, ...over });
 export const row = (/** @type {string} */ stage, /** @type {number} */ at, conv = "x/1") =>
   ({ conv, stage, at, backend: stage === "queued" ? null : "gpu_a", slot: stage === "queued" ? null : 0 });
 export const file = (/** @type {string} */ did, /** @type {number} */ at, over = {}) =>

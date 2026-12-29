@@ -1,32 +1,31 @@
 // @ts-check
-// The models, and Reserve: the card for one of them, for half an hour.
+// The models, and Hold: the card for one of them alone, for a time.
 import { pick, tpl } from "../../lib/templates.js";
 import { reconcileList } from "../../lib/render.js";
 import { listen } from "../../lib/feed.js";
-import { modelState, modelsOf } from "../../lib/status.js";
+import { modelsOf } from "../../lib/status.js";
+import { cardOf } from "../../lib/card.js";
 import { drawAddress } from "../../lib/address.js";
 import { count, secs, span } from "../../lib/units.js";
-import { routerNow, usualSwap } from "../../lib/usual.js";
+import { routerNow } from "../../lib/usual.js";
 import { control } from "../../lib/control.js";
 
-/** @typedef {import("../../lib/status.js").Model} Model */
-/** @typedef {import("../../lib/status.js").Now} Now */
+/** @typedef {import("../../lib/status.js").Model & { onCard: import("../../lib/card.js").CardModel }} Model */
+/** @typedef {import("../../lib/card.js").Reading} Reading */
 
-/** @param {Element} row @param {Model} m @param {Now} now */
-function fillModel(row, m, now) {
-  const { card } = now;
-  const { word, mode } = modelState(m, now);
-  const until = m.reserved && card?.hold_until ? card.hold_until - routerNow() : null;
-  /** @type {HTMLElement} */ (row).dataset.mode = mode;
-  pick(row, "state").textContent = word;
-  pick(row, "queue").textContent = until != null ? `${span(Math.max(0, until))} left`
-    : m.waiting ? `${m.waiting} waiting` : "";
+/** @param {Element} row @param {Model} m @param {Reading} card */
+function fillModel(row, m, card) {
+  const held = card.hold?.model === m.name ? card.hold : null;
+  /** @type {HTMLElement} */ (row).dataset.mode = m.onCard.mode;
+  pick(row, "state").textContent = m.onCard.word;
+  pick(row, "queue").textContent = held?.left != null ? `${span(held.left)} left`
+    : m.onCard.waiting ? `${m.onCard.waiting} waiting` : "";
   pick(row, "ctx").textContent = count(m.ctx);
-  pick(row, "swap").textContent = secs(usualSwap(m.name));
-  pick(row, "swapPart").hidden = !card;
-  pick(row, "reserve").hidden = !card || m.reserved;
-  pick(row, "release").hidden = !m.reserved;
-  /** @type {HTMLButtonElement} */ (pick(row, "reserveButton")).disabled = Boolean(card?.swap_to);
+  pick(row, "swap").textContent = secs(m.onCard.usual);
+  pick(row, "swapPart").hidden = !card.has;
+  pick(row, "reserve").hidden = !card.has || Boolean(held);
+  pick(row, "release").hidden = !held;
+  /** @type {HTMLButtonElement} */ (pick(row, "reserveButton")).disabled = Boolean(card.swap);
 }
 
 /** @param {Model} m @param {AbortSignal} signal */
@@ -48,15 +47,16 @@ function buildModel(m, signal) {
 
 /** @param {HTMLElement} host @param {AbortSignal} signal */
 export function wireModels(host, signal) {
-  /** @type {Now | null} */ let last = null;
+  /** @type {import("../../lib/status.js").Now | null} */ let last = null;
   const draw = () => {
     if (!last) return;
-    const now = last;
-    reconcileList(host, modelsOf(now), (m) => m.name, (m) => {
+    const card = cardOf(last, routerNow());
+    const models = modelsOf(last).map((m, i) => ({ ...m, onCard: card.models[i] }));
+    reconcileList(host, models, (m) => m.name, (m) => {
       const row = buildModel(m, signal);
-      fillModel(row, m, now);
+      fillModel(row, m, card);
       return row;
-    }, (row, m) => fillModel(row, m, now));
+    }, (row, m) => fillModel(row, m, card));
   };
   listen(["now"], ({ now }) => { last = now; draw(); }, signal);
   return draw;

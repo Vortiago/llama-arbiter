@@ -66,14 +66,14 @@ export function createStage(place, signal) {
 
   /** @returns {Scene & { view: import("../../components/gate/view.js").View }} */
   function look() {
-    const now = /** @type {Said} */ (said), view = gateView(now.now, now.link), scene = direct(now, routerNow());
+    const now = /** @type {Said} */ (said), at = routerNow(), view = gateView(now.now, now.link, at), scene = direct(now, at);
     return view.swap || !now.link ? { shown: null, move: null, joined: false, view } : { ...scene, view };
   }
 
   /** @param {ReturnType<typeof look>} scene @param {number} each */
   function tell(scene, each) {
     const { shown, move, view } = scene, { swap, state } = view;
-    const rows = stepsOf({ shown, move, swap, waiting: waitingOf(/** @type {Said} */ (said).now) });
+    const rows = stepsOf({ shown, move, swap, waiting: waitingOf(/** @type {Said} */ (said).now, view.card) });
     const doing = shown && shown.phase !== "done" ? shown.phase : null;
     const mode = move ? "move" : doing ?? (state.mode === "read" || state.mode === "write" ? "idle" : state.mode);
     el.dataset.mode = mode;

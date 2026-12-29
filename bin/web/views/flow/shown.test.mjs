@@ -1,10 +1,12 @@
 // @ts-check
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { finishedOf, liveOf, placesOf } from "./shown.js";
+import { finishedOf, liveOf, placesOf as placesWith } from "./shown.js";
+import { cardOf } from "../../lib/card.js";
 import { backend, card, file, on, reads, request, row, said, slot, writes } from "./fixtures.mjs";
 
 const place = { backend: "gpu_a", slot: 0 };
+const placesOf = (/** @type {any} */ now, /** @type {string[]} */ kept) => placesWith(now, cardOf(now, 0), kept);
 
 test("a turn that reads: what the cache gave, and how far the rest is", () => {
   const t = liveOf(said({ slots: [reads], live: on(), log: [row("prefill", 12), row("queued", 10)] }), place);

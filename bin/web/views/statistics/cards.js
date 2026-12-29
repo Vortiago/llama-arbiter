@@ -5,7 +5,8 @@ import { reconcileList } from "../../lib/render.js";
 import { listen } from "../../lib/feed.js";
 import { drawAddress } from "../../lib/address.js";
 import { relTime } from "../../lib/format.js";
-import { modelState, modelsOf } from "../../lib/status.js";
+import { cardOf as readCard } from "../../lib/card.js";
+import { routerNow } from "../../lib/usual.js";
 import { cardOf, fastest, speedOf } from "./stats-model.js";
 
 /** @typedef {import("../../lib/stats.js").Stats} Stats */
@@ -42,8 +43,8 @@ export function createCards(host, signal) {
     pick(card, "used").textContent = model.last_used ? relTime(model.last_used * 1000) : "–";
     fillSpeed(pick(card, "gen"), speedOf(model.totals.gen_tps, fastest(all.models, "gen_tps")));
     fillSpeed(pick(card, "pre"), speedOf(model.totals.pre_tps, fastest(all.models, "pre_tps")));
-    const live = now && modelsOf(now).find((m) => m.name === model.name);
-    const { word, mode } = live && now ? modelState(live, now) : { word: "", mode: "idle" };
+    const live = now && readCard(now, routerNow()).models.find((m) => m.name === model.name);
+    const { word, mode } = live ?? { word: "", mode: "idle" };
     card.dataset.mode = mode;
     pick(card, "state").textContent = word;
   }

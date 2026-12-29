@@ -4,18 +4,16 @@ import { loadParts } from "../../lib/load.js";
 import { pick, tpl } from "../../lib/templates.js";
 import { reconcileList } from "../../lib/render.js";
 import { listen } from "../../lib/feed.js";
-import { modelsOf } from "../../lib/status.js";
+import { cardOf } from "../../lib/card.js";
 import { secs } from "../../lib/units.js";
-import { usualSwap } from "../../lib/usual.js";
+import { routerNow } from "../../lib/usual.js";
 
-/** @typedef {import("../../lib/status.js").Model} Model */
+/** @typedef {import("../../lib/card.js").CardModel} Model */
 
 /** @param {Model} m */
 function labelOf(m) {
-  if (m.on) return `${m.name}, on card`;
-  if (m.coming) return `${m.name}, loading`;
-  const usual = usualSwap(m.name);
-  return usual == null ? m.name : `${m.name}, ${secs(usual)} swap`;
+  if (m.place !== "off") return `${m.name}, ${m.word.toLowerCase()}`;
+  return m.usual == null ? m.name : `${m.name}, ${secs(m.usual)} swap`;
 }
 
 /** Until the reader picks one, it is the model on the card.
@@ -27,7 +25,7 @@ export async function createModelPicker(signal) {
   let picked = false;
   select.addEventListener("change", () => { picked = true; }, { signal });
   listen(["now"], ({ now }) => {
-    const models = modelsOf(now), chosen = select.value;
+    const card = cardOf(now, routerNow()), models = card.models, chosen = select.value;
     const fill = (/** @type {Element} */ row, /** @type {Model} */ m) => {
       const option = /** @type {HTMLOptionElement} */ (row);
       const label = labelOf(m);
@@ -40,8 +38,7 @@ export async function createModelPicker(signal) {
       fill(option, m);
       return option;
     }, fill);
-    const card = models.find((m) => m.on || m.coming)?.name;
-    select.value = picked || !card ? chosen || models[0].name : card;
+    select.value = picked ? chosen || models[0].name : card.model;
   }, signal);
   return { el, value: () => select.value,
     /** @param {boolean} off */

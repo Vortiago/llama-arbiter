@@ -5,7 +5,8 @@ import { loadParts } from "../../lib/load.js";
 import { every, pick, tpl } from "../../lib/templates.js";
 import { addressPath } from "../../lib/address.js";
 import { listen } from "../../lib/feed.js";
-import { routerNow, usualSwap } from "../../lib/usual.js";
+import { routerNow } from "../../lib/usual.js";
+import { cardOf } from "../../lib/card.js";
 import { waitOf } from "./wait.js";
 
 /** @param {{ onChange: (waiting: boolean) => void }} props called when a wait begins or ends
@@ -18,8 +19,8 @@ export async function createCardWait({ onChange }, signal) {
   /** @type {import("../../lib/status.js").Now | null} */ let now = null;
 
   function draw() {
-    const wait = request && now
-      ? waitOf(now, request.model, usualSwap(request.model), request.since, routerNow()) : null;
+    const at = routerNow();
+    const wait = request && now ? waitOf(cardOf(now, at), request.model, request.since, at) : null;
     if (wait && request) {
       if (word.textContent !== wait.word) word.textContent = wait.word;   // spoken once
       says.textContent = wait.says;

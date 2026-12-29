@@ -19,7 +19,7 @@ export function wordOf(card, shown, move) {
   return Object.values(DOING).includes(card) ? "Idle" : card;
 }
 
-/** @param {{ shown: Scene["shown"], move: Scene["move"], swap: import("../../lib/status.js").Swap | null,
+/** @param {{ shown: Scene["shown"], move: Scene["move"], swap: import("../../lib/card.js").Swap | null,
  *           waiting: { waited: number, why: string }[] }} scene @returns {Step[]} */
 export function stepsOf({ shown, move, swap, waiting }) {
   const oldest = swap && !shown ? [...waiting].sort((a, b) => b.waited - a.waited)[0] : undefined;

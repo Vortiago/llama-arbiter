@@ -32,7 +32,7 @@ test("a rate is of the work the turn does now, and a finished turn keeps its wri
 });
 
 test("in a swap the turn waits, however long the oldest one has", () => {
-  const steps = stepsOf({ shown: null, move: null, swap: { sofar: 57, usual: 99, share: 0.57 }, waiting: [{ waited: 78, why: "loading" }, { waited: 5, why: "loading" }] });
+  const steps = stepsOf({ shown: null, move: null, swap: { to: "b", sofar: 57, usual: 99, share: 0.57 }, waiting: [{ waited: 78, why: "loading" }, { waited: 5, why: "loading" }] });
   assert.deepEqual([steps[0].state, steps[0].value, steps[0].note, steps[1].value], ["now", "1 min 18 s", "loading", "–"]);
   assert.equal(stepsOf({ shown: null, move: null, swap: null, waiting: [] }).map((s) => s.state).join(" "), "next next next next next");
 });
@@ -40,7 +40,7 @@ test("in a swap the turn waits, however long the oldest one has", () => {
 test("a gate says what its own turn does, not what another one does", () => {
   assert.equal(wordOf("Writing", shown(), null), "Reading");
   assert.equal(wordOf("Writing", shown({ phase: "done" }), null), "Idle");
-  assert.equal(wordOf("Reserved", shown({ phase: "done" }), null), "Reserved");
+  assert.equal(wordOf("Held", shown({ phase: "done" }), null), "Held");
   assert.equal(wordOf("Swapping", null, null), "Swapping");
 });
 

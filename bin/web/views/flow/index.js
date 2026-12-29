@@ -4,6 +4,8 @@ import { loadParts } from "../../lib/load.js";
 import { mount, pick, tpl } from "../../lib/templates.js";
 import { reconcileList } from "../../lib/render.js";
 import { listen } from "../../lib/feed.js";
+import { cardOf } from "../../lib/card.js";
+import { routerNow } from "../../lib/usual.js";
 import { loadGate } from "../../components/gate/gate.js";
 import { createWaitingList } from "../../components/waiting-list/waiting-list.js";
 import { wireRuns } from "./runs.js";
@@ -22,7 +24,7 @@ export default {
     /** @type {Map<string, { stage: ReturnType<typeof createStage>, life: AbortController }>} */ const stages = new Map();
 
     listen(["link", "now", "turns", "caches"], (said) => {
-      const places = placesOf(said.now, [...stages.keys()]);
+      const places = placesOf(said.now, cardOf(said.now, routerNow()), [...stages.keys()]);
       for (const [key, { life }] of stages) {
         if (places.some((p) => p.key === key)) continue;
         life.abort();
