@@ -45,8 +45,8 @@
 /** @typedef {Kept & { models?: Kept[] }} Caches */
 /** @typedef {{ build?: string, system_info?: string, n_ctx?: number, n_batch?: number,
  *              n_ubatch?: number, n_slots?: number }} Config */
-/** `link` and `clock` are the page's own: whether the stream is open, and the
- * router's time at the last tick (lib/feed.js).
+/** `link` and `clock` are the page's own: whether the stream is open, and a
+ * redraw for the clock alone. Listeners read the time from `routerNow()` (lib/feed.js).
  * @typedef {{ link: boolean, clock: number, now: Now, turns: { recent_requests?: Request[], recent_files?: FileMove[] }, machine: Machine,
  *             history: History, caches: Caches, settings: Record<string, Config> }} Said */
 

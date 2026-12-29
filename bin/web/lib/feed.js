@@ -17,17 +17,16 @@ const RETRY_MS = 5000, TICK_MS = 1000;
 /** @type {Set<{ parts: Part[], fn: (said: Said) => void }>} */ const listeners = new Set();
 /** @type {Set<Part>} */ const changed = new Set();
 /** @type {EventSource | null} */ let stream = null;
-/** @type {ReturnType<typeof setInterval> | 0} */ let ticker = 0;
+/** @type {ReturnType<typeof setTimeout> | undefined} */ let ticker;
 let ahead = 0;           // seconds the router's clock is ahead of this one
 
 /** The router's clock, in unix seconds. */
 export const routerNow = () => Date.now() / 1000 + ahead;
 
-/** The `clock` part comes once a second while something moves, and not otherwise. */
+/** While something moves, the `clock` part comes after a second with no other news. */
 function pace() {
-  const on = Boolean(said.link && said.now && moves(said.now));
-  if (on && !ticker) ticker = setInterval(() => take("clock", routerNow()), TICK_MS);
-  if (!on && ticker) { clearInterval(ticker); ticker = 0; }
+  clearTimeout(ticker);
+  if (said.link && said.now && moves(said.now)) ticker = setTimeout(() => take("clock", routerNow()), TICK_MS);
 }
 
 /** @param {{ parts: Part[], fn: (said: Said) => void }} listener */
@@ -42,7 +41,7 @@ function tell({ parts, fn }) {
 function take(part, value) {
   if (part === "link" && said.link === value) return;
   said[part] = value;
-  if (part === "now" || part === "link") pace();
+  if (part === "now" || part === "link" || part === "clock") pace();
   if (!changed.size) {
     requestAnimationFrame(() => {
       const news = new Set(changed);
