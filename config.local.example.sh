@@ -365,13 +365,21 @@
 #   gpu_nano 8083 qwen-mtp.sh SERVER_MTP=.../llama.cpp-rel12-one/build/bin/llama-server
 #     MODEL=/mnt/nvme/nano/mtp-noheads-NemoChonk-Nano-95B-A7B-Preview-BF16.gguf
 #     LLAMA_ARG_SHARD=<main 00001-of-00002>,<main 00002-of-00002>
-#     DRAFT_TYPE=mtp DRAFT=none DRAFT_N_MAX=2 CTX=262144 N_CPU_MOE=40
+#     DRAFT_TYPE=mtp DRAFT=none DRAFT_N_MAX=2 CTX=350208 N_CPU_MOE=40
 #     BATCH=512 UBATCH=512 NODE=0,1 NUMA_MODE=distribute GOMP_SPINCOUNT=30000
 #     LLAMA_ARG_LOAD_MODE=none LLAMA_ARG_NO_HOST=1
 #     LLAMA_MOE_SPLIT=32 GGML_CUDA_REGISTER_HOST=1 CPU_MOE_DRAFT=0
 #     TEMP=1.0 TOP_P=1.0 TOP_K=0 MIN_P=0.005 VISION=0
 #     NGRAM_N_MIN=4 NGRAM_N_MAX=16
 # N_CPU_MOE=40 of 41 layers: the MTP layer's experts sit on the card.
+# CTX was 262144 until 29 Dec 2026. Same speed at 350208: 30.83 against
+# 30.87 ms/step, prefill 594 against 597 tok/s, and 37.4 against 37.3 ms/step
+# at 250k. A token takes 14.25 KiB. Free VRAM falls from 1593 to 485 MiB,
+# measured with 348k tokens in the slot. About 302000 keeps 1 GiB free, and
+# 399360 does not fit (calculated). Answers past 262144 are not tested; the
+# trained context is 1048576 (run/exp/nano-slots-ctx).
+# --parallel 4 is not worth its memory: four requests of 3300 + 500 tokens
+# took 43.1 s together against 56.1 s one by one, each at 15-30 tok/s.
 # Through the router, real tasks c01/r01/q01, seed 4242, effort high:
 #   nano-one, DRAFT_N_MAX=1, no mirror     19.3 / 18.7 / 18.6 tok/s
 #   nano-one, Qwen4 knobs, DRAFT_N_MAX=3   17.3 / 18.0 / 18.4
