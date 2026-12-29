@@ -162,10 +162,9 @@ class LiveRouter(LiveCase):
         return made
 
     def serve(self, pool):
-        server = router.Server(("127.0.0.1", 0), router.Handler)
-        # The Handler reads the pool off its own server, so two servers in one
-        # process cannot take each other's.
-        server.pool = pool
+        server = router.Server(("127.0.0.1", 0), router.Handler,
+                               models=router.Models.of(pool),
+                               port=router.PortSettings.of(pool.tuning))
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         self.http.append((server, thread))
@@ -548,9 +547,11 @@ class DrainUnderLoad(LiveRouter):
         box = self.start_turn(self.url, "running",
                               self.head + [{"role": "user", "content": "A long one."}],
                               max_tokens=200)
-        self.assertTrue(wait_for(lambda: any(b["busy"] for b in self.pool_.backends)),
+        self.assertTrue(wait_for(lambda: any(self.pool_.ledger.busy(b)
+                                             for b in self.pool_.backends)),
                         "the turn never took a slot")
-        busy = next(b["name"] for b in self.pool_.backends if b["busy"])
+        busy = next(b["name"] for b in self.pool_.backends
+                    if self.pool_.ledger.busy(b))
         report = self.pool_.drain(busy, deadline=PATIENCE)
         self.assertTrue(report["quiet"], "the drain gave up on a running turn")
         self.assertNotIn("error", box, f"the turn failed: {box.get('error')}")

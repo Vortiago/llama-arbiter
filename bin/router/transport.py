@@ -42,19 +42,6 @@ class Overloaded(Rejected):
     not fail: the queue was long, and the client may send the turn again."""
 
 
-def reader_released(err):
-    """Mark an exception from a handoff whose reader was already given back
-    for the wait. The caller then releases nothing: another turn may read in
-    that slot by now. Returns the exception, for `raise`."""
-    err.reader_released = True
-    return err
-
-
-def holds_reader(err):
-    """False when this exception says the reader was already given back."""
-    return not getattr(err, "reader_released", False)
-
-
 def connection(url, timeout):
     """A connection to this backend, not opened yet, and what its url puts
     in front of every path."""

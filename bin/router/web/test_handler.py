@@ -147,28 +147,6 @@ class TheNamesOfThisMachine(unittest.TestCase):
         self.assertNotIn("", own)
 
 
-class TheRightPingForTheProtocol(unittest.TestCase):
-    """Each protocol has its own keep-alive, and a client only accepts its own.
-
-    An SSE comment keeps an OpenAI stream alive. The anthropic protocol has a
-    ping event instead, and a comment is not data to its parser: a client that
-    sees only comments reports a stream that ended before any data arrived."""
-
-    def test_the_anthropic_endpoint_gets_a_ping_event(self):
-        beat = router.ping_for("/v1/messages")
-        self.assertIn(b"event: ping", beat)
-        self.assertIn(b'"type": "ping"', beat)
-        self.assertTrue(beat.endswith(b"\n\n"))
-
-    def test_the_openai_endpoints_get_a_comment(self):
-        for path in ("/v1/chat/completions", "/v1/completions", "/completion"):
-            self.assertTrue(router.ping_for(path).startswith(b":"), path)
-
-    def test_a_ping_event_is_not_a_comment(self):
-        self.assertNotEqual(router.ping_for("/v1/messages"),
-                            router.ping_for("/v1/chat/completions"))
-
-
 class AnIdleClientIsStillThere(unittest.TestCase):
     """alive aborts a read when it answers False.
 
@@ -227,43 +205,6 @@ class AnIdleClientIsStillThere(unittest.TestCase):
         self.assertTrue(handler.alive())
         theirs.sendall(b"POST /v1/messages HTTP/1.1\r\n")
         self.assertTrue(handler.alive())
-
-
-class AnErrorEndsTheStreamInItsOwnProtocol(unittest.TestCase):
-    """A stream that has begun cannot be answered with a status.
-
-    The router opens the stream before it knows whether it can serve the
-    request at all, so whatever goes wrong after that has to be said inside
-    the stream. A bare data line is nothing an anthropic parser can place,
-    now that a message_start opened the stream in front of it."""
-
-    def sent(self, path):
-        wrote = []
-
-        class Quiet(router.Handler):
-            def __init__(inner):
-                inner.path = path
-
-            def _chunk(inner, data):
-                wrote.append(data)
-
-            @property
-            def wfile(inner):
-                return io.BytesIO()
-
-        router.Handler._say_and_end(Quiet(), "cpu0_0: it went wrong")
-        return b"".join(wrote)
-
-    def test_the_anthropic_stream_ends_in_an_error_event(self):
-        name, data = router.read_event(self.sent("/v1/messages"))
-        self.assertEqual(name, "error")
-        self.assertEqual(data["type"], "error")
-        self.assertIn("it went wrong", data["error"]["message"])
-
-    def test_the_openai_stream_keeps_the_line_it_had(self):
-        raw = self.sent("/v1/chat/completions")
-        self.assertTrue(raw.startswith(b"data: "), raw)
-        self.assertIn(b"it went wrong", raw)
 
 
 class EveryRefusalIsWrittenDown(unittest.TestCase):

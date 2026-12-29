@@ -5,6 +5,7 @@ import unittest
 from dataclasses import replace
 
 import router
+from router.pool.handoff import ReaderLease
 from router.testing import FakeLink, SANDBOX, linked, make_pool, pin
 
 
@@ -51,7 +52,8 @@ class TwoCarriedTurnsNeverShareASlot(unittest.TestCase):
     def carried(self, conv):
         self.pool.slots.take(self.cpu, conv, tokens=10)
         self.pool.slots.note_slot(conv, 0)
-        self.assertIs(self.pool.generate_queue.hand_off(conv, self.cpu, 10), self.gpu)
+        lease = ReaderLease(self.pool, self.cpu, conv)
+        self.assertIs(self.pool.generate_queue.hand_off(conv, lease, 10), self.gpu)
         return self.pool.pins[conv]["slot"]
 
     def test_each_is_given_a_slot_of_its_own(self):
@@ -108,10 +110,9 @@ class SeveralGenerators(unittest.TestCase):
 
     def reading(self, conv, slot):
         """A turn that has read its prompt in this cpu slot."""
-        self.pool.pins[conv] = dict(pin("cpu", slot=slot, inflight=True),
-                                    using=slot)
+        self.pool.pins[conv] = pin("cpu", slot=slot)
         self.pool.waiting.turns[conv] = conv
-        self.cpu["busy"] += 1
+        self.pool.ledger.claim_read(self.cpu, slot, self.pool.pins[conv])
 
     def carry(self, conv, slot=0, alive=None):
         """hand_off on a thread. Returns once the turn waits to generate,
@@ -121,8 +122,9 @@ class SeveralGenerators(unittest.TestCase):
 
         def run():
             try:
+                lease = ReaderLease(self.pool, self.cpu, conv)
                 self.got[conv] = self.pool.generate_queue.hand_off(
-                    conv, self.cpu, 1000, alive=alive)
+                    conv, lease, 1000, alive=alive)
             except Exception as err:
                 self.got[conv] = err
         thread = threading.Thread(target=run, daemon=True)
@@ -144,31 +146,36 @@ class SeveralGenerators(unittest.TestCase):
             self.pool.generate_queue._leave(place)
         return got and got[0]
 
+    def hold(self, *generators):
+        """Another reply runs on each of these."""
+        for be in generators:
+            self.pool.ledger.claim_read(be, 0)
+
     def free(self, be, tell=True):
         with self.pool.cv:
-            be["busy"] = 0
+            self.pool.ledger.release(be)    # the other reply ends
             if tell:
                 self.pool.cv.notify_all()
 
     def test_a_busy_generator_sends_the_turn_to_its_free_peer(self):
-        self.gen0["busy"] = 1
+        self.hold(self.gen0)
         self.assertIs(self.first_claim(), self.gen1)
 
     def test_the_turn_is_carried_to_the_free_peer(self):
-        self.gen0["busy"] = 1
+        self.hold(self.gen0)
         self.carry("a").join(10)
         self.assertIs(self.got["a"], self.gen1)
         self.assertEqual(self.pool.pins["a"]["backend"], "gen1")
 
     def test_a_waiting_turn_takes_the_first_generator_that_frees(self):
-        self.gen0["busy"] = self.gen1["busy"] = 1
+        self.hold(self.gen0, self.gen1)
         waiting = self.carry("a")
         self.free(self.gen1)
         waiting.join(10)
         self.assertIs(self.got["a"], self.gen1)
 
     def test_turns_waiting_on_both_are_counted_once(self):
-        self.gen0["busy"] = self.gen1["busy"] = 1
+        self.hold(self.gen0, self.gen1)
         self.carry("a")
         self.carry("b", slot=1)
         self.assertEqual(self.pool.status()["waiting_to_generate"], 2)
@@ -228,7 +235,8 @@ class SeveralGenerators(unittest.TestCase):
         self.carry("a").join(10)
         self.assertIs(self.got["a"], self.gen1)
         self.assertEqual(self.pool.pins["a"]["backend"], "gen1")
-        self.assertEqual((self.gen0["busy"], self.gen0["handed"]), (0, set()))
+        self.assertEqual(self.pool.ledger.busy(self.gen0), 0)
+        self.assertEqual(self.pool.ledger.free_to_generate(self.gen0), [0])
 
     def test_a_peer_that_refused_a_restore_is_tried_last(self):
         """Tried first, it would cost every carried turn a failed restore
@@ -254,7 +262,7 @@ class SeveralGenerators(unittest.TestCase):
 
     def test_a_refused_turn_waits_from_its_place_in_the_queue(self):
         link = self.refusing("gen0")
-        self.gen1["busy"] = 1              # another reply runs
+        self.hold(self.gen1)               # another reply runs
         first = self.carry("a")
         self.wait_for_refusals(link, 1)
         self.carry("b", slot=1)
@@ -269,17 +277,17 @@ class SeveralGenerators(unittest.TestCase):
         for the restore. gen0 refused it and gen1 is busy: the wait again
         can run to generate_patience, and the reader may not answer."""
         link = self.refusing("gen0")
-        self.gen1["busy"] = 1              # another reply runs
+        self.hold(self.gen1)               # another reply runs
         self.carry("a")
         self.wait_for_refusals(link, 1)
         self.assertFalse(self.pool.pins["a"]["inflight"])
-        self.assertEqual(self.pool.slots.pick_slot(self.cpu, "x"), 0,
+        self.assertEqual(self.pool.ledger.pick_slot(self.cpu, "x"), 0,
                          "another turn cannot read in the reader's slot")
 
     def test_a_refused_turn_no_longer_counts_against_the_refuser(self):
         """It will not take gen0 again, so it must not keep reads off it."""
         link = self.refusing("gen0")
-        self.gen1["busy"] = 1              # another reply runs
+        self.hold(self.gen1)               # another reply runs
         self.carry("a")
         self.wait_for_refusals(link, 1)
         self.assertEqual((self.pool.generate_queue.waits["gen0"],
@@ -313,7 +321,7 @@ class SeveralGenerators(unittest.TestCase):
         is up but will not be tried again, so the reader answers."""
         self.cpu["generate"] = True
         link = self.refusing("gen0")
-        self.gen1["busy"] = 1              # another reply runs
+        self.hold(self.gen1)               # another reply runs
         waiting = self.carry("a")
         self.wait_for_refusals(link, 1)
         with self.pool.cv:
@@ -331,7 +339,7 @@ class SeveralGenerators(unittest.TestCase):
     def test_the_queue_keeps_its_order_when_a_generator_drains(self):
         """A drain or a restart of one peer must not send the turns waiting
         for it to the back of the queue."""
-        self.gen0["busy"] = self.gen1["busy"] = 1
+        self.hold(self.gen0, self.gen1)
 
         def slow_to_notice():
             if self.gen0.get("draining"):

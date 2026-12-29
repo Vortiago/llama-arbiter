@@ -82,12 +82,36 @@ The record that ties a conversation to the backend and slot holding its cache.
 The router sends the next turn where the pin says.
 _Avoid_: assignment, binding, lease, affinity
 
+**Claim**:
+What holds a slot while work uses it: a turn that reads or generates in it,
+a save that reads it, or a carried turn handed it before its restore lands.
+A slot with no claim is free.
+_Avoid_: lock, reservation, booking
+
+**Slot ledger**:
+The one record of every claim on the slots of a backend. Every answer to
+"which slot is free" reads it. Short form: **ledger**.
+_Avoid_: busy count, slot accounts
+
+**Reader lease**:
+A turn's claim on the slot its prompt was read in. The handoff may lend it,
+give it back or move it to a generator. The turn releases it at its end,
+and it goes back once. It is not the pin. Short form: **lease**.
+_Avoid_: reader_released, holds_reader
+
 ## What is kept
 
 **Park**:
 To copy a conversation's cache out of its slot and onto disk, before anything
 can take the slot.
 _Avoid_: save, evict, spill, persist
+
+**Park reservation**:
+The right to park one conversation from one slot. Copies gives it by the
+rules of the caller's policy: sweep, partial, later or carry. It holds
+the pin still until the park ends, whatever the park does. Short form:
+**reservation**.
+_Avoid_: setting `parking` by hand
 
 **Parked copy**:
 What a park leaves on disk. Short form: **copy**.
@@ -131,3 +155,31 @@ Where it lives is the store's business. The default model's store is the run's
 slot and block directories. Every other model's store is a folder of its name
 in each.
 _Avoid_: disk, filesystem, storage, or slot directory, as a name for the store
+
+## The port
+
+**Port settings**:
+The limits of the public port: the largest body, how long a body may take
+to arrive, the bodies read at once, the keep-alive interval and the longest
+a backend may take to answer. One set for every model. A turn's calls to a
+backend go through its own pool's link.
+_Avoid_: server config, global tuning
+
+**Dialect**:
+Which of the two chat protocols a client speaks: Anthropic on
+`/v1/messages`, OpenAI everywhere else. The Ask has it, chosen once from the
+path. It owns every shape that differs: the keep-alive, the opening event,
+an error inside a stream, the usage names, and how a reply is read.
+_Avoid_: protocol check, `"/messages" in path`, flavour, API kind
+
+**Reply record**:
+What a relayed reply said of itself: its timings, the usage the client was
+told, its facts (tool calls, why it stopped) and the backend's fingerprint.
+The relay returns it, and the turn writes it into its records.
+_Avoid_: result, response stats, reply attributes on the Client
+
+**Sink**:
+Where the relay writes a reply's bytes: the port's socket in production, a
+buffer in a test. It sends the head, frames the body, keeps a quiet stream
+alive and ends the reply.
+_Avoid_: writer, output, socket as a name for the seam

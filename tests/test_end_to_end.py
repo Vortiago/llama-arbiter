@@ -201,13 +201,12 @@ class EndToEnd(unittest.TestCase):
         """Put the real Handler in front of this pool. Returns its base url.
 
         `control_key` is the shared secret the control endpoints need; the
-        default None leaves them refused, which is what production does
-        without ROUTER_CONTROL_KEY."""
-        server = router.Server(("127.0.0.1", 0), router.Handler)
-        # The Handler reads the pool off its own server, so two servers in one
-        # process cannot take each other's.
-        server.pool = pool
-        server.control_key = control_key
+        default None leaves them open, which is what production does
+        without ROUTER_CONTROL_KEY. The port settings are the pool's."""
+        server = router.Server(("127.0.0.1", 0), router.Handler,
+                               models=router.Models.of(pool),
+                               port=router.PortSettings.of(pool.tuning),
+                               control_key=control_key)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         self.servers.append((server, thread))
@@ -367,7 +366,7 @@ class RecallFires(EndToEnd):
         pool.drain(other.name, deadline=PATIENCE)
         mine.hold()
         self.start_turn(url, "filler")
-        self.assertTrue(wait_for(lambda: self.backend(pool, home)["busy"] == 1),
+        self.assertTrue(wait_for(lambda: pool.ledger.busy(self.backend(pool, home)) == 1),
                         "the filler never took early's backend")
         self.assertTrue(wait_for(lambda: pool.pins["early"].get("parked")),
                         "early's cache was never parked")
@@ -462,7 +461,7 @@ class DrainUnderLoad(EndToEnd):
 
         self.cpu2.hold()
         self.start_turn(url, "inflight")
-        self.assertTrue(wait_for(lambda: self.backend(pool, "cpu2")["busy"] == 1),
+        self.assertTrue(wait_for(lambda: pool.ledger.busy(self.backend(pool, "cpu2")) == 1),
                         "the turn never reached cpu2")
 
         report = self.background(lambda: pool.drain("cpu2",
@@ -588,7 +587,7 @@ class ShutdownRoundTrip(EndToEnd):
         pool = self.pool(self.spec)
         pool.adopt()
         for server, _ in self.servers:
-            server.pool = pool
+            server.models = router.Models.of(pool)
         return pool
 
     def test_the_copies_survive_and_the_pin_map_names_them(self):
@@ -747,8 +746,8 @@ class TheDeliberateCost(EndToEnd):
         self.start_turn(url, "first")
         self.start_turn(url, "second")
         self.assertTrue(wait_for(
-            lambda: self.backend(pool, "cpu")["busy"] == 1
-            and self.backend(pool, "cpu2")["busy"] == 1),
+            lambda: pool.ledger.busy(self.backend(pool, "cpu")) == 1
+            and pool.ledger.busy(self.backend(pool, "cpu2")) == 1),
             "both cpu instances never filled")
 
         box = self.start_turn(url, "third")
@@ -759,7 +758,7 @@ class TheDeliberateCost(EndToEnd):
         self.assertEqual(self.gpu.chats, [], "it went to the gpu")
         gpu = self.backend(pool, "gpu")
         self.assertTrue(gpu["up"])
-        self.assertEqual(gpu["busy"], 0, "the gpu was idle the whole time")
+        self.assertEqual(pool.ledger.busy(gpu), 0, "the gpu was idle the whole time")
 
         self.cpu.release()                # a cpu slot frees, and it goes there
         self.assertTrue(wait_for(lambda: "reply" in box),
@@ -1013,7 +1012,7 @@ class TheGeneratorIsBusy(EndToEnd):
 
         self.gpu.hold()               # the first conversation holds its one slot
         self.start_turn(url, "first")
-        self.assertTrue(wait_for(lambda: self.backend(pool, "gpu")["busy"] == 1),
+        self.assertTrue(wait_for(lambda: pool.ledger.busy(self.backend(pool, "gpu")) == 1),
                         "the first conversation never reached the gpu")
 
         second = self.start_turn(url, "second")
@@ -1051,7 +1050,7 @@ class TwoGeneratorsWriteTwoReplies(EndToEnd):
 
         self.gen0.hold()              # the first reply holds gen0's one slot
         self.start_turn(url, "first")
-        self.assertTrue(wait_for(lambda: self.backend(pool, "gen0")["busy"] == 1),
+        self.assertTrue(wait_for(lambda: pool.ledger.busy(self.backend(pool, "gen0")) == 1),
                         "the first conversation never reached gen0")
         second = self.start_turn(url, "second")
         self.assertTrue(wait_for(lambda: "reply" in second or "error" in second,
@@ -1361,7 +1360,7 @@ class TheCarrierFails(EndToEnd):
         self.assertEqual(self.duo.pins["stuck"]["slot"], 0)
         # A held slot that nothing released would shut the backend out of
         # every later request, so the counts matter more than the failure.
-        self.assertTrue(wait_for(lambda: [be["busy"] for be in self.duo.backends]
+        self.assertTrue(wait_for(lambda: [self.duo.ledger.busy(be) for be in self.duo.backends]
                                  == [0, 0]),
                         "a slot was counted busy after the turn ended")
         self.assertFalse((SANDBOX.store.slots / "stuck.kv").exists(),
@@ -1397,7 +1396,7 @@ class OneTurnOfAConversationAtATime(EndToEnd):
         self.url = self.serve(self.both)
 
     def busy(self):
-        return sum(self.backend(self.both, name)["busy"]
+        return sum(self.both.ledger.busy(self.backend(self.both, name))
                    for name in ("cpu0", "cpu1"))
 
     def test_the_second_turn_takes_no_reader_of_its_own(self):
@@ -1453,7 +1452,7 @@ class AFullBoxMakesTheClientWait(EndToEnd):
     def test_it_waits_for_the_slot_instead_of_refusing(self):
         self.cpu.hold()                        # the one slot is taken
         first = self.start_turn(self.url, "first")
-        self.assertTrue(wait_for(lambda: self.backend(self.only, "cpu")["busy"] == 1),
+        self.assertTrue(wait_for(lambda: self.only.ledger.busy(self.backend(self.only, "cpu")) == 1),
                         "the first conversation never took the slot")
 
         second = self.start_turn(self.url, "second")
@@ -1469,7 +1468,7 @@ class AFullBoxMakesTheClientWait(EndToEnd):
     def test_the_waiting_client_is_sent_keep_alives(self):
         self.cpu.hold()
         self.start_turn(self.url, "first")
-        self.assertTrue(wait_for(lambda: self.backend(self.only, "cpu")["busy"] == 1),
+        self.assertTrue(wait_for(lambda: self.only.ledger.busy(self.backend(self.only, "cpu")) == 1),
                         "the first conversation never took the slot")
 
         seen = self.background(lambda: self.stream_head(self.url, "second"),
@@ -1516,14 +1515,14 @@ class WorkNobodyIsWaitingForIsStopped(EndToEnd):
         conn = http.client.HTTPConnection("127.0.0.1", self.port(self.url))
         conn.request("POST", "/v1/chat/completions", self.body("goer"),
                      {"Content-Type": "application/json"})
-        self.assertTrue(wait_for(lambda: self.backend(self.only, "cpu")["busy"] == 1),
+        self.assertTrue(wait_for(lambda: self.only.ledger.busy(self.backend(self.only, "cpu")) == 1),
                         "the read never started")
         conn.close()
 
     def test_the_slot_comes_back_when_the_client_leaves(self):
         self.leave_mid_read()
         self.assertTrue(
-            wait_for(lambda: self.backend(self.only, "cpu")["busy"] == 0,
+            wait_for(lambda: self.only.ledger.busy(self.backend(self.only, "cpu")) == 0,
                      patience=20),
             "the slot was still held for a client that had gone")
         self.cpu.release()
@@ -1703,7 +1702,8 @@ class AnAnthropicStreamIsAMessageFromTheStart(EndToEnd):
         self.cpu.hold()
         reply = self.open_stream("oai", path="/v1/chat/completions")
         self.addCleanup(self.cpu.release)
-        self.assertEqual(reply.read(len(router.PING)), router.PING)
+        ping = router.OPENAI.ping
+        self.assertEqual(reply.read(len(ping)), ping)
 
 
 class SaidEvents:
@@ -1784,12 +1784,12 @@ class AnIdleClientIsNotAGoneOne(EndToEnd):
         url = self.serve(pool)
         self.cpu.hold()
         held = self.start_turn(url, "quiet")
-        self.assertTrue(wait_for(lambda: self.backend(pool, "cpu")["busy"] == 1),
+        self.assertTrue(wait_for(lambda: pool.ledger.busy(self.backend(pool, "cpu")) == 1),
                         "the read never started")
         # The router looks every second. Sit still through some looks,
         # sending nothing, which is what a client does while it waits.
         time.sleep(6.5)
-        self.assertEqual(self.backend(pool, "cpu")["busy"], 1,
+        self.assertEqual(pool.ledger.busy(self.backend(pool, "cpu")), 1,
                          "an idle client had its read taken away")
         self.cpu.release()
         self.assertTrue(wait_for(lambda: "reply" in held, patience=20),
@@ -1894,7 +1894,7 @@ class AWaitTooLongForAGeneratorIsOverloaded(EndToEnd):
         SANDBOX.tuning = replace(SANDBOX.tuning, generate_patience=0.5)
         pool = self.pool([self.stub("gpu", 0, prefill=False),
                           self.stub("cpu", 1, generate=[router.SYSTEMONE])])
-        pool.backends[0]["busy"] = 1       # another reply holds its one slot
+        pool.ledger.claim_read(pool.backends[0], 0)   # another reply holds it
         return self.serve(pool)
 
     def test_a_stream_ends_in_an_overloaded_error_event(self):
@@ -2067,7 +2067,7 @@ class AClientThatStopsReadingIsGone(EndToEnd):
             ).encode() + b"\n\n")
 
     def busy(self):
-        return self.backend(self.only, "gpu")["busy"]
+        return self.only.ledger.busy(self.backend(self.only, "gpu"))
 
     def time_to_free(self):
         """Seconds until the slot is free again."""
@@ -2109,7 +2109,8 @@ class AClientThatStopsReadingIsGone(EndToEnd):
     def test_a_keep_alive_nobody_reads_ends_the_read(self):
         """The backend is still reading the prompt, so the keep-alive is the
         only writer. The anthropic ping is the longer one."""
-        self.only.tuning = replace(self.only.tuning, ping_every=0.001)
+        server = self.servers[-1][0]
+        server.port = replace(server.port, ping_every=0.001)
         self.gpu.hold()
         self.ask("/v1/messages")
         self.assertTrue(wait_for(lambda: self.busy() == 1),
@@ -2197,7 +2198,8 @@ class ABackendThatFailsMidReplyIsNamed(EndToEnd):
             quiet.wait(PATIENCE * 2)
 
         self.gpu.says = says
-        self.only.tuning = replace(self.only.tuning, forward_timeout=0.5)
+        server = self.servers[-1][0]
+        server.port = replace(server.port, forward_timeout=0.5)
         self.check("timed out")
 
     def test_one_that_resets_the_connection(self):

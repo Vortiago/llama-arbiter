@@ -37,9 +37,8 @@ class AReadOnTheGeneratorEndsBeforeItIsNeeded(unittest.TestCase):
 
     def reading_on(self, be, conv, left, phase="reading"):
         """A turn in flight on `be`, with `left` tokens still to read."""
-        self.pool.pins[conv] = dict(pin(be["name"], slot=0, inflight=True),
-                                    using=0)
-        be["busy"] = 1
+        self.pool.pins[conv] = pin(be["name"], slot=0)
+        self.pool.ledger.claim_read(be, 0, self.pool.pins[conv])
         be["slots_detail"] = [{"id": 0, "busy": True, "phase": phase,
                                "prompt": left}]
 
@@ -171,9 +170,8 @@ class AReadOnTheGeneratorEndsBeforeItIsNeeded(unittest.TestCase):
         time.sleep(0.3)
         self.assertNotIn("be", got, "it read on the gpu")
         with self.pool.cv:
-            self.cpu["busy"] = 0
+            self.pool.ledger.release(self.cpu, self.pool.pins["x"])
             self.cpu["slots_detail"] = [{"id": 0, "busy": False, "phase": "idle"}]
-            self.pool.pins["x"]["inflight"] = False
             self.pool.cv.notify_all()
         for _ in range(30):
             if "be" in got:

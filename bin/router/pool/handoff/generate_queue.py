@@ -40,9 +40,8 @@ class GenerateQueue:
     generator, and waiting for the dashboard. The Carry of each turn waits
     here for its slot.
 
-    A slot is claimed in the backend's `busy` and `handed`, and a refusal is
-    noted in `refused_at`. The Pool says which slots are free. There is no
-    lock here: see Pool."""
+    A slot is claimed in the Ledger, and a refusal is noted in `refused_at`.
+    There is no lock here: see Pool."""
 
     def __init__(self, pool):
         self.pool = pool
@@ -55,26 +54,24 @@ class GenerateQueue:
         # Readers._owed asks for it: a read there would pass them.
         self.waits = Counter()
 
-    def hand_off(self, conv, source, tokens, remove=None, alive=None,
+    def hand_off(self, conv, lease, tokens, remove=None, alive=None,
                  migrate=True, path=None):
-        """Move a conversation to the backend it generates on.
+        """Move a conversation to the backend it generates on. `lease` is the
+        turn's claim on the slot its prompt was read in; it says who holds
+        that slot when this returns, and the caller releases it.
 
         The prefiller is released before the wait to generate. The other
         order left three prefillers idle for seven minutes on one reply.
         Between the save and the restore the conversation is parked, so a
         failure leaves it parked, not lost.
 
-        Five ways out, and they say different things about who holds
-        `source`:
-          `source`  nothing was carried, and the caller still holds it
-          None      the cache is parked and `source` is already released
-          Gone      the client left before any of that. Nothing is parked,
-                    the caller still holds `source`, and its ending is the
-                    one that releases it and parks what the read got through
-          Rejected  no generator could take it. The caller holds `source`
-                    again, unless the exception's `reader_released` says the
-                    reader was given back for the wait
-          Overloaded  none did within generate_patience. As Rejected
+        The ways out:
+          the reader  nothing was carried
+          a generator the turn was carried there
+          None        the cache is parked and the client left
+          Gone        the client left before anything was parked
+          Rejected    no generator could take it
+          Overloaded  none did within generate_patience
 
         `migrate` false asks for a turn that is not worth carrying: a park and
         a recall of the whole slot, to write one token. A source that may not
@@ -82,6 +79,7 @@ class GenerateQueue:
         to say, not this turn's.
         """
         pool = self.pool
+        source = lease.backend
         remove = remove or pool.store.drop
         if not pool.tuning.handoff:
             return stay(source, "the handoff is turned off", path)
@@ -96,9 +94,11 @@ class GenerateQueue:
         if nowhere:
             return stay(source, "nothing that generates can take it", path)
         try:
-            return Carry(pool, conv, place, alive, deadline, remove).run()
+            return Carry(pool, conv, lease, place, alive, deadline,
+                         remove).run()
         finally:
             with pool.cv:
+                lease.take_back()          # a lent slot is the turn's again
                 self._leave(place)
 
     def stays(self, source, path=None):
@@ -198,10 +198,9 @@ class GenerateQueue:
         if found is None:
             return None
         be, slot = found
-        be["busy"] += 1                    # counted like a request
-        # Recorded under the same hold, or a second carry inside this window
-        # is handed the same slot and its restore lands on the first's cache.
-        be["handed"].add(slot)
+        # Under the same hold, or a second carry inside this window is handed
+        # the same slot and its restore lands on the first's cache.
+        self.pool.ledger.claim_generate(be, slot)
         # It has its slot, so it holds back no turn behind it from here.
         place.holding = True
         self._count_waits(place, -1)
@@ -226,7 +225,7 @@ class GenerateQueue:
         for turns ahead of it, as (backend, slot), or None. Held under the
         lock."""
         free = [(be, slot) for be in self.untried_generators(place)
-                for slot in self.pool.slots.free_generator_slots(be)
+                for slot in self.pool.ledger.free_to_generate(be)
                 if (be["name"], slot) not in kept]
         return min(free, key=lambda pair: self._generator_rank(*pair),
                    default=None)
@@ -247,8 +246,7 @@ class GenerateQueue:
         back. True when a peer the turn has not tried may still take it:
         the place then waits again from where it stood in the queue, not
         from the back. Held under the lock."""
-        target["busy"] -= 1
-        target["handed"].discard(slot)
+        self.pool.ledger.refuse(target, slot)
         place.refused.add(target["name"])
         untried = self.untried_generators(place)
         if untried:

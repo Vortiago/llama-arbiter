@@ -103,7 +103,7 @@ class Readers:
             if not w["asks"]:
                 continue                  # it waits for its own earlier turn
             conv, tokens, (path, spill) = w["conv"], w["tokens"], w["asks"]
-            if (self.pool.slots.usable(be, tokens)
+            if (self.pool.ledger.usable(be, tokens)
                     and any(b is be for b in
                             self._choices(conv, tokens, path, spill)[2])
                     and not self._owed(be, conv, tokens, path)):
@@ -132,7 +132,7 @@ class Readers:
         Those owed to a turn that generates there go into `kept`. Held under
         the lock."""
         slots = self.pool.slots
-        free = [b for b in choices if slots.usable(b, tokens)]
+        free = [b for b in choices if self.pool.ledger.usable(b, tokens)]
         owed = {b["name"] for b in free if self._owed(b, conv, tokens, path)}
         kept |= owed
         for be in sorted(free, key=self._rank):
@@ -159,7 +159,7 @@ class Readers:
         # needs no move.
         rate = self._read_rate(be)
         return (on_node, reads(be), -(math.inf if rate is None else rate),
-                be["pref"], be["busy"])
+                be["pref"], self.pool.ledger.busy(be))
 
     @staticmethod
     def _read_rate(be):

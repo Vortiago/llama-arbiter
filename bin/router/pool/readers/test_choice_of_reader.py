@@ -138,8 +138,8 @@ class TheFastestReaderReadsFirst(unittest.TestCase):
         gpu, cpu0, cpu = pool.backends
         for be in pool.backends:
             be.update(up=True, slots=1, n_ctx=150000)
-        cpu0.update(busy=1, slots_detail=[{"id": 0, "busy": True,
-                                           "phase": "reading"}])
+        pool.ledger.claim_read(cpu0, 0)
+        cpu0.update(slots_detail=[{"id": 0, "busy": True, "phase": "reading"}])
         reads_at(gpu, 100)
         reads_at(cpu, 45)
         self.assertEqual(pool.readers.acquire("a", 1000)[0]["name"], "cpu")

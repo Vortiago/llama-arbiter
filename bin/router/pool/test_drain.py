@@ -34,8 +34,8 @@ class DrainABackend(unittest.TestCase):
 
     def test_a_draining_backend_takes_no_new_work(self):
         self.pool.drain("gpu")
-        self.assertFalse(self.pool.slots.usable(self.gpu, 1000))
-        self.assertTrue(self.pool.slots.usable(self.cpu, 1000))
+        self.assertFalse(self.pool.ledger.usable(self.gpu, 1000))
+        self.assertTrue(self.pool.ledger.usable(self.cpu, 1000))
 
     def test_work_goes_to_the_other_backend_while_it_drains(self):
         self.pool.drain("gpu")
@@ -76,7 +76,7 @@ class DrainABackend(unittest.TestCase):
     def test_resuming_puts_it_back_in_service(self):
         self.pool.drain("gpu")
         self.assertTrue(self.pool.resume("gpu"))
-        self.assertTrue(self.pool.slots.usable(self.gpu, 1000))
+        self.assertTrue(self.pool.ledger.usable(self.gpu, 1000))
 
     def test_an_unknown_backend_cannot_be_drained(self):
         self.assertIsNone(self.pool.drain("nope"))

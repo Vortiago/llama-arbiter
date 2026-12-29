@@ -7,6 +7,7 @@ from pathlib import Path
 
 import router
 from router.testing import FakeLink, SANDBOX, make_pool, pin, with_link
+from router.pool.copies import LATER, PARTIAL
 
 
 class AParkedCopyKeepsItsSize(unittest.TestCase):
@@ -53,7 +54,8 @@ class TheStripShowsTheRoutersSweep(unittest.TestCase):
     def test_a_copy_being_written_is_not_marked(self):
         budget = SANDBOX.tuning.park_budget
         self.pool.pins["writing"] = pin("cpu", slot=0, parked="writing.park",
-                                        last=1.0, parking=True)
+                                        last=1.0)
+        self.assertTrue(self.pool.copies.reserve("writing", self.cpu, LATER))
         self.pool.pins["writing"]["bytes"] = budget * 2
         self.assertFalse(self.marks()["writing"],
                          "the copy a save is reading was marked to go")
@@ -64,7 +66,8 @@ class TheStripShowsTheRoutersSweep(unittest.TestCase):
         painted safe and dropped its file mid-write."""
         budget = SANDBOX.tuning.park_budget
         self.pool.pins["writing"] = pin("cpu", slot=0, parked="writing.park",
-                                        last=1.0, parking=True)
+                                        last=1.0)
+        self.assertTrue(self.pool.copies.reserve("writing", self.cpu, LATER))
         self.pool.pins["writing"]["bytes"] = budget * 2
         self.assertEqual(self.pool.copies.kept.trim(), [],
                          "a copy being written was swept")
@@ -79,8 +82,10 @@ class TheStripShowsTheRoutersSweep(unittest.TestCase):
                                           ("b", 1, 2.0, False),
                                           ("c", budget, 3.0, True)):
             self.pool.pins[conv] = pin("cpu", slot=0, parked=conv + ".park",
-                                       last=last, parking=parking)
+                                       last=last)
             self.pool.pins[conv]["bytes"] = size
+            if parking:
+                self.pool.copies.reserve(conv, self.cpu, LATER)
         marked = {conv for conv, doomed in self.marks().items() if doomed}
         by_file = {p["parked"]: conv for conv, p in self.pool.pins.items()}
         dropped = {by_file[name] for name in self.pool.copies.kept.trim()}
@@ -110,8 +115,8 @@ class ARefusedParkKeepsTheCopyItHad(unittest.TestCase):
         self.removed = []
 
     def park(self, post):
-        return with_link(self.pool, post).copies.save_park(
-            "a", self.cpu, 0, remove=self.removed.append)
+        return with_link(self.pool, post).copies.reserve_and_park(
+            "a", self.cpu, LATER, remove=self.removed.append)
 
     def test_a_refused_save_leaves_the_copy_named(self):
         self.assertFalse(self.park(FakeLink(fail_on="save")))
@@ -176,8 +181,8 @@ class SavesToDisk(unittest.TestCase):
 
     def park(self, **how):
         remove = how.pop("remove", None)
-        return with_link(self.pool, self.link(**how)).copies.save_park(
-            "a", self.cpu, 0, remove=remove)
+        return with_link(self.pool, self.link(**how)).copies.reserve_and_park(
+            "a", self.cpu, LATER, remove=remove)
 
     def copies(self):
         return sorted(path.name for path in self.store.slots.glob("*.park"))
@@ -259,16 +264,16 @@ class ACopyIsMeasuredOnTheDisk(unittest.TestCase):
         real = SANDBOX.tuning.park_floor + 10_000_000
         (SANDBOX.store.slots / "a.park").write_bytes(b"\0" * real)
         # The backend undercounts by more than half, as an unpatched one does.
-        with_link(self.pool,
-                  FakeLink(written=real // 3)).copies.save_park("a", self.cpu, 0)
+        with_link(self.pool, FakeLink(written=real // 3)).copies.reserve_and_park(
+            "a", self.cpu, PARTIAL, 0)
         self.assertEqual(self.pool.pins["a"]["bytes"], real,
                          "the budget was spent against the backend's figure")
 
     def test_the_backend_figure_stands_in_when_there_is_no_file(self):
         """A stub writes no file, and so does a backend whose save landed
         somewhere this router cannot stat."""
-        with_link(self.pool,
-                  FakeLink(written=200_000_000)).copies.save_park("a", self.cpu, 0)
+        with_link(self.pool, FakeLink(written=200_000_000)).copies.reserve_and_park(
+            "a", self.cpu, PARTIAL, 0)
         self.assertEqual(self.pool.pins["a"]["bytes"], 200_000_000)
 
 

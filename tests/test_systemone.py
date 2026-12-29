@@ -327,7 +327,7 @@ class AReaderForSomePathsOnly(EndToEnd):
         rate, so nothing holds the gpu back for that turn."""
         self.cpu.hold()
         self.start_turn(self.url, "talker")
-        self.assertTrue(wait_for(lambda: self.backend(self.duo, "cpu")["busy"] == 1),
+        self.assertTrue(wait_for(lambda: self.duo.ledger.busy(self.backend(self.duo, "cpu")) == 1),
                         "the chat turn never reached the cpu")
         try:
             said = typed_call(self.url, {

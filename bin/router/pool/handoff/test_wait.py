@@ -5,6 +5,7 @@ import unittest
 from dataclasses import replace
 
 import router
+from router.pool.handoff import ReaderLease
 from router.testing import FakeLink, SANDBOX, linked, make_pool, pin
 
 
@@ -25,10 +26,11 @@ class AReaderThatMayNotGenerateIsFreedForTheWait(unittest.TestCase):
         self.gpu, self.cpu = self.pool.backends
         for be in self.pool.backends:
             be.update(up=True, slots=1, n_ctx=150000)
-        self.pool.pins["a"] = dict(pin("cpu", slot=0, inflight=True), using=0)
+        self.pool.pins["a"] = pin("cpu", slot=0)
         self.pool.waiting.turns["a"] = 1           # the turn is open
-        self.cpu["busy"] = 1               # the read holds it
-        self.gpu["busy"] = 1               # another turn generates
+        self.pool.ledger.claim_read(self.cpu, 0, self.pool.pins["a"])
+        self.lease = ReaderLease(self.pool, self.cpu, "a")
+        self.pool.ledger.claim_read(self.gpu, 0)    # another turn generates
         self.removed = []
         self.link = linked(self.pool, FakeLink(written=200_000_000))
         self.gone = threading.Event()
@@ -38,7 +40,7 @@ class AReaderThatMayNotGenerateIsFreedForTheWait(unittest.TestCase):
     def carry(self):
         try:
             self.got.append(self.pool.generate_queue.hand_off(
-                "a", self.cpu, 1000, remove=self.removed.append,
+                "a", self.lease, 1000, remove=self.removed.append,
                 alive=lambda: not self.gone.is_set()))
         except Exception as err:
             self.got.append(err)
@@ -46,14 +48,14 @@ class AReaderThatMayNotGenerateIsFreedForTheWait(unittest.TestCase):
     def wait_for_the_line(self):
         self.hand.start()
         for _ in range(500):
-            if self.cpu["busy"] == 0 and self.pool.generate_queue.waits["gpu"]:
+            if self.pool.ledger.busy(self.cpu) == 0 and self.pool.generate_queue.waits["gpu"]:
                 return
             time.sleep(0.01)
         self.fail("the turn never gave its reader back to wait")
 
     def free_the_gpu(self):
         with self.pool.cv:
-            self.gpu["busy"] = 0
+            self.pool.ledger.release(self.gpu)
             self.pool.cv.notify_all()
         self.hand.join(10)
 
@@ -66,7 +68,7 @@ class AReaderThatMayNotGenerateIsFreedForTheWait(unittest.TestCase):
 
     def test_another_conversation_reads_in_the_slot_during_the_wait(self):
         self.wait_for_the_line()
-        self.assertEqual(self.pool.slots.pick_slot(self.cpu, "b"), 0)
+        self.assertEqual(self.pool.ledger.pick_slot(self.cpu, "b"), 0)
 
     def test_the_waiting_pin_claims_no_slot_on_the_reader(self):
         self.wait_for_the_line()
@@ -84,12 +86,12 @@ class AReaderThatMayNotGenerateIsFreedForTheWait(unittest.TestCase):
         self.assertEqual(self.link.files(), ["a.park", "a.park"],
                          "one copy, saved once and restored once")
         self.assertEqual(self.pool.pins["a"]["backend"], "gpu")
-        self.assertEqual((self.cpu["busy"], self.gpu["busy"]), (0, 1))
+        self.assertEqual((self.pool.ledger.busy(self.cpu), self.pool.ledger.busy(self.gpu)), (0, 1))
 
     def test_a_free_generator_is_taken_without_a_release(self):
         """A carry that need not wait has nothing to give back early, and
         its copy stays in the page cache for the restore that follows."""
-        self.gpu["busy"] = 0
+        self.pool.ledger.release(self.gpu)
         self.hand.start()
         self.hand.join(10)
         self.assertEqual(self.got, [self.gpu])
@@ -113,9 +115,9 @@ class AReaderThatMayNotGenerateIsFreedForTheWait(unittest.TestCase):
         self.wait_for_the_line()
         self.free_the_gpu()
         self.assertIsInstance(self.got[0], router.Rejected)
-        self.assertTrue(self.got[0].reader_released)
-        self.assertEqual(self.cpu["busy"], 0)
-        self.assertEqual(self.gpu["busy"], 0)
+        self.assertTrue(self.lease.given_back)
+        self.assertEqual(self.pool.ledger.busy(self.cpu), 0)
+        self.assertEqual(self.pool.ledger.busy(self.gpu), 0)
 
     def test_a_give_up_does_not_take_back_a_reader_another_turn_holds(self):
         """Taken back for the caller's ending to release, the reader counted
@@ -127,8 +129,8 @@ class AReaderThatMayNotGenerateIsFreedForTheWait(unittest.TestCase):
             self.pool.slots.take(self.cpu, "b", tokens=10)  # the next read
         self.hand.join(10)
         self.assertIsInstance(self.got[0], router.Overloaded)
-        self.assertTrue(self.got[0].reader_released)
-        self.assertEqual(self.cpu["busy"], 1, "the reader counts b alone")
+        self.assertTrue(self.lease.given_back)
+        self.assertEqual(self.pool.ledger.busy(self.cpu), 1, "the reader counts b alone")
 
     def test_a_client_that_leaves_ends_the_wait_holding_nothing(self):
         self.wait_for_the_line()
@@ -137,7 +139,7 @@ class AReaderThatMayNotGenerateIsFreedForTheWait(unittest.TestCase):
             self.pool.cv.notify_all()
         self.hand.join(10)
         self.assertEqual(self.got, [None])
-        self.assertEqual(self.cpu["busy"], 0)
+        self.assertEqual(self.pool.ledger.busy(self.cpu), 0)
         self.assertFalse(self.pool.pins["a"]["inflight"])
         self.assertEqual(self.pool.generate_queue.waits["gpu"], 0)
 
@@ -156,7 +158,7 @@ class TheFirstTurnToWaitGeneratesFirst(unittest.TestCase):
         self.gpu, self.cpu = self.pool.backends
         for be in self.pool.backends:
             be.update(up=True, slots=1, n_ctx=150000)
-        self.gpu["busy"] = 1               # another reply runs
+        self.pool.ledger.claim_read(self.gpu, 0)    # another reply runs
         self.got = {}
         self.gone = set()
         self.threads = []
@@ -189,7 +191,7 @@ class TheFirstTurnToWaitGeneratesFirst(unittest.TestCase):
     def test_a_slot_freed_goes_to_the_turn_that_waited_first(self):
         first = self.wait_in_the_queue("first")
         with self.pool.cv:
-            self.gpu["busy"] = 0           # freed, and nobody told yet
+            self.pool.ledger.release(self.gpu)  # freed, and nobody told yet
         second = self.wait_in_the_queue("second", patience=0.5)
         second.join(5)
         first.join(5)
@@ -200,7 +202,7 @@ class TheFirstTurnToWaitGeneratesFirst(unittest.TestCase):
         second = self.wait_in_the_queue("second")
         self.gone.add("first")
         with self.pool.cv:
-            self.gpu["busy"] = 0
+            self.pool.ledger.release(self.gpu)
             self.pool.cv.notify_all()
         first.join(5)
         second.join(5)
@@ -211,7 +213,7 @@ class TheFirstTurnToWaitGeneratesFirst(unittest.TestCase):
         waits for one. Otherwise it would pass every turn in the queue."""
         first = self.wait_in_the_queue("first")
         with self.pool.cv:
-            self.gpu["busy"] = 0           # freed, and nobody told yet
+            self.pool.ledger.release(self.gpu)  # freed, and nobody told yet
             place = self.pool.generate_queue._join(1000, self.cpu)
             claimed = self.pool.generate_queue.claim_generator(place)
             self.pool.generate_queue._leave(place)

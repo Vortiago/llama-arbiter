@@ -6,8 +6,10 @@ import unittest
 from dataclasses import replace
 
 import router
+from router.pool.handoff import ReaderLease
 from router.pool.openings.plan import Plan, Prompt, Start
 from router.testing import FakeLink, make_pool, pin
+from router.pool.copies import PARTIAL
 
 
 class SettleWatch(router.Store):
@@ -49,7 +51,8 @@ class ASlotFileLeavesThePageCache(unittest.TestCase):
 
     def test_a_park_settles_its_copy_after_the_save(self):
         self.pool.pins["c"] = pin("cpu", slot=0)
-        self.assertTrue(self.pool.copies.save_park("c", self.cpu, 0))
+        self.assertTrue(
+            self.pool.copies.reserve_and_park("c", self.cpu, PARTIAL, 0))
         self.assertEqual(self.store.settled, [("c.park", ["save"])])
 
     def test_a_recall_settles_the_copy_it_read(self):
@@ -66,7 +69,7 @@ class ASlotFileLeavesThePageCache(unittest.TestCase):
         self.assertTrue(self.pool.openings.builder.read(
             Plan("read", "k" * 16, upto=1),
             Prompt([{"role": "user", "content": "hi"}], "rules", [],
-                   self.cpu, 0, "/v1/messages", lambda: True)))
+                   self.cpu, 0, router.ANTHROPIC, lambda: True)))
         self.assertEqual([name for name, _ in self.store.settled],
                          ["base-" + "k" * 16 + ".park"])
         self.assertEqual(self.store.settled[0][1][-1], "save")
@@ -76,7 +79,7 @@ class ASlotFileLeavesThePageCache(unittest.TestCase):
             Plan("start", "d" * 16,
                  start=Start("the shared start", "k" * 16, None)),
             Prompt([{"role": "user", "content": "the shared start, then"}],
-                   "rules", [], self.cpu, 0, "/v1/messages", lambda: True)))
+                   "rules", [], self.cpu, 0, router.ANTHROPIC, lambda: True)))
         self.assertEqual([name for name, _ in self.store.settled],
                          ["deep-" + "d" * 16 + ".park"])
         self.assertEqual(self.store.settled[0][1][-1], "save")
@@ -87,9 +90,10 @@ class ASlotFileLeavesThePageCache(unittest.TestCase):
         self.pool.tuning = replace(self.pool.tuning, handoff=True)
         self.cpu.update(prefill=True, generate=False)
         self.gpu.update(prefill=False, generate=True)
-        self.pool.pins["c"] = pin("cpu", slot=0, inflight=True)
-        self.cpu["busy"] = 1
-        self.assertIs(self.pool.generate_queue.hand_off("c", self.cpu, 1000), self.gpu)
+        self.pool.pins["c"] = pin("cpu", slot=0)
+        self.pool.ledger.claim_read(self.cpu, 0, self.pool.pins["c"])
+        lease = ReaderLease(self.pool, self.cpu, "c")
+        self.assertIs(self.pool.generate_queue.hand_off("c", lease, 1000), self.gpu)
         self.assertEqual(self.store.settled, [("c.park", ["save", "restore"])])
 
     def test_every_restore_holds_the_write_downs_back(self):
@@ -110,9 +114,10 @@ class ASlotFileLeavesThePageCache(unittest.TestCase):
         self.pool.tuning = replace(self.pool.tuning, handoff=True)
         self.cpu.update(prefill=True, generate=False)
         self.gpu.update(prefill=False, generate=True)
-        self.pool.pins["d"] = pin("cpu", slot=0, inflight=True)
-        self.cpu["busy"] = 1
-        self.assertIs(self.pool.generate_queue.hand_off("d", self.cpu, 1000),
+        self.pool.pins["d"] = pin("cpu", slot=0)
+        self.pool.ledger.claim_read(self.cpu, 0, self.pool.pins["d"])
+        lease = ReaderLease(self.pool, self.cpu, "d")
+        self.assertIs(self.pool.generate_queue.hand_off("d", lease, 1000),
                       self.gpu)
         self.assertEqual(held, [1, 1, 1])
         self.assertEqual(self.store.loads, 0)
@@ -120,5 +125,6 @@ class ASlotFileLeavesThePageCache(unittest.TestCase):
     def test_a_failed_save_settles_nothing(self):
         self.post.fail_on = "save"
         self.pool.pins["c"] = pin("cpu", slot=0)
-        self.assertFalse(self.pool.copies.save_park("c", self.cpu, 0))
+        self.assertFalse(
+            self.pool.copies.reserve_and_park("c", self.cpu, PARTIAL, 0))
         self.assertEqual(self.store.settled, [])

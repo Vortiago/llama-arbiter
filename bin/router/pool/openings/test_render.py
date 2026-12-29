@@ -13,11 +13,11 @@ class AnOpeningIsRenderedByItsOwnProtocol(unittest.TestCase):
     from /v1/messages has to be rendered by the route that converts them."""
 
     def test_the_anthropic_route_renders_an_anthropic_request(self):
-        self.assertEqual(router.template_route("/v1/messages"),
+        self.assertEqual(router.dialect_of("/v1/messages").template_route,
                          "/v1/messages/apply-template")
 
     def test_the_openai_route_renders_an_openai_request(self):
-        self.assertEqual(router.template_route("/v1/chat/completions"),
+        self.assertEqual(router.dialect_of("/v1/chat/completions").template_route,
                          "/apply-template")
 
     def test_the_builder_asks_the_route_the_request_came_in_on(self):
@@ -31,7 +31,7 @@ class AnOpeningIsRenderedByItsOwnProtocol(unittest.TestCase):
                 return {"prompt": "rendered"}
 
         render_block("rules", [], [{"role": "user", "content": "hi"}],
-                           pool.backends[0], Rendering(), "/v1/messages",
+                           pool.backends[0], Rendering(), router.ANTHROPIC,
                            lambda: True)
         self.assertEqual(set(asked), {"/v1/messages/apply-template"})
 
@@ -62,7 +62,7 @@ class AnOpeningIsWhatEveryNextTurnShares(unittest.TestCase):
                 return {"prompt": template(payload["messages"])}
 
         return render_block("rules", [], head, pool.backends[0],
-                                  Rendering(), "/v1/chat/completions",
+                                  Rendering(), router.OPENAI,
                                   lambda: True)
 
     def test_a_bare_opening_renders_on_a_template_that_wants_a_user(self):
@@ -120,7 +120,7 @@ class AnOpeningRendersWithTheRequestsTemplateOptions(unittest.TestCase):
 
         render_block("rules", [], [{"role": "user", "content": "hi"}],
                            pool.backends[0], Rendering(),
-                           "/v1/chat/completions", lambda: True,
+                           router.OPENAI, lambda: True,
                            template=self.KWARGS)
         self.assertEqual(sent, [self.KWARGS, self.KWARGS])
 

@@ -2,7 +2,8 @@
 
 import queue, threading, time
 from ...backends import prefills
-from ...identity import short_key, worth_keeping
+from ...identity import short_key
+from .reservation import LATER
 
 
 class ParkWorker:
@@ -23,7 +24,7 @@ class ParkWorker:
     def park_later(self, be, conv, ticket, remove=None, path=None):
         """Copy a cache out of a backend that cannot read it, on a worker: the
         copy runs to gigabytes and the client already has its reply.
-        `parking` reserves the record before this returns. The turn ticket
+        The park is reserved before this returns. The turn ticket
         goes with the job, because the copy replaces the file the next turn
         restores from. Returns False, with the ticket still the caller's,
         when there is nothing to copy."""
@@ -35,22 +36,14 @@ class ParkWorker:
             if self.stopping:
                 return False          # stop has been through: a job now
                                       # would start a worker nothing stops
-            record = pool.pins.get(conv) if conv else None
-            if not record or record["slot"] is None:
+            # A restart or a new owner of the slot before the worker wakes
+            # and the save is skipped.
+            reservation = self.copies.reserve(conv, be, LATER)
+            if reservation is None:
                 return False
-            if not worth_keeping(record, pool.tuning):
-                return False          # shorter to read again than to copy
-            if record.get("parking"):
-                return False               # a copy is running: two of them
-                                           # write the same file at once
-            slot = record["slot"]
-            record["parking"] = True       # hold it still while it copies
-            # The generation travels with the job. A restart between now and
-            # the worker waking bumps the backend's, and the save is skipped.
-            generation = be["generation"]
             # Under the lock, so a stop sentinel cannot overtake the
             # job: an unbounded Queue.put never blocks.
-            self.jobs.put((conv, be, slot, remove, ticket, generation))
+            self.jobs.put((reservation, remove, ticket))
             if self.thread is None:
                 self.thread = threading.Thread(target=self._run,
                                                name="park", daemon=True)
@@ -83,10 +76,10 @@ class ParkWorker:
             if job is None:               # stop, once the queue is dry
                 self.jobs.task_done()
                 return
-            conv, be, slot, remove, ticket, generation = job
+            reservation, remove, ticket = job
+            conv = reservation.conv
             try:
-                self.copies.save_park(conv, be, slot, remove, claim=True,
-                                      generation=generation)
+                self.copies.park(reservation, remove)
             except Exception as err:
                 print(f"[router] {short_key(conv)} could not be put away: "
                       f"{err}", flush=True)
@@ -101,7 +94,8 @@ class ParkWorker:
         ones in its way itself."""
         with self.pool.cv:
             return (self.jobs.unfinished_tasks == 0
-                    and not any(be["saving"] for be in self.pool.backends))
+                    and not any(self.pool.ledger.copying(be)
+                                for be in self.pool.backends))
 
     def drain(self, timeout=30.0):
         """Wait for the copies to land. For tests and for shutdown."""

@@ -455,6 +455,24 @@ class Recorder:
         pass
 
 
+class Watched:
+    """A pool's own link, which notes each reply and slots call it makes."""
+
+    def __init__(self, pool):
+        self.link, self.reached = pool.link, []
+        pool.link = self
+
+    def __getattr__(self, name):
+        call = getattr(self.link, name)
+        if name not in ("open", "slots"):
+            return call
+
+        def noted(be, *rest, **kw):
+            self.reached.append((name, be["name"]))
+            return call(be, *rest, **kw)
+        return noted
+
+
 class TwoModelsBehindOnePort(EndToEnd):
     """Two models, each on its own stub backend, through the real Handler.
     A turn goes to the model it names, and nothing it leaves reaches the
@@ -483,9 +501,8 @@ class TwoModelsBehindOnePort(EndToEnd):
         self.url = self.serve_models()
 
     def serve_models(self):
-        server = router.Server(("127.0.0.1", 0), router.Handler)
-        server.pool = self.models.default_pool
-        server.models = self.models
+        server = router.Server(("127.0.0.1", 0), router.Handler,
+                               models=self.models)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         self.servers.append((server, thread))
@@ -624,6 +641,32 @@ class TwoModelsBehindOnePort(EndToEnd):
             answered.close()              # the stub serves no tokenizer
         self.assertIn("/tokenize", [r["path"] for r in self.b0.requests])
         self.assertNotIn("/tokenize", [r["path"] for r in self.a0.requests])
+
+    def test_a_turn_on_another_model_goes_through_its_own_link(self):
+        links = {model: Watched(pool) for model, pool in self.models.pools.items()}
+        self.ask("beta")
+        self.assertEqual((links["alpha"].reached, links["beta"].reached),
+                         ([], [("open", "b0")]))
+
+    def test_a_tokenizer_path_goes_through_its_own_models_link(self):
+        links = {model: Watched(pool) for model, pool in self.models.pools.items()}
+        request = urllib.request.Request(
+            self.url + "/tokenize", method="POST",
+            data=json.dumps({"model": "beta", "content": "hello"}).encode(),
+            headers={"Content-Type": "application/json"})
+        try:
+            urllib.request.urlopen(request, timeout=10).close()
+        except urllib.error.HTTPError as answered:
+            answered.close()
+        self.assertEqual((links["alpha"].reached, links["beta"].reached),
+                         ([], [("open", "b0")]))
+
+    def test_the_slots_of_each_model_come_through_its_own_link(self):
+        links = {model: Watched(pool) for model, pool in self.models.pools.items()}
+        with urllib.request.urlopen(self.url + "/slots", timeout=10) as reply:
+            reply.read()
+        self.assertEqual((links["alpha"].reached, links["beta"].reached),
+                         ([("slots", "a0")], [("slots", "b0")]))
 
     def test_a_drain_finds_the_backend_in_its_model(self):
         request = urllib.request.Request(self.url + "/router/drain/b0",

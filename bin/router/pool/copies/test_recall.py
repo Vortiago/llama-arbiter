@@ -52,7 +52,7 @@ class Recall(unittest.TestCase):
         recall read that claim as `already here` and refused, so the
         conversation read cold until the carry's restore landed. The requested
         slot, not the claim, decides."""
-        self.gpu["handed"] = {0}      # a carry holds the record's own slot
+        self.pool.ledger.claim_generate(self.gpu, 0)   # a carry holds its slot
         post = linked(self.pool, FakeLink())
         self.assertTrue(self.pool.copies.recall("conv1", self.gpu, 1))
         self.assertEqual(post.ops(), ["restore"])
@@ -155,6 +155,6 @@ class ACopyIsNoUseWhenTheOpeningChanges(unittest.TestCase):
         self.drop("tools-v2")
         loaded = with_link(self.pool, post).openings.warm_prefix(
             "a", self.cuts("tools-v2"), [], "sys", [],
-            self.pool.backends[0], 0, "/v1/messages")
+            self.pool.backends[0], 0, router.ANTHROPIC)
         self.assertTrue(loaded, "no opening was loaded for the changed tools")
         self.assertIn("restore", post.ops())

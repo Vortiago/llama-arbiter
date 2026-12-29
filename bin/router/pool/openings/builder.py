@@ -66,7 +66,7 @@ class Builder:
         try:
             block = render_block(prompt.system, prompt.tools,
                                  prompt.messages[:plan.upto], be, pool.link,
-                                 prompt.path, prompt.alive, prompt.template,
+                                 prompt.dialect, prompt.alive, prompt.template,
                                  start=text)
             # The zero-token reply's timings: tokens processed and cached.
             read = pool.link.prefill(be, block, slot, prompt.alive,
@@ -76,7 +76,7 @@ class Builder:
             print(f"[router] opening {plan.key[:8]} failed to save on "
                   f"{be['name']}: {err}", flush=True)
             return self._failed(plan, prompt, name, kind, began, str(err)[:120])
-        # From the disk, as save_park: unpatched backends under-report.
+        # From the disk, as Copies.park: unpatched backends under-report.
         written = pool.store.size(name) or (answer.get("n_written") or 0)
         if kind == "base" and written < pool.tuning.park_floor:
             return self._failed(plan, prompt, name, kind, began,

@@ -25,7 +25,7 @@ class MidCopy:
     def saving(self, conv):
         """Run one turn of `conv`, then leave its copy mid-save."""
         self.pool.slots.take(self.be, conv, tokens=10)
-        self.pool.slots.pick_slot(self.be, conv)
+        self.pool.ledger.pick_slot(self.be, conv)
         self.pool.slots.release(self.be, conv)       # the client has its reply
         self.saver = threading.Thread(target=self.pool.copies.parks.park_partial,
                                       args=(conv, self.be, 0), daemon=True)
@@ -45,7 +45,7 @@ class ASlotBeingSavedIsNotHandedOut(MidCopy, unittest.TestCase):
 
     def test_the_only_slot_is_refused_while_its_cache_is_saved(self):
         self.saving("first")
-        self.assertIsNone(self.pool.slots.pick_slot(self.be, "second"))
+        self.assertIsNone(self.pool.ledger.pick_slot(self.be, "second"))
 
     def test_acquire_counts_the_slot_the_save_is_reading(self):
         """pick_slot answering None is the last line, not the plan. acquire
@@ -54,23 +54,21 @@ class ASlotBeingSavedIsNotHandedOut(MidCopy, unittest.TestCase):
         self.saving("first")
         self.assertIsNone(self.pool.readers.acquire("second", 10, alive=lambda: False))
 
-    def test_the_save_is_claimed_by_save_park_and_not_its_callers(self):
-        """Five callers reach save_park. A claim each one has to remember is
+    def test_the_save_is_claimed_by_the_save_and_not_its_callers(self):
+        """Five callers reach Copies.park. A claim each one has to remember is
         a claim one of them forgets."""
         self.saving("first")
-        # As a set: `saving` counts the saves reading each slot, and this is
-        # about which slots are claimed, not how many claims each one has.
-        self.assertEqual(set(self.be["saving"]), {0})
+        self.assertTrue(self.pool.ledger.copying(self.be))
 
     def test_the_claim_and_the_slot_come_back_once_the_save_lands(self):
-        """save_park discards the claim in a finally, before the thread
+        """Copies.park discards the claim in a finally, before the thread
         ends, so the join is enough: no polling."""
         self.saving("first")
         self.link.release()
         self.saver.join(10)
 
-        self.assertEqual(set(self.be["saving"]), set())
-        self.assertEqual(self.pool.slots.pick_slot(self.be, "second"), 0)
+        self.assertFalse(self.pool.ledger.copying(self.be))
+        self.assertEqual(self.pool.ledger.pick_slot(self.be, "second"), 0)
 
 
 class OneFlagPerClaim(MidCopy, unittest.TestCase):
@@ -89,11 +87,11 @@ class OneFlagPerClaim(MidCopy, unittest.TestCase):
 
         self.assertFalse(self.pool.pins["done"]["inflight"],
                          "a finished turn still reads as holding its slot")
-        self.assertTrue(self.pool.pins["done"]["parking"],
+        self.assertTrue(self.pool.copies.parking("done"),
                         "nothing says a copy is being written")
         # The slot being copied out is still refused, by the claim that
         # means what it says. The other one is free and is the answer.
-        self.assertEqual(self.pool.slots.pick_slot(self.be, "other"), 1)
+        self.assertEqual(self.pool.ledger.pick_slot(self.be, "other"), 1)
 
     def test_a_copy_that_outlives_its_turn_gives_its_claim_back(self):
         """A copy can take post_timeout, and the conversation's next turn can
@@ -105,7 +103,7 @@ class OneFlagPerClaim(MidCopy, unittest.TestCase):
         self.link.release()
         self.saver.join(10)
 
-        self.assertFalse(self.pool.pins["c"]["parking"],
+        self.assertFalse(self.pool.copies.parking("c"),
                          "the copy that finished kept its claim")
 
     def test_a_turn_saving_over_its_own_slot_does_not_fill_the_backend(self):
@@ -115,17 +113,17 @@ class OneFlagPerClaim(MidCopy, unittest.TestCase):
         the length of the copy, and a backend with an idle slot refused work
         for eleven seconds at the median."""
         self.pool.slots.take(self.be, "reader", tokens=10)
-        self.assertEqual(self.pool.slots.pick_slot(self.be, "reader"), 0)
+        self.assertEqual(self.pool.ledger.pick_slot(self.be, "reader"), 0)
         with self.pool.cv:
-            self.be["saving"][0] += 1              # ensure_parked, on slot 0
+            self.pool.ledger.claim_save(self.be, 0)   # ensure_parked, on slot 0
 
-        self.assertTrue(self.pool.slots.usable(self.be, 10),
+        self.assertTrue(self.pool.ledger.usable(self.be, 10),
                         "slot 1 is idle, and the backend says it is full")
 
     def test_a_save_on_a_slot_no_turn_holds_still_counts(self):
         """The case the count exists for."""
         self.be["slots"] = 1
         with self.pool.cv:
-            self.be["saving"][0] += 1
+            self.pool.ledger.claim_save(self.be, 0)
 
-        self.assertFalse(self.pool.slots.usable(self.be, 10))
+        self.assertFalse(self.pool.ledger.usable(self.be, 10))

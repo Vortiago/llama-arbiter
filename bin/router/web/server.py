@@ -2,32 +2,32 @@
 
 import http.client, http.server, socket, sys, threading, time
 from .handler import PASSED, own_names
+from .port import PortSettings
 
 class Server(http.server.ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
 
-    # What a Handler reads. __main__ sets the pool and the pass-through
-    # list; a test sets the pool and leaves the rest, and `provider` unset
-    # means client_config names the machine itself. They are here rather than
-    # in the module so that two servers in one process cannot share them by
-    # accident.
-    pool = None
-    # The pool of every model, or None for a server given only `pool`.
-    models = None
-    # Each model over time (store/stats.py), or None with the event log off.
-    stats = None
-    # Where card holds write their bench runs (store/benches.py). __main__ sets it.
-    benches = None
-    passed = PASSED
-    names = own_names({})
-    provider = None
-    # The shared secret the control endpoints need, or None. None leaves them
-    # open: set it only where the router is reachable by others.
-    control_key = None
+    def __init__(self, address, handler, *, models=None, port=None,
+                 stats=None, benches=None, passed=PASSED, names=None,
+                 provider=None, control_key=None):
+        """What a Handler reads, each on this server so that two servers in
+        one process share nothing.
 
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
+        `models` is the pool of every model. `stats` is each model over time
+        (store/stats.py), or None with the event log off. `benches` is where
+        card holds write their bench runs. `provider` unset means
+        client_config names the machine itself. `control_key` is the shared
+        secret the control endpoints need; None leaves them open."""
+        super().__init__(address, handler)
+        self.models = models
+        self.port = port or PortSettings()
+        self.stats = stats
+        self.benches = benches
+        self.passed = passed
+        self.names = own_names({}) if names is None else names
+        self.provider = provider
+        self.control_key = control_key
         # Across every connection: _route holds here the sum of the request
         # bodies it is reading at once, so one slow client cannot pin
         # max_body on its own.

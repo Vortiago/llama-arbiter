@@ -12,6 +12,7 @@ from check_build.tool_calls import TOOLS, RequestFailed, chat, post
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT / "bin"))
 from router.protocol.body import with_template_effort  # noqa: E402
+from router.protocol.dialect import OPENAI  # noqa: E402
 from router.settings import parse_effort_map  # noqa: E402
 
 TASKS = ("c01", "q01")
@@ -80,7 +81,7 @@ def run_speed(url, model, sampling, effort_map):
                     "seed": SEED, "cache_prompt": False, "reasoning_effort": "high", **sampling}
             if tools:
                 body.update(tools=TOOLS, tool_choice="auto")
-            body, _, _ = with_template_effort(body, "/v1/chat/completions", efforts)
+            body, _, _ = with_template_effort(body, OPENAI, efforts)
             rows.append(_task_row(url, body, tid, tools))
     rows.append(_prefill_row(url, tokens[:PREFILL_TOKENS]))
     return rows

@@ -46,7 +46,8 @@ class WhoIsWaiting(unittest.TestCase):
         slot, in no queue, and pinned to nothing."""
         self.assertEqual(self.pool.status()["waiting_to_generate"], 0)
         gpu = self.pool.backends[0]
-        gpu.update(slots=1, busy=1,
+        self.pool.ledger.claim_read(gpu, 0)
+        gpu.update(slots=1,
                    slots_detail=[{"id": 0, "busy": True, "phase": "generating"}])
         seen = []
         started = threading.Event()

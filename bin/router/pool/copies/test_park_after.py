@@ -71,7 +71,7 @@ class ParkAfterGenerating(unittest.TestCase):
         slow = FakeLink(written=200_000_000, block=True)
         self.assertTrue(
             with_link(self.pool, slow).copies.worker.park_later(self.gpu, "a", "t"))
-        self.assertTrue(self.pool.pins["a"]["parking"],
+        self.assertTrue(self.pool.copies.parking("a"),
                         "nothing says the worker has this record")
         self.assertEqual(
             with_link(self.pool, self.saver()).copies.parks.park_all(only="gpu"), 0,
@@ -121,7 +121,7 @@ class ParkAfterGenerating(unittest.TestCase):
         def explode(*args, **kwargs):
             raise RuntimeError("the disk is gone")
 
-        self.pool.copies.save_park = explode      # past its own error handling
+        self.pool.copies.park = explode      # past its own error handling
         self.assertTrue(
             with_link(self.pool, self.saver()).copies.worker.park_later(self.gpu, "a", "t"))
         self.assertTrue(self.pool.copies.worker.drain(10.0))
@@ -194,7 +194,7 @@ class ParkAfterGenerating(unittest.TestCase):
         self.assertNotIn("a.park", slow.files("save"))
         self.assertIsNone(self.pool.pins["a"]["parked"],
                           "a copy queued before the restart was written")
-        self.assertFalse(self.pool.pins["a"]["parking"],
+        self.assertFalse(self.pool.copies.parking("a"),
                          "a skipped job left the record reserved")
 
     def test_a_skipped_job_still_frees_the_record_and_the_turn(self):
@@ -218,7 +218,7 @@ class ParkAfterGenerating(unittest.TestCase):
 
         slow.release()
         self.assertTrue(self.pool.copies.worker.drain(10.0))
-        self.assertFalse(self.pool.pins["a"]["parking"],
+        self.assertFalse(self.pool.copies.parking("a"),
                          "a refused job left the record reserved")
         self.assertNotIn("a", self.pool.waiting.turns,
                          "the turn waited on a ticket the worker never finished")

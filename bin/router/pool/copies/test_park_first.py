@@ -8,6 +8,7 @@ from pathlib import Path
 
 import router
 from router.testing import FakeLink, SANDBOX, linked, make_pool, pin, with_link
+from router.pool.copies import PARTIAL
 
 
 class SlotDirCase(unittest.TestCase):
@@ -51,8 +52,8 @@ class ParkIsReal(SlotDirCase):
         self.pool.pins["b"] = pin("cpu", slot=0, last=1.0)
 
     def park(self, written):
-        return with_link(self.pool,
-                         FakeLink(written=written)).copies.save_park("b", self.cpu, 0)
+        return with_link(self.pool, FakeLink(written=written)).copies.reserve_and_park(
+            "b", self.cpu, PARTIAL, 0)
 
     def test_keeps_a_copy_that_holds_real_state(self):
         self.assertTrue(self.park(120_000_000))
@@ -179,8 +180,9 @@ class ParkBeforeAdmitting(SlotDirCase):
         half = SANDBOX.tuning.park_budget // 2
         self.pool.pins["early"] = pin("cpu", slot=0, last=1.0, inflight=True)
         self.hold("later", half, last=2.0)
-        with_link(self.pool, self.saver(written=half + 1)).copies.save_park(
-            "early", self.cpu, 0, remove=removed.append)
+        copies = with_link(self.pool, self.saver(written=half + 1)).copies
+        copies.reserve_and_park("early", self.cpu, PARTIAL, 0,
+                                remove=removed.append)
         self.assertEqual(self.pool.pins["early"]["parked"], "early.park")
         self.assertEqual(removed, ["later.park"])
 
@@ -205,8 +207,9 @@ class ParkBeforeAdmitting(SlotDirCase):
         self.hold("old", half, last=1.0)
         self.hold("mid", half, last=2.0)
         self.pool.pins["new"] = pin("cpu", slot=0, last=99.0, inflight=True)
-        with_link(self.pool, self.saver(written=half)).copies.save_park(
-            "new", self.cpu, 0, remove=removed.append)
+        copies = with_link(self.pool, self.saver(written=half)).copies
+        copies.reserve_and_park("new", self.cpu, PARTIAL, 0,
+                                remove=removed.append)
         self.assertEqual(removed, ["old.park"])
         self.assertIsNone(self.pool.pins["old"]["parked"])
         self.assertEqual(self.pool.pins["mid"]["parked"], "mid.park")
@@ -214,9 +217,10 @@ class ParkBeforeAdmitting(SlotDirCase):
     def test_keeps_the_newest_even_when_it_spends_the_budget_alone(self):
         removed = []
         self.pool.pins["new"] = pin("cpu", slot=0, last=99.0, inflight=True)
-        with_link(self.pool,
-                  self.saver(written=SANDBOX.tuning.park_budget * 2)).copies.save_park(
-            "new", self.cpu, 0, remove=removed.append)
+        budget = SANDBOX.tuning.park_budget
+        copies = with_link(self.pool, self.saver(written=budget * 2)).copies
+        copies.reserve_and_park("new", self.cpu, PARTIAL, 0,
+                                remove=removed.append)
         self.assertEqual(removed, [])
         self.assertEqual(self.pool.pins["new"]["parked"], "new.park")
 
@@ -237,7 +241,8 @@ class ParkBeforeAdmitting(SlotDirCase):
         self.hold("big_and_fresh", half, last=now - 60)
         self.pool.pins["new"] = pin("cpu", slot=0, last=now, inflight=True)
         linked(self.pool, self.saver(written=half))
-        self.pool.copies.save_park("new", self.cpu, 0, remove=removed.append)
+        self.pool.copies.reserve_and_park("new", self.cpu, PARTIAL, 0,
+                              remove=removed.append)
         self.assertEqual(removed, ["small_and_stale.park"])
         self.assertEqual(self.pool.pins["big_and_fresh"]["parked"],
                          "big_and_fresh.park")

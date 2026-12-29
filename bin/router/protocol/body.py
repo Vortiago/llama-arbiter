@@ -273,18 +273,11 @@ def wants_stream(fields):
     return isinstance(fields, dict) and bool(fields.get("stream"))
 
 
-def template_route(path):
-    """Where to ask this backend what a body renders to. The anthropic route
-    converts the body first, so a tool call renders."""
-    return ("/v1/messages/apply-template" if (path or "").startswith("/v1/messages")
-            else "/apply-template")
-
-
 # The levels the template knows besides its default, its highest level.
 TEMPLATE_EFFORTS = ("low", "medium")
 
 
-def with_template_effort(fields, path, effort_map=()):
+def with_template_effort(fields, dialect, effort_map=()):
     """The fields with the API's effort field set as the template's
     reasoning_effort, the effort in effect, and the level the client asked
     for when effort_map changed it, else None. The fields are the ones it
@@ -303,13 +296,16 @@ def with_template_effort(fields, path, effort_map=()):
     the effort into the first system line, so this runs before anything
     reads the prompt: prompt_cuts keys every cut on chat_template_kwargs.
 
-    The other routes are openai_effort's."""
+    The other routes are openai_effort's. The dialect says which applies."""
     if not isinstance(fields, dict):
         return fields, None, None
     template = fields.get("chat_template_kwargs")
     template = dict(template) if isinstance(template, dict) else {}
-    if "/messages" not in (path or ""):
-        return openai_effort(fields, template, effort_map)
+    return dialect.effort(fields, template, effort_map)
+
+
+def anthropic_effort(fields, template, effort_map):
+    """with_template_effort for /v1/messages."""
     if "reasoning_effort" in template:
         return fields, in_effect(template.get("reasoning_effort")), None
     output = fields.get("output_config")

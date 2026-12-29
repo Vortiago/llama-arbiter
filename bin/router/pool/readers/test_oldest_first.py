@@ -16,7 +16,8 @@ class TheOldestRequestGoesFirst(unittest.TestCase):
                                {"name": "b", "url": "http://b", "pref": 0}],
                               watch=False)
         self.a, self.b = self.pool.backends
-        self.a.update(up=True, slots=1, busy=1, n_ctx=1000)
+        self.a.update(up=True, slots=1, n_ctx=1000)
+        self.pool.ledger.claim_read(self.a, 0)
         self.b.update(up=False)
         self.leave = threading.Event()
         self.addCleanup(self.leave.set)
@@ -45,7 +46,7 @@ class TheOldestRequestGoesFirst(unittest.TestCase):
     def free(self, be):
         """Free a slot and wake nobody: whoever looks next sees it."""
         with self.pool.cv:
-            be["busy"] = 0
+            self.pool.ledger.release(be)
 
     def one_look(self, conv, tokens=500):
         """A younger request that looks once. Returns what it got."""
@@ -68,13 +69,15 @@ class TheOldestRequestGoesFirst(unittest.TestCase):
         self.assertEqual(self.one_look("only"), (self.a, 0))
 
     def test_an_older_request_too_big_for_the_slot_holds_nobody_back(self):
-        self.b.update(up=True, slots=1, busy=1, n_ctx=9000)
+        self.b.update(up=True, slots=1, n_ctx=9000)
+        self.pool.ledger.claim_read(self.b, 0)
         self.wait_for_slot("big", tokens=5000)
         self.free(self.a)
         self.assertEqual(self.one_look("small"), (self.a, 0))
 
     def test_an_older_request_pinned_elsewhere_holds_nobody_back(self):
-        self.b.update(up=True, slots=1, busy=1, n_ctx=1000)
+        self.b.update(up=True, slots=1, n_ctx=1000)
+        self.pool.ledger.claim_read(self.b, 0)
         self.pool.pins["older"] = pin("b")
         self.wait_for_slot("older")
         self.free(self.a)

@@ -1,15 +1,15 @@
 """An opening as text, from the backend's own template."""
 
-from ...protocol.body import common_prefix, template_route
+from ...protocol.body import common_prefix
 
 
-def render_block(system, tools, head, be, link, path, alive,
+def render_block(system, tools, head, be, link, dialect, alive,
                  template=None, start=None):
     """One opening, as the backend's own template renders it: what two
     renderings that differ only after the opening share. /apply-template
     refuses anthropic tool_use and tool_result blocks, so an opening from
     /v1/messages goes through the anthropic route."""
-    route = template_route(path)
+    route = dialect.template_route
     extra = {"tools": tools} if tools else {}
     # The request's template options. They can change the top of the
     # prompt: this model's template writes a reasoning line into the
@@ -23,7 +23,7 @@ def render_block(system, tools, head, be, link, path, alive,
     # saved block parted from every real turn about fifteen tokens in.
     opening = list(head)
     if system:
-        if route.startswith("/v1/messages"):
+        if dialect.system_apart:
             extra["system"] = system
         else:
             opening = [{"role": "system", "content": system}] + opening

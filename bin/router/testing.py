@@ -39,14 +39,14 @@ def make_pool(backends, **kw):
     return router.Pool(backends, **kw)
 
 
-def backend(name, pref, slots=1, busy=0, n_ctx=150000, up=True):
-    return {"name": name, "pref": pref, "slots": slots, "busy": busy,
+def backend(name, pref, slots=1, n_ctx=150000, up=True):
+    return {"name": name, "pref": pref, "slots": slots,
             "n_ctx": n_ctx, "up": up}
 
 
 def pin(backend_name, slot=0, tokens=SANDBOX.tuning.reply_tokens + 8192,
         last=0.0,
-        inflight=False, parking=False, turns=1,
+        inflight=False, turns=1,
         moved=None, parked=None, parked_turn=None):
     # `tokens` clears PARK_MIN_TOKENS by default, or no test about parking
     # would park anything. A test about the floor names its own number.
@@ -54,7 +54,7 @@ def pin(backend_name, slot=0, tokens=SANDBOX.tuning.reply_tokens + 8192,
     # so `parked=` alone means the copy is current; pass an earlier number for
     # a copy the slot has run past.
     return {"backend": backend_name, "slot": slot, "tokens": tokens,
-            "last": last, "inflight": inflight, "parking": parking,
+            "last": last, "inflight": inflight, "parking": False,
             "moved": moved, "parked": parked,
             "turns": turns,
             "parked_turn": turns if parked and parked_turn is None else parked_turn}

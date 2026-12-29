@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "bin"))
 
 import pathlib
 import router
+from router.pool.copies import PARTIAL
 
 class SANDBOX:
     """What this test run is wired to.
@@ -217,7 +218,7 @@ class TheLogFollowsWhatThePoolDecided(unittest.TestCase):
         self.pool.link = QuietLink()
         self.pool.openings.warm_prefix("child", [(0, "k1"), (3, "k2")],
                               [{"role": "user", "content": "x"}], "", [],
-                              self.pool.backends[0], 0, "/v1/chat/completions")
+                              self.pool.backends[0], 0, router.OPENAI)
         self.log.flush()
         forks = [r for r in rows_of(self.dir) if r["event"] == "fork"]
         self.assertEqual(len(forks), 1)
@@ -242,8 +243,8 @@ class TheLogFollowsWhatThePoolDecided(unittest.TestCase):
         self.pool.pins["conv1"] = {"backend": "cpu", "slot": 0,
                                    "inflight": True, "parked": None}
         self.pool.link = QuietLink(SANDBOX.tuning.park_floor + 1)
-        self.assertTrue(self.pool.copies.save_park("conv1", self.pool.backends[0],
-                                             0, remove=lambda n: None))
+        self.assertTrue(self.pool.copies.reserve_and_park(
+            "conv1", self.pool.backends[0], PARTIAL, 0, remove=lambda n: None))
         self.pool.pins["conv1"]["slot"] = None
         self.pool.copies.recall("conv1", self.pool.backends[0], 1)
         self.log.flush()

@@ -69,7 +69,7 @@ class PrefixCase:
         self.pool.link = link
         return self.pool.openings.warm_prefix(
             conv, self.CUTS[:1] if cuts is None else cuts, self.TALK,
-            system, [], self.cpu, slot, "/v1/chat/completions", alive=alive)
+            system, [], self.cpu, slot, router.OPENAI, alive=alive)
 
     def paths(self, post):
         return post.ops()

@@ -8,24 +8,21 @@ whole turn run with no socket.
     kind                   which client program asked, for the event log
     facts                  what it says about itself in its headers: its
                            timeout, retry and version, for the event log
-    reply_facts            what the reply did, once relayed: its tool calls
-                           and why it stopped, or None
-    timings, usage         what the reply says it read and wrote, once
-                           relayed, or None
-    system_fingerprint     what the backend that replied says it is, or None
     went                   why the client stopped waiting, once alive() is False
     wait                   a Wait: what the request waited for before a
                            backend took it. The card and the turn add to it
     alive()                False once the client has gone
     open(opening)          start the stream, with its protocol's opening event
     settle()               stop the keep-alive. Twice is safe
-    relay(be, fields, conv, body, prefilled, begun)
-                           ask this backend for the reply and send it to the
-                           client, with what the read pass prefilled reported
-                           as a cache write. `body` is the bytes the client
-                           sent, or None when `fields` is not what they say.
-                           `begun` is called when the reply begins. Raises
-                           Gone when the client has left
+    relay(link, be, fields, body, prefilled, begun)
+                           ask this backend, through its pool's link, for the
+                           reply and send it to the client, with what the
+                           read pass prefilled reported as a cache write.
+                           `body` is the bytes the client sent, or None when
+                           `fields` is not what they say. `begun` is called
+                           when the reply begins. Returns the Reply: what the
+                           reply said of itself. Raises Gone when the client
+                           has left
     answer(payload)        send one whole reply the router composed. Raises
                            Gone when the client has left
     fail(code, message)    say the turn cannot be served. Once a stream has
@@ -42,9 +39,11 @@ from ..identity import conversation_id, once_key, prompt_key, short_key
 from ..protocol.systemone import SYSTEMONE_UP, answers, systemone_largest
 from ..protocol.body import (fields_of, hoist_system, prompt_cuts, read_only,
                              tool_errors, wants_stream, with_template_effort)
-from ..protocol.sse import opening_event
+from ..protocol.dialect import dialect_of
+from ..protocol.reply import Reply
 from ..sizing import request_cost
-from ..transport import Gone, Overloaded, holds_reader
+from ..transport import Gone, Overloaded
+from .handoff import ReaderLease
 
 
 def capture(directory, conv, body, keep):
@@ -210,6 +209,11 @@ class Ask:
 
     naming = cached_property(name_conversation)
 
+    @cached_property
+    def dialect(self):
+        """The chat protocol the client speaks, chosen once from the path."""
+        return dialect_of(self.path)
+
 
 class Turn:
     """One prompt the client sends, and the reply it gets."""
@@ -275,7 +279,7 @@ class Turn:
         # Before anything reads the prompt: the effort changes its first
         # line, so the cuts and the read pass must see it.
         fields, effort, asked_effort = with_template_effort(
-            fields, ask.path, pool.tuning.effort_map)
+            fields, ask.dialect, pool.tuning.effort_map)
         # A body nothing changed goes on as the bytes the client sent.
         body = ask.body if fields is ask.fields else None
         cuts, messages, system, tools = prompt_cuts(fields, pool.tuning)
@@ -283,7 +287,7 @@ class Turn:
         start = time.time()
         asked = read_only(fields)
         if asked is not None and wants_stream(fields):
-            client.open(opening_event(ask.path, fields))
+            client.open(ask.dialect.opening(fields))
 
         ticket = pool.waiting.begin(conv, tokens, images, image_charge)
         mine = False
@@ -321,10 +325,12 @@ class Turn:
                                if client.alive()
                                else "the client left while waiting for a backend")
         be, slot = got
+        lease = ReaderLease(pool, be, conv)
         serving = be
         answered = False                       # a generator began the reply
         left = False                           # the client gave up
         timing = {}                            # what it says of the read
+        reply = Reply()                        # what the reply says of itself
         # With nowhere else to generate, the call that generates reads too: a
         # second call would render and tokenize the whole prompt again.
         one_call = (asked is not None and not ask.plan
@@ -366,7 +372,7 @@ class Turn:
             loaded = (not recalled
                       and pool.openings.warm_prefix(
                           conv, cuts, messages, system, tools, be, slot,
-                          ask.path, alive=client.alive,
+                          ask.dialect, alive=client.alive,
                           template=(asked or {}).get("chat_template_kwargs")))
             if one_call:
                 fields, body = dict(fields, id_slot=slot), None
@@ -378,7 +384,7 @@ class Turn:
                 pool.slots.note_slot(conv, slot)
                 started_handoff = time.time()
                 serving = pool.generate_queue.hand_off(
-                    conv, be, tokens, alive=client.alive,
+                    conv, lease, tokens, alive=client.alive,
                     migrate=not ask.plan, path=ask.path)
                 handoff_s = time.time() - started_handoff
                 if serving is None:
@@ -391,26 +397,23 @@ class Turn:
                                  slot if serving is be else None,
                                  client, start, timing)
             else:
-                client.relay(serving, fields, conv, body,
-                             timing.get("prompt_n"),
-                             begun if one_call else None)
+                reply = client.relay(pool.link, serving, fields, body,
+                                     timing.get("prompt_n"),
+                                     begun if one_call else None)
         except Gone as gone:
             # Nobody to answer. What the read got through is parked below.
             print(f"[router] {short} left {gone}, {time.time() - start:.0f}s "
                   f"into {(serving or be)['name']} ({client.went})", flush=True)
             left = True
         except Overloaded as err:
-            if not holds_reader(err):
-                serving = None                 # nothing left to release
             client.settle()                    # before the stream's last word
             client.fail(529, str(err))
         except Exception as err:
-            if not holds_reader(err):
-                serving = None                 # nothing left to release
             client.settle()                    # before the stream's last word
             client.fail(502, f"{be['name']}: {err}")
         finally:
             client.settle()
+            serving = lease.backend            # None: the handoff gave it back
             parking = False
             try:
                 if serving is not None:
@@ -419,8 +422,7 @@ class Turn:
                 # so no other turn starts a save of this one.
                 if once:
                     pool.slots.forget(conv)
-                if serving is not None:
-                    pool.slots.release(serving, conv)
+                lease.release()
                 # After the release: these write the copy that is not behind.
                 # None: hand_off parked the read and gave the slot back, so
                 # what is in it now may be another turn's. A read that ended
@@ -436,8 +438,8 @@ class Turn:
                       flush=True)
             took = time.time() - start
             if one_call:
-                timing = read_timings({"timings": client.timings,
-                                       "usage": client.usage})
+                timing = read_timings({"timings": reply.timings,
+                                       "usage": reply.usage})
             started = how_started(warm, recalled, loaded)
             pool.dashboard.note_stage(conv, "done")
             if not parking:
@@ -447,7 +449,7 @@ class Turn:
             # build and node: `build`/`node` describe the reader, so a carried
             # turn is not filed under the reader with the generator's build.
             settled = serving or be
-            record = timing_fields(timing, client.timings)
+            record = timing_fields(timing, reply.timings)
             record.update(
                 serving=settled["name"],
                 slot=(slot if serving is be else pool.slots.pin_slot(conv)),
@@ -455,7 +457,7 @@ class Turn:
                 build=pool.watch.read_settings(be).get("build"),
                 serving_node=settled.get("node"),
                 serving_build=pool.watch.read_settings(settled).get("build"),
-                fingerprint=client.system_fingerprint,
+                fingerprint=reply.fingerprint,
                 recall_s=round(recall_s, 2) if recall_s is not None else None,
                 handoff_s=round(handoff_s, 2) if handoff_s is not None else None,
                 readers_on_node=readers,
@@ -468,6 +470,10 @@ class Turn:
             pool.dashboard.note_request(conv, be, ask.path, took, waited, started,
                               prompt_tokens, images=images,
                               image_tokens_=image_charge, **read, **record)
+            if reply.usage is not None:
+                pool.events.write("usage", backend=settled["name"], conv=short,
+                                  path=ask.path,
+                                  **ask.dialect.usage_event(reply.usage))
             pool.events.write("request", conv=short, source=conv_source,
                               client=client.kind, path=ask.path,
                               est_tokens=tokens, n_cuts=len(cuts),
@@ -476,7 +482,7 @@ class Turn:
                               left=left or None, **read, **record,
                               **client.wait.fields(),
                               tool_errors=errors, **client.facts,
-                              **(client.reply_facts or {}))
+                              **(reply.facts or {}))
             # Only POST reaches a turn: the handler refuses every other method
             # on an inference path. The reader may not be the generator: a cpu
             # reads a chat prompt and the gpu says the words. Naming both keeps
