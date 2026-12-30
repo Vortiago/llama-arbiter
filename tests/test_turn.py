@@ -1178,6 +1178,51 @@ class ARequestEventCarriesTheNumbers(unittest.TestCase):
                           row["client_version"]), (600, 1, "2.1.330"))
 
 
+class ATurnRecallsItsCopyWhereASlotIsFree(unittest.TestCase):
+    """The backends of a pool recall from one folder of copies. A turn whose
+    cache is only in its parked copy does not wait for the backend it last
+    ran on."""
+
+    def test_the_copy_is_recalled_on_the_free_backend(self):
+        pool = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0},
+                          {"name": "cpu2", "url": "http://cpu2", "pref": 1}])
+        cpu, cpu2 = pool.backends
+        cpu.update(up=True, n_ctx=150000, slots=1,
+                   slots_detail=[{"id": 0, "busy": True}])
+        cpu2.update(up=True, n_ctx=150000)
+        pool.ledger.claim_read(cpu, 0)
+        pool.pins["c1"] = parked_copy()
+        client = FakeClient()
+
+        turn = threading.Thread(
+            target=pool.turn,
+            args=(router.Ask("/v1/chat/completions", prompt(10), "c1"), client),
+            daemon=True)
+        turn.start()
+        turn.join(5.0)
+        client._alive = False
+        self.addCleanup(turn.join, 5.0)
+
+        self.assertEqual([call for call in pool.link.calls
+                          if call[0] == "restore"],
+                         [("restore", "cpu2", "c1.park")])
+        self.assertEqual(client.relayed, ["cpu2"])
+
+    def test_its_own_free_slot_is_used_with_no_recall(self):
+        pool = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 1},
+                          {"name": "cpu2", "url": "http://cpu2", "pref": 0,
+                           "generate": False}])
+        for be in pool.backends:
+            be.update(up=True, n_ctx=150000)
+        pool.pins["c1"] = dict(parked_copy(), slot=0)
+
+        pool.turn(router.Ask("/v1/chat/completions", prompt(10), "c1"),
+                  FakeClient())
+
+        self.assertNotIn("restore", pool.link.ops())
+        self.assertEqual(pool.dashboard.requests[0]["backend"], "cpu")
+
+
 class TheWaitReasonIsSnapshotted(unittest.TestCase):
     """A turn that had no slot says why, and one served at once says nothing.
 
