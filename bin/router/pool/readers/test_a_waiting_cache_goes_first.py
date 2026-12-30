@@ -3,7 +3,7 @@ import threading
 import time
 import unittest
 
-from router.testing import make_pool, pin
+from router.testing import make_pool, conversation
 
 
 class AWaitingCacheKeepsItsSlot(unittest.TestCase):
@@ -26,46 +26,46 @@ class AWaitingCacheKeepsItsSlot(unittest.TestCase):
         self.assertEqual(self.reader("new", 10), "a")
 
     def test_a_turn_whose_cache_is_in_the_slot_goes_first(self):
-        self.pool.pins["warm"] = pin("a", slot=0)
+        self.pool.conversations.add("warm", conversation("a"))
         self.pool.waiting.begin("warm", 1000)
         self.assertEqual(self.reader("new", 10), "b")
 
     def test_a_parked_copy_still_holds_its_warm_slot(self):
         """A park is a copy: the slot keeps the cache until a turn takes it.
         Guarding on `parked` would read a warm reuse as a disk recall."""
-        self.pool.pins["warm"] = pin("a", slot=0, parked="warm.park")
+        self.pool.conversations.add("warm", conversation("a", parked="warm.park"))
         self.pool.waiting.begin("warm", 1000)
         self.assertEqual(self.reader("new", 10), "b")
 
     def test_a_waiter_too_big_for_the_backend_holds_nothing(self):
         """It is read elsewhere, so it must not keep this slot idle."""
-        self.pool.pins["warm"] = pin("a", slot=0)
+        self.pool.conversations.add("warm", conversation("a"))
         self.a["n_ctx"] = 500
         self.pool.waiting.begin("warm", 100000)
         self.assertEqual(self.reader("new", 10), "a")
 
     def test_a_waiter_already_in_flight_holds_nothing(self):
-        self.pool.pins["warm"] = pin("a", slot=0)
+        self.pool.conversations.add("warm", conversation("a"))
         self.pool.waiting.begin("warm", 1000)
         self.pool.ledger.claim_read(self.b, "warm")
         self.pool.ledger.release(self.b)
         self.assertEqual(self.reader("new", 10), "a")
 
     def test_its_own_cache_in_the_slot_is_read_there(self):
-        self.pool.pins["mine"] = pin("a", slot=0)
-        self.pool.pins["warm"] = pin("a", slot=0)
+        self.pool.conversations.add("mine", conversation("a"))
+        self.pool.conversations.add("warm", conversation("a"))
         self.pool.waiting.begin("warm", 1000)
         self.assertEqual(self.reader("mine", 10), "a")
 
     def test_a_record_without_its_cache_there_is_held_off_too(self):
         """A stale copy or a lost slot makes the turn read from nothing."""
-        self.pool.pins["mine"] = pin("a", slot=None)
-        self.pool.pins["warm"] = pin("a", slot=0)
+        self.pool.conversations.add("mine", conversation(None))
+        self.pool.conversations.add("warm", conversation("a"))
         self.pool.waiting.begin("warm", 1000)
         self.assertEqual(self.reader("mine", 10), "b")
 
     def test_with_no_other_slot_free_it_waits_for_one(self):
-        self.pool.pins["warm"] = pin("a", slot=0)
+        self.pool.conversations.add("warm", conversation("a"))
         self.pool.waiting.begin("warm", 1000)
         self.pool.ledger.claim_read(self.b, "x")
         got = {}

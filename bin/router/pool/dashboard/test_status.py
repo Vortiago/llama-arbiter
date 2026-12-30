@@ -1,20 +1,21 @@
 """What the Pool reports to the dashboard."""
 import unittest
-from collections import OrderedDict
 from dataclasses import replace
 
 import router
 from router import kinds
-from router.testing import SANDBOX, make_pool, pin
+from router.pool.conversations import Conversations
+from router.testing import SANDBOX, make_pool, conversation
 
 
 class DiskSummary(unittest.TestCase):
     def test_copies_are_counted_in_bytes_against_the_budget(self):
-        pins = OrderedDict(a=pin("cpu", parked="a.park"), b=pin("cpu"), c=pin("gpu", parked="c.park"))
-        pins["a"]["bytes"] = 100
-        pins["c"]["bytes"] = 250
+        held = Conversations(pool=None)
+        held.add("a", conversation("cpu", parked="a.park", copy_bytes=100))
+        held.add("b", conversation("cpu"))
+        held.add("c", conversation("gpu", parked="c.park", copy_bytes=250))
         openings = {"x": "base-x.park", "y": "deep-y.park"}
-        got = router.disk_summary(pins, openings, {"x": 10, "y": 20},
+        got = router.disk_summary(held, openings, {"x": 10, "y": 20},
                                   tuning=SANDBOX.tuning)
         self.assertEqual(got["copies"], {"count": 2, "bytes": 350, "budget": SANDBOX.tuning.park_budget})
         # One budget, and the two kinds counted under it rather than each

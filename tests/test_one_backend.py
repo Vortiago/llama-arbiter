@@ -32,7 +32,7 @@ class ATurnStaysOnTheBackendThatReadsIt(unittest.TestCase):
             {"name": "b", "url": "http://b", "pref": 1,
              "prefill": True, "generate": True})
         # The conversation's cache is in its slot on b, so b takes the turn.
-        self.pool.pins["c1"] = dict(parked_copy(), backend="b", slot=0)
+        self.pool.conversations.add("c1", parked_copy(slot="b"))
 
     def test_the_reply_comes_from_the_backend_that_read_it(self):
         client = FakeClient()

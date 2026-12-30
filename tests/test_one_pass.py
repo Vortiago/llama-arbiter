@@ -122,10 +122,10 @@ class TheReplyBeginsWithItsFirstEvent(OneBackend):
     def test_the_stage_and_the_slot_wait_for_it(self):
         self.begin()
         self.assertFalse(wait_for(lambda: self.stage() != "prefill", patience=0.5))
-        self.assertIsNone(self.the_pool.pins["c1"]["slot"])
+        self.assertIsNone(self.the_pool.conversations["c1"].slot)
         self.reads.set()
         self.assertTrue(wait_for(lambda: self.stage() == "generate"))
-        self.assertEqual(self.the_pool.pins["c1"]["slot"], 0)
+        self.assertEqual(self.the_pool.conversations["c1"].slot, "gpu")
 
     def test_a_client_that_leaves_after_it_has_nothing_to_save(self):
         """The whole prompt is in the slot, and the next turn finds it there."""
@@ -135,7 +135,7 @@ class TheReplyBeginsWithItsFirstEvent(OneBackend):
         client.close()
         self.finished()
         self.assertEqual(self.gpu.saves, [])
-        self.assertEqual(self.the_pool.pins["c1"]["slot"], 0)
+        self.assertEqual(self.the_pool.conversations["c1"].slot, "gpu")
         self.assertEqual(self.the_pool.ledger.busy(self.backend(self.the_pool, "gpu")), 0)
 
 

@@ -38,7 +38,7 @@ class Readers:
                     waiter["asks"] = True
                 got = self._take_one([b for b in pool.backends
                                       if not self._passes(b, ticket)],
-                                     conv, tokens)
+                                     conv, tokens, ticket)
                 if got:
                     return got
                 # Nothing is up, or draining to come back after a restart.
@@ -66,16 +66,16 @@ class Readers:
                 return True
         return False
 
-    def _take_one(self, choices, conv, tokens):
+    def _take_one(self, choices, conv, tokens, ticket=None):
         """Take the slot of the first of these backends whose slot is free,
         or None. The backend with the conversation's slot comes first: its
         cache is there, so it needs no recall. Then table order. One owed to
         another turn is passed over. Held under the lock."""
-        record = self.pool.pins.get(conv) if conv else None
+        record = self.pool.conversations.get(conv)
         free = [b for b in choices if self.pool.ledger.usable(b, tokens)
                 and not self._owed(b, conv)]
         for be in sorted(free, key=lambda b: not self.holds_here(record, b)):
-            got = self.pool.slots.take(be, conv, tokens)
+            got = self.pool.slots.take(be, conv, tokens, ticket)
             if got:
                 return got
         return None
@@ -84,7 +84,7 @@ class Readers:
         """True when another turn whose cache is in a slot on `be` waits to
         come back, and this turn's cache is not there. Taken, the slot would
         cost that turn a park and a recall. Held under the lock."""
-        record = self.pool.pins.get(conv) if conv else None
+        record = self.pool.conversations.get(conv)
         return not self.holds_here(record, be) and self._awaited(be, conv)
 
     def _awaited(self, be, conv):
@@ -93,7 +93,7 @@ class Readers:
         nothing here. Held under the lock."""
         pool = self.pool
         for w in pool.waiting.waiters.values():
-            other = pool.pins.get(w["conv"]) if w["conv"] != conv else None
+            other = pool.conversations.get(w["conv"]) if w["conv"] != conv else None
             if (self.holds_here(other, be)
                     and not pool.ledger.in_flight(w["conv"])
                     and w["tokens"] <= be["n_ctx"]):
@@ -102,6 +102,5 @@ class Readers:
 
     @staticmethod
     def holds_here(record, be):
-        """True when this conversation's cache is in a slot on `be`."""
-        return (bool(record) and record.get("backend") == be["name"]
-                and record.get("slot") is not None)
+        """True when this conversation's cache is in the slot of `be`."""
+        return bool(record) and record.slot == be["name"]

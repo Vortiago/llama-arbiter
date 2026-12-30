@@ -44,7 +44,7 @@ class AFileMoveNamesTheTurnItServes(unittest.TestCase):
 
     def test_a_recall_names_the_turn_it_starts(self):
         pool = one_backend()
-        pool.pins["c1"] = parked_copy()
+        pool.conversations.add("c1", parked_copy())
         number = self.turn(pool, "c1")
         self.assertEqual([(f["did"], f["turn"]) for f in pool.dashboard.files],
                          [("recall", number)])

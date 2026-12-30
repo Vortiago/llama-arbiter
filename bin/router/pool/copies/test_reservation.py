@@ -4,7 +4,7 @@ import unittest
 
 from router.pool.copies import PARTIAL, SWEEP
 from router.pool.copies.reservation import OwnerPark, SweepPark
-from router.testing import FakeLink, in_flight, make_pool, pin, with_link
+from router.testing import FakeLink, in_flight, make_pool, conversation, with_link
 
 
 class Rules(unittest.TestCase):
@@ -15,15 +15,15 @@ class Rules(unittest.TestCase):
                               watch=False)
         self.cpu, self.gpu = self.pool.backends
         for be in self.pool.backends:
-            be.update(up=True, slots=1, n_ctx=150000)
-        self.pool.pins["a"] = pin("cpu", slot=0)
+            be.update(up=True, n_ctx=150000)
+        self.pool.conversations.add("a", conversation("cpu"))
 
-    def reserve(self, policy, slot=None, be=None):
-        return self.pool.copies.reserve("a", be or self.cpu, policy, slot)
+    def reserve(self, policy, be=None):
+        return self.pool.copies.reserve("a", be or self.cpu, policy)
 
     def test_a_reservation_holds_the_record(self):
         got = self.reserve(SWEEP)
-        self.assertEqual((got.conv, got.be, got.slot), ("a", self.cpu, 0))
+        self.assertEqual((got.conv, got.be), ("a", self.cpu))
         self.assertTrue(self.pool.copies.parking("a"))
 
     def test_one_copy_at_a_time(self):
@@ -32,35 +32,36 @@ class Rules(unittest.TestCase):
             self.assertIsNone(self.reserve(policy), policy.name)
 
     def test_a_copy_of_this_turn_is_not_written_again(self):
-        self.pool.pins["a"].update(parked="a.park", parked_turn=1)
+        self.pool.conversations.add("a", conversation("cpu", parked="a.park"))
         for policy in (SWEEP, PARTIAL):
-            self.assertIsNone(self.reserve(policy, 0), policy.name)
+            self.assertIsNone(self.reserve(policy), policy.name)
 
     def test_two_kinds_of_park(self):
         self.assertEqual([type(p) for p in (SWEEP, PARTIAL)],
                          [SweepPark, OwnerPark])
 
     def test_a_short_cache_is_not_stored(self):
-        self.pool.pins["a"]["tokens"] = 10
+        self.pool.conversations.add("a", conversation("cpu", tokens=10))
         self.assertIsNone(self.reserve(SWEEP))
-        self.assertTrue(self.reserve(PARTIAL, 0))
+        self.assertTrue(self.reserve(PARTIAL))
 
     def test_a_record_in_use_is_parked_only_by_its_turn(self):
         in_flight(self.pool, "a")
         self.assertIsNone(self.reserve(SWEEP))
-        self.assertTrue(self.reserve(PARTIAL, 0))
+        self.assertTrue(self.reserve(PARTIAL))
 
     def test_a_record_on_another_backend_is_not_swept_here(self):
         self.assertIsNone(self.reserve(SWEEP, be=self.gpu))
 
-    def test_no_slot_no_reservation(self):
-        self.pool.pins["a"]["slot"] = None
+    def test_with_no_slot_only_its_turn_parks_it(self):
+        """A turn's own park asks for the slot its turn just read."""
+        self.pool.conversations.add("a", conversation(None))
         self.assertIsNone(self.reserve(SWEEP))
-        self.assertEqual(self.reserve(PARTIAL, 0).slot, 0, "the slot it names")
+        self.assertTrue(self.reserve(PARTIAL))
 
     def test_no_record_no_reservation(self):
-        self.assertIsNone(self.pool.copies.reserve("b", self.cpu, PARTIAL, 0))
-        self.assertIsNone(self.pool.copies.reserve(None, self.cpu, PARTIAL, 0))
+        self.assertIsNone(self.pool.copies.reserve("b", self.cpu, PARTIAL))
+        self.assertIsNone(self.pool.copies.reserve(None, self.cpu, PARTIAL))
 
 
 class TheSaveEndsTheReservation(unittest.TestCase):
@@ -71,8 +72,8 @@ class TheSaveEndsTheReservation(unittest.TestCase):
         self.pool = make_pool([{"name": "cpu", "url": "http://cpu"}],
                               watch=False)
         self.cpu = self.pool.backends[0]
-        self.cpu.update(up=True, slots=1, n_ctx=150000)
-        self.pool.pins["a"] = pin("cpu", slot=0)
+        self.cpu.update(up=True, n_ctx=150000)
+        self.pool.conversations.add("a", conversation("cpu"))
 
     def save(self, link, policy=PARTIAL):
         reservation = self.pool.copies.reserve("a", self.cpu, policy)

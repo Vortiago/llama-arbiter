@@ -6,7 +6,7 @@ for the one it last ran on buys nothing."""
 import threading
 import unittest
 
-from router.testing import make_pool, pin
+from router.testing import make_pool, conversation
 
 
 class ATurnTakesAFreeBackend(unittest.TestCase):
@@ -42,7 +42,7 @@ class ATurnTakesAFreeBackend(unittest.TestCase):
 
     def test_a_parked_copy_is_recalled_on_a_free_backend_at_once(self):
         self.pool.ledger.claim_read(self.a)
-        self.pool.pins["c1"] = pin("a", slot=None, parked="c1.park")
+        self.pool.conversations.add("c1", conversation(None, parked="c1.park"))
         got, thread = self.acquire()
         thread.join(2.0)
         self.assertEqual(got.get("backend"), "b",
@@ -50,13 +50,13 @@ class ATurnTakesAFreeBackend(unittest.TestCase):
 
     def test_a_slot_another_turn_took_is_not_waited_for(self):
         self.pool.ledger.claim_read(self.a)
-        self.pool.pins["c1"] = pin("a", slot=0, parked="c1.park")
+        self.pool.conversations.add("c1", conversation("a", parked="c1.park"))
         got, thread = self.acquire()
         thread.join(2.0)
         self.assertEqual(got.get("backend"), "b")
 
     def test_its_own_slot_free_is_taken_before_an_earlier_backend(self):
-        self.pool.pins["c1"] = pin("b", slot=0)
+        self.pool.conversations.add("c1", conversation("b"))
         got, thread = self.acquire()
         thread.join(2.0)
         self.assertEqual(got, {"backend": "b"})
@@ -69,7 +69,7 @@ class ATurnTakesAFreeBackend(unittest.TestCase):
     def test_with_every_slot_busy_it_takes_the_first_that_frees(self):
         self.pool.ledger.claim_read(self.a)
         self.pool.ledger.claim_read(self.b)
-        self.pool.pins["c1"] = pin("a", slot=None, parked="c1.park")
+        self.pool.conversations.add("c1", conversation(None, parked="c1.park"))
         got, thread = self.acquire()
         thread.join(0.5)
         self.assertEqual(got, {}, "it took a slot that was busy")

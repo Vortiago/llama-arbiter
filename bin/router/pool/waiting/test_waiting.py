@@ -4,7 +4,7 @@ import time
 import unittest
 
 import router
-from router.testing import SANDBOX, make_pool, pin
+from router.testing import SANDBOX, make_pool, conversation
 
 
 class WhoIsWaiting(unittest.TestCase):
@@ -48,7 +48,7 @@ class WhoIsWaiting(unittest.TestCase):
 
     def test_a_conversation_with_a_record_wants_any_reader(self):
         """It waits for a free slot, not for the backend it last ran on."""
-        self.pool.pins["abc"] = pin("cpu")
+        self.pool.conversations.add("abc", conversation("cpu"))
         self.pool.waiting.begin("abc", 500)
         row = self.pool.status()["waiting_detail"][0]
         self.assertEqual(row["waiting_on"], "prefill")

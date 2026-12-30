@@ -2,7 +2,8 @@
 import unittest
 from dataclasses import replace
 
-from router.testing import ANY_PARK, SANDBOX, in_flight, make_pool, pin
+from router.pool.conversations import ParkedCopy
+from router.testing import ANY_PARK, SANDBOX, conversation, in_flight, make_pool
 
 
 class Bookkeeping(unittest.TestCase):
@@ -15,12 +16,11 @@ class Bookkeeping(unittest.TestCase):
         self.cpu = self.pool.backends[1]
 
     def test_taking_a_slot_records_the_conversation_as_in_flight(self):
-        self.pool.slots.take(self.cpu, "conv1", tokens=500)
-        record = self.pool.pins["conv1"]
-        self.assertEqual(record["backend"], "cpu")
-        self.assertEqual(record["tokens"], 500)
+        self.pool.slots.take(self.cpu, "conv1", tokens=500, turn=4)
+        record = self.pool.conversations["conv1"]
+        self.assertEqual((record.hold.tokens, record.hold.turn), (500, 4))
         self.assertTrue(self.pool.ledger.in_flight("conv1"))
-        self.assertIsNone(record["slot"])
+        self.assertIsNone(record.slot, "no read has begun there yet")
 
     def test_releasing_marks_the_conversation_idle(self):
         self.pool.slots.take(self.cpu, "conv1", tokens=500).release()
@@ -28,26 +28,25 @@ class Bookkeeping(unittest.TestCase):
 
     def test_noting_a_slot_records_where_the_conversation_landed(self):
         self.pool.slots.take(self.cpu, "conv1", tokens=500)
-        self.pool.slots.note_slot("conv1", 2)
-        self.assertEqual(self.pool.pins["conv1"]["slot"], 2)
+        self.pool.slots.note_slot("conv1", self.cpu)
+        self.assertEqual(self.pool.conversations["conv1"].slot, "cpu")
 
     def test_noting_a_slot_for_an_unknown_conversation_is_harmless(self):
-        self.pool.slots.note_slot("never-seen", 1)     # must not raise
+        self.pool.slots.note_slot("never-seen", self.cpu)     # must not raise
 
 
-class ThePinRecordSurvivesTheNextTurn(unittest.TestCase):
+class TheRecordSurvivesTheNextTurn(unittest.TestCase):
     """take runs at the start of every turn, and must not forget the record.
 
     It used to build a fresh dict, so only the fields it named itself lived
-    through a turn. Two of the rest had readers. `opening` is written by
+    through a turn. Two of the rest had readers. The opening is written by
     Holds.note at the end of a turn and read by forget_stale_park at the
     start of the next one, so it was always gone and that whole path was
-    dead in production while its own unit tests passed - they set the pin by
-    hand. `parked_at` is what the PARK_BUDGET sweep sorts by, so a copy whose
-    conversation ran again sorted as age 0 and was dropped first, which is
-    the failure the sweep's own comment says it fixed.
-
-    AParkedCopyKeepsItsSize is this same bug, caught once already."""
+    dead in production while its own unit tests passed - they set the
+    record by hand. When the copy was written is what the park_budget sweep
+    sorts by, so a copy whose conversation ran again sorted as age 0 and was
+    dropped first, which is the failure the sweep's own comment says it
+    fixed."""
 
     def setUp(self):
         self.pool = make_pool(
@@ -55,7 +54,7 @@ class ThePinRecordSurvivesTheNextTurn(unittest.TestCase):
              {"name": "gpu", "url": "http://gpu"}], watch=False)
         self.cpu, self.gpu = self.pool.backends
         for be in self.pool.backends:
-            be.update(up=True, slots=1, n_ctx=150000)
+            be.update(up=True, n_ctx=150000)
 
     @staticmethod
     def cuts(opening):
@@ -64,62 +63,58 @@ class ThePinRecordSurvivesTheNextTurn(unittest.TestCase):
     def turn(self, opening):
         """One whole turn, through the calls the request path makes."""
         lease = self.pool.slots.take(self.cpu, "a", tokens=1000)
-        self.pool.slots.note_slot("a", 0)
+        self.pool.slots.note_slot("a", self.cpu)
         self.pool.holds.note("a", self.cpu, self.cuts(opening))
         lease.release()
 
+    def park(self, at=None):
+        """A copy of what the slot holds now."""
+        record = self.pool.conversations["a"]
+        record.copy_written(ParkedCopy("a.park", 1, at, record.hold))
+
     def test_a_changed_opening_is_noticed_on_the_turn_after_it(self):
         self.turn("tools-v1")
-        self.pool.pins["a"]["parked"] = "a.park"
+        self.park()
         self.pool.slots.take(self.cpu, "a", tokens=1000)     # the next turn starts
         removed = []
         self.assertTrue(
             self.pool.copies.forget_stale_park("a", self.cuts("tools-v2"),
-                                        remove=removed.append),
+                                               remove=removed.append),
             "the opening this conversation started from did not survive "
             "take, so a changed one could never be noticed")
         self.assertEqual(removed, ["a.park"])
 
     def test_an_unchanged_opening_still_keeps_the_copy(self):
         self.turn("tools-v1")
-        self.pool.pins["a"]["parked"] = "a.park"
+        self.park()
         self.pool.slots.take(self.cpu, "a", tokens=1000)
         removed = []
-        self.assertFalse(self.pool.copies.forget_stale_park("a", self.cuts("tools-v1"),
-                                                     remove=removed.append))
-        self.assertEqual(self.pool.pins["a"]["parked"], "a.park")
+        self.assertFalse(self.pool.copies.forget_stale_park(
+            "a", self.cuts("tools-v1"), remove=removed.append))
+        self.assertEqual(self.pool.conversations["a"].copy.name, "a.park")
 
     def test_when_the_copy_was_written_survives_the_next_turn(self):
         self.turn("tools-v1")
-        self.pool.pins["a"].update(parked="a.park", parked_at=1234.0)
+        self.park(at=1234.0)
         self.pool.slots.take(self.cpu, "a", tokens=1000)
-        self.assertEqual(self.pool.pins["a"].get("parked_at"), 1234.0,
+        self.assertEqual(self.pool.conversations["a"].copy.at, 1234.0,
                          "a copy whose conversation ran again sorted as "
                          "age 0 and the budget dropped it first")
 
-    def test_a_first_turn_still_writes_a_whole_record(self):
-        """Several readers index these fields directly."""
-        self.pool.slots.take(self.cpu, "fresh", tokens=10)
-        record = self.pool.pins["fresh"]
-        for field in ("backend", "slot", "tokens", "last",
-                      "turns", "parked", "bytes"):
-            self.assertIn(field, record, field)
-
-    def test_moving_backends_still_drops_the_slot(self):
-        """A slot id only means something on its own backend."""
-        self.pool.slots.take(self.cpu, "a", tokens=10)
-        self.pool.slots.note_slot("a", 0)
+    def test_moving_backends_drops_the_slot(self):
+        self.pool.slots.take(self.cpu, "a", tokens=10).release()
+        self.pool.slots.note_slot("a", self.cpu)
         self.pool.slots.take(self.gpu, "a", tokens=10)
-        self.assertIsNone(self.pool.pins["a"]["slot"])
+        self.assertIsNone(self.pool.conversations["a"].slot)
 
     def test_staying_on_one_backend_keeps_the_slot(self):
+        self.pool.slots.take(self.cpu, "a", tokens=10).release()
+        self.pool.slots.note_slot("a", self.cpu)
         self.pool.slots.take(self.cpu, "a", tokens=10)
-        self.pool.slots.note_slot("a", 0)
-        self.pool.slots.take(self.cpu, "a", tokens=10)
-        self.assertEqual(self.pool.pins["a"]["slot"], 0)
+        self.assertEqual(self.pool.conversations["a"].slot, "cpu")
 
 
-class TheOldestPinThatCanGoIsEvicted(unittest.TestCase):
+class TheOldestRecordThatCanGoIsEvicted(unittest.TestCase):
     """MAX_PINS drops the least recently used record. One whose copy is being
     written, or whose turn is still reading, must not be the one: its copy
     loses its name and its slot loses its claim mid-use."""
@@ -134,38 +129,38 @@ class TheOldestPinThatCanGoIsEvicted(unittest.TestCase):
         self.cpu.update(up=True, slots=1, n_ctx=150000)
 
     def test_a_parking_record_is_not_evicted(self):
-        self.pool.pins["old"] = pin("cpu", slot=0)
+        self.pool.conversations.add("old", conversation("cpu"))
         self.assertTrue(self.pool.copies.reserve("old", self.cpu, ANY_PARK))
-        self.pool.pins["newer"] = pin("cpu", slot=0)
+        self.pool.conversations.add("newer", conversation("cpu"))
         self.pool.slots.take(self.cpu, "fresh", tokens=10)
-        self.assertIn("old", self.pool.pins, "a record being copied was evicted")
-        self.assertNotIn("newer", self.pool.pins)
+        self.assertIn("old", self.pool.conversations, "a record being copied was evicted")
+        self.assertNotIn("newer", self.pool.conversations)
 
     def test_an_inflight_record_is_not_evicted(self):
-        self.pool.pins["reading"] = pin("cpu", slot=0)
+        self.pool.conversations.add("reading", conversation("cpu"))
         in_flight(self.pool, "reading")
-        self.pool.pins["newer"] = pin("cpu", slot=0)
+        self.pool.conversations.add("newer", conversation("cpu"))
         self.pool.slots.take(self.cpu, "fresh", tokens=10)
-        self.assertIn("reading", self.pool.pins, "a turn mid-read lost its pin")
-        self.assertNotIn("newer", self.pool.pins)
+        self.assertIn("reading", self.pool.conversations, "a turn mid-read lost its record")
+        self.assertNotIn("newer", self.pool.conversations)
 
     def test_a_waiting_turns_record_is_not_evicted(self):
         """A turn that holds its conversation may wait for a slot with its
         cache only in its copy. Evicting the record would delete the copy the
         turn is about to recall."""
-        self.pool.pins["waiting"] = pin("cpu", slot=None, parked="waiting.park")
+        self.pool.conversations.add("waiting", conversation(None, parked="waiting.park"))
         self.pool.waiting.claim_turn("waiting", "t1")
-        self.pool.pins["idle"] = pin("cpu", slot=0)
+        self.pool.conversations.add("idle", conversation("cpu"))
         self.pool.slots.take(self.cpu, "fresh", tokens=10)
-        self.assertIn("waiting", self.pool.pins,
+        self.assertIn("waiting", self.pool.conversations,
                       "a waiting turn's parked copy was evicted")
-        self.assertNotIn("idle", self.pool.pins)
+        self.assertNotIn("idle", self.pool.conversations)
 
     def test_eviction_gives_up_when_nothing_may_go(self):
-        self.pool.pins["reading"] = pin("cpu", slot=0)
+        self.pool.conversations.add("reading", conversation("cpu"))
         in_flight(self.pool, "reading")
-        self.pool.pins["writing"] = pin("cpu", slot=0)
+        self.pool.conversations.add("writing", conversation("cpu"))
         self.assertTrue(self.pool.copies.reserve("writing", self.cpu, ANY_PARK))
         self.pool.slots.take(self.cpu, "fresh", tokens=10)
-        self.assertEqual(set(self.pool.pins), {"reading", "writing", "fresh"},
+        self.assertEqual(set(self.pool.conversations), {"reading", "writing", "fresh"},
                          "max_pins must yield to a record in use")

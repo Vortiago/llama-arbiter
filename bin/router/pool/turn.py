@@ -325,7 +325,7 @@ class Turn:
             nonlocal answered
             answered = True
             if one_call:
-                pool.slots.note_slot(conv, slot)
+                pool.slots.note_slot(conv, be)
             pool.dashboard.note_stage(conv, "generate", be["name"], slot, work,
                                       turn=ticket)
 
@@ -338,12 +338,12 @@ class Turn:
             if not pool.copies.parks.wait_for_copy(conv, client.alive):
                 raise Gone("while its copy was written")
             pool.copies.parks.ensure_parked(be, conv)
-            pool.slots.take_slot(be, slot, conv)
+            pool.slots.take_slot(be, conv)
             if pool.copies.forget_stale_park(conv, cuts):
                 pool.events.write("start_over", conv=short, reason="stale_copy",
                                   client=client.kind, path=ask.path)
             started_recall = time.time()
-            recalled = pool.copies.recall(conv, be, slot)
+            recalled = pool.copies.recall(conv, be)
             recall_s = time.time() - started_recall
             loaded = (not recalled
                       and pool.openings.warm_prefix(
@@ -359,7 +359,7 @@ class Turn:
                                         dict(asked, id_slot=slot),
                                         client.alive, pool.tuning.read_timeout)
                 timing = read_timings(answer)
-                pool.slots.note_slot(conv, slot)
+                pool.slots.note_slot(conv, be)
             if not one_call:
                 begun()
             if ask.plan:
@@ -386,7 +386,7 @@ class Turn:
                 # After the release: these write the copy that is not behind.
                 # A read that ended is whole in its slot.
                 if left and not answered:
-                    pool.copies.parks.park_partial(conv, be, slot)
+                    pool.copies.parks.park_partial(conv, be)
             except Exception as err:
                 # claim_turn has no deadline, so the lines below must run.
                 print(f"[router] {short} could not be put away: {err}",

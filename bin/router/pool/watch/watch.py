@@ -20,8 +20,8 @@ class Watch:
 
     A poll writes the backend's own record: `up`, `slots`, `n_ctx`, `model`,
     `misses`, `seen`, `stats`, `counters`, `cache`, `config` and why it is
-    down. It touches no pin. A backend that came back has empty slots, and
-    Slots.forget_slots deals with that.
+    down. It touches no conversation's record. A backend that came back has
+    an empty slot, and Slots.forget_slots deals with that.
 
     `polling` allows one poll at a time. For the rest there is no lock here:
     see Pool."""
@@ -120,7 +120,7 @@ class Watch:
     @staticmethod
     def _still_up(be, answered):
         """Two misses before down: a loaded box can miss a 3 second deadline
-        once, and down re-pins every waiting conversation. A backend of
+        once, and down sends every waiting turn to another backend. A backend of
         another model is out at once: one turn sent there offers it this
         model's copies."""
         if answered:

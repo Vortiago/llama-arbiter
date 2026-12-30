@@ -16,9 +16,9 @@ class Openings:
     A turn calls warm_prefix. `shelf` has the openings on disk, and `builder`
     reads the one nobody has yet.
 
-    No pin is read here. Slots answers has_cache, and Holds.note_choice
-    measures what the pins and the holds could have offered. There is no
-    lock here: see Pool."""
+    No conversation's record is read here. Slots answers has_cache, and
+    Holds.note_choice measures what the records and the holds could have
+    offered. There is no lock here: see Pool."""
 
     def __init__(self, pool):
         self.pool = pool

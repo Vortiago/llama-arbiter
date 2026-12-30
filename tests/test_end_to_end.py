@@ -311,7 +311,7 @@ class RecallFires(EndToEnd):
         self.turn(url, "early")
         # Nothing here generates anywhere but where it read: the two are
         # peers, so the cache ends where the prompt was read.
-        home = pool.pins["early"]["backend"]
+        home = pool.conversations["early"].slot
         mine = self.cpu if home == "cpu" else self.cpu2
         other = self.cpu2 if home == "cpu" else self.cpu
         self.assertEqual(len(mine.answers), 1)
@@ -324,9 +324,9 @@ class RecallFires(EndToEnd):
         self.start_turn(url, "filler")
         self.assertTrue(wait_for(lambda: pool.ledger.busy(self.backend(pool, home)) == 1),
                         "the filler never took early's backend")
-        self.assertTrue(wait_for(lambda: pool.pins["early"].get("parked")),
+        self.assertTrue(wait_for(lambda: pool.conversations["early"].copy),
                         "early's cache was never parked")
-        self.assertEqual(pool.pins["early"]["parked"], "early.park")
+        self.assertEqual(pool.conversations["early"].copy.name, "early.park")
 
         # early comes back. Its own backend is still held, so it takes the
         # other one and its cache has to follow it there.
@@ -355,7 +355,7 @@ class ParkBeforeTheNewcomer(EndToEnd):
         self.assertEqual(len(chats), 2)
         self.assertLess(chats[0], save, "the save came before the first turn")
         self.assertLess(save, chats[1], "the newcomer went in before the save")
-        self.assertEqual(pool.pins["resident"]["parked"], "resident.park")
+        self.assertEqual(pool.conversations["resident"].copy.name, "resident.park")
         self.assertTrue((SANDBOX.store.slots / "resident.park").exists())
 
     def test_nothing_is_parked_when_the_slot_lost_its_cache(self):
@@ -366,8 +366,8 @@ class ParkBeforeTheNewcomer(EndToEnd):
         self.cpu.erase(0)
         self.turn(url, "newcomer")
 
-        self.assertIsNone(pool.pins["resident"]["parked"])
-        self.assertIsNone(pool.pins["resident"]["slot"])
+        self.assertIsNone(pool.conversations["resident"].copy)
+        self.assertIsNone(pool.conversations["resident"].slot)
         self.assertFalse((SANDBOX.store.slots / "resident.park").exists())
 
 
@@ -388,7 +388,7 @@ class TheFloorOnShortPrompts(EndToEnd):
 
         paths = [row["path"] + row["query"] for row in self.cpu.requests]
         self.assertNotIn("/slots/0?action=save", paths)
-        self.assertIsNone(pool.pins["brief"]["parked"])
+        self.assertIsNone(pool.conversations["brief"].copy)
         self.assertFalse((SANDBOX.store.slots / "brief.park").exists())
 
     def test_a_long_prompt_is_copied_as_before(self):
@@ -402,7 +402,7 @@ class TheFloorOnShortPrompts(EndToEnd):
         self.turn(url, "wordy", text=long_enough)
         self.turn(url, "newcomer")
 
-        self.assertEqual(pool.pins["wordy"]["parked"], "wordy.park")
+        self.assertEqual(pool.conversations["wordy"].copy.name, "wordy.park")
         self.assertTrue((SANDBOX.store.slots / "wordy.park").exists())
 
 
@@ -524,12 +524,12 @@ class ShutdownRoundTrip(EndToEnd):
         self.turn(self.url, "survivor")
         # The reply reaches the client before the handler has finished with the
         # turn, and park_all reads the bookkeeping the handler is still
-        # writing. Waiting for the pin to be free is waiting for the turn to be
+        # writing. Waiting for the record to be free is waiting for the turn to be
         # over, which is what a shutdown would be doing anyway.
         self.assertTrue(
             wait_for(lambda: not self.first.ledger.in_flight("survivor")),
             "the turn was never finished with")
-        # A file the pin map does not vouch for. Nothing knows whose cache it
+        # A file the map of copies does not vouch for. Nothing knows whose cache it
         # is, so the next run must throw it away.
         (SANDBOX.store.slots / "orphan.park").write_bytes(b"nobody claims this")
         self.parked = self.first.copies.parks.park_all()
@@ -560,8 +560,8 @@ class ShutdownRoundTrip(EndToEnd):
 
     def test_a_fresh_pool_restores_the_cache_on_the_next_turn(self):
         pool = self.second_pool()
-        self.assertEqual(pool.pins["survivor"]["backend"], "(before the restart)")
-        self.assertEqual(pool.pins["survivor"]["parked"], "survivor.park")
+        self.assertIsNone(pool.conversations["survivor"].slot)
+        self.assertEqual(pool.conversations["survivor"].copy.name, "survivor.park")
 
         before = len(self.cpu.answers)
         self.turn(self.url, "survivor")
@@ -569,7 +569,7 @@ class ShutdownRoundTrip(EndToEnd):
         self.assertEqual(len(self.cpu.answers), before + 1)
         self.assertGreater(self.cpu.answers[-1]["cached"], 0,
                            "the turn after the restart read its prompt again")
-        self.assertEqual(pool.pins["survivor"]["backend"], "cpu")
+        self.assertEqual(pool.conversations["survivor"].slot, "cpu")
 
 
 class TheFirstSessionSavesTheOpening(EndToEnd):
@@ -923,7 +923,7 @@ class ADrainedBackendThatRestarts(EndToEnd):
         self.assertIn("error", box)
 
 class OneTurnOfAConversationAtATime(EndToEnd):
-    """Two turns of one conversation move the same pin, slot and copy.
+    """Two turns of one conversation move the same record, slot and copy.
 
     Run at once, the second takes a reader of its own, clears the slot the
     first is reading in, and writes its own state over the first one's copy

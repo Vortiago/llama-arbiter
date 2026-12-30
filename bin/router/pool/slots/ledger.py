@@ -60,9 +60,9 @@ class Ledger:
         be["claims"].busy -= 1
         if conv:
             self._drop_read(conv)
-            record = self.pool.pins.get(conv)
+            record = self.pool.conversations.get(conv)
             if record:
-                record["last"] = time.time()
+                record.ran(time.time())
 
     def forget(self, conv):
         """The router keeps nothing of `conv`, so its turn holds no slot."""

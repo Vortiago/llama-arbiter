@@ -148,10 +148,10 @@ class TheThreeTypes(TypedCall):
 class AnOrdinaryTurn(TypedCall):
     """Everything the router does for a chat turn, it does for this one."""
 
-    def test_it_is_pinned_under_the_name_the_client_chose(self):
+    def test_it_is_kept_under_the_name_the_client_chose(self):
         self.ask(CHOICE, conv="asker")
-        self.assertIn("asker", self.one.pins)
-        self.assertEqual(self.one.pins["asker"]["backend"], "solo")
+        self.assertIn("asker", self.one.conversations)
+        self.assertEqual(self.one.conversations["asker"].slot, "solo")
 
     def test_the_dashboard_lists_it_under_its_own_path(self):
         self.ask(CHOICE, conv="asker")

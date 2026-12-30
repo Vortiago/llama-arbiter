@@ -88,7 +88,7 @@ class OneFlagPerClaim(MidCopy, unittest.TestCase):
         the claim stayed on the record and every later copy of that
         conversation was refused for the life of the process."""
         self.saving("c")
-        self.pool.pins["c"]["turns"] += 1                  # its next turn starts
+        self.pool.conversations.took_slot("c", "gpu", tokens=10)  # its next turn
         self.link.release()
         self.saver.join(10)
 

@@ -317,8 +317,8 @@ class CardWiring(TwoModels):
         self.assertEqual(self.calls.read_text(), "alpha beta\n")
         self.assertEqual((self.root / "card-loaded").read_text(), "beta\n")
         alpha = self.models.pools["alpha"]
-        self.assertTrue(alpha.pins, "the turn left a pin")
-        self.assertTrue(all(pin.get("parked") for pin in alpha.pins.values()),
+        self.assertTrue(alpha.conversations, "the turn left no record")
+        self.assertTrue(all(record.copy for record in alpha.conversations.values()),
                         "every live cache of alpha was parked")
 
     def test_a_swap_forgets_what_the_old_models_slots_held(self):
@@ -328,9 +328,9 @@ class CardWiring(TwoModels):
         self.ask("alpha")
         wait_for(lambda: not self.models.pools["alpha"].waiting.turns)
         alpha = self.models.pools["alpha"]
-        self.assertTrue(any(pin["slot"] is not None for pin in alpha.pins.values()))
+        self.assertTrue(any(record.slot for record in alpha.conversations.values()))
         card.swap("alpha", "beta")
-        self.assertTrue(all(pin["slot"] is None for pin in alpha.pins.values()))
+        self.assertTrue(all(record.slot is None for record in alpha.conversations.values()))
 
     def test_a_swap_fails_when_the_new_model_does_not_come_up(self):
         self.b0.down = True

@@ -6,7 +6,7 @@ import unittest
 
 import router
 from router.pool.openings.plan import Plan, Prompt, Start
-from router.testing import FakeLink, make_pool, pin
+from router.testing import FakeLink, make_pool, conversation
 from router.pool.copies import PARTIAL
 
 
@@ -48,13 +48,13 @@ class ASlotFileLeavesThePageCache(unittest.TestCase):
                                     {"id": 1, "busy": False}])
 
     def test_a_park_settles_its_copy_after_the_save(self):
-        self.pool.pins["c"] = pin("cpu", slot=0)
+        self.pool.conversations.add("c", conversation("cpu"))
         self.assertTrue(
             self.pool.copies.reserve_and_park("c", self.cpu, PARTIAL, 0))
         self.assertEqual(self.store.settled, [("c.park", ["save"])])
 
     def test_a_recall_settles_the_copy_it_read(self):
-        self.pool.pins["c"] = pin("gpu", slot=0, parked="c.park")
+        self.pool.conversations.add("c", conversation("gpu", parked="c.park"))
         self.assertTrue(self.pool.copies.recall("c", self.cpu, 1))
         self.assertEqual(self.store.settled, [("c.park", ["restore"])])
 
@@ -93,7 +93,7 @@ class ASlotFileLeavesThePageCache(unittest.TestCase):
             return restore(*args, **kwargs)
 
         self.post.restore = watched
-        self.pool.pins["c"] = pin("gpu", slot=0, parked="c.park")
+        self.pool.conversations.add("c", conversation("gpu", parked="c.park"))
         self.assertTrue(self.pool.copies.recall("c", self.cpu, 1))
         self.assertTrue(self.pool.openings.shelf.load("k" * 16, "base-k.park",
                                                       self.cpu, 0))
@@ -102,7 +102,7 @@ class ASlotFileLeavesThePageCache(unittest.TestCase):
 
     def test_a_failed_save_settles_nothing(self):
         self.post.fail_on = "save"
-        self.pool.pins["c"] = pin("cpu", slot=0)
+        self.pool.conversations.add("c", conversation("cpu"))
         self.assertFalse(
             self.pool.copies.reserve_and_park("c", self.cpu, PARTIAL, 0))
         self.assertEqual(self.store.settled, [])

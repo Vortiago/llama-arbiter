@@ -2,7 +2,7 @@
 import unittest
 
 import router
-from router.testing import make_pool, pin
+from router.testing import make_pool, conversation
 
 
 class TwoRequestsNeverShareASlot(unittest.TestCase):
@@ -50,20 +50,20 @@ class SlotHistory(unittest.TestCase):
         self.cpu = self.pool.backends[0]
 
     def test_records_the_cuts_a_slot_now_holds(self):
-        self.pool.pins["a"] = pin("cpu", slot=2)
+        self.pool.conversations.add("a", conversation("cpu"))
         self.pool.holds.note("a", self.cpu, [(0, "k1"), (1, "k2")])
-        self.assertEqual(self.pool.holds.slots[("cpu", 2)], {"k1", "k2"})
+        self.assertEqual(self.pool.holds.slots["cpu"], {"k1", "k2"})
 
     def test_records_nothing_for_a_slot_it_does_not_know(self):
-        self.pool.pins["a"] = pin("cpu", slot=None)
+        self.pool.conversations.add("a", conversation(None))
         self.pool.holds.note("a", self.cpu, [(0, "k1")])
         self.assertEqual(self.pool.holds.slots, {})
 
     def test_a_later_request_replaces_what_the_slot_held(self):
-        self.pool.pins["a"] = pin("cpu", slot=2)
+        self.pool.conversations.add("a", conversation("cpu"))
         self.pool.holds.note("a", self.cpu, [(0, "k1")])
         self.pool.holds.note("a", self.cpu, [(0, "k9")])
-        self.assertEqual(self.pool.holds.slots[("cpu", 2)], {"k9"})
+        self.assertEqual(self.pool.holds.slots["cpu"], {"k9"})
 
 
 class TheReadPassNamesNoSlot(unittest.TestCase):
@@ -82,15 +82,15 @@ class HowFarInASlotHolds(unittest.TestCase):
         pool = make_pool([{"name": "cpu", "url": "http://cpu"}], watch=False)
         cpu = pool.backends[0]
         pool.slots.take(cpu, "conv1", tokens=500)
-        pool.slots.note_slot("conv1", 2)
+        pool.slots.note_slot("conv1", cpu)
         pool.holds.note("conv1", cpu, [(-1, "sys"), (0, "m0"), (3, "m3")])
         held = pool.status()["slots_hold"]
-        self.assertEqual(held, [{"backend": "cpu", "slot": 2, "cuts": 3, "through": 3}])
+        self.assertEqual(held, [{"backend": "cpu", "cuts": 3, "through": 3}])
 
     def test_a_slot_holding_only_the_system_prompt_says_so(self):
         pool = make_pool([{"name": "cpu", "url": "http://cpu"}], watch=False)
         cpu = pool.backends[0]
         pool.slots.take(cpu, "conv1", tokens=500)
-        pool.slots.note_slot("conv1", 0)
+        pool.slots.note_slot("conv1", cpu)
         pool.holds.note("conv1", cpu, [(-1, "sys")])
         self.assertEqual(pool.status()["slots_hold"][0]["through"], -1)

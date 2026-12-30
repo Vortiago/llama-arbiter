@@ -2,7 +2,7 @@
 answer reads it."""
 import unittest
 
-from router.testing import make_pool, pin
+from router.testing import make_pool, conversation
 
 
 class Accounts(unittest.TestCase):
@@ -54,8 +54,6 @@ class Accounts(unittest.TestCase):
     def test_the_read_claim_is_the_ledgers_not_the_records(self):
         self.read()
         self.assertTrue(self.ledger.in_flight("turn"))
-        self.assertNotIn("using", self.pool.pins["turn"])
-        self.assertNotIn("inflight", self.pool.pins["turn"])
         self.ledger.release(self.be, "turn")
         self.assertFalse(self.ledger.in_flight("turn"))
 
@@ -67,11 +65,11 @@ class Accounts(unittest.TestCase):
 
     def test_a_restart_keeps_the_slot_of_a_turn_in_flight(self):
         self.read()
-        self.pool.pins["turn"]["slot"] = 0
-        self.pool.pins["done"] = pin("gen", slot=0)
+        self.pool.slots.note_slot("turn", self.be)
+        self.pool.conversations.add("done", conversation("gen"))
         self.pool.slots.forget_slots("gen")
-        self.assertEqual(self.pool.pins["turn"]["slot"], 0)
-        self.assertIsNone(self.pool.pins["done"]["slot"])
+        self.assertEqual(self.pool.conversations["turn"].slot, "gen")
+        self.assertIsNone(self.pool.conversations["done"].slot)
 
     def test_a_forgotten_conversation_holds_no_slot(self):
         self.read()

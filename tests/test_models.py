@@ -636,7 +636,7 @@ class TwoModelsBehindOnePort(EndToEnd):
         self.ask("beta", conv="shared")
         self.assertFalse((self.beta_store.slots / "shared.park").exists())
         self.assertTrue((self.alpha_store.slots / "shared.park").exists())
-        self.assertEqual(self.models.pools["alpha"].pins["shared"]["parked"],
+        self.assertEqual(self.models.pools["alpha"].conversations["shared"].copy.name,
                          "shared.park")
 
     def test_each_model_maps_the_effort_with_its_own_map(self):

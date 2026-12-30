@@ -2,7 +2,8 @@
 not run out for, and the list the next run reads."""
 
 import threading
-from ...identity import aged_out, copy_tokens, last_used, short_key
+from ...identity import short_key
+from ..conversations import Conversation, Hold, ParkedCopy
 
 
 class Kept:
@@ -12,11 +13,11 @@ class Kept:
     startup Pool.adopt calls read_last_run and adopt. The dashboard reads
     report.
 
-    The pool's lock guards the pins and `spending`: see Pool. `_map` puts
-    the writes of the map in the order of the rows they hold.
+    The pool's lock guards the records and `spending`: see Pool. `_map`
+    puts the writes of the map in the order of the rows they hold.
 
-    `spending` holds the file names that no pin names now but that are not
-    deleted yet. A save does not write to one of them: delete would take
+    `spending` holds the file names that no record names now but that are
+    not deleted yet. A save does not write to one of them: delete would take
     the new copy."""
 
     def __init__(self, pool):
@@ -25,11 +26,11 @@ class Kept:
         self.spending = set()
 
     def _sweep_order(self, keep=None):
-        """The pinned copies in the order park_budget spends them: used most
+        """The copies in the order park_budget spends them: used most
         recently first, with `keep` (the copy just written) moved to the
         front, where the drop loop exempts it. Held under the lock."""
-        held = sorted((c for c, p in self.pool.pins.items() if p.get("parked")),
-                      key=lambda c: last_used(self.pool.pins[c]))
+        held = [conv for conv, record in sorted(
+            self.pool.conversations.parked(), key=lambda item: item[1].last_used())]
         held.reverse()                     # used most recently first
         if keep in held:
             held.remove(keep)
@@ -49,13 +50,13 @@ class Kept:
         pool = self.pool
         doomed, total = set(), 0
         for name in held:
-            record = pool.pins[name]
-            exempt = (name == keep or record.get("parking")
+            record = pool.conversations[name]
+            exempt = (name == keep or record.parking
                       or name in pool.waiting.turns)
-            if not exempt and aged_out(record, pool.tuning):
+            if not exempt and record.aged_out(pool.tuning):
                 doomed.add(name)
                 continue
-            total += record.get("bytes") or 0
+            total += record.copy.bytes
             if not exempt and budget and total > pool.tuning.park_budget:
                 doomed.add(name)
         return doomed
@@ -83,9 +84,7 @@ class Kept:
         spent = []
         for name in held:
             if name in doomed:
-                record = self.pool.pins[name]
-                spent.append(record["parked"])
-                record["parked"] = None
+                spent.append(self.pool.conversations[name].copy_dropped())
         self.spending.update(spent)
         return spent
 
@@ -120,42 +119,37 @@ class Kept:
         # past park_budget or park_max_age, minus one being written now
         # (`parking`) and minus `keep` when a sweep is in flight.
         doomed = self._doomed(self._sweep_order())
-        return [{"name": p["parked"], "kind": "copy", "conv": short_key(conv),
-                 "bytes": p.get("bytes") or 0, "backend": p["backend"],
-                 "slot": p.get("slot"), "parked_at": p.get("parked_at"),
-                 "used": last_used(p), "doomed": conv in doomed}
-                for conv, p in self.pool.pins.items() if p.get("parked")]
+        return [{"name": record.copy.name, "kind": "copy",
+                 "conv": short_key(conv), "bytes": record.copy.bytes,
+                 "backend": record.slot, "parked_at": record.copy.at,
+                 "used": record.last_used(), "doomed": conv in doomed}
+                for conv, record in self.pool.conversations.parked()]
 
     def read_last_run(self):
         """The copies the last run vouched for: each file, and its row in
-        the pin map that run wrote."""
+        the map that run wrote."""
         kept = self.pool.store.read_pins()
         # Both fields: a row without a conv raised KeyError at startup.
         return {row["file"]: row for row in kept
                 if isinstance(row, dict) and row.get("file") and row.get("conv")}
 
     def adopt(self, rows):
-        """Pin the copies the last run left, then drop what trim drops.
-        `rows` is each file and its row from read_last_run.
-        Returns the file names to delete, through delete. Held under the
-        lock."""
+        """Keep a record of each copy the last run left, then drop what trim
+        drops. `rows` is each file and its row from read_last_run. No slot
+        holds anything after a restart. Returns the file names to delete,
+        through delete. Held under the lock."""
         pool = self.pool
         for name, row in rows.items():
-            pool.pins[row["conv"]] = {
-                # Not a live name, so recall restores the copy first.
-                "backend": "(before the restart)",
-                "slot": None, "tokens": row.get("tokens", 0),
-                "parked_tokens": row.get("tokens", 0),
-                # When it last ran, not now: the sweep drops what has
-                # gone longest without a turn, and `now` for every copy
-                # hides exactly that. None when the row does not say: the
-                # file's time is no turn, and park_max_age counts turns.
-                "last": row.get("last"),
-                "parking": False,
-                "turns": row.get("turns", 1), "parked": name,
-                "bytes": row.get("bytes", 0),
-                # Without it every copy reads as age zero.
-                "parked_at": row.get("parked_at") or pool.store.mtime(name)}
+            hold = Hold(tokens=row.get("tokens", 0), turns=row.get("turns", 1))
+            # Without its time every copy reads as age zero.
+            copy = ParkedCopy(name, row.get("bytes", 0),
+                              row.get("parked_at") or pool.store.mtime(name), hold)
+            # When it last ran, not now: the sweep drops what has gone
+            # longest without a turn, and `now` for every copy hides exactly
+            # that. None when the row does not say: the file's time is no
+            # turn, and park_max_age counts turns.
+            pool.conversations.add(row["conv"],
+                                   Conversation.from_copy(copy, row.get("last")))
         # The budget is spent here too, not only where a copy is written.
         # Lowering it otherwise did nothing until the next turn parked,
         # and on a quiet router that is never: 251 GiB of copies sat
@@ -171,17 +165,17 @@ class Kept:
     def _save_pins(self):
         pool = self.pool
         with pool.cv:
-            kept = [{"conv": conv, "file": record["parked"],
-                     # The slot is gone at the next start.
-                     "tokens": copy_tokens(record),
-                     "bytes": record.get("bytes", 0),
-                     "turns": record.get("turns", 1),
+            # The slot is gone at the next start, so a row is the copy's.
+            kept = [{"conv": conv, "file": record.copy.name,
+                     "tokens": record.copy.hold.tokens,
+                     "bytes": record.copy.bytes,
+                     "turns": record.copy.hold.turns,
                      # What the budget sweep orders by, so it has to outlive
                      # the process: restored as `now`, every copy reads as
                      # freshly used and the first sweep after a restart has
                      # nothing to tell them apart by.
-                     "last": record.get("last"),
+                     "last": record.last,
                      # For adopt, which dates a file the last run vouched for.
-                     "parked_at": record.get("parked_at")}
-                    for conv, record in pool.pins.items() if record.get("parked")]
+                     "parked_at": record.copy.at}
+                    for conv, record in pool.conversations.parked()]
         return len(kept) if pool.store.write_pins(kept) else None

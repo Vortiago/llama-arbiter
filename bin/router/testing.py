@@ -1,5 +1,5 @@
-"""What the router's tests share: a sandbox, a Pool wired to it, pins, a stand-in
-for the link to a backend, and a chat template.
+"""What the router's tests share: a sandbox, a Pool wired to it, the records of
+conversations, a stand-in for the link to a backend, and a chat template.
 """
 import atexit
 import shutil
@@ -52,21 +52,6 @@ def backend(name, slots=1, n_ctx=150000, up=True):
             "n_ctx": n_ctx, "up": up}
 
 
-def pin(backend_name, slot=0, tokens=SANDBOX.tuning.reply_tokens + 8192,
-        last=0.0, turns=1,
-        moved=None, parked=None, parked_turn=None):
-    # `tokens` clears PARK_MIN_TOKENS by default, or no test about parking
-    # would park anything. A test about the floor names its own number.
-    # A copy is of one turn. `parked_turn` defaults to the turn this pin is on,
-    # so `parked=` alone means the copy is current; pass an earlier number for
-    # a copy the slot has run past.
-    return {"backend": backend_name, "slot": slot, "tokens": tokens,
-            "last": last, "parking": False,
-            "moved": moved, "parked": parked,
-            "turns": turns,
-            "parked_turn": turns if parked and parked_turn is None else parked_turn}
-
-
 def conversation(slot=None, *, tokens=SANDBOX.tuning.reply_tokens + 8192,
                  turns=1, last=0.0, cuts=None, opening=None, turn=None,
                  parked=None, copy_bytes=0, copy_at=None, copy_turns=None,
@@ -94,10 +79,9 @@ def conversation(slot=None, *, tokens=SANDBOX.tuning.reply_tokens + 8192,
 
 
 def in_flight(pool, conv):
-    """Put a turn of `conv` in flight on its record's backend, with no count
-    against the slot, so a test can still take it."""
-    record = pool.pins[conv]
-    be = next(b for b in pool.backends if b["name"] == record["backend"])
+    """Put a turn of `conv` in flight, with no count against a slot, so a
+    test can still take one."""
+    be = pool.backends[0]
     pool.ledger.claim_read(be, conv)
     pool.ledger.release(be)
 

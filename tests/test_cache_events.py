@@ -20,6 +20,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "bin"))
 import pathlib
 import router
 from router.pool.copies import PARTIAL
+from router.testing import conversation
+
 
 class SANDBOX:
     """What this test run is wired to.
@@ -200,8 +202,8 @@ class TheLogFollowsWhatThePoolDecided(unittest.TestCase):
 
     def test_an_unshared_deep_cut_is_written_as_a_fork_of_its_holder(self):
         self.pool.openings.shelf.files["k1"] = "base-k1.park"
-        self.pool.holds.slots[("cpu", 0)] = {"k2"}
-        self.pool.pins["parent"] = {"backend": "cpu", "slot": 0}
+        self.pool.holds.slots["cpu"] = {"k2"}
+        self.pool.conversations.add("parent", conversation("cpu"))
         self.pool.openings.shelf.load = lambda *a, **k: True
         self.pool.link = QuietLink()
         self.pool.openings.warm_prefix("child", [(0, "k1"), (3, "k2")],
@@ -228,13 +230,12 @@ class TheLogFollowsWhatThePoolDecided(unittest.TestCase):
         self.assertEqual(load["loads"], 1)
 
     def test_a_park_and_a_recall_record_the_copy_moving(self):
-        self.pool.pins["conv1"] = {"backend": "cpu", "slot": 0,
-                                   "parked": None}
+        self.pool.conversations.add("conv1", conversation("cpu"))
         self.pool.link = QuietLink(200_000_000)
         self.assertTrue(self.pool.copies.reserve_and_park(
-            "conv1", self.pool.backends[0], PARTIAL, 0, remove=lambda n: None))
-        self.pool.pins["conv1"]["slot"] = None
-        self.pool.copies.recall("conv1", self.pool.backends[0], 1)
+            "conv1", self.pool.backends[0], PARTIAL, remove=lambda n: None))
+        self.pool.slots.forget_slots("cpu")             # the backend restarted
+        self.pool.copies.recall("conv1", self.pool.backends[0])
         self.log.flush()
         park = [r for r in rows_of(self.dir) if r["event"] == "park"][-1]
         recall = [r for r in rows_of(self.dir) if r["event"] == "recall"][-1]

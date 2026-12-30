@@ -307,28 +307,28 @@ class ParkedCachesComeBack(LiveRouter):
         Returns (the first turn's reply, the instance it ran on, the other)."""
         first = self.turn(self.url, "mine", self.head
                           + [{"role": "user", "content": "One."}])
-        home = self.pool_.pins["mine"]["backend"]
+        home = self.pool_.conversations["mine"].slot
         away = "cpu1_1" if home == "cpu1_0" else "cpu1_0"
         # Somebody else arrives on that backend and holds its only slot.
         box = self.start_turn(self.url, "theirs", self.opening("theirs")
                               + [{"role": "user", "content": "Hello."}],
                               max_tokens=200)
-        self.assertTrue(wait_for(lambda: self.pool_.pins.get("theirs", {}).get("backend")
-                                 == home or "error" in box),
+        self.assertTrue(wait_for(lambda: getattr(self.pool_.conversations.get("theirs"),
+                                         "slot", None) == home or "error" in box),
                         "the newcomer never took the first one's backend")
         return first, home, away, box
 
     def test_the_newcomer_makes_the_router_copy_the_cache_out(self):
         first, home, away, box = self.displace()
-        self.assertTrue(wait_for(lambda: bool(self.pool_.pins["mine"]["parked"])),
+        self.assertTrue(wait_for(lambda: bool(self.pool_.conversations["mine"].copy)),
                         "the cache was never copied out")
-        copy = SANDBOX.store.slots / self.pool_.pins["mine"]["parked"]
+        copy = SANDBOX.store.slots / self.pool_.conversations["mine"].copy.name
         self.assertTrue(copy.exists())
         self.assertGreater(copy.stat().st_size, 0)
 
     def test_the_next_turn_restores_it_on_the_backend_that_serves_it(self):
         first, home, away, box = self.displace()
-        self.assertTrue(wait_for(lambda: bool(self.pool_.pins["mine"]["parked"])))
+        self.assertTrue(wait_for(lambda: bool(self.pool_.conversations["mine"].copy)))
         elsewhere = self.server(away)
         before = elsewhere.mark()
         # The turn that follows has to extend the parked state exactly, so it
@@ -439,12 +439,12 @@ class DrainUnderLoad(LiveRouter):
 
     def test_a_drain_copies_the_caches_out_before_the_instance_stops(self):
         self.turn(self.url, "living", self.head + [{"role": "user", "content": "Hello."}])
-        home = self.pool_.pins["living"]["backend"]
+        home = self.pool_.conversations["living"].slot
         report = self.pool_.drain(home, deadline=PATIENCE)
         try:
             self.assertGreaterEqual(report["parked"], 1, "the drain parked nothing")
-            copy = self.pool_.pins["living"]["parked"]
-            self.assertTrue(copy and (SANDBOX.store.slots / copy).exists())
+            copy = self.pool_.conversations["living"].copy
+            self.assertTrue(copy and (SANDBOX.store.slots / copy.name).exists())
         finally:
             self.pool_.resume(home)
 

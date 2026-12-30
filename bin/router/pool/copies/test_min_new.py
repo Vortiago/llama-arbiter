@@ -3,7 +3,7 @@ keeps one that is only a few tokens behind."""
 import unittest
 from dataclasses import replace
 
-from router.testing import SANDBOX, FakeLink, linked, make_pool, pin
+from router.testing import SANDBOX, FakeLink, linked, make_pool, conversation
 from router.pool.copies.test_park_first import SlotDirCase
 
 LONG = 20000
@@ -19,7 +19,7 @@ class OneBackend(SlotDirCase):
             [{"name": "cpu", "url": "http://cpu"}], watch=False,
             tuning=self.tuning)
         self.cpu = self.pool.backends[0]
-        self.cpu.update(up=True, slots=1, n_ctx=150000)
+        self.cpu.update(up=True, n_ctx=150000)
 
     def sweep(self):
         post = linked(self.pool, FakeLink(written=120_000_000))
@@ -30,29 +30,27 @@ class OneBackend(SlotDirCase):
 class ACopyKnowsWhatItHolds(OneBackend):
 
     def test_a_save_notes_the_tokens_it_holds(self):
-        self.pool.pins["old"] = pin("cpu", slot=0, last=1.0, tokens=LONG)
+        self.pool.conversations.add("old", conversation("cpu", last=1.0, tokens=LONG))
         self.sweep()
-        record = self.pool.pins["old"]
-        self.assertEqual(record["parked_tokens"], LONG)
-        record["tokens"] = LONG + 500
-        self.assertEqual(record["parked_tokens"], LONG)
+        self.assertEqual(self.pool.conversations["old"].copy.hold.tokens, LONG)
+        self.pool.conversations.took_slot("old", "cpu", LONG + 500)
+        self.assertEqual(self.pool.conversations["old"].copy.hold.tokens, LONG)
 
     def test_the_next_run_counts_what_the_copy_holds(self):
-        record = pin("cpu", slot=0, tokens=LONG + 500, parked="old.park")
-        record["parked_tokens"] = LONG
-        self.pool.pins["old"] = record
+        self.pool.conversations.add("old", conversation(
+            "cpu", tokens=LONG + 500, parked="old.park", copy_tokens=LONG))
         kept = self.pool.copies.kept
         kept.save_pins()
-        self.pool.pins.clear()
+        self.pool.conversations.forget("old")
         kept.adopt(kept.read_last_run())
-        self.assertEqual(self.pool.pins["old"]["tokens"], LONG)
-        self.assertEqual(self.pool.pins["old"]["parked_tokens"], LONG)
+        self.assertEqual(self.pool.conversations["old"].hold.tokens, LONG)
+        self.assertEqual(self.pool.conversations["old"].copy.hold.tokens, LONG)
 
     def test_a_save_notes_the_cuts_it_holds(self):
-        self.pool.pins["old"] = pin("cpu", slot=0, last=1.0, tokens=LONG)
-        self.pool.pins["old"]["holds"] = {"a", "b"}
+        self.pool.conversations.add("old", conversation(
+            "cpu", last=1.0, tokens=LONG, cuts={"a", "b"}))
         self.sweep()
-        self.assertEqual(self.pool.pins["old"]["parked_holds"], {"a", "b"})
+        self.assertEqual(self.pool.conversations["old"].copy.hold.cuts, {"a", "b"})
 
 
 class ASmallTurnKeepsItsCopy(OneBackend):
@@ -64,25 +62,32 @@ class ASmallTurnKeepsItsCopy(OneBackend):
 
     def setUp(self):
         super().setUp()
-        record = pin("cpu", slot=0, last=1.0, tokens=LONG + 999, turns=2,
-                     parked="old.park", parked_turn=1)
-        record.update(parked_tokens=LONG, parked_holds={"a"},
-                      holds={"a", "b"})
-        self.pool.pins["old"] = self.record = record
+        self.hold()
+
+    def hold(self, **changes):
+        """The slot holds one turn more than the copy."""
+        how = dict(last=1.0, tokens=LONG + 999, turns=2, cuts={"a", "b"},
+                   parked="old.park", copy_turns=1, copy_tokens=LONG,
+                   copy_cuts={"a"})
+        how.update(changes)
+        self.pool.conversations.add("old", conversation("cpu", **how))
+
+    def record(self):
+        return self.pool.conversations["old"]
 
     def assert_kept(self, post):
         self.assertEqual(post.calls, [])
-        self.assertEqual(self.record["parked"], "old.park")
-        self.assertEqual(self.record["parked_tokens"], LONG)
-        self.assertFalse(self.record["parking"])
+        self.assertEqual(self.record().copy.name, "old.park")
+        self.assertEqual(self.record().copy.hold.tokens, LONG)
+        self.assertFalse(self.record().parking)
 
     def test_a_few_new_tokens_keep_the_old_copy(self):
         self.assert_kept(self.sweep())
 
     def test_enough_new_tokens_write_it_again(self):
-        self.record["tokens"] = LONG + 1000
+        self.hold(tokens=LONG + 1000)
         self.assertEqual(self.sweep().ops(), ["save"])
-        self.assertEqual(self.record["parked_tokens"], LONG + 1000)
+        self.assertEqual(self.record().copy.hold.tokens, LONG + 1000)
 
     def test_it_is_off_by_default(self):
         self.assertEqual(SANDBOX.tuning.park_min_new_tokens, 0)
@@ -91,21 +96,20 @@ class ASmallTurnKeepsItsCopy(OneBackend):
 
     def test_a_prompt_shorter_than_its_copy_is_written_again(self):
         """Compacted: the copy holds what the prompt has dropped."""
-        self.record["tokens"] = LONG - 100
+        self.hold(tokens=LONG - 100)
         self.assertEqual(self.sweep().ops(), ["save"])
 
     def test_a_prompt_that_parted_from_its_copy_is_written_again(self):
         """Edited: a cut the copy holds is not in the prompt now."""
-        self.record["holds"] = {"x", "b"}
+        self.hold(cuts={"x", "b"})
         self.assertEqual(self.sweep().ops(), ["save"])
 
     def test_a_copy_that_does_not_say_what_it_holds_is_written_again(self):
-        del self.record["parked_holds"]
+        self.hold(copy_cuts=None)
         self.assertEqual(self.sweep().ops(), ["save"])
 
     def test_a_first_copy_needs_only_the_minimum_size(self):
-        self.record.update(parked=None, parked_turn=None,
-                           parked_tokens=None, parked_holds=None)
+        self.hold(parked=None)
         self.assertEqual(self.sweep().ops(), ["save"])
 
     def test_a_drain_keeps_the_old_copy(self):
@@ -116,7 +120,7 @@ class ASmallTurnKeepsItsCopy(OneBackend):
 
     def test_a_read_the_client_gave_up_on_is_written(self):
         post = linked(self.pool, FakeLink(written=120_000_000))
-        self.pool.copies.parks.park_partial("old", self.cpu, 0)
+        self.pool.copies.parks.park_partial("old", self.cpu)
         self.assertEqual(post.ops(), ["save"])
 
 

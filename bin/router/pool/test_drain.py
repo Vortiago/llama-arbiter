@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 import router
-from router.testing import FakeLink, SANDBOX, linked, make_pool, pin
+from router.testing import FakeLink, SANDBOX, linked, make_pool, conversation
 
 
 class DrainABackend(unittest.TestCase):
@@ -52,26 +52,26 @@ class DrainABackend(unittest.TestCase):
         self.assertEqual(asked, ["alive"], "it was refused, not left waiting")
 
     def test_draining_parks_what_it_holds(self):
-        self.pool.pins["a"] = pin("gpu", slot=0)
+        self.pool.conversations.add("a", conversation("gpu"))
         post = linked(self.pool, self.saver())
         self.pool.drain("gpu")
-        self.assertEqual(self.pool.pins["a"]["parked"], "a.park")
+        self.assertEqual(self.pool.conversations["a"].copy.name, "a.park")
         self.assertEqual(post.ops()[0], "save")
 
     def test_a_cache_too_small_to_keep_is_not_left_behind(self):
         """park_all skips it on purpose: reading it again is cheaper than a
         copy. Counted as left, it made every drain answer 409, and
         restart-backend.sh would not restart the backend at all."""
-        self.pool.pins["small"] = pin("gpu", slot=0, tokens=20)
+        self.pool.conversations.add("small", conversation("gpu", tokens=20))
         linked(self.pool, self.saver())
         report = self.pool.drain("gpu")
         self.assertEqual(report["left"], 0)
 
     def test_draining_leaves_the_other_backend_alone(self):
-        self.pool.pins["b"] = pin("cpu", slot=1)
+        self.pool.conversations.add("b", conversation("cpu"))
         post = linked(self.pool, self.saver())
         self.pool.drain("gpu")
-        self.assertIsNone(self.pool.pins["b"]["parked"])
+        self.assertIsNone(self.pool.conversations["b"].copy)
 
     def test_resuming_puts_it_back_in_service(self):
         self.pool.drain("gpu")

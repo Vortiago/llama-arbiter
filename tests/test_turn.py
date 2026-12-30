@@ -21,6 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "bin"))
 
 import router
 from router.pool.copies import PARTIAL
+from router.testing import conversation
 
 
 class SANDBOX:
@@ -156,12 +157,11 @@ def with_system(rules, said="hello"):
                                     {"role": "user", "content": said}]}).encode()
 
 
-def parked_copy(name="c1.park"):
-    """A pin whose cache is on disk and in no slot."""
-    return {"backend": "cpu", "slot": None, "parked": name, "bytes": 1 << 20,
-            "turns": 1, "parked_turn": 1,
-            "parking": False, "last": 0.0,
-            "tokens": 1000, "moved": None}
+def parked_copy(name="c1.park", slot=None, tokens=1000, **how):
+    """A record whose cache is on disk, and in no slot unless `slot` names
+    the backend."""
+    return conversation(slot, parked=name, copy_bytes=1 << 20, tokens=tokens,
+                        **how)
 
 
 def prompt(chars, **extra):
@@ -287,7 +287,7 @@ class ATurnRunsToTheEndAndPutsEverythingBack(unittest.TestCase):
         self.assertEqual(client.relayed, ["cpu"])
         self.assertEqual(json.loads(client.sent),
                          dict(json.loads(prompt(10)), id_slot=0))
-        self.assertEqual(pool.pins["c1"]["slot"], 0)
+        self.assertEqual(pool.conversations["c1"].slot, "cpu")
 
     def test_the_slot_and_the_conversation_are_given_back(self):
         pool = one_backend()
@@ -496,7 +496,7 @@ class ACopyBeatsAnOpening(unittest.TestCase):
         cuts = router.prompt_cuts(router.fields_of(body))[0]
         self.assertTrue(cuts, "the fixture needs a cut to share")
         pool.openings.shelf.files[cuts[0][1]] = "base-x.park"
-        pool.pins["c1"] = parked_copy()
+        pool.conversations.add("c1", parked_copy())
 
         pool.turn(router.Ask("/v1/chat/completions", body, "c1"), FakeClient())
 
@@ -522,7 +522,7 @@ class ATurnSaysHowItStartedBeforeItReads(unittest.TestCase):
 
     def test_the_live_row_names_the_start_when_the_read_begins(self):
         pool = one_backend()
-        pool.pins["c1"] = parked_copy()
+        pool.conversations.add("c1", parked_copy())
         client, seen = FakeClient(), []
         relay = client.relay
 
@@ -605,8 +605,7 @@ class ATurnWithNoFreeSlotWaits(unittest.TestCase):
         pool = one_backend()
         pool.backends[0].update(slots=1,
                                 slots_detail=[{"id": 0, "busy": False}])
-        pool.pins["first"] = parked_copy()
-        pool.pins["first"]["slot"] = 0
+        pool.conversations.add("first", parked_copy(slot="cpu"))
         pool.ledger.claim_read(pool.backends[0], "first")
         client = FakeClient()
 
@@ -633,8 +632,7 @@ class ATurnWithNoFreeSlotWaits(unittest.TestCase):
         pool = one_backend()
         pool.backends[0].update(slots=1,
                                 slots_detail=[{"id": 0, "busy": False}])
-        pool.pins["first"] = parked_copy()
-        pool.pins["first"]["slot"] = 0
+        pool.conversations.add("first", parked_copy(slot="cpu"))
         pool.ledger.claim_read(pool.backends[0], "first")
         client = FakeClient()
         turn = threading.Thread(
@@ -660,24 +658,22 @@ class ACacheIsWrittenToDiskOnce(unittest.TestCase):
 
     def test_a_copy_already_being_written_is_not_written_twice(self):
         pool = one_backend()
-        pool.pins["c1"] = parked_copy()
-        pool.pins["c1"]["slot"] = 0
-        pool.pins["c1"]["parked_turn"] = 0     # the copy is of an older turn
+        pool.conversations.add("c1", parked_copy(slot="cpu", copy_turns=0))  # of an older turn
         self.assertTrue(pool.copies.reserve("c1", pool.backends[0], PARTIAL),
                         "a copy runs now")
 
-        self.assertFalse(pool.copies.parks.park_partial("c1", pool.backends[0], 0))
+        self.assertFalse(pool.copies.parks.park_partial("c1", pool.backends[0]))
         self.assertEqual(pool.link.ops(), [])
 
 class ASlotHoldsOneConversation(unittest.TestCase):
-    """A turn that takes a slot overwrites what was in it. A pin that still
+    """A turn that takes a slot overwrites what was in it. A record that still
     claimed the slot was saved again before every later turn on that
     backend, with another conversation's cache in it: on the test machine, 3861
     copies of 229 conversations in one day, 3.3 TB written."""
 
     def resident(self, pool):
-        pool.pins["old"] = parked_copy("old.park")
-        pool.pins["old"].update(slot=0, tokens=50_000)   # worth a copy
+        pool.conversations.add("old", parked_copy("old.park", slot="cpu",
+                                                  tokens=50_000))  # worth a copy
 
     def test_the_turn_that_takes_a_slot_ends_the_old_claim(self):
         pool = one_backend()
@@ -685,14 +681,14 @@ class ASlotHoldsOneConversation(unittest.TestCase):
         pool.turn(router.Ask("/v1/chat/completions", prompt(10), "c1"),
                   FakeClient())
 
-        self.assertIsNone(pool.pins["old"]["slot"])
+        self.assertIsNone(pool.conversations["old"].slot)
 
     def test_a_claim_that_ended_is_not_saved_again(self):
         pool = one_backend()
         self.resident(pool)
         pool.turn(router.Ask("/v1/chat/completions", prompt(10), "c1"),
                   FakeClient())
-        pool.pins["old"]["parked"] = None      # the budget took its copy
+        pool.conversations["old"].copy_dropped()      # the budget took its copy
         pool.link.calls.clear()
         pool.turn(router.Ask("/v1/chat/completions", prompt(20), "c2"),
                   FakeClient())
@@ -876,9 +872,9 @@ class TheEffortFieldSetsTheTemplate(unittest.TestCase):
             body["output_config"] = {"effort": level}
             pool.turn(router.Ask("/v1/messages", json.dumps(body).encode(),
                                  conv), FakeClient())
-        low, medium = pool.pins["c1"], pool.pins["c2"]
-        self.assertNotEqual(low["opening"], medium["opening"])
-        self.assertFalse(low["holds"] & medium["holds"])
+        low, medium = pool.conversations["c1"], pool.conversations["c2"]
+        self.assertNotEqual(low.hold.opening, medium.hold.opening)
+        self.assertFalse(low.hold.cuts & medium.hold.cuts)
 
 
 class AClientsOwnThinkingBudgetGoesThrough(unittest.TestCase):
@@ -1039,7 +1035,7 @@ class ATurnRecallsItsCopyWhereASlotIsFree(unittest.TestCase):
                    slots_detail=[{"id": 0, "busy": True}])
         cpu2.update(up=True, n_ctx=150000)
         pool.ledger.claim_read(cpu)
-        pool.pins["c1"] = parked_copy()
+        pool.conversations.add("c1", parked_copy())
         client = FakeClient()
 
         turn = threading.Thread(
@@ -1061,7 +1057,7 @@ class ATurnRecallsItsCopyWhereASlotIsFree(unittest.TestCase):
                           {"name": "cpu", "url": "http://cpu"}])
         for be in pool.backends:
             be.update(up=True, n_ctx=150000)
-        pool.pins["c1"] = dict(parked_copy(), slot=0)
+        pool.conversations.add("c1", parked_copy(slot="cpu"))
 
         pool.turn(router.Ask("/v1/chat/completions", prompt(10), "c1"),
                   FakeClient())
@@ -1105,7 +1101,7 @@ class TheWaitReasonIsSnapshotted(unittest.TestCase):
         be.update(up=True, n_ctx=150000, slots=1,
                   slots_detail=[{"id": 0, "busy": True}])
         pool.ledger.claim_read(be)
-        pool.pins["c1"] = parked_copy()
+        pool.conversations.add("c1", parked_copy())
         client = FakeClient()
 
         turn = threading.Thread(
@@ -1207,9 +1203,8 @@ class ATurnWaitsForTheCopyOfItsOwnConversation(unittest.TestCase):
                                {"name": "gpu", "url": "http://gpu"}])
         for be in self.pool.backends:
             be.update(up=True, n_ctx=150000)
-        self.pool.pins["c1"] = dict(parked_copy("c1.park"), backend="cpu",
-                                    slot=0, turns=2, parked_turn=1,
-                                    turn=7, tokens=90000)
+        self.pool.conversations.add("c1", parked_copy(
+            "c1.park", slot="cpu", turns=2, copy_turns=1, turn=7, tokens=90000))
         self.go, self.saving = threading.Event(), threading.Event()
         save = self.pool.link.save
 
@@ -1244,14 +1239,14 @@ class ATurnWaitsForTheCopyOfItsOwnConversation(unittest.TestCase):
                          [("restore", "gpu", "c1~2.park")])
 
     def test_the_copy_names_the_turn_it_holds(self):
-        """The save began after turn 7. The next turn's number is in the pin
-        before the save ends."""
+        """The save began after turn 7. The next turn's number is in the
+        record before the save ends."""
         turn = self.start(FakeClient())
         for _ in range(500):
-            if self.pool.pins["c1"].get("turn") != 7:
+            if self.pool.conversations["c1"].hold.turn != 7:
                 break
             time.sleep(0.01)
-        self.assertNotEqual(self.pool.pins["c1"].get("turn"), 7)
+        self.assertNotEqual(self.pool.conversations["c1"].hold.turn, 7)
         self.go.set()
         turn.join(10.0)
         self.assertFalse(turn.is_alive())

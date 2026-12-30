@@ -3,7 +3,7 @@ import unittest
 from dataclasses import replace
 
 import router
-from router.testing import FakeLink, SANDBOX, in_flight, make_pool, pin
+from router.testing import FakeLink, SANDBOX, in_flight, make_pool, conversation
 from .prefix_case import PrefixCase
 
 
@@ -35,7 +35,7 @@ class StartCase(PrefixCase):
 
     def ask(self, conv, case, fail_on=None):
         link = self.renders(fail_on)
-        self.pool.pins[conv] = pin("cpu", slot=None)
+        self.pool.conversations.add(conv, conversation(None))
         in_flight(self.pool, conv)
         self.pool.link = link
         cuts, messages, system, tools = router.prompt_cuts(
@@ -171,7 +171,7 @@ class TheSharedStartAfterAShortSystemPrompt(TheSharedStartOfAMessage):
         self.ask("one", "case one")
         _, made = self.ask("two", "case two")
         self.pool.link = self.renders()
-        self.pool.pins["five"] = pin("cpu", slot=None)
+        self.pool.conversations.add("five", conversation(None))
         in_flight(self.pool, "five")
         cuts, messages, system, tools = router.prompt_cuts(
             {"messages": self.messages("case five")})

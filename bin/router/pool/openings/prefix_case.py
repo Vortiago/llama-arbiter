@@ -4,7 +4,7 @@ import tempfile
 from pathlib import Path
 
 import router
-from router.testing import FakeLink, SANDBOX, in_flight, make_pool, pin
+from router.testing import FakeLink, SANDBOX, in_flight, make_pool, conversation
 
 
 class PrefixCase:
@@ -34,7 +34,7 @@ class PrefixCase:
                         slots_detail=[{"id": 0, "busy": True},
                                       {"id": 1, "busy": False},
                                       {"id": 2, "busy": False}])
-        self.pool.pins["new"] = pin("cpu", slot=None)
+        self.pool.conversations.add("new", conversation(None))
         in_flight(self.pool, "new")
 
     def put_back(self):

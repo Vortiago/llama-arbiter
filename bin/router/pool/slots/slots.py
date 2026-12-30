@@ -1,127 +1,86 @@
 """The slots: which one a turn takes, and whose cache is in it."""
 
-import time
 from .lease import ReaderLease
 
 
 class Slots:
-    """Take a slot for a turn, and keep the pins right about the slots.
+    """Take a slot for a turn, and keep the records right about the slots.
 
     A turn takes its slot through Readers.acquire and gives it back through
-    the lease it gets. Which slot is free is the Ledger's to say. There is no lock
-    here: see Pool."""
+    the lease it gets. Whether a slot is free is the Ledger's to say. There
+    is no lock here: see Pool."""
 
     def __init__(self, pool):
         self.pool = pool
 
-    def take(self, be, conv, tokens=0):
-        """Claim a backend's slot. Answers the ReaderLease, or None when the
-        slot is held: by another turn, or by a copy being read out of it.
-        Both are asked under one hold of the lock, because asked as two
-        questions a copy could start on the slot between them, and the turn
-        was refused where a busy box should queue."""
+    def take(self, be, conv, tokens=0, turn=None):
+        """Claim a backend's slot for turn number `turn`. Answers the
+        ReaderLease, or None when the slot is held: by another turn, or by a
+        copy being read out of it. Both are asked under one hold of the
+        lock, because asked as two questions a copy could start on the slot
+        between them, and the turn was refused where a busy box should
+        queue."""
         pool = self.pool
         if not pool.ledger.free(be):
             return None
         be["served"] += 1
-        record = None
-        if conv:
-            # Updated in place. A fresh record dropped `opening` and
-            # `parked_at`, which other paths write.
-            record = pool.pins.get(conv)
-            if record is None:
-                # Named here because several readers index them directly.
-                record = pool.pins[conv] = {"parked": None, "bytes": 0,
-                                            "parking": False}
-            record.update(
-                backend=be["name"],
-                # A slot id only means something on its own backend.
-                slot=record.get("slot") if record.get("backend") == be["name"] else None,
-                tokens=tokens,
-                last=time.time(),
-                turns=record.get("turns", 0) + 1)
         pool.ledger.claim_read(be, conv)
         if conv:
-            pool.pins.move_to_end(conv)
-            self._evict_pins()
+            pool.conversations.took_slot(conv, be["name"], tokens, turn)
         return ReaderLease(pool, be, conv)
-
-    def _evict_pins(self):
-        """Keep max_pins records, least recently used first to go. Never a
-        record a save is reading or a turn is still on: evicting one drops its
-        copy from the map and its claim from the ledger, and its slot can
-        be handed out mid-read. Nor a record whose conversation holds its
-        turn: a turn waiting for a slot keeps its claim on the record. Held
-        under the lock."""
-        pool = self.pool
-        while len(pool.pins) > pool.tuning.max_pins:
-            victim = next((name for name, p in pool.pins.items()
-                           if not p.get("parking")
-                           and not pool.ledger.in_flight(name)
-                           and name not in pool.waiting.turns), None)
-            if victim is None:
-                break
-            dropped = pool.pins.pop(victim)
-            if dropped.get("parked"):
-                pool.store.drop(dropped["parked"])   # its copy is orphaned
 
     def forget(self, conv):
         """Drop what the router holds for a conversation it keeps nothing of:
         its record, and its copy."""
         pool = self.pool
         with pool.cv:
-            record = pool.pins.pop(conv, None)
+            record = pool.conversations.forget(conv)
             pool.ledger.forget(conv)
-        if record and record.get("parked"):
-            pool.store.drop(record["parked"])
+        if record and record.copy:
+            pool.store.drop(record.copy.name)
             pool.copies.kept.save_pins()
 
     def forget_slots(self, name):
-        """Forget which slot on this backend held what. Held under the lock.
-        A restarted backend loses every slot. The pins stay: the copies on
-        disk are still good. A conversation mid-turn is left alone, because
-        its own thread owns that slot, and so is one a save is reading."""
+        """This backend restarted or stopped, so its slot holds nothing.
+        Held under the lock. The copies on disk are still good. A
+        conversation mid-turn is left alone, because its own thread owns
+        that slot, and so is one a save is reading."""
         pool = self.pool
-        for conv, record in pool.pins.items():
-            if (record.get("backend") == name
-                    and not pool.ledger.in_flight(conv)
-                    and not record.get("parking")):
-                record["slot"] = None
+        for conv, record in pool.conversations.items():
+            if (record.slot == name and not pool.ledger.in_flight(conv)
+                    and not record.parking):
+                record.lost_slot()
         pool.holds.forget(name)
 
-    def take_slot(self, be, slot, conv):
-        """This conversation's cache goes into this slot, so no other is in
-        it any more. ensure_parked has copied whatever was worth a copy. A
-        claim left standing was saved again before every later turn on the
-        backend, with this conversation's cache under the other's name."""
+    def take_slot(self, be, conv):
+        """This conversation's cache goes into this backend's slot, so no
+        other is in it any more. ensure_parked has copied whatever was worth
+        a copy. A record left naming the slot was saved again before every
+        later turn on the backend, with this conversation's cache under the
+        other's name."""
         with self.pool.cv:
-            self.end_claims(be, slot, conv)
-
-    def end_claims(self, be, slot, conv):
-        """take_slot, held under the lock."""
-        for name, record in self.pool.pins.items():
-            if (name != conv and record.get("backend") == be["name"]
-                    and record.get("slot") == slot):
-                record["slot"] = None
+            for name, record in self.pool.conversations.items():
+                if name != conv and record.slot == be["name"]:
+                    record.lost_slot()
 
     def holds_slot(self, conv):
-        """True when the router knows which slot holds this conversation."""
-        pool = self.pool
-        with pool.cv:
-            record = pool.pins.get(conv)
-            return bool(record) and record["slot"] is not None
+        """True when the router knows a slot holds this conversation."""
+        with self.pool.cv:
+            record = self.pool.conversations.get(conv)
+            return bool(record) and record.slot is not None
 
     def has_cache(self, conv):
         """True when this conversation has a cache of its own, in a slot or
         on disk. Held under the lock."""
-        record = self.pool.pins.get(conv)
-        return bool(record) and (bool(record.get("parked"))
-                                 or record["slot"] is not None)
+        record = self.pool.conversations.get(conv)
+        return bool(record) and (record.copy is not None
+                                 or record.slot is not None)
 
-    def note_slot(self, conv, slot):
-        """Record which slot served this conversation, for the save."""
+    def note_slot(self, conv, be):
+        """This backend's slot holds this conversation's cache now: its read
+        began there."""
         pool = self.pool
         with pool.cv:
-            record = pool.pins.get(conv) if conv else None
+            record = pool.conversations.get(conv)
             if record:
-                record["slot"] = slot
+                record.cache_in(be["name"])

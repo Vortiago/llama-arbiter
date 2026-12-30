@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 
 import router
-from router.testing import FakeLink, SANDBOX, in_flight, linked, make_pool, pin, with_link
+from router.testing import FakeLink, SANDBOX, in_flight, linked, make_pool, conversation, with_link
 
 
 class ShutDownCleanly(unittest.TestCase):
@@ -38,16 +38,16 @@ class ShutDownCleanly(unittest.TestCase):
         return FakeLink(written=written)
 
     def test_parks_every_live_conversation(self):
-        self.pool.pins["a"] = pin("gpu", slot=0)
-        self.pool.pins["b"] = pin("cpu", slot=2)
+        self.pool.conversations.add("a", conversation("gpu"))
+        self.pool.conversations.add("b", conversation("cpu"))
         post = linked(self.pool, self.saver())
         self.assertEqual(self.pool.copies.parks.park_all(), 2)
-        self.assertEqual(self.pool.pins["a"]["parked"], "a.park")
-        self.assertEqual(self.pool.pins["b"]["parked"], "b.park")
+        self.assertEqual(self.pool.conversations["a"].copy.name, "a.park")
+        self.assertEqual(self.pool.conversations["b"].copy.name, "b.park")
 
     def test_a_save_gets_no_more_than_what_is_left_of_the_budget(self):
         """stop-all.sh kills the router after 90 s, the pin map unwritten."""
-        self.pool.pins["a"] = pin("gpu", slot=0)
+        self.pool.conversations.add("a", conversation("gpu"))
         given = []
 
         class Timed(FakeLink):
@@ -60,22 +60,22 @@ class ShutDownCleanly(unittest.TestCase):
         self.assertLessEqual(given[0], 5)
 
     def test_leaves_a_conversation_whose_slot_is_unknown(self):
-        self.pool.pins["a"] = pin("gpu", slot=None)
+        self.pool.conversations.add("a", conversation(None))
         post = linked(self.pool, self.saver())
         self.assertEqual(self.pool.copies.parks.park_all(), 0)
         self.assertEqual(post.calls, [])
 
     def test_leaves_a_conversation_that_is_still_working(self):
         """Its slot is busy, so the save would wait for a turn we are ending."""
-        self.pool.pins["a"] = pin("gpu", slot=0)
+        self.pool.conversations.add("a", conversation("gpu"))
         in_flight(self.pool, "a")
         post = linked(self.pool, self.saver())
         self.assertEqual(self.pool.copies.parks.park_all(), 0)
         self.assertEqual(post.calls, [])
 
     def test_writes_the_pins_beside_the_copies(self):
-        self.pool.pins["a"] = pin("cpu", slot=1, tokens=4321)
-        self.pool.holds.slots[("cpu", 1)] = {"k1"}
+        self.pool.conversations.add("a", conversation("cpu", tokens=4321))
+        self.pool.holds.slots["cpu"] = {"k1"}
         with_link(self.pool, self.saver()).copies.parks.park_all()
         self.pool.copies.kept.save_pins()
         kept = SANDBOX.store.read_pins()
@@ -107,8 +107,8 @@ class ShutDownCleanly(unittest.TestCase):
         self.assertEqual(removed, ["stale.park"],
                          "three copies of a third of the budget each, plus "
                          "one byte, do not fit")
-        self.assertIsNone(fresh.pins["stale"]["parked"])
-        self.assertEqual(fresh.pins["newest"]["parked"], "newest.park")
+        self.assertIsNone(fresh.conversations["stale"].copy)
+        self.assertEqual(fresh.conversations["newest"].copy.name, "newest.park")
 
     def test_the_map_stops_vouching_for_what_the_trim_deleted(self):
         """Left alone, pins.json still named the copies this start had just
@@ -136,7 +136,7 @@ class ShutDownCleanly(unittest.TestCase):
         every copy read as freshly used and the sweep had nothing to sort
         by on the first pass after a restart."""
         then = time.time() - 5 * 86400
-        self.pool.pins["a"] = pin("cpu", slot=1, tokens=4321, last=then)
+        self.pool.conversations.add("a", conversation("cpu", tokens=4321, last=then))
         linked(self.pool, self.saver())
         self.pool.copies.parks.park_all()
         self.pool.copies.kept.save_pins()
@@ -145,11 +145,11 @@ class ShutDownCleanly(unittest.TestCase):
 
         fresh = make_pool([{"name": "cpu", "url": "http://cpu"}], watch=False)
         fresh.adopt(["a.park"])
-        self.assertAlmostEqual(fresh.pins["a"]["last"], then, places=3,
+        self.assertAlmostEqual(fresh.conversations["a"].last, then, places=3,
                                msg="the copy came back looking newly used")
 
     def test_writes_nothing_for_a_conversation_with_no_copy(self):
-        self.pool.pins["a"] = pin("cpu", slot=1, parked=None)
+        self.pool.conversations.add("a", conversation("cpu", parked=None))
         self.pool.copies.kept.save_pins()
         self.assertEqual(SANDBOX.store.read_pins(), [])
 
@@ -198,9 +198,9 @@ class ComeBackAfterRestart(unittest.TestCase):
         pool = make_pool([{"name": "cpu", "url": "http://cpu"}],
                            store=SANDBOX.store, watch=False)
         pool.adopt(["a.park"], remove=lambda name: None)
-        self.assertEqual(pool.pins["a"]["parked"], "a.park")
-        self.assertEqual(pool.pins["a"]["tokens"], 99)
-        self.assertIsNone(pool.pins["a"]["slot"])
+        self.assertEqual(pool.conversations["a"].copy.name, "a.park")
+        self.assertEqual(pool.conversations["a"].hold.tokens, 99)
+        self.assertIsNone(pool.conversations["a"].slot)
 
     def test_an_opening_keeps_what_it_earned(self):
         """A restart used to forget which openings were pulling their weight.
@@ -253,8 +253,8 @@ class ComeBackAfterRestart(unittest.TestCase):
             SANDBOX.store.read_openings(),
             [{"key": "a", "file": "base-a.park", "loads": 7}])
 
-    def test_a_recovered_pin_names_no_live_backend(self):
-        """Its slot is gone, so it must be restored before it is served."""
+    def test_a_recovered_conversation_has_no_slot(self):
+        """Its slot is gone, so it must be recalled before it is served."""
         root = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, root)
         was = SANDBOX.store
@@ -266,4 +266,5 @@ class ComeBackAfterRestart(unittest.TestCase):
         pool = make_pool([{"name": "cpu", "url": "http://cpu"}],
                            store=SANDBOX.store, watch=False)
         pool.adopt(["a.park"], remove=lambda name: None)
-        self.assertNotEqual(pool.pins["a"]["backend"], "cpu")
+        self.assertIsNone(pool.conversations["a"].slot)
+        self.assertEqual(pool.conversations["a"].copy.name, "a.park")

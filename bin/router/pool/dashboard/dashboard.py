@@ -9,16 +9,17 @@ from ...store.files import shelf_of
 from ..machine import Flow
 
 
-def disk_summary(pins, openings, opening_bytes, tuning):
+def disk_summary(conversations, openings, opening_bytes, tuning):
     """What the two slot directories hold against their budgets.
+    `conversations` is the Pool's records.
 
     `tuning` has no default. Both budgets below are the operator's to
     set, so a caller that dropped it drew one number while the sweeps
     enforced another."""
-    copies = [(conv, p) for conv, p in pins.items() if p.get("parked")]
+    copies = [record.copy for _, record in conversations.parked()]
     kinds = [shelf_of(name) for name in openings.values()]
     return {"copies": {"count": len(copies),
-                       "bytes": sum(p.get("bytes") or 0 for _, p in copies),
+                       "bytes": sum(copy.bytes for copy in copies),
                        "budget": tuning.park_budget},
             # One budget over both shelves.
             "openings": {"count": len(openings),
@@ -54,14 +55,9 @@ class Dashboard:
     def note_stage(self, conv, stage, backend=None, slot=None, kind=None,
                    turn=None):
         """Move a turn along its stages, for the flow dashboard. `turn` is
-        the turn's number. The pin keeps it, so a copy made after the turn
-        names the turn it holds."""
-        pool = self.pool
-        with pool.cv:
+        the turn's number."""
+        with self.pool.cv:
             self.flow.note(conv, stage, backend, slot, kind, turn)
-            record = pool.pins.get(conv) if conv else None
-            if record is not None and turn is not None:
-                record["turn"] = turn
 
     def note_start(self, conv, started, turn=None):
         """Say how a live turn started, once its cache is in its slot."""
@@ -118,7 +114,7 @@ class Dashboard:
                     "machine": pool.watch.machine.report(pool.backends),
                     "waiting": len(pool.waiting.waiters),
                     "waiting_detail": pool.waiting.report(now),
-                    "pinned_conversations": len(pool.pins),
+                    "pinned_conversations": len(pool.conversations),
                     "saved_prompts": len(pool.openings.shelf.files),
                     "recent_files": list(self.files),
                     "recent_requests": list(self.requests),
@@ -148,7 +144,7 @@ class Dashboard:
     def _disk(self, openings, mounts):
         """The slot files and the disks they are on. Held under the lock."""
         pool = self.pool
-        disk = disk_summary(pool.pins, pool.openings.shelf.files, pool.openings.shelf.sizes,
+        disk = disk_summary(pool.conversations, pool.openings.shelf.files, pool.openings.shelf.sizes,
                             pool.tuning)
         disk["files"] = (openings["bases"] + openings["deeps"]
                          + pool.copies.kept.report())

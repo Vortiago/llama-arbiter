@@ -3,7 +3,7 @@ import threading
 import time
 import unittest
 
-from router.testing import make_pool, pin
+from router.testing import make_pool, conversation
 
 
 def where(lease):
@@ -84,7 +84,7 @@ class TheOldestRequestGoesFirst(unittest.TestCase):
         """It waits for any free slot, not for the backend it last ran on."""
         self.b.update(up=True, slots=1, n_ctx=1000)
         self.pool.ledger.claim_read(self.b)
-        self.pool.pins["older"] = pin("b")
+        self.pool.conversations.add("older", conversation("b"))
         _, hand, got = self.wait_for_slot("older")
         self.free(self.a)
         self.assertIsNone(self.one_look("younger"))
@@ -101,7 +101,7 @@ class TheOldestRequestGoesFirst(unittest.TestCase):
         """It costs the older request less than a save and a load. Both
         rules at once must not leave the slot idle."""
         self.wait_for_slot("older")
-        self.pool.pins["here"] = pin("a", slot=0)
+        self.pool.conversations.add("here", conversation("a"))
         self.free(self.a)
         self.assertEqual(self.one_look("here"), self.a)
 
