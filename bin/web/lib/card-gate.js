@@ -23,9 +23,9 @@ export function readCard(now, link, at) {
 function arcOf({ state, card }) {
   if (card.swap) return card.swap.share;
   if (state.mode === "read") {
-    const reading = state.turns.filter((t) => !t.writing);
-    const total = reading.reduce((n, t) => n + t.total, 0);
-    return total ? 1 - reading.reduce((n, t) => n + t.left, 0) / total : 0;
+    const reading = state.work.filter((w) => !w.writing);
+    const total = reading.reduce((n, w) => n + w.total, 0);
+    return total ? 1 - reading.reduce((n, w) => n + w.left, 0) / total : 0;
   }
   return state.mode === "hold" ? card.hold?.share ?? 1 : 0;
 }

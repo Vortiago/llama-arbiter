@@ -97,36 +97,15 @@ export function workOf({ backends }) {
     }));
 }
 
-/** @typedef {{ key: string, conv: string, model: string | null, writing: boolean, total: number,
- *              cached: number, read: number, left: number, written: number, limit: number | null,
- *              rate: number | null, accept: number | null }} Turn */
-
-/** The turns in a slot. A backend that stopped answering keeps the slots of its
- * last answer, so only one that is up counts.
- * @param {Now} now @returns {Turn[]} */
-export function turnsOf({ backends, flow }) {
-  return backends.filter((be) => be.up).flatMap((be) =>
-    (be.slots_detail ?? []).filter((slot) => slot.busy).map((slot) => {
-      const writing = slot.phase === "generating";
-      const row = flow?.live.find((r) => r.backend === be.name && r.slot === slot.id);
-      return { key: `${be.name}:${slot.id}`, conv: row?.conv ?? "", model: be.model, writing,
-        total: slot.whole ?? slot.cached + slot.done + slot.prompt,
-        cached: slot.cached, read: slot.done, left: slot.prompt,
-        written: slot.decoded, limit: slot.limit ?? null,
-        rate: writing ? slot.tg_rate : slot.pp_rate,
-        accept: be.stats?.accept || null };
-    }));
-}
-
-/** @param {Turn[]} turns @returns {number | null} */
-function sumRates(turns) {
-  const known = turns.flatMap((t) => (t.rate == null ? [] : [t.rate]));
+/** @param {Work[]} work @returns {number | null} */
+function sumRates(work) {
+  const known = work.flatMap((w) => (w.rate == null ? [] : [w.rate]));
   return known.length ? known.reduce((a, b) => a + b, 0) : null;
 }
 
 /** @typedef {"swap" | "write" | "read" | "hold" | "drain" | "down" | "idle"} Mode */
 /** @typedef {{ mode: Mode, word: string, model: string, rate: number | null,
- *              reason: string | null, turns: Turn[] }} State */
+ *              reason: string | null, work: Work[] }} State */
 
 const WORDS = { swap: "Swapping", write: "Writing", read: "Reading", hold: "Held", down: "Down", idle: "Idle" };
 
@@ -134,8 +113,8 @@ const WORDS = { swap: "Swapping", write: "Writing", read: "Reading", hold: "Held
  * backends are away: a benchmark stops and starts them.
  * @param {Now} now @param {import("./card.js").Reading} card @returns {State} */
 export function stateOf(now, card) {
-  const turns = turnsOf(now);
-  const writers = turns.filter((t) => t.writing), readers = turns.filter((t) => !t.writing);
+  const work = workOf(now);
+  const writers = work.filter((w) => w.writing), readers = work.filter((w) => !w.writing);
   const own = card.models.find((m) => m.name === card.model);
   /** @type {Mode} */
   const mode = card.swap ? "swap"
@@ -143,7 +122,7 @@ export function stateOf(now, card) {
     : readers.length ? "read"
     : card.hold ? "hold"
     : own && own.mode !== "down" ? "idle" : "down";
-  return { mode, word: WORDS[mode], model: card.model, turns,
+  return { mode, word: WORDS[mode], model: card.model, work,
     rate: mode === "write" ? sumRates(writers) : mode === "read" ? sumRates(readers) : null,
     reason: mode === "down" ? own?.backends.find((be) => be.down_reason)?.down_reason ?? null : null };
 }

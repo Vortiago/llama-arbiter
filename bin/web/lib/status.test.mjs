@@ -1,7 +1,7 @@
 // @ts-check
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ctxOf, modelsOf, stateOf as stateWith, turnsOf, waitingOf as waitingWith } from "./status.js";
+import { ctxOf, modelsOf, stateOf as stateWith, waitingOf as waitingWith, workOf } from "./status.js";
 import { cardOf } from "./card.js";
 import { feed } from "../testing/feed.mjs";
 
@@ -60,21 +60,19 @@ test("a model that is off the card is not down", () => {
   assert.equal(stateOf(now()).mode, "idle");
 });
 
-test("a backend that stopped answering keeps its last slots: they are not running", () => {
-  assert.deepEqual(turnsOf(now({ backends: [backend({ up: false, slots_detail: [reading] })] })), []);
+test("a backend that stopped answering keeps its last slots: they are not at work", () => {
+  assert.deepEqual(workOf(now({ backends: [backend({ up: false, slots_detail: [reading] })] })), []);
 });
 
-test("a running turn has its conversation, its prompt in parts and its limit", () => {
-  const n = now({ backends: [backend({ slots_detail: [writing] })],
-    flow: { live: [{ conv: "20bf/98a5", stage: "generate", backend: "gpu_a", slot: 0 }], log: [] } });
-  const [t] = turnsOf(n);
-  assert.deepEqual([t.conv, t.total, t.cached, t.read, t.left, t.written, t.limit, t.accept],
-    ["20bf/98a5", 200, 190, 10, 0, 50, 8192, 54.1]);
+test("a busy slot: its place, its turn, its prompt in parts and its limit", () => {
+  const [w] = workOf(now({ backends: [backend({ slots_detail: [{ ...writing, turn: 7 }] })] }));
+  assert.deepEqual([w.backend, w.slot, w.turn, w.total, w.cached, w.read, w.left, w.written, w.limit, w.accept],
+    ["gpu_a", 0, 7, 200, 190, 10, 0, 50, 8192, 54.1]);
 });
 
 test("a backend that does not report the prompt's size: the parts add up to it", () => {
-  const [t] = turnsOf(now({ backends: [backend({ slots_detail: [{ ...reading, whole: null }] })] }));
-  assert.equal(t.total, 200);
+  const [w] = workOf(now({ backends: [backend({ slots_detail: [{ ...reading, whole: null }] })] }));
+  assert.equal(w.total, 200);
 });
 
 test("waiting: turns with no slot, then the models that wait for the card", () => {
