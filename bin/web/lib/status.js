@@ -135,7 +135,7 @@ const WHY = { turn: "previous turn", big: "too large", pinned: "slot busy", pref
 /** The turns with no slot yet, then the models with turns that wait for the card.
  * @param {Now} now @param {import("./card.js").Reading} card @returns {Waiting[]} */
 export function waitingOf({ waiting_detail = [] }, card) {
-  const turns = waiting_detail.map((w) => ({ key: `${w.conv} ${w.since}`, what: w.conv, count: 1,
+  const turns = waiting_detail.map((w) => ({ key: `turn ${w.turn}`, what: w.conv, count: 1,
     waited: w.waited, tokens: w.tokens, why: WHY[w.waiting_on] ?? w.waiting_on }));
   const models = card.models.filter((m) => m.waiting).map((m) => ({ key: m.name, what: m.name,
     count: m.waiting, waited: m.waited, tokens: null, why: m.why ?? "" }));

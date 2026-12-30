@@ -77,10 +77,13 @@ test("a backend that does not report the prompt's size: the parts add up to it",
 
 test("waiting: turns with no slot, then the models that wait for the card", () => {
   const rows = waitingOf(now({
-    waiting_detail: [{ conv: "7bda/064c", since: 1, waited: 507, tokens: 204008, waiting_on: "prefill", backend: null }],
+    waiting_detail: [{ conv: "7bda/064c", turn: 3, since: 1, waited: 507, tokens: 204008, waiting_on: "prefill", backend: null }],
     card: card({ waiting: { a: 0, b: 2 }, oldest_wait: { a: 0, b: 78 } }) }));
   assert.deepEqual(rows.map((r) => [r.what, r.count, r.waited, r.tokens, r.why]),
     [["7bda/064c", 1, 507, 204008, "slot busy"], ["b", 2, 78, null, "card busy"]]);
+  assert.notEqual(rows[0].key, rows[1].key);
+  assert.equal(rows[0].key, waitingOf(now({ waiting_detail: [{ conv: "other", turn: 3, since: 9, waited: 0, tokens: 1,
+    waiting_on: "prefill", backend: null }] })).find((r) => r.what === "other")?.key, "a waiter is known by its turn");
 });
 
 test("waiting for the model that is being loaded says so", () => {
