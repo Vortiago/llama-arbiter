@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { setLocale } from "./format.js";
-import { big, gib, median, progress, rate, secs, share, speed, span } from "./units.js";
+import { big, gib, median, progress, progressParts, rate, secs, share, speed, span } from "./units.js";
 
 setLocale("en");
 
@@ -14,6 +14,7 @@ test("a span of time in its two largest units", () => {
 test("a swap stays in seconds", () => {
   assert.deepEqual([secs(99.4), secs(null)], ["99 s", "–"]);
   assert.deepEqual([progress(57.2, 99), progress(57.2, null)], ["57 of 99 s", "57 s"]);
+  assert.deepEqual([progressParts(57.2, 99), progressParts(57.2, null)], [["57", "of 99 s"], ["57", "s"]]);
 });
 
 test("a value nobody has is a dash", () => {

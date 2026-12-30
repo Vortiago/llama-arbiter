@@ -33,7 +33,7 @@ test("a reading card draws how much of the prompt it has read", () => {
 
 test("a swap shows its time so far, of the usual time, and how far it is", () => {
   const g = gateOf(now({ card: card({ swap_to: "b", swap_since: 10 }) }), true, 35);
-  assert.deepEqual([g.mode, g.model, g.figure, g.unit, g.arc], ["swap", "b", "25 s", "of 100 s", 0.25]);
+  assert.deepEqual([g.mode, g.model, g.figure, g.unit, g.arc], ["swap", "b", "25", "of 100 s", 0.25]);
   assert.deepEqual([g.lit, g.locked, g.spin, g.swapping], [1, 2, 6, true]);
 });
 

@@ -2,7 +2,7 @@
 // What the card's gate shows, out of the router's status. Pure.
 import { stateOf } from "./status.js";
 import { cardOf } from "./card.js";
-import { rate, secs } from "./units.js";
+import { progressParts, rate } from "./units.js";
 import { dial } from "../components/gate/geometry.js";
 
 /** @typedef {import("./status.js").Now} Now */
@@ -38,7 +38,7 @@ function arcOf({ state, card }) {
 export function cardGate({ state, card }) {
   const down = state.mode === "down", swap = down ? null : card.swap;
   const moving = state.mode === "write" || state.mode === "read";
-  const [figure, unit] = swap ? [secs(swap.sofar), swap.usual ? `of ${secs(swap.usual)}` : ""]
+  const [figure, unit] = swap ? progressParts(swap.sofar, swap.usual)
     : down ? ["–", ""] : [moving ? rate(state.rate) : "0", "tok/s"];
   const { lit, locked } = down ? { lit: 0, locked: 0 } : dial(swap ? swap.share : null);
   return { mode: state.mode, model: state.model, figure, unit, turn: 0,
