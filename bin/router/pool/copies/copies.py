@@ -24,6 +24,8 @@ class Saved:
     lost: bool = False
     last: str | None = None   # the copy this one took the place of
     unnamed: bool = False     # no pin names the file it wrote
+    tokens: int = 0           # the tokens of the conversation it holds
+    holds: set | None = None  # the cuts of that prompt
 
 
 class Copies:
@@ -35,7 +37,8 @@ class Copies:
     park it.
 
     A copy is part of a conversation's pin, so this reads and writes the
-    pins: `parked`, `bytes`, `parked_at` and `parked_turn` are its own
+    pins: `parked`, `bytes`, `parked_at`, `parked_turn`, `parked_tokens`
+    and `parked_holds` are its own
     fields, a reservation holds a record still with `parking`, and it moves
     `backend` and `slot` after a recall or a lost slot. A save claims the
     slot it reads in the Ledger.
@@ -118,8 +121,7 @@ class Copies:
             spent.append(saved.last)       # the map names the new copy now
         if saved.unnamed:
             spent.append(saved.name)
-        for gone in spent:
-            remove(gone)
+        self.kept.delete(spent, remove)
         if saved.kept and settle:
             pool.store.settle(saved.name)
         pool.events.write("park", conv=short_key(conv), backend=be["name"],
@@ -131,15 +133,16 @@ class Copies:
                   f"slot {slot}", flush=True)
         return saved.kept
 
-    @staticmethod
-    def _new_name(conv, record):
+    def _new_name(self, conv, record):
         """The one of a conversation's two file names that its copy does not
-        have. ext4 writes a file down before close returns when the file was
-        truncated and written again, so a save over the last copy waited for
-        the disk. file_safe makes no "~", so no key can be the second name."""
-        name = conv + ".park"
-        taken = record and record.get("parked") == name
-        return conv + "~2.park" if taken else name
+        have, and that is not waiting to be deleted. ext4 writes a file down
+        before close returns when the file was truncated and written again,
+        so a save over the last copy waited for the disk. file_safe makes no
+        "~", so no key can be the second name. Held under the lock."""
+        names = (conv + ".park", conv + "~2.park")
+        parked = record.get("parked") if record else None
+        return next((name for name in names if name != parked
+                     and name not in self.kept.spending), parked or names[0])
 
     def _write(self, conv, be, slot, timeout):
         """Have the backend write the slot to disk, and look at what it
@@ -150,7 +153,10 @@ class Copies:
         with pool.cv:
             record = pool.pins.get(conv)
             saved = Saved(self._new_name(conv, record),
-                          record.get("turns") if record else None)
+                          record.get("turns") if record else None,
+                          tokens=(record.get("tokens") or 0) if record else 0)
+            if record and record.get("holds") is not None:
+                saved.holds = set(record["holds"])
         try:
             answer = pool.link.save(be, slot, saved.name, timeout) or {}
             # Ask the disk. Without
@@ -180,6 +186,8 @@ class Copies:
             record["bytes"] = saved.written
             record["parked_at"] = time.time()
             record["parked_turn"] = saved.turn       # for copy_is_current
+            record["parked_tokens"] = saved.tokens
+            record["parked_holds"] = saved.holds
             self.pool.dashboard.note_file("parked", conv, be, slot, saved.written)
             return
         # The copy from an earlier turn stays: it is in the other file, and it

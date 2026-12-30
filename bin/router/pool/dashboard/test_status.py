@@ -67,6 +67,17 @@ class TheFeedNamesEachBackendsEngine(unittest.TestCase):
                                 "c": "llama.cpp"})
 
 
+class EachBackendSaysWhenItsModelSavesACopy(unittest.TestCase):
+    def test_the_two_minimums_are_its_models_own(self):
+        tuning = replace(SANDBOX.tuning, park_min_tokens=3000,
+                         park_min_new_tokens=500)
+        pool = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0}],
+                         tuning=tuning, watch=False)
+        row = pool.status()["backends"][0]
+        self.assertEqual((row["park_min_tokens"], row["park_min_new_tokens"]),
+                         (3000, 500))
+
+
 class TheDiskReportDrawsTheBudgetTheSweepsEnforce(unittest.TestCase):
     """PARK_BUDGET_GB and BLOCK_BUDGET_GB are the operator's to set, and the
     sweeps spend against them. A report drawn from the built-in defaults

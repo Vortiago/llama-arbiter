@@ -45,6 +45,7 @@ class Watch:
         self.samples = Samples(pool, self.machine)
         self.mounts = []          # disk usage, refreshed every mount_poll
         self.mounts_at = 0.0
+        self.aged_at = 0.0        # the last look for copies past their age
         # Set after the first poll of every backend. Before it, every
         # backend looks down.
         self.first_poll = threading.Event()
@@ -74,6 +75,9 @@ class Watch:
                 self.history.push(pool.backends, now)
                 self.history.push_load(self.machine.gauges(pool.backends))
             self.samples.take(now)
+            if now - self.aged_at >= pool.tuning.mount_poll:
+                self.aged_at = now
+                pool.copies.kept.drop_aged()
             time.sleep(pool.tuning.poll)
 
     def poll(self, be):

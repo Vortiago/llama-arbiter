@@ -192,8 +192,12 @@
 # request whose `model` field names a model goes to that model's backends. Any other name goes to DEFAULT_MODEL. The router refuses a table
 # where some rows name a model and others do not, and checks each model's
 # rows as a table of their own. The object form carries settings for each
-# model: effort_map, park_budget_gb, block_budget_gb, park_min_tokens and
-# park_floor_mib. A model without one takes the global value.
+# model: effort_map, park_budget_gb, park_max_age_days, block_budget_gb,
+# park_min_tokens, park_min_new_tokens, park_floor_mib, system_min_chars and
+# prefix_min_chars. A model without one takes the global value. The last two
+# are the characters an opening needs before it is saved: one that ends with
+# the system prompt (2000), and a deeper one (8000). Raise both for a model that reads fast: it
+# gains little from a short opening, and each one is a write to the disk.
 #
 #   {"models": {"beta": {"effort_map": "medium=high", "park_budget_gb": 64}},
 #    "backends": [
@@ -292,6 +296,17 @@
 # Each model spends its own budget, so with two models the disk must hold the
 # sum. The router prints each budget and the sum at start.
 # export PARK_BUDGET_GB=256
+
+# Days a conversation copy stays after the conversation last ran. An older
+# copy is deleted, also when the budget has room. A conversation that comes
+# back later is read again. 0 turns this off. Default 7.
+# export PARK_MAX_AGE_DAYS=7
+
+# New tokens a conversation needs beyond its copy on disk before the copy is
+# written again. With fewer, the old copy stays, and the next turn reads the
+# rest. A prompt that went back is always written again. 0 always writes it
+# again. Default 0.
+# export PARK_MIN_NEW_TOKENS=0
 
 # Disk the saved openings may take, in GB. Size it to the disk BLOCK_DIR is
 # on. One block is about 0.6 to 3.7 GB. The least recently used goes first,

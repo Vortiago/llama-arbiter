@@ -1,7 +1,7 @@
 """The park reservation: the right to save one conversation from one slot."""
 
 from dataclasses import dataclass
-from ...identity import copy_is_current, worth_keeping
+from ...identity import copy_is_current, copy_will_do, worth_keeping
 
 
 @dataclass(frozen=True)
@@ -13,6 +13,7 @@ class SweepPark:
     name: str
     fresh: bool         # refuse a copy that is already of this turn
     queued: bool        # it runs later: check the slot and generation again
+    keeps_close: bool   # keep a copy park_min_new_tokens says will do
     hold = True         # set `parking`, and refuse one already set
     settle = True       # the copy leaves the page cache
 
@@ -38,9 +39,9 @@ class OwnerPark:
 
 
 # Before a request lands (ensure_parked), and at a stop or a drain (park_all).
-SWEEP = SweepPark("sweep", fresh=True, queued=False)
+SWEEP = SweepPark("sweep", fresh=True, queued=False, keeps_close=True)
 # After the reply, on the worker (park_later).
-LATER = SweepPark("later", fresh=False, queued=True)
+LATER = SweepPark("later", fresh=False, queued=True, keeps_close=False)
 # What a read the client gave up on got through (park_partial). It can run
 # after the turn released its slot, so it holds the record.
 PARTIAL = OwnerPark("partial", fresh=True, hold=True, settle=True)
@@ -72,6 +73,8 @@ def allowed(pool, conv, record, be, park):
         return False        # a copy is running: two of them write one file
     if park.fresh and copy_is_current(record):
         return False        # a save from a slot it has left deletes the copy
+    if park.keeps_close and copy_will_do(record, pool.tuning):
+        return False        # the next turn loads it and reads the rest
     if not worth_keeping(record, pool.tuning):
         return False
     return _idle(pool, conv, record, be)

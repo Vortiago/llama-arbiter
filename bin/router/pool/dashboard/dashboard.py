@@ -129,6 +129,9 @@ class Dashboard:
                     generate=be.get("generate", True),
                     node=be.get("node"),
                     engine=engine(be),
+                    # The model's, so the settings page shows them per row.
+                    park_min_tokens=self.pool.tuning.park_min_tokens,
+                    park_min_new_tokens=self.pool.tuning.park_min_new_tokens,
                     config=config or {},
                     busy=busy,
                     active=(sum(1 for s in detail if s["busy"]) if detail

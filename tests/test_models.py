@@ -154,6 +154,27 @@ class EachModelHasItsOwnSettings(TableCase):
         self.assertEqual(mine.park_budget, 2 * 1024 ** 3)
         self.assertEqual(mine.block_budget, tuning.block_budget)
 
+    def test_a_model_sets_the_days_a_copy_lives(self):
+        week = router.Tuning.from_env({})
+        self.assertEqual(week.park_max_age, 7 * 86400)
+        self.assertEqual(router.Tuning().park_max_age, 7 * 86400)
+        said = router.Tuning.from_env({"PARK_MAX_AGE_DAYS": "0.5"})
+        self.assertEqual(said.park_max_age, 43200)
+        off = router.Tuning.from_env({"PARK_MAX_AGE_DAYS": "0"})
+        self.assertEqual(off.park_max_age, 0)
+        mine = router.model_tuning(week, {"park_max_age_days": 2}, "beta")
+        self.assertEqual(mine.park_max_age, 2 * 86400)
+
+    def test_a_model_sets_the_new_tokens_a_copy_is_written_again_for(self):
+        always = router.Tuning.from_env({})
+        self.assertEqual(always.park_min_new_tokens, 0)
+        self.assertEqual(router.Tuning().park_min_new_tokens, 0)
+        said = router.Tuning.from_env({"PARK_MIN_NEW_TOKENS": "4096"})
+        self.assertEqual(said.park_min_new_tokens, 4096)
+        mine = router.model_tuning(always, {"park_min_new_tokens": 2048},
+                                   "beta")
+        self.assertEqual(mine.park_min_new_tokens, 2048)
+
     def test_no_setting_keeps_the_global_one(self):
         tuning = router.Tuning(effort_map=(("low", "high"),))
         self.assertEqual(router.model_tuning(tuning, {}, "beta"), tuning)

@@ -3,7 +3,7 @@
 import math, time
 from ...backend.poll import read_rate
 from ...backends import generates, prefills
-from ...identity import short_key
+from ...identity import copy_tokens, short_key
 
 
 class Readers:
@@ -246,8 +246,10 @@ class Readers:
     def left_to_read(self, record, be, tokens):
         """About how many tokens a turn of this size reads on `be`: what came
         after its cache, when its cache is here or on disk, else all of it."""
-        if record and (record.get("parked") or self.holds_here(record, be)):
+        if record and self.holds_here(record, be):
             return max(0, tokens - (record.get("tokens") or 0))
+        if record and record.get("parked"):
+            return max(0, tokens - copy_tokens(record))
         return tokens
 
     @staticmethod
