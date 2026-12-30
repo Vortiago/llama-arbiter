@@ -493,6 +493,9 @@ lists what those tests found.
   costs about the same however little it holds, so a short one buys seconds
   and spends hundreds of megabytes. A copy still carries a turn to the
   instance that generates it, whatever its size: that copy is transport.
+- A copy fewer than `PARK_MIN_NEW_TOKENS` tokens behind its conversation is
+  kept, not written again. A prompt that went back is always written again.
+  0 by default: always write it again.
 - The copies share one budget. When it is full, the ones that go are the ones
   earning least: the tokens a copy saves reading again, times the turns that
   have asked for them, over its size. A question asked once and never returned
