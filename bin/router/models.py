@@ -182,11 +182,11 @@ class Models:
         for pool in self.pools.values():
             pool.adopt()
 
-    def drain_parks(self, timeout):
-        """Wait for the copies each pool's worker holds, under one clock.
-        True when every one landed."""
+    def wait_for_saves(self, timeout):
+        """Wait for the saves each pool is writing, under one clock. True
+        when every one landed."""
         stop = time.time() + timeout
-        return all([pool.copies.worker.drain(max(0.0, stop - time.time()))
+        return all([pool.copies.wait_for_saves(max(0.0, stop - time.time()))
                     for pool in self.pools.values()])
 
     def park_all(self, timeout, budget):

@@ -7,6 +7,11 @@ import tempfile
 import threading
 
 import router
+from router.pool.copies.reservation import OwnerPark
+
+# A park that refuses nothing but a copy already running, for a test that
+# needs a record held still or a save written.
+ANY_PARK = OwnerPark("test", fresh=False)
 
 
 class SANDBOX:

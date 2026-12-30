@@ -16,8 +16,6 @@ class Claims:
     # Slot id -> how many saves read it. Two pins can name one slot, so two
     # saves of it can overlap.
     saving: Counter = field(default_factory=Counter)
-    # Bumped on every restart, so a save queued before one is skipped.
-    generation: int = 0
 
 
 class Ledger:
@@ -41,15 +39,6 @@ class Ledger:
     def copying(be):
         """True while a save reads any slot of this backend."""
         return bool(be["claims"].saving)
-
-    @staticmethod
-    def generation(be):
-        """The backend's restart count."""
-        return be["claims"].generation
-
-    def restarted(self, be):
-        """The backend lost every slot."""
-        be["claims"].generation += 1
 
     def in_flight(self, conv):
         """True while a turn of this conversation holds a read claim."""

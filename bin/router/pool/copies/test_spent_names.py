@@ -12,8 +12,7 @@ from pathlib import Path
 from unittest import mock
 
 import router
-from router.testing import FakeLink, SANDBOX, make_pool, pin, with_link
-from router.pool.copies import LATER
+from router.testing import ANY_PARK, FakeLink, SANDBOX, make_pool, pin, with_link
 
 DAY = 86400
 NOW = 1_000_000_000.0
@@ -61,7 +60,7 @@ class SpentNames(unittest.TestCase):
     def save(self, conv, slot=0):
         self.pool.pins[conv].update(backend="cpu", last=NOW, slot=slot)
         self.assertTrue(with_link(self.pool, self.link()).copies.reserve_and_park(
-            conv, self.pool.backends[0], LATER, slot))
+            conv, self.pool.backends[0], ANY_PARK, slot))
 
     def deleting(self, name):
         """The store's delete, with a conversation that saves again first."""

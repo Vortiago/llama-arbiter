@@ -20,7 +20,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "bin"))
 
 import router
-from router.pool.copies import LATER, PARTIAL
+from router.pool.copies import PARTIAL
 
 
 class SANDBOX:
@@ -669,23 +669,6 @@ class ACacheIsWrittenToDiskOnce(unittest.TestCase):
 
         self.assertFalse(pool.copies.parks.park_partial("c1", pool.backends[0], 0))
         self.assertEqual(pool.link.ops(), [])
-
-    def test_a_copy_on_the_worker_is_not_queued_over_a_running_save(self):
-        """The same meeting, one step later. The turn's ending releases the
-        backend, and park_all can take the record in
-        the two lines before the copy is queued."""
-        pool = one_backend()
-        pool.backends[0]["prefill"] = False    # it cannot read the next turn
-        pool.pins["c1"] = parked_copy()
-        pool.pins["c1"]["slot"] = 0
-        pool.pins["c1"]["tokens"] = 100_000    # worth a copy
-        self.assertTrue(pool.copies.reserve("c1", pool.backends[0], LATER),
-                        "a copy runs now")
-
-        self.assertFalse(pool.copies.worker.park_later(pool.backends[0], "c1", "t1"))
-        self.assertTrue(pool.copies.worker.jobs.empty())
-        self.assertIsNone(pool.copies.worker.thread)         # no worker was even started
-
 
 class ASlotHoldsOneConversation(unittest.TestCase):
     """A turn that takes a slot overwrites what was in it. A pin that still

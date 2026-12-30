@@ -12,10 +12,7 @@ class SweepPark:
 
     name: str
     fresh: bool         # refuse a copy that is already of this turn
-    queued: bool        # it runs later: check the slot and generation again
     keeps_close: bool   # keep a copy park_min_new_tokens says will do
-    hold = True         # set `parking`, and refuse one already set
-    settle = True       # the copy leaves the page cache
 
     def permits(self, pool, conv, record, be):
         return allowed(pool, conv, record, be, self)
@@ -28,9 +25,6 @@ class OwnerPark:
 
     name: str
     fresh: bool         # refuse a copy that is already of this turn
-    hold = True         # set `parking`, and refuse one already set
-    settle = True       # the copy leaves the page cache
-    queued = False
 
     def permits(self, pool, conv, record, be):
         if record.get("parking"):
@@ -39,9 +33,7 @@ class OwnerPark:
 
 
 # Before a request lands (ensure_parked), and at a stop or a drain (park_all).
-SWEEP = SweepPark("sweep", fresh=True, queued=False, keeps_close=True)
-# After the reply, on the worker (park_later).
-LATER = SweepPark("later", fresh=False, queued=True, keeps_close=False)
+SWEEP = SweepPark("sweep", fresh=True, keeps_close=True)
 # What a read the client gave up on got through (park_partial). It can run
 # after the turn released its slot, so it holds the record.
 PARTIAL = OwnerPark("partial", fresh=True)
@@ -55,7 +47,6 @@ class Reservation:
     be: dict
     slot: int
     policy: SweepPark | OwnerPark
-    generation: int         # the backend's restart count at the reservation
 
 
 def _idle(pool, conv, record, be):
@@ -88,23 +79,8 @@ def reserve(pool, conv, be, policy, slot=None):
     slot = record.get("slot") if slot is None else slot
     if slot is None or not policy.permits(pool, conv, record, be):
         return None
-    if policy.hold:
-        record["parking"] = True
-    return Reservation(conv, be, slot, policy, pool.ledger.generation(be))
-
-
-def still_good(pool, reservation):
-    """For a queued save: the record still names the slot, no turn uses it,
-    and the backend has not restarted. take_slot can give the slot to another
-    conversation while the job waits, and a restart keeps the record's slot
-    claim. Held under the lock."""
-    if not reservation.policy.queued:
-        return True
-    record = pool.pins.get(reservation.conv)
-    be = reservation.be
-    return (record is not None and _idle(pool, reservation.conv, record, be)
-            and record.get("slot") == reservation.slot
-            and reservation.generation == pool.ledger.generation(be))
+    record["parking"] = True
+    return Reservation(conv, be, slot, policy)
 
 
 def let_go(pool, reservation):

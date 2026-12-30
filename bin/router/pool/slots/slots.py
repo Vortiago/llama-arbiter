@@ -84,16 +84,8 @@ class Slots:
         """Forget which slot on this backend held what. Held under the lock.
         A restarted backend loses every slot. The pins stay: the copies on
         disk are still good. A conversation mid-turn is left alone, because
-        its own thread owns that slot.
-
-        The generation moves with the restart. A queued save's record keeps
-        its claim across the restart (it is `parking`, skipped below), so the
-        claim alone would let it write whatever the fresh backend now holds in
-        that slot. A queued park compares the generation it reserved with."""
+        its own thread owns that slot, and so is one a save is reading."""
         pool = self.pool
-        for be in pool.backends:
-            if be["name"] == name:
-                pool.ledger.restarted(be)
         for conv, record in pool.pins.items():
             if (record.get("backend") == name
                     and not pool.ledger.in_flight(conv)

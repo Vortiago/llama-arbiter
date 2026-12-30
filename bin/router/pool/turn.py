@@ -379,7 +379,6 @@ class Turn:
             client.fail(502, f"{be['name']}: {err}")
         finally:
             client.settle()
-            parking = False
             try:
                 pool.holds.note(conv, be, cuts)
                 # Before the release: ensure_parked skips a record in flight,
@@ -389,8 +388,6 @@ class Turn:
                 # A read that ended is whole in its slot.
                 if left and not answered:
                     pool.copies.parks.park_partial(conv, be, slot)
-                parking = pool.copies.worker.park_later(be, conv, ticket,
-                                                        path=ask.path)
             except Exception as err:
                 # claim_turn has no deadline, so the lines below must run.
                 print(f"[router] {short} could not be put away: {err}",
@@ -401,8 +398,7 @@ class Turn:
                                        "usage": reply.usage})
             started = how_started(warm, recalled, loaded)
             pool.dashboard.note_stage(conv, "done", turn=ticket)
-            if not parking:
-                pool.waiting.finish_turn(conv, ticket)
+            pool.waiting.finish_turn(conv, ticket)
             # One decomposed record of what this turn took.
             record = timing_fields(timing, reply.timings)
             record.update(

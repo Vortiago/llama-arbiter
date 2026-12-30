@@ -120,31 +120,5 @@ class ASmallTurnKeepsItsCopy(OneBackend):
         self.assertEqual(post.ops(), ["save"])
 
 
-class ACopyThatCarriesATurn(SlotDirCase):
-    """The copy after a reply on a backend that does not read is the next
-    turn's way back. It is written whatever it adds."""
-
-    def test_it_is_written_whatever_it_adds(self):
-        pool = make_pool(
-            [{"name": "gpu", "url": "http://gpu", "pref": 0,
-              "prefill": False, "generate": True},
-             {"name": "cpu", "url": "http://cpu", "pref": 1}],
-            watch=False,
-            tuning=replace(SANDBOX.tuning, park_min_new_tokens=1000))
-        for be in pool.backends:
-            be.update(up=True, slots=1, n_ctx=150000)
-        record = pin("gpu", slot=0, tokens=LONG + 1, turns=2,
-                     parked="a.park", parked_turn=1)
-        record.update(parked_tokens=LONG, parked_holds={"a"}, holds={"a"})
-        pool.pins["a"] = record
-        post = linked(pool, FakeLink(written=120_000_000))
-        self.assertTrue(pool.copies.worker.park_later(pool.backends[0], "a",
-                                                      "t"))
-        self.assertTrue(pool.copies.worker.drain(10.0))
-        pool.copies.worker.stop()
-        self.assertEqual(post.ops(), ["save"])
-        self.assertEqual(record["parked_tokens"], LONG + 1)
-
-
 if __name__ == "__main__":
     unittest.main()

@@ -35,10 +35,10 @@ def park_everything(models, tuning):
     """Copy every live cache of these models before their backends go away:
     at shutdown, and before a swap stops a model. A cache only exists in a
     slot."""
-    # The worker's copy first. park_all skips a record being copied.
+    # The saves already running first. park_all skips a record being copied.
     began = time.time()
-    if not models.drain_parks(tuning.park_all_timeout):
-        print("[router] a copy on the worker did not land in time", flush=True)
+    if not models.wait_for_saves(tuning.park_all_timeout):
+        print("[router] a copy being written did not land in time", flush=True)
     parked = models.park_all(timeout=tuning.park_all_timeout,
                              budget=max(1.0, tuning.park_all_budget
                                         - (time.time() - began)))
@@ -114,7 +114,7 @@ if __name__ == "__main__":
             sys.exit(1)           # a second signal means stop arguing
         stopping.set()
         print("[router] stopping, parking caches", flush=True)
-        # sys.exit kills the daemon worker mid-copy, so park first.
+        # sys.exit ends a daemon thread mid-copy, so park first.
         park_everything(MODELS, POOL.tuning)
         # sys.exit drops what the daemon writer still holds.
         POOL.events.flush()

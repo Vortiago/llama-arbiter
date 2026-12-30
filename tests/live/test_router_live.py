@@ -53,8 +53,7 @@ def make_pool(backends, **kw):
 
 
 # The daemon loops a Pool starts, by the name each thread carries. `_builder`
-# was here until the opening builder went, and matched nothing after that. The
-# park worker is not in this list: worker.stop below ends it outright.
+# was here until the opening builder went, and matched nothing after that.
 POOL_LOOPS = ("_watch",)
 
 # How long a test waits for another thread. Only reached when it is about to
@@ -224,11 +223,6 @@ class LiveRouter(LiveCase):
             server.server_close()
             thread.join(PATIENCE)
         for pool in self.pools:
-            # The park worker waits on its queue rather than on the condition,
-            # so the bomb below never reaches it. Ended here, past the turns
-            # that could start it again and past the backends it would write
-            # to, so what is left on its queue is dropped rather than saved.
-            pool.copies.worker.stop()
             # The pool took its tuning when it was built, so shortening the
             # sandbox's reaches no running loop. Shorten each pool's own, and
             # do it before the bombs go in.

@@ -8,8 +8,7 @@ from ...kinds import PARK, RECALL
 from ...transport import Rejected
 from .kept import Kept
 from .parks import Parks
-from .reservation import let_go, reserve, still_good
-from .worker import ParkWorker
+from .reservation import let_go, reserve
 
 
 @dataclass
@@ -34,9 +33,8 @@ class Copies:
     """Save a conversation's cache to disk, and recall it.
 
     A turn calls forget_stale_park and recall before the read. `parks` says
-    which caches to save and when, `worker` saves one after the reply, and
-    `kept` holds the disk to its budget. All of them reserve a park, then
-    park it.
+    which caches to save and when, and `kept` holds the disk to its budget.
+    Both reserve a park, then park it.
 
     A copy is part of a conversation's pin, so this reads and writes the
     pins: `parked`, `bytes`, `parked_at`, `parked_turn`, `parked_tokens`
@@ -51,7 +49,6 @@ class Copies:
         self.pool = pool
         self.kept = Kept(pool)
         self.parks = Parks(pool, self)
-        self.worker = ParkWorker(pool, self)
 
     def reserve(self, conv, be, policy, slot=None):
         """Reserve a park of `conv` from `slot`, by the rules of `policy`
@@ -70,33 +67,29 @@ class Copies:
         with self.pool.cv:
             return bool((self.pool.pins.get(conv) or {}).get("parking"))
 
+    def wait_for_saves(self, timeout):
+        """Wait until no save reads a slot. For a stop: park_all skips a
+        record being copied. True when none is left."""
+        pool, end = self.pool, time.time() + timeout
+        with pool.cv:
+            while any(pool.ledger.copying(be) for be in pool.backends):
+                left = end - time.time()
+                if left <= 0:
+                    return False
+                pool.cv.wait(min(left, 0.05))
+            return True
+
     def park(self, reservation, remove=None, timeout=None):
         """Write one reserved cache to disk. Mark the pin only if it holds
         one. The reservation ends here, whatever happens."""
         conv, be, slot = reservation.conv, reservation.be, reservation.slot
         remove = remove or self.pool.store.drop
-        if not self._claim_slot(reservation):
-            print(f"[router] {short_key(conv)}'s slot changed hands or the "
-                  f"backend restarted while its copy waited, so nothing was "
-                  f"saved", flush=True)
-            return False
+        with self.pool.cv:
+            self.pool.ledger.claim_save(be, slot)
         try:
-            return self._park_slot(conv, be, slot, remove, timeout,
-                              reservation.policy.settle)
+            return self._park_slot(conv, be, slot, remove, timeout)
         finally:
             self._let_go_of_slot(reservation)
-
-    def _claim_slot(self, reservation):
-        """Count this save as reading the slot. False, with the reservation
-        ended, when a queued save finds its slot gone."""
-        pool = self.pool
-        with pool.cv:
-            if not still_good(pool, reservation):
-                let_go(pool, reservation)
-                pool.cv.notify_all()
-                return False
-            pool.ledger.claim_save(reservation.be, reservation.slot)
-            return True
 
     def _let_go_of_slot(self, reservation):
         """This save reads the slot no more."""
@@ -106,7 +99,7 @@ class Copies:
             let_go(pool, reservation)
             pool.cv.notify_all()
 
-    def _park_slot(self, conv, be, slot, remove, timeout, settle):
+    def _park_slot(self, conv, be, slot, remove, timeout):
         """The save itself. park owns the claim on the slot."""
         pool = self.pool
         began = time.time()
@@ -124,7 +117,7 @@ class Copies:
         if saved.unnamed:
             spent.append(saved.name)
         self.kept.delete(spent, remove)
-        if saved.kept and settle:
+        if saved.kept:
             pool.store.settle(saved.name)
         pool.events.write("park", conv=short_key(conv), backend=be["name"],
                           slot=slot, ok=saved.kept,

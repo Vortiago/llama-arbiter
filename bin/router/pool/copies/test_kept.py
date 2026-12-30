@@ -6,8 +6,8 @@ import unittest
 from pathlib import Path
 
 import router
-from router.testing import FakeLink, SANDBOX, make_pool, pin, with_link
-from router.pool.copies import LATER, PARTIAL
+from router.testing import ANY_PARK, FakeLink, SANDBOX, make_pool, pin, with_link
+from router.pool.copies import PARTIAL
 
 
 class AParkedCopyKeepsItsSize(unittest.TestCase):
@@ -55,7 +55,7 @@ class TheStripShowsTheRoutersSweep(unittest.TestCase):
         budget = SANDBOX.tuning.park_budget
         self.pool.pins["writing"] = pin("cpu", slot=0, parked="writing.park",
                                         last=1.0)
-        self.assertTrue(self.pool.copies.reserve("writing", self.cpu, LATER))
+        self.assertTrue(self.pool.copies.reserve("writing", self.cpu, ANY_PARK))
         self.pool.pins["writing"]["bytes"] = budget * 2
         self.assertFalse(self.marks()["writing"],
                          "the copy a save is reading was marked to go")
@@ -67,7 +67,7 @@ class TheStripShowsTheRoutersSweep(unittest.TestCase):
         budget = SANDBOX.tuning.park_budget
         self.pool.pins["writing"] = pin("cpu", slot=0, parked="writing.park",
                                         last=1.0)
-        self.assertTrue(self.pool.copies.reserve("writing", self.cpu, LATER))
+        self.assertTrue(self.pool.copies.reserve("writing", self.cpu, ANY_PARK))
         self.pool.pins["writing"]["bytes"] = budget * 2
         self.assertEqual(self.pool.copies.kept.trim(), [],
                          "a copy being written was swept")
@@ -85,7 +85,7 @@ class TheStripShowsTheRoutersSweep(unittest.TestCase):
                                        last=last)
             self.pool.pins[conv]["bytes"] = size
             if parking:
-                self.pool.copies.reserve(conv, self.cpu, LATER)
+                self.pool.copies.reserve(conv, self.cpu, ANY_PARK)
         marked = {conv for conv, doomed in self.marks().items() if doomed}
         by_file = {p["parked"]: conv for conv, p in self.pool.pins.items()}
         dropped = {by_file[name] for name in self.pool.copies.kept.trim()}
@@ -116,7 +116,7 @@ class ARefusedParkKeepsTheCopyItHad(unittest.TestCase):
 
     def park(self, post):
         return with_link(self.pool, post).copies.reserve_and_park(
-            "a", self.cpu, LATER, remove=self.removed.append)
+            "a", self.cpu, ANY_PARK, remove=self.removed.append)
 
     def test_a_refused_save_leaves_the_copy_named(self):
         self.assertFalse(self.park(FakeLink(fail_on="save")))
@@ -182,7 +182,7 @@ class SavesToDisk(unittest.TestCase):
     def park(self, **how):
         remove = how.pop("remove", None)
         return with_link(self.pool, self.link(**how)).copies.reserve_and_park(
-            "a", self.cpu, LATER, remove=remove)
+            "a", self.cpu, ANY_PARK, remove=remove)
 
     def copies(self):
         return sorted(path.name for path in self.store.slots.glob("*.park"))

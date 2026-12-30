@@ -2,8 +2,7 @@
 import unittest
 from dataclasses import replace
 
-from router.testing import SANDBOX, in_flight, make_pool, pin
-from router.pool.copies import LATER
+from router.testing import ANY_PARK, SANDBOX, in_flight, make_pool, pin
 
 
 class Bookkeeping(unittest.TestCase):
@@ -136,7 +135,7 @@ class TheOldestPinThatCanGoIsEvicted(unittest.TestCase):
 
     def test_a_parking_record_is_not_evicted(self):
         self.pool.pins["old"] = pin("cpu", slot=0)
-        self.assertTrue(self.pool.copies.reserve("old", self.cpu, LATER))
+        self.assertTrue(self.pool.copies.reserve("old", self.cpu, ANY_PARK))
         self.pool.pins["newer"] = pin("cpu", slot=0)
         self.pool.slots.take(self.cpu, "fresh", tokens=10)
         self.assertIn("old", self.pool.pins, "a record being copied was evicted")
@@ -151,10 +150,9 @@ class TheOldestPinThatCanGoIsEvicted(unittest.TestCase):
         self.assertNotIn("newer", self.pool.pins)
 
     def test_a_waiting_turns_record_is_not_evicted(self):
-        """A turn waiting for a generator parks its read and holds no slot,
-        but it keeps its claim until it finishes. Its parked copy is the whole
-        reply it is waiting to carry, so the record must outlive the wait:
-        evicting it would delete the copy and the carry would fail after it."""
+        """A turn that holds its conversation may wait for a slot with its
+        cache only in its copy. Evicting the record would delete the copy the
+        turn is about to recall."""
         self.pool.pins["waiting"] = pin("cpu", slot=None, parked="waiting.park")
         self.pool.waiting.claim_turn("waiting", "t1")
         self.pool.pins["idle"] = pin("cpu", slot=0)
@@ -167,7 +165,7 @@ class TheOldestPinThatCanGoIsEvicted(unittest.TestCase):
         self.pool.pins["reading"] = pin("cpu", slot=0)
         in_flight(self.pool, "reading")
         self.pool.pins["writing"] = pin("cpu", slot=0)
-        self.assertTrue(self.pool.copies.reserve("writing", self.cpu, LATER))
+        self.assertTrue(self.pool.copies.reserve("writing", self.cpu, ANY_PARK))
         self.pool.slots.take(self.cpu, "fresh", tokens=10)
         self.assertEqual(set(self.pool.pins), {"reading", "writing", "fresh"},
                          "max_pins must yield to a record in use")
