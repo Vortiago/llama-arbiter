@@ -103,7 +103,8 @@ class Tuning:
     # Disk for the saved openings, in bytes. One block is 0.6 to 3.7 GB. Least
     # recently used goes first. Size it to the disk the blocks are on.
     block_budget: int = 64 * 1024 ** 3
-    mount_poll: float = 30.0          # seconds between disk usage checks
+    mount_poll: float = 30.0          # seconds between disk usage checks, and
+                                      # between looks for copies past their age
 
     # -- openings
     prefix_min_chars: int = 8000      # about 2000 tokens. A shorter cut is not

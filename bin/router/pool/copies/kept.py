@@ -8,8 +8,9 @@ from ...identity import aged_out, last_used, short_key
 class Kept:
     """The copies on disk, against park_budget and park_max_age.
 
-    A save asks for trim and save_pins. At startup Pool.adopt calls
-    read_last_run and adopt. The dashboard reads report.
+    A save asks for trim and save_pins. The watch asks for drop_aged. At
+    startup Pool.adopt calls read_last_run and adopt. The dashboard reads
+    report.
 
     The pool's lock guards the pins: see Pool. `_map` puts the writes of the
     map in the order of the rows they hold."""
@@ -30,27 +31,28 @@ class Kept:
             held.insert(0, keep)
         return held
 
-    def _doomed(self, held, keep=None):
+    def _doomed(self, held, keep=None, budget=True):
         """Which of `held` a sweep drops, in _sweep_order order. The rule
         both halves of the sweep read: a copy past the budget goes, and one
         whose conversation has not run for park_max_age, except `keep` (the
-        copy just written, which _sweep_order front-loads), any record with `parking` set, which is the copy being written now
-        and must not have its file pulled out from under it, and the copy of
-        a conversation whose turn is open: a turn waiting for a generator is
-        only in its copy. Held under the lock."""
+        copy just written, which _sweep_order front-loads), any record with
+        `parking` set, which is the copy being written now and must not have
+        its file pulled out from under it, and the copy of a conversation
+        whose turn is open: a turn waiting for a generator is only in its
+        copy. `budget` False asks for the age alone. Held under the lock."""
         pool = self.pool
         doomed, total = set(), 0
         for name in held:
             record = pool.pins[name]
             total += record.get("bytes") or 0
-            spent = (total > pool.tuning.park_budget
+            spent = (budget and total > pool.tuning.park_budget
                      or aged_out(record, pool.tuning))
             if (spent and name != keep
                     and not record.get("parking") and name not in pool.waiting.turns):
                 doomed.add(name)
         return doomed
 
-    def trim(self, keep=None):
+    def trim(self, keep=None, budget=True):
         """Drop the copies past park_max_age, then the least recently used
         until the rest fit park_budget. Returns the file names to delete.
         Held under the lock.
@@ -69,7 +71,7 @@ class Kept:
         writer was filling. `_doomed` holds the rule for both this and the
         dashboard's mark."""
         held = self._sweep_order(keep)
-        doomed = self._doomed(held, keep)
+        doomed = self._doomed(held, keep, budget)
         spent = []
         for name in held:
             if name in doomed:
@@ -77,6 +79,17 @@ class Kept:
                 spent.append(record["parked"])
                 record["parked"] = None
         return spent
+
+    def drop_aged(self):
+        """Delete the copies past park_max_age, for a model that saves none.
+        The budget waits for a save: here no `keep` names the copy just
+        written, and one larger than the budget would go after each turn."""
+        with self.pool.cv:
+            spent = self.trim(budget=False)
+        if spent:
+            self.save_pins()
+        for name in spent:
+            self.pool.store.drop(name)
 
     def report(self):
         """A row for each copy, for the dashboard. Held under the lock."""

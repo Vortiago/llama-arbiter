@@ -137,5 +137,65 @@ class AnOldCacheInASlot(AWeekOfAge):
         self.assertTrue(self.pool.copies.reserve("new", self.cpu, SWEEP))
 
 
+class WhileNoTurnRuns(AWeekOfAge):
+    """A model with no requests saves no copy, so no save sweeps. The poll
+    of its backends goes on."""
+
+    def setUp(self):
+        super().setUp()
+        self.removed = []
+        drop = mock.patch.object(SANDBOX.store, "drop", self.drop)
+        drop.start()
+        self.addCleanup(drop.stop)
+        linked(self.pool, FakeLink())
+
+    def drop(self, name):
+        self.assertFalse(self.pool.cv._is_owned(), "deleted under the lock")
+        vouched = [row["file"] for row in SANDBOX.store.read_pins()]
+        self.assertNotIn(name, vouched, "deleted before the map forgot it")
+        self.removed.append(name)
+
+    def poll_once(self):
+        """One round of the watch loop."""
+        class Slept(Exception):
+            pass
+        with (mock.patch("time.sleep", side_effect=Slept),
+              mock.patch.object(self.pool.watch.machine, "sample"),
+              self.assertRaises(Slept)):
+            self.pool.watch._watch()
+
+    def test_a_copy_goes_when_its_time_comes(self):
+        self.hold("a", 6.9)
+        self.kept.save_pins()
+        self.poll_once()
+        self.assertEqual(self.removed, [])
+        self.clock.return_value = NOW + DAY
+        self.poll_once()
+        self.assertEqual(self.removed, ["a.park"])
+
+    def test_it_looks_once_in_mount_poll(self):
+        self.poll_once()
+        self.hold("old", 8)
+        self.poll_once()
+        self.assertEqual(self.removed, [])
+        self.clock.return_value = NOW + self.tuning.mount_poll
+        self.poll_once()
+        self.assertEqual(self.removed, ["old.park"])
+
+    def test_it_leaves_the_budget_to_the_saves(self):
+        """The copy just written stays though it is larger than the budget.
+        Deleted here, it would be written again after each turn."""
+        self.hold("big", 0)
+        self.pool.pins["big"]["bytes"] = self.tuning.park_budget + 1
+        self.poll_once()
+        self.assertEqual(self.removed, [])
+
+    def test_it_writes_no_map_when_nothing_goes(self):
+        """It runs before adopt has read the map of the last run."""
+        with mock.patch.object(SANDBOX.store, "write_pins") as write:
+            self.poll_once()
+        write.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
