@@ -51,8 +51,9 @@ class ParkIsReal(SlotDirCase):
         self.pool.pins["a"] = pin("cpu", slot=0, last=9.0)
         self.pool.pins["b"] = pin("cpu", slot=0, last=1.0)
 
-    def park(self, written):
-        return with_link(self.pool, FakeLink(written=written)).copies.reserve_and_park(
+    def park(self, written, saved=3):
+        link = FakeLink(written=written, saved=saved)
+        return with_link(self.pool, link).copies.reserve_and_park(
             "b", self.cpu, PARTIAL, 0)
 
     def test_keeps_a_copy_that_holds_real_state(self):
@@ -60,7 +61,7 @@ class ParkIsReal(SlotDirCase):
         self.assertEqual(self.pool.pins["b"]["parked"], "b.park")
 
     def test_refuses_a_copy_from_an_empty_slot(self):
-        self.assertFalse(self.park(928))
+        self.assertFalse(self.park(120_000_000, saved=0))
         self.assertIsNone(self.pool.pins["b"]["parked"])
 
 
@@ -77,8 +78,8 @@ class ParkBeforeAdmitting(SlotDirCase):
         self.cpu = self.pool.backends[0]
         self.cpu.update(up=True, slots=1, n_ctx=150000)
 
-    def saver(self, written=120_000_000):
-        return FakeLink(written=written)
+    def saver(self, written=120_000_000, saved=3):
+        return FakeLink(written=written, saved=saved)
 
     def test_copies_the_resident_before_letting_a_newcomer_in(self):
         self.pool.pins["old"] = pin("cpu", slot=0, last=1.0)
@@ -122,7 +123,7 @@ class ParkBeforeAdmitting(SlotDirCase):
     def test_stops_asking_when_the_cache_is_gone(self):
         """A slot that changed hands has nothing to give. Do not ask twice."""
         self.pool.pins["old"] = pin("cpu", slot=0, last=1.0)
-        post = linked(self.pool, self.saver(written=900))
+        post = linked(self.pool, self.saver(saved=0))
         self.pool.copies.parks.ensure_parked(self.cpu, "new")
         self.assertEqual(len(post.calls), 1)
         self.assertIsNone(self.pool.pins["old"]["slot"])

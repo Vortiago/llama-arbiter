@@ -9,6 +9,8 @@ import router
 from router.testing import ANY_PARK, FakeLink, SANDBOX, make_pool, pin, with_link
 from router.pool.copies import PARTIAL
 
+SIZE = 1 << 20
+
 
 class AParkedCopyKeepsItsSize(unittest.TestCase):
     """The size of a copy on disk is what the budget is spent against.
@@ -135,9 +137,10 @@ class ARefusedParkKeepsTheCopyItHad(unittest.TestCase):
         self.park(FakeLink(fail_on="save"))
         self.assertEqual(self.pool.pins["a"]["slot"], 0)
 
-    def test_a_short_save_forgets_the_slot_and_keeps_the_copy(self):
-        """The slot holds somebody else. The copy is in a file of its own."""
-        self.assertFalse(self.park(FakeLink(written=1)))
+    def test_a_save_of_nothing_forgets_the_slot_and_keeps_the_copy(self):
+        """The slot no longer holds the conversation. The copy is in a file
+        of its own."""
+        self.assertFalse(self.park(FakeLink(written=200_000_000, saved=0)))
         self.assertEqual(self.pool.pins["a"]["parked"], "a.park")
         self.assertEqual(self.pool.pins["a"]["bytes"], 5_000_000)
         self.assertIsNone(self.pool.pins["a"]["slot"])
@@ -162,7 +165,7 @@ class SavesToDisk(unittest.TestCase):
     def link(self, during=None, size=None, fail=False):
         """A backend that writes the file it is asked for."""
         link = FakeLink()
-        size = size or self.pool.tuning.park_floor
+        size = size or SIZE
 
         def save(be, slot, name, timeout=None):
             path = self.store.slots / name
@@ -174,7 +177,7 @@ class SavesToDisk(unittest.TestCase):
                 during()
             if fail:
                 raise OSError("no space left on device")
-            return {"n_written": size}
+            return {"n_saved": 3, "n_written": size}
 
         link.save = save
         return link
@@ -211,7 +214,7 @@ class ASaveGoesToANewFile(SavesToDisk):
         seen = []
         self.park(during=lambda: seen.append((self.store.size(kept),
                                               self.pool.pins["a"]["parked"])))
-        self.assertEqual(seen, [(self.pool.tuning.park_floor, kept)])
+        self.assertEqual(seen, [(SIZE, kept)])
 
     def test_the_map_names_the_new_copy_before_the_old_one_goes(self):
         """A crash between the two starts with a map of files that exist."""
@@ -265,7 +268,7 @@ class ACopyIsMeasuredOnTheDisk(unittest.TestCase):
         self.pool.pins["a"] = pin("cpu", slot=0)
 
     def test_the_size_on_disk_wins_over_what_the_backend_reported(self):
-        real = SANDBOX.tuning.park_floor + 10_000_000
+        real = 200_000_000
         (SANDBOX.store.slots / "a.park").write_bytes(b"\0" * real)
         # The backend undercounts by more than half, as an unpatched one does.
         with_link(self.pool, FakeLink(written=real // 3)).copies.reserve_and_park(

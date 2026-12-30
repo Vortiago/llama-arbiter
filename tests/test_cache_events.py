@@ -44,13 +44,13 @@ atexit.register(shutil.rmtree, SANDBOX.store.run, ignore_errors=True)
 
 class QuietLink:
     """A link that answers every operation without a socket. `written` is what
-    a save reports, because the router judges a real copy by that number."""
+    a save reports it wrote."""
 
     def __init__(self, written=0):
         self.written = written
 
     def save(self, be, slot, name, timeout=None):
-        return {"n_written": self.written}
+        return {"n_saved": 3, "n_written": self.written}
 
     def restore(self, be, slot, name, timeout=None):
         return {}
@@ -230,7 +230,7 @@ class TheLogFollowsWhatThePoolDecided(unittest.TestCase):
     def test_a_park_and_a_recall_record_the_copy_moving(self):
         self.pool.pins["conv1"] = {"backend": "cpu", "slot": 0,
                                    "parked": None}
-        self.pool.link = QuietLink(SANDBOX.tuning.park_floor + 1)
+        self.pool.link = QuietLink(200_000_000)
         self.assertTrue(self.pool.copies.reserve_and_park(
             "conv1", self.pool.backends[0], PARTIAL, 0, remove=lambda n: None))
         self.pool.pins["conv1"]["slot"] = None

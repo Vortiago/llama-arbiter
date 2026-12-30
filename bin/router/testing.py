@@ -83,17 +83,19 @@ class FakeLink:
     longer builds those URLs; the Link does, and a test that asserted on one
     would be asserting on the thing the Link exists to own.
 
-    `written` is what a save reports it wrote. The router spends park_floor
-    and park_budget against that number, so a test about either says it here.
+    `written` is what a save reports it wrote. The router spends park_budget
+    against that number, so a test about it says it here. `saved` is the
+    tokens a save reports: 0 says the slot held nothing.
 
     `block` holds every call until release(), for the cases about a copy that
     is still being written: `started` says one has arrived and is waiting.
     """
 
-    def __init__(self, fail_on=None, written=0, block=False):
+    def __init__(self, fail_on=None, written=0, block=False, saved=3):
         self.calls = []
         self.fail_on = fail_on          # an operation that should fail
         self.written = written
+        self.saved = saved
         self.started = threading.Event()
         self.go = threading.Event()
         if not block:
@@ -120,7 +122,7 @@ class FakeLink:
         self.go.wait(10.0)
         if self.fail_on and self.fail_on == op:
             raise OSError("backend said no")
-        return {"id_slot": 0, "n_saved": 3, "n_written": self.written}
+        return {"id_slot": 0, "n_saved": self.saved, "n_written": self.written}
 
     def save(self, be, slot, name, timeout=None):
         return self._note("save", be, slot, name)

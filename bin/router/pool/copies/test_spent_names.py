@@ -14,6 +14,8 @@ from unittest import mock
 import router
 from router.testing import ANY_PARK, FakeLink, SANDBOX, make_pool, pin, with_link
 
+SIZE = 1 << 20
+
 DAY = 86400
 NOW = 1_000_000_000.0
 
@@ -42,11 +44,10 @@ class SpentNames(unittest.TestCase):
 
     def link(self):
         link = FakeLink()
-        size = self.tuning.park_floor
 
         def save(be, slot, name, timeout=None):
-            (self.store.slots / name).write_bytes(b"\0" * size)
-            return {"n_written": size}
+            (self.store.slots / name).write_bytes(b"\0" * SIZE)
+            return {"n_saved": 3, "n_written": SIZE}
 
         link.save = save
         return link
@@ -88,7 +89,7 @@ class WhileTheDeleteWaits(SpentNames):
         self.assertTrue(self.on_disk("a"), "the new copy was deleted")
 
     def test_the_budget_sweep_of_another_save(self):
-        self.pool.tuning = replace(self.tuning, park_budget=self.tuning.park_floor)
+        self.pool.tuning = replace(self.tuning, park_budget=SIZE)
         self.hold("a", 1)
         self.pool.pins["b"] = pin("cpu", slot=1, last=NOW)
         self.back["a.park"] = "a"

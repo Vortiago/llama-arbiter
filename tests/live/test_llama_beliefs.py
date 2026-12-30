@@ -293,8 +293,7 @@ class SavingASlot(LiveCase):
 
         The router stores `n_written` as a copy's size and spends
         `PARK_BUDGET` against the total, so an undercount is disk it thinks it
-        still has. It also compares `n_written` against `PARK_FLOOR` to tell a
-        real copy from an empty one, which an undercount only makes stricter.
+        still has.
 
         `patches/slot-state-carries-checkpoints.patch` appends the checkpoints
         after the state, and `res->n_bytes = nwrite` is set from

@@ -88,8 +88,12 @@ class TheSaveEndsTheReservation(unittest.TestCase):
     def test_a_save_the_backend_refuses(self):
         self.assertFalse(self.save(FakeLink(fail_on="save")))
 
-    def test_a_save_that_comes_back_short(self):
-        self.assertFalse(self.save(FakeLink(written=1)))
+    def test_a_save_that_saved_nothing(self):
+        self.assertFalse(self.save(FakeLink(written=200_000_000, saved=0)))
+
+    def test_a_small_save_is_a_save(self):
+        """A small model's state file is small. Its size says nothing."""
+        self.assertTrue(self.save(FakeLink(written=1)))
 
 
 if __name__ == "__main__":

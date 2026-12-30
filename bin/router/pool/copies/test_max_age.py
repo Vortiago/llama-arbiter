@@ -155,7 +155,7 @@ class AnOldCacheInASlot(AWeekOfAge):
     def test_it_is_not_copied_again(self):
         self.hold("old", 8, slot=0)
         self.kept.trim()
-        link = linked(self.pool, FakeLink(written=SANDBOX.tuning.park_floor))
+        link = linked(self.pool, FakeLink(written=200_000_000))
         self.pool.copies.parks.ensure_parked(self.cpu, "other")
         self.assertEqual(self.pool.copies.parks.park_all(), 0)
         self.assertEqual(link.calls, [])

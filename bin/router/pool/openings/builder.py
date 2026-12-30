@@ -78,9 +78,9 @@ class Builder:
             return self._failed(plan, prompt, name, kind, began, str(err)[:120])
         # From the disk, as Copies.park: unpatched backends under-report.
         written = pool.store.size(name) or (answer.get("n_written") or 0)
-        if kind == "base" and written < pool.tuning.park_floor:
+        if answer.get("n_saved") == 0:
             return self._failed(plan, prompt, name, kind, began,
-                                "slot changed hands")
+                                "the slot held nothing")
         pool.openings.shelf.keep(
             plan.key, name, written, be, slot,
             start=(plan.start.anchor, len(text)) if text else None)

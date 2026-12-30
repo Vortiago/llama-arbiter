@@ -173,7 +173,6 @@ class EndToEnd(unittest.TestCase):
     def stub(self, name, **kw):
         """Start one stub backend and return the spec the Pool takes."""
         kw.setdefault("store", SANDBOX.store)
-        kw.setdefault("park_floor", SANDBOX.tuning.park_floor)
         backend = FakeBackend(name=name, **kw)
         self.stubs.append(backend)
         setattr(self, name, backend)
@@ -359,11 +358,12 @@ class ParkBeforeTheNewcomer(EndToEnd):
         self.assertEqual(pool.pins["resident"]["parked"], "resident.park")
         self.assertTrue((SANDBOX.store.slots / "resident.park").exists())
 
-    def test_nothing_is_parked_when_the_slot_had_already_changed_hands(self):
-        """A short file means the slot holds someone else. It is not a cache."""
-        pool = self.pool([self.stub("cpu", save_bytes=1024)])
+    def test_nothing_is_parked_when_the_slot_lost_its_cache(self):
+        """The save says it saved no tokens. That is not a cache."""
+        pool = self.pool([self.stub("cpu")])
         url = self.serve(pool)
         self.turn(url, "resident")
+        self.cpu.erase(0)
         self.turn(url, "newcomer")
 
         self.assertIsNone(pool.pins["resident"]["parked"])

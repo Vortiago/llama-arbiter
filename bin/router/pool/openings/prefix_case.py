@@ -40,7 +40,7 @@ class PrefixCase:
     def put_back(self):
         SANDBOX.store = self.was
 
-    def talker(self, written=700_000_000, fail_on=None):
+    def talker(self, written=700_000_000, fail_on=None, saved=1):
         block = self.BLOCK
 
         class Talk(FakeLink):
@@ -59,7 +59,7 @@ class PrefixCase:
 
             def save(inner, be, slot, name, timeout=None):
                 inner._note("save", be, slot, name)
-                return {"n_saved": 1, "n_written": written}
+                return {"n_saved": saved, "n_written": written}
 
         return Talk(fail_on=fail_on)
 

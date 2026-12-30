@@ -149,7 +149,7 @@ class ACopyIsNoUseWhenTheOpeningChanges(unittest.TestCase):
         dropping the copy is what puts it back on the path that loads one."""
         self.park("tools-v1")
         self.pool.openings.shelf.files["tools-v2"] = "base-tools-v2.park"
-        post = FakeLink(written=SANDBOX.tuning.park_floor + 1)
+        post = FakeLink(written=200_000_000)
 
         self.drop("tools-v2")
         loaded = with_link(self.pool, post).openings.warm_prefix(

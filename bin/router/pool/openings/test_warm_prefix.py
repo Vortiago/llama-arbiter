@@ -108,11 +108,16 @@ class WarmPrefix(PrefixCase, unittest.TestCase):
         self.assertTrue(self.warm(post, system="rules"))
         self.assertIn("k1", self.pool.openings.shelf.files)
 
-    def test_a_file_too_small_to_be_a_state_is_not_kept(self):
-        """The slot changed hands between the read and the save."""
-        post = linked(self.pool, self.talker(written=1))
+    def test_a_save_of_nothing_is_not_kept(self):
+        post = linked(self.pool, self.talker(saved=0))
         self.assertFalse(self.warm(post, system="rules"))
         self.assertNotIn("k1", self.pool.openings.shelf.files)
+
+    def test_a_small_file_is_kept(self):
+        """A small model's state file is small. Its size says nothing."""
+        post = linked(self.pool, self.talker(written=1))
+        self.assertTrue(self.warm(post, system="rules"))
+        self.assertIn("k1", self.pool.openings.shelf.files)
 
     def test_it_measures_the_deeper_cut_and_reads_only_the_opening(self):
         """A deeper cut was built 0 times and loaded 0 times in 51 hours of

@@ -67,9 +67,6 @@ class Tuning:
                                       # stop-all.sh gives the router 90 s.
 
     # -- the disk
-    park_floor: int = 64 * 1024 * 1024  # a real state file is about 112 MiB.
-                                      # A smaller file means the slot changed
-                                      # hands.
     # Disk for the conversation copies, in bytes. A copy is about 115 MiB plus
     # 36.6 KiB a token: 0.2 to 5.4 GiB at ctx 150000. Size it to the disk RUN
     # is on. Too low displaces a copy still in use, which costs a full re-read.
@@ -152,7 +149,6 @@ MODEL_SETTINGS = {
     "park_min_new_tokens": ("park_min_new_tokens", int),
     "prefix_min_chars": ("prefix_min_chars", int),
     "system_min_chars": ("system_min_chars", int),
-    "park_floor_mib": ("park_floor", lambda mib: int(float(mib) * 1024 ** 2)),
 }
 
 

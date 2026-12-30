@@ -187,6 +187,11 @@ class EachModelHasItsOwnSettings(TableCase):
         self.assertIn("ctx", str(said.exception))
         self.assertIn("beta", str(said.exception))
 
+    def test_a_model_sets_no_floor_for_its_copies(self):
+        """The save says when it saved nothing. A file size does not."""
+        with self.assertRaises(SystemExit):
+            router.model_tuning(router.Tuning(), {"park_floor_mib": 96}, "beta")
+
 
 class Room:
     """A store under the temporary directory, removed when the case ends."""

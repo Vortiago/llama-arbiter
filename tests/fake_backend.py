@@ -29,7 +29,6 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "bin"))
 
-import router
 from router.testing import render, text_of
 
 JSON = "application/json"
@@ -222,23 +221,18 @@ class FakeBackend:
 
     def __init__(self, name="be", slots=1, n_ctx=150000, model="fake-model",
                  busy_ms=20, save_ms=0, restore_ms=0, save_bytes=None,
-                 queue_wait=20.0, gate_wait=30.0, store=None, park_floor=None):
+                 queue_wait=20.0, gate_wait=30.0, store=None):
         self.name = name
         self.n_ctx = n_ctx
         self.model = model
         self.busy_s = busy_ms / 1000.0
         self.save_s = save_ms / 1000.0
         self.restore_s = restore_ms / 1000.0
-        # A real state carries the recurrent state whatever the length, so the
-        # default is above the floor the router treats as a real cache. A test
-        # that wants the "nothing to park" path sets it below.
-        # The store it writes slot files into, and the size the router
-        # treats as a real cache. Handed in, because this double has no
-        # opinion about either.
+        # The store it writes slot files into. Handed in, because this
+        # double has no opinion about it.
         self.store = store
-        park_floor = router.Tuning().park_floor if park_floor is None else park_floor
-        self.save_bytes = (park_floor + 4096 if save_bytes is None
-                           else save_bytes)
+        # A real state carries the recurrent state whatever the length.
+        self.save_bytes = 64 * 1024 ** 2 if save_bytes is None else save_bytes
         self.queue_wait = queue_wait      # longest wait for a slot to free
         self.gate_wait = gate_wait        # longest wait for a held turn
         # A backend can refuse to save or restore a state. Set by a test that

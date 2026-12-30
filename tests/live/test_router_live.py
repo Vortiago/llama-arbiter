@@ -120,11 +120,6 @@ class LiveRouter(LiveCase):
         SANDBOX.store = router.Store(self.root)
         SANDBOX.store.slots.mkdir(parents=True, exist_ok=True)
         SANDBOX.tuning = replace(SANDBOX.tuning, poll=0.2, park_all_timeout=30.0)
-        # "A real state is at least this big". The figure in the router is for
-        # the production model's fixed recurrent state; the test model's
-        # states are smaller. An empty save is still under a kilobyte, so this
-        # tells a real copy from an empty one just as well.
-        SANDBOX.tuning = replace(SANDBOX.tuning, park_floor=32 * 1024)
         self.pools = []
         self.http = []
         self.helpers = []
@@ -253,7 +248,7 @@ class SavedOpeningsAreLoaded(LiveRouter):
         name = next(iter(self.pool_.openings.shelf.files.values()))
         kept = SANDBOX.store.slots / name
         self.assertTrue(kept.exists())
-        self.assertGreater(kept.stat().st_size, SANDBOX.tuning.park_floor)
+        self.assertGreater(kept.stat().st_size, 0)
 
     def test_a_second_session_starts_from_it_instead_of_reading_it(self):
         self.first_session()
@@ -329,7 +324,7 @@ class ParkedCachesComeBack(LiveRouter):
                         "the cache was never copied out")
         copy = SANDBOX.store.slots / self.pool_.pins["mine"]["parked"]
         self.assertTrue(copy.exists())
-        self.assertGreater(copy.stat().st_size, SANDBOX.tuning.park_floor)
+        self.assertGreater(copy.stat().st_size, 0)
 
     def test_the_next_turn_restores_it_on_the_backend_that_serves_it(self):
         first, home, away, box = self.displace()

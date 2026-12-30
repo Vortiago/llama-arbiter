@@ -162,7 +162,9 @@ class Copies:
             # stub. tests/live/test_llama_beliefs.py asserts the two agree.
             saved.written = (pool.store.size(saved.name)
                              or (answer.get("n_written") or 0))
-            saved.kept = saved.written >= pool.tuning.park_floor
+            # 0 tokens saved: the slot held nothing. A file size says
+            # nothing: a small model writes a small state.
+            saved.kept = answer.get("n_saved") != 0
             if not saved.kept:
                 saved.lost = True
                 print(f"[router] {short_key(conv)} was gone from {be['name']} "
