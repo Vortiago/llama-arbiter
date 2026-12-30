@@ -4,7 +4,8 @@
  * are bin/router/web/live.py's. Every function is pure.
  */
 
-/** @typedef {{ id: number, busy: boolean, phase: "idle" | "reading" | "generating",
+/** `turn` is the router's number for the turn in the slot, or null.
+ * @typedef {{ id: number, busy: boolean, phase: "idle" | "reading" | "generating", turn?: number | null,
  *              prompt: number, done: number, cached: number, decoded: number,
  *              whole: number | null, limit?: number | null,
  *              pp_rate: number | null, tg_rate: number | null }} Slot */
@@ -20,19 +21,23 @@
  *              hold_seconds: number, usual_swap: Record<string, number>, running: number,
  *              card_time: number, idle: number, next: string | null, closes_in: number | null,
  *              waiting: Record<string, number>, oldest_wait: Record<string, number> }} Card */
-/** @typedef {{ conv: string, since: number, waited: number, tokens: number, waiting_on: string,
+/** Each part of a turn names `turn`, the router's number for it. The number is
+ * unique while the router runs, and counts from 1 again after a restart.
+ * @typedef {{ conv: string, turn: number, since: number, waited: number, tokens: number, waiting_on: string,
  *              backend: string | null }} Waiter */
-/** @typedef {{ conv: string, stage: string, backend: string | null, slot: number | null }} FlowRow */
+/** @typedef {{ conv: string, turn: number | null, stage: string, kind?: string | null,
+ *              backend: string | null, slot: number | null }} FlowRow */
 /** @typedef {FlowRow & { at: number }} FlowEvent */
 /** `backends` names the model's backends.
  * @typedef {{ name: string, default: boolean, backends: string[], up: boolean }} ModelEntry */
 /** @typedef {{ backends: Backend[], models: ModelEntry[], card?: Card,
  *              flow?: { live: FlowRow[], log: FlowEvent[] }, waiting?: number,
  *              waiting_detail?: Waiter[] }} Now */
-/** @typedef {{ conv: string, at: number, started: string, took: number, waited: number,
+/** @typedef {{ conv: string, turn: number | null, at: number, started: string, took: number, waited: number,
  *              read: number | null, reused: number | null, gen_n?: number, tg?: number,
  *              backend: string, serving?: string, slot?: number, model?: string }} Request */
-/** @typedef {{ did: string, name: string, at: number, backend: string, slot: number, bytes: number }} FileMove */
+/** @typedef {{ did: string, name: string, turn: number | null, at: number, backend: string, slot: number,
+ *              bytes: number }} FileMove */
 /** @typedef {{ done: (number | null)[], cur: number | null }} Series */
 /** @typedef {{ load?: Record<string, Series> }} History */
 /** @typedef {{ path: string, total: number, free: number }} Mount */
@@ -69,6 +74,27 @@ export function modelsOf({ models, backends }) {
  * @param {Backend[]} backends @param {Record<string, Config>} [settings] @returns {number | null} */
 export function ctxOf(backends, settings = {}) {
   return Math.max(0, ...backends.map((be) => be.n_ctx || settings[be.name]?.n_ctx || 0)) || null;
+}
+
+/** What one busy slot does. `turn` is the router's number for the turn in it, or null.
+ * @typedef {{ backend: string, slot: number, turn: number | null, model: string | null, writing: boolean,
+ *              total: number, cached: number, read: number, left: number, written: number,
+ *              limit: number | null, rate: number | null, accept: number | null }} Work */
+
+/** The busy slots. A backend that stopped answering keeps the slots of its
+ * last answer, so only one that is up counts.
+ * @param {Now} now @returns {Work[]} */
+export function workOf({ backends }) {
+  return backends.filter((be) => be.up).flatMap((be) =>
+    (be.slots_detail ?? []).filter((slot) => slot.busy).map((slot) => {
+      const writing = slot.phase === "generating";
+      return { backend: be.name, slot: slot.id, turn: slot.turn ?? null, model: be.model, writing,
+        total: slot.whole ?? slot.cached + slot.done + slot.prompt,
+        cached: slot.cached, read: slot.done, left: slot.prompt,
+        written: slot.decoded, limit: slot.limit ?? null,
+        rate: writing ? slot.tg_rate : slot.pp_rate,
+        accept: be.stats?.accept || null };
+    }));
 }
 
 /** @typedef {{ key: string, conv: string, model: string | null, writing: boolean, total: number,

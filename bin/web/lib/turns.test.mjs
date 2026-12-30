@@ -1,0 +1,69 @@
+// @ts-check
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { turnsOf } from "./turns.js";
+import { feed } from "../testing/feed.mjs";
+
+const byId = (/** @type {any} */ said) => new Map(turnsOf(said).map((t) => [t.id, t]));
+
+test("the sample: one turn that ended, and one that reads, newest first", () => {
+  assert.deepEqual(turnsOf(feed()).map((t) => [t.id, t.conv, t.stage]), [[2, "y/2", "prefill"], [1, "x/1", "done"]]);
+});
+
+test("a turn that ended: its request, its wait, its slot and its copy", () => {
+  const t = byId(feed()).get(1);
+  assert.deepEqual([t?.request?.gen_n, t?.waited, t?.started, t?.since, t?.saved, t?.work],
+    [30, 2, "slot", 41, 5, null]);
+  assert.deepEqual(t?.places, [{ backend: "gpu_a", slot: 0 }]);
+  assert.deepEqual(t?.steps.map((s) => s.stage), ["queued", "prefill", "done"]);
+});
+
+test("a turn that reads: its slot's numbers, its wait, and the file that started it", () => {
+  const t = byId(feed()).get(2);
+  assert.deepEqual([t?.work?.read, t?.work?.left, t?.waited, t?.started, t?.since, t?.request, t?.saved],
+    [40, 60, 1, "recall", 61, null, null]);
+  assert.deepEqual(t?.places, [{ backend: "gpu_a", slot: 1 }]);
+});
+
+test("a turn joins only the parts that name it, whatever their time or name", () => {
+  const said = feed();
+  const [request] = said.turns.recent_requests, [, park] = said.turns.recent_files;
+  said.turns.recent_requests.unshift({ ...request, turn: 7, gen_n: 99 });
+  said.turns.recent_files.unshift({ ...park, turn: 7, bytes: 99 });
+  const t = byId(said).get(1);
+  assert.deepEqual([t?.request?.gen_n, t?.saved], [30, 5]);
+  assert.deepEqual([byId(said).get(7)?.request?.gen_n, byId(said).get(7)?.saved], [99, 99]);
+});
+
+test("a turn read in one slot and written in another is one turn in two places", () => {
+  const said = feed();
+  const live = { ...said.now.flow.live[0], stage: "generate", backend: "gpu_b", slot: 0 };
+  said.now.flow.live = [live];
+  said.now.flow.log.unshift({ ...said.now.flow.log[0], stage: "generate", backend: "gpu_b", slot: 0, at: 70 });
+  const t = byId(said).get(2);
+  assert.equal(t?.stage, "generate");
+  assert.deepEqual(t?.places, [{ backend: "gpu_a", slot: 1 }, { backend: "gpu_b", slot: 0 }]);
+});
+
+test("a turn that waits has no slot yet", () => {
+  const said = feed();
+  said.now.flow.live = [{ ...said.now.flow.live[0], stage: "queued", backend: null, slot: null }];
+  said.now.flow.log = said.now.flow.log.slice(1);
+  said.now.backends[0].slots_detail[1].turn = null;
+  const t = byId(said).get(2);
+  assert.deepEqual([t?.stage, t?.since, t?.waited, t?.work, t?.places], ["waiting", null, null, null, []]);
+});
+
+test("with no file put in its slot, a turn started from its own cache, else from nothing", () => {
+  const said = feed();
+  said.turns.recent_files = said.turns.recent_files.slice(1);
+  assert.equal(byId(said).get(2)?.started, "slot");
+  said.now.backends[0].slots_detail[1].cached = 0;
+  assert.equal(byId(said).get(2)?.started, "cold");
+});
+
+test("a busy slot that names no turn is no turn", () => {
+  const said = feed();
+  said.now.backends[0].slots_detail[0] = { ...said.now.backends[0].slots_detail[1], id: 0, turn: null };
+  assert.deepEqual(turnsOf(said).map((t) => t.id), [2, 1]);
+});
