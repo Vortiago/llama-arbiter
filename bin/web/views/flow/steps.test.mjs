@@ -6,6 +6,7 @@ import { stepsOf, wordOf } from "./steps.js";
 const shown = (over = {}) => /** @type {any} */ ({ phase: "read", waited: 2, started: "recall", cached: 1000, read: 40, toRead: 100, written: 0, limit: 50, rate: 126, saved: null, ...over });
 const move = (/** @type {string} */ did, k = 0.5) => /** @type {any} */ ({ did, k });
 const states = (/** @type {any} */ s) => stepsOf(s).map((x) => x.state).join(" ");
+const card = (/** @type {string} */ mode, /** @type {string} */ word) => ({ mode, word });
 
 test("one step is on, those before it are done", () => {
   assert.equal(states({ shown: shown(), move: null, swap: null, waiting: [] }), "done done now next next");
@@ -29,6 +30,11 @@ test("each step has its number, and a step to come has a dash", () => {
   assert.deepEqual([write.value, write.note, save.value], ["–", "", "–"]);
 });
 
+test("a write with no limit fills its step", () => {
+  const [, , , write] = stepsOf({ shown: shown({ phase: "write", read: 100, written: 5, limit: null }), move: null, swap: null, waiting: [] });
+  assert.deepEqual([write.state, write.share], ["now", 1]);
+});
+
 test("a rate is of the work the turn does now, and a finished turn keeps its write rate", () => {
   const notes = (/** @type {any} */ over) => stepsOf({ shown: shown(over), move: null, swap: null, waiting: [] }).slice(2, 4).map((s) => s.note);
   assert.deepEqual(notes({ phase: "write", rate: 27, written: 5 }), ["", "27.0 tok/s"]);
@@ -42,14 +48,14 @@ test("in a swap the turn waits, however long the oldest one has", () => {
 });
 
 test("a gate says what its own turn does, not what another one does", () => {
-  assert.equal(wordOf("Writing", shown(), null), "Reading");
-  assert.equal(wordOf("Writing", shown({ phase: "done" }), null), "Idle");
-  assert.equal(wordOf("Held", shown({ phase: "done" }), null), "Held");
-  assert.equal(wordOf("Swapping", null, null), "Swapping");
+  assert.equal(wordOf(card("write", "Writing"), shown(), null), "Reading");
+  assert.equal(wordOf(card("write", "Writing"), shown({ phase: "done" }), null), "Idle");
+  assert.equal(wordOf(card("hold", "Held"), shown({ phase: "done" }), null), "Held");
+  assert.equal(wordOf(card("swap", "Swapping"), null, null), "Swapping");
 });
 
 test("the word is the move while one plays", () => {
-  assert.equal(wordOf("Reading", shown(), move("recall")), "Recalling");
-  assert.equal(wordOf("Reading", shown(), move("recall opening")), "Recalling");
-  assert.equal(wordOf("Reading", shown({ phase: "done" }), move("park")), "Parking");
+  assert.equal(wordOf(card("read", "Reading"), shown(), move("recall")), "Recalling");
+  assert.equal(wordOf(card("read", "Reading"), shown(), move("recall opening")), "Recalling");
+  assert.equal(wordOf(card("read", "Reading"), shown({ phase: "done" }), move("park")), "Parking");
 });

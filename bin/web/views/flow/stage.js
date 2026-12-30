@@ -68,7 +68,7 @@ export function createStage(place, signal) {
     const rows = stepsOf({ shown, move, swap, waiting: waitingOf(/** @type {Said} */ (said).now, read.card) });
     const view = slotGate(card, scene, place.model, rows.findIndex((s) => s.state === "now"));
     el.dataset.mode = view.mode;
-    say(word, wordOf(read.state.word, shown, move));
+    say(word, wordOf(read.state, shown, move));
     reconcileList(steps, rows, (s) => s.name, buildStep, fillStep);
     gate.update(view);
     say(model, place.model);

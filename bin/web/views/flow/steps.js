@@ -2,34 +2,34 @@
 // The five steps of a turn, each with its number. No DOM.
 import { MOVES } from "../../lib/kinds.js";
 import { count, gib, rate, span } from "../../lib/units.js";
+import { PHASES, cardWorks, shareOf, workingOf } from "./phase.js";
 
 /** @typedef {import("./director.js").Scene} Scene */
 /** @typedef {{ name: string, value: string, note: string, share: number, state: "next" | "now" | "done" }} Step */
 
-const PHASES = { read: 2, write: 3, done: 4 };
-
-/** @type {Record<string, string>} */ const DOING = { read: "Reading", write: "Writing" };
-
 /** What this gate does. The card's own word is of all its turns.
- * @param {string} card @param {Scene["shown"]} shown @param {Scene["move"]} move */
+ * @param {{ mode: string, word: string }} card @param {Scene["shown"]} shown @param {Scene["move"]} move */
 export function wordOf(card, shown, move) {
   if (move) return MOVES[move.did].word;
-  if (shown && shown.phase in DOING) return DOING[shown.phase];
-  return Object.values(DOING).includes(card) ? "Idle" : card;
+  const own = workingOf(shown);
+  if (own) return PHASES[own].word;
+  return cardWorks(card.mode) ? "Idle" : card.word;
 }
 
 /** @param {{ shown: Scene["shown"], move: Scene["move"], swap: import("../../lib/card.js").Swap | null,
  *           waiting: { waited: number, why: string }[] }} scene @returns {Step[]} */
 export function stepsOf({ shown, move, swap, waiting }) {
   const oldest = swap && !shown ? [...waiting].sort((a, b) => b.waited - a.waited)[0] : undefined;
-  const at = move ? MOVES[move.did].step : shown ? PHASES[shown.phase] : oldest ? 0 : -1;
+  const at = move ? MOVES[move.did].step : shown ? PHASES[shown.phase].step : oldest ? 0 : -1;
+  // A share counts only while its step is on, so in its own phase. A write with no limit is full.
+  const share = shown ? shareOf(shown, 1) : 1;
   const perSecond = `${rate(shown?.rate)} tok/s`;
   /** @type {[string, () => string, string, number][]} name, value, note, how far */
   const all = [
     ["Wait", () => span(oldest ? oldest.waited : shown?.waited), oldest?.why ?? "", 1],
     ["Cache", () => count(shown?.cached), shown?.started ?? "", move?.k ?? 1],
-    ["Read", () => count(shown?.read), shown?.phase === "read" ? perSecond : "", shown?.toRead ? shown.read / shown.toRead : 1],
-    ["Write", () => count(shown?.written), shown?.rate && shown.phase !== "read" ? perSecond : "", shown?.limit ? shown.written / shown.limit : 1],
+    ["Read", () => count(shown?.read), shown?.phase === "read" ? perSecond : "", share],
+    ["Write", () => count(shown?.written), shown?.rate && shown.phase !== "read" ? perSecond : "", share],
     ["Park", () => gib(shown?.saved), "", move?.k ?? 1],
   ];
   return all.map(([name, value, note, share], i) => {

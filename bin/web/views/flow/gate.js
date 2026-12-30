@@ -1,5 +1,6 @@
 // @ts-check
 // What one slot's gate shows: the card's gate, seen from the turn in the slot. Pure.
+import { cardWorks, shareOf, workingOf } from "./phase.js";
 
 /** @typedef {import("../../components/gate/gate.js").GateView} GateView */
 /** @typedef {Pick<import("./director.js").Scene, "shown" | "move">} Scene */
@@ -12,16 +13,14 @@ const GLYPHS_A_STEP = 27.7;
  * @param {GateView["mode"]} card @param {Scene} scene @returns {GateView["mode"]} */
 function modeOf(card, { shown, move }) {
   if (move) return "move";
-  if (shown && shown.phase !== "done") return shown.phase;
-  return card === "read" || card === "write" ? "idle" : card;
+  return workingOf(shown) ?? (cardWorks(card) ? "idle" : card);
 }
 
-/** How far the step is that the turn is in. @param {Scene} scene @param {number} card */
+/** How far the step is that the turn is in. A write with no limit draws no arc.
+ * @param {Scene} scene @param {number} card */
 function arcOf({ shown, move }, card) {
   if (move) return move.k;
-  if (shown?.phase === "read") return shown.toRead ? shown.read / shown.toRead : 1;
-  if (shown?.phase === "write") return shown.limit ? shown.written / shown.limit : 0;
-  return card;
+  return shown && workingOf(shown) ? shareOf(shown, 0) : card;
 }
 
 /** @param {GateView} card the card's gate @param {Scene} scene @param {string} model the slot's
