@@ -155,7 +155,8 @@
 #   b0 :8084  "model": "beta",  "launch": "cpu-generate.sh MODEL=/srv/models/beta-Q8_0.gguf DRAFT_TYPE=none VISION=0 CTX=65536 CPUSET=0-15"
 #
 # Every row names its model, and DEFAULT_MODEL must be one of them. A
-# request whose `model` field names a model goes to that model's backends. Any other name goes to DEFAULT_MODEL. The router refuses a table
+# request whose `model` field names a model goes to that model's backends.
+# Any other name goes to the model on the card. The router refuses a table
 # where some rows name a model and others do not, and checks each model's
 # rows as a table of their own. The object form carries settings for each
 # model: effort_map, park_budget_gb, park_max_age_days, block_budget_gb,
@@ -260,16 +261,14 @@
 # sum. The router prints each budget and the sum at start.
 # export PARK_BUDGET_GB=256
 
-# Days a conversation copy stays after the conversation last ran. An older
-# copy is deleted, also when the budget has room. A conversation that comes
-# back later is read again. 0 turns this off. Default 7.
-# export PARK_MAX_AGE_DAYS=7
-
-# New tokens a conversation needs beyond its copy on disk before the copy is
-# written again. With fewer, the old copy stays, and the next turn reads the
-# rest. A prompt that went back is always written again. 0 always writes it
-# again. Default 0.
-# export PARK_MIN_NEW_TOKENS=0
+# A model's entry in the table sets the rest of what is kept
+# (README.md, "How it behaves"):
+#   park_max_age_days    days a copy stays after its conversation last ran.
+#                        0 turns this off. Default 7.
+#   park_min_tokens      a shorter prompt is read again, not copied.
+#                        Default 1024.
+#   park_min_new_tokens  new tokens beyond its copy before a copy is written
+#                        again. Default 0: always written again.
 
 # Disk the saved openings may take, in GB. Size it to the disk BLOCK_DIR is
 # on. One block is about 0.6 to 3.7 GB. The least recently used goes first,
@@ -301,13 +300,6 @@
 # only the operator can reach. Set the same value wherever the router and the
 # restart script run.
 # export ROUTER_CONTROL_KEY=<a shared secret>
-
-# The effort level the template gets for a level a client asks for, as
-# level=level pairs, comma separated. Set it for a template that refuses a
-# level the router writes: a level the map does not name is unchanged. Empty
-# by default. A value the router cannot read stops it at start. With two
-# models, it applies to each model that sets no effort_map of its own.
-# export EFFORT_MAP=medium=high
 
 # One json line per cache decision, in a dated file. CACHE_LOG=0 turns it
 # off. CACHE_LOG_DIR moves it off run/. tools/cache-report.py reads them.

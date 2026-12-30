@@ -91,7 +91,7 @@ class TheOpenaiEffortAgreesWithTheServer(unittest.TestCase):
 
 
 class AnEffortMapGivesTheTemplateALevelItKnows(unittest.TestCase):
-    """EFFORT_MAP turns a level the client asks for into the level the
+    """effort_map turns a level the client asks for into the level the
     template gets, for a template that refuses the level asked. The map's
     level is written as it stands, and the turn reports what was asked."""
 
@@ -163,24 +163,27 @@ class AnEffortMapGivesTheTemplateALevelItKnows(unittest.TestCase):
 
 
 class TheEffortMapSetting(unittest.TestCase):
-    """EFFORT_MAP is read once, at start. A value it cannot read stops the
-    router there, so a typo never leaves a template refusing every turn."""
+    """A model's effort_map in the table is read once, at start. A value it
+    cannot read stops the router there, so a typo never leaves a template
+    refusing every turn."""
+
+    def mapped(self, value):
+        return router.model_tuning(router.Tuning(), {"effort_map": value},
+                                   "alpha").effort_map
 
     def test_reads_pairs_comma_separated(self):
-        tuning = router.Tuning.from_env({"EFFORT_MAP": "medium=high, low=low"})
-        self.assertEqual(tuning.effort_map,
+        self.assertEqual(self.mapped("medium=high, low=low"),
                          (("medium", "high"), ("low", "low")))
 
     def test_unset_is_no_map(self):
         self.assertEqual(router.Tuning.from_env({}).effort_map, ())
-        self.assertEqual(router.Tuning.from_env(
-            {"EFFORT_MAP": " "}).effort_map, ())
+        self.assertEqual(self.mapped(" "), ())
 
     def test_a_bad_value_stops_the_router_naming_the_form_and_the_value(self):
         for value in ("medium", "medium=", "=high", "medium=high,",
                       "medium=high=xhigh", "medium=high,medium=low"):
             with self.assertRaises(SystemExit) as stopped:
-                router.Tuning.from_env({"EFFORT_MAP": value})
+                self.mapped(value)
             said = str(stopped.exception)
             self.assertIn("level=level", said, value)
             self.assertIn(repr(value), said, value)

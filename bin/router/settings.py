@@ -7,8 +7,8 @@ EFFORT_MAP_FORM = "level=level pairs, comma separated, as medium=high"
 
 
 def parse_effort_map(text):
-    """EFFORT_MAP as pairs: an effort level a client asks for, and the level
-    the template gets for it. Nothing set is no map.
+    """A model's effort_map as pairs: an effort level a client asks for, and
+    the level the template gets for it. Nothing set is no map.
 
     A value this cannot read stops the router at start. Skipped, the level
     it meant to map reaches a template that refuses it on every turn."""
@@ -18,7 +18,7 @@ def parse_effort_map(text):
     for item in text.split(","):
         asked, sign, given = (part.strip() for part in item.partition("="))
         if not (sign and asked and given) or "=" in given or asked in pairs:
-            raise SystemExit(f"[router] EFFORT_MAP expects {EFFORT_MAP_FORM}, "
+            raise SystemExit(f"[router] effort_map expects {EFFORT_MAP_FORM}, "
                              f"found {item.strip()!r} in {text!r}")
         pairs[asked] = given
     return tuple(pairs.items())
@@ -129,11 +129,7 @@ class Tuning:
         env = os.environ if env is None else env
         return cls(
             park_budget=int(float(env.get("PARK_BUDGET_GB") or 256) * 1024 ** 3),
-            park_max_age=float(env.get("PARK_MAX_AGE_DAYS") or 7) * 86400,
-            park_min_tokens=int(env.get("PARK_MIN_TOKENS") or 1024),
-            park_min_new_tokens=int(env.get("PARK_MIN_NEW_TOKENS") or 0),
             block_budget=int(float(env.get("BLOCK_BUDGET_GB") or 64) * 1024 ** 3),
-            effort_map=parse_effort_map(env.get("EFFORT_MAP")),
             cache_log=env.get("CACHE_LOG", "1") == "1")
 
 
