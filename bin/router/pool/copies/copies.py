@@ -182,7 +182,7 @@ class Copies:
         # the save ran: a later turn owns the record now.
         saved.unnamed = not record or not record.copy or record.copy.name != saved.name
         if record and saved.lost and record.hold.turns == saved.hold.turns:
-            record.lost_slot()                       # it holds someone else
+            self.pool.conversations.lost_slot(conv)  # it holds someone else
 
     def recall(self, conv, be, remove=None):
         """Put a parked cache back on the backend about to serve it. Returns
@@ -231,7 +231,7 @@ class Copies:
             record = self.pool.conversations.get(conv)
             if not record or not record.copy or record.copy.name != name:
                 return            # parked again since
-            record.copy_dropped()
+            self.pool.conversations.copy_dropped(conv)
         remove(name)
         self.kept.save_pins()
         print(f"[router] {short_key(conv)} forgot its copy: the backend "
@@ -254,9 +254,9 @@ class Copies:
             was = record.copy.hold.opening
             if was is None or was == cuts[0][1]:
                 return False        # unchanged, or from before this was kept
-            name = record.copy_dropped()
             # Whatever is in the slot begins with the same dead opening.
             record.lost_slot()
+            name = pool.conversations.copy_dropped(conv)
         print(f"[router] {short_key(conv)} starts differently now, so its "
               f"copy is no use: reading from the opening instead", flush=True)
         remove(name)

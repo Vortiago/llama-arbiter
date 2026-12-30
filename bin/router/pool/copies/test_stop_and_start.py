@@ -107,7 +107,7 @@ class ShutDownCleanly(unittest.TestCase):
         self.assertEqual(removed, ["stale.park"],
                          "three copies of a third of the budget each, plus "
                          "one byte, do not fit")
-        self.assertIsNone(fresh.conversations["stale"].copy)
+        self.assertNotIn("stale", fresh.conversations)
         self.assertEqual(fresh.conversations["newest"].copy.name, "newest.park")
 
     def test_the_map_stops_vouching_for_what_the_trim_deleted(self):

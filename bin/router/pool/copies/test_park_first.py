@@ -61,7 +61,7 @@ class ParkIsReal(SlotDirCase):
 
     def test_refuses_a_copy_from_an_empty_slot(self):
         self.assertFalse(self.park(120_000_000, saved=0))
-        self.assertIsNone(self.pool.conversations["b"].copy)
+        self.assertNotIn("b", self.pool.conversations)
 
 
 class ParkBeforeAdmitting(SlotDirCase):
@@ -124,7 +124,7 @@ class ParkBeforeAdmitting(SlotDirCase):
         post = linked(self.pool, self.saver(saved=0))
         self.pool.copies.parks.ensure_parked(self.cpu, "new")
         self.assertEqual(len(post.calls), 1)
-        self.assertIsNone(self.pool.conversations["old"].slot)
+        self.assertNotIn("old", self.pool.conversations)
 
     def test_a_turn_keeps_the_copy_it_has_moved_past(self):
         """Behind is still a prefix, and a prefix is what a read starts from.

@@ -94,6 +94,7 @@ class Waiting:
         with pool.cv:
             if self.turns.get(conv) == ticket:
                 del self.turns[conv]
+                pool.conversations.settle(conv)
                 pool.cv.notify_all()
 
     def _reason(self, ticket, w):

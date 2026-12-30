@@ -86,3 +86,4 @@ def let_go(pool, reservation):
     record = pool.conversations.get(reservation.conv)
     if record:
         record.park_ended()
+        pool.conversations.settle(reservation.conv)

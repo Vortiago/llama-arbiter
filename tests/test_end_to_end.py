@@ -366,8 +366,8 @@ class ParkBeforeTheNewcomer(EndToEnd):
         self.cpu.erase(0)
         self.turn(url, "newcomer")
 
-        self.assertIsNone(pool.conversations["resident"].copy)
-        self.assertIsNone(pool.conversations["resident"].slot)
+        self.assertNotIn("resident", pool.conversations,
+                         "no slot and no copy holds it, so nothing is kept")
         self.assertFalse((SANDBOX.store.slots / "resident.park").exists())
 
 
@@ -388,7 +388,7 @@ class TheFloorOnShortPrompts(EndToEnd):
 
         paths = [row["path"] + row["query"] for row in self.cpu.requests]
         self.assertNotIn("/slots/0?action=save", paths)
-        self.assertIsNone(pool.conversations["brief"].copy)
+        self.assertNotIn("brief", pool.conversations)
         self.assertFalse((SANDBOX.store.slots / "brief.park").exists())
 
     def test_a_long_prompt_is_copied_as_before(self):

@@ -114,7 +114,7 @@ class AfterTheDelete(SpentNames):
         self.pool.copies.kept.save_pins()
         self.pool = self.fresh()
         self.pool.adopt()
-        self.assertIsNone(self.pool.conversations["a"].copy)
+        self.assertNotIn("a", self.pool.conversations)
         self.save("a")
         self.assertEqual(self.pool.conversations["a"].copy.name, "a.park")
 

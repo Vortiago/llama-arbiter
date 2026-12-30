@@ -107,9 +107,8 @@ class ACopyIsNoUseWhenTheOpeningChanges(unittest.TestCase):
     def test_the_copy_goes_when_the_opening_changed(self):
         self.park("tools-v1")
         self.assertTrue(self.drop("tools-v2"))
-        self.assertIsNone(self.pool.conversations["a"].copy)
-        self.assertIsNone(self.pool.conversations["a"].slot,
-                          "the slot begins with the same dead opening")
+        self.assertNotIn("a", self.pool.conversations,
+                         "the slot begins with the same dead opening")
         self.assertEqual(self.removed, ["a.park"])
 
     def test_the_copy_stays_when_the_opening_is_the_same(self):

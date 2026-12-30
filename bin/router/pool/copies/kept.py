@@ -84,7 +84,7 @@ class Kept:
         spent = []
         for name in held:
             if name in doomed:
-                spent.append(self.pool.conversations[name].copy_dropped())
+                spent.append(self.pool.conversations.copy_dropped(name))
         self.spending.update(spent)
         return spent
 

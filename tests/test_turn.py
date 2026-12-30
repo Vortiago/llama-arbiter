@@ -867,14 +867,15 @@ class TheEffortFieldSetsTheTemplate(unittest.TestCase):
         set after, both turns name the same cuts and the same opening, for
         prompts that differ from their first line."""
         pool = one_backend()
+        held = {}
         for conv, level in (("c1", "low"), ("c2", "medium")):
             body = json.loads(with_system("r" * 3000))
             body["output_config"] = {"effort": level}
             pool.turn(router.Ask("/v1/messages", json.dumps(body).encode(),
                                  conv), FakeClient())
-        low, medium = pool.conversations["c1"], pool.conversations["c2"]
-        self.assertNotEqual(low.hold.opening, medium.hold.opening)
-        self.assertFalse(low.hold.cuts & medium.hold.cuts)
+            held[level] = pool.conversations[conv].hold
+        self.assertNotEqual(held["low"].opening, held["medium"].opening)
+        self.assertFalse(held["low"].cuts & held["medium"].cuts)
 
 
 class AClientsOwnThinkingBudgetGoesThrough(unittest.TestCase):

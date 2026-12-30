@@ -69,7 +69,7 @@ class Accounts(unittest.TestCase):
         self.pool.conversations.add("done", conversation("gen"))
         self.pool.slots.forget_slots("gen")
         self.assertEqual(self.pool.conversations["turn"].slot, "gen")
-        self.assertIsNone(self.pool.conversations["done"].slot)
+        self.assertNotIn("done", self.pool.conversations)
 
     def test_a_forgotten_conversation_holds_no_slot(self):
         self.read()

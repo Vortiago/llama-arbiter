@@ -33,8 +33,7 @@ class Tuning:
     another set builds another Tuning; nothing reads these from the module.
     """
 
-    # -- pins and slots
-    max_pins: int = 512               # conversations to remember
+    # -- the backends
     poll: float = 2.0                 # seconds between backend checks
     rate_window: float = 10.0         # seconds a per-slot rate is measured over
 

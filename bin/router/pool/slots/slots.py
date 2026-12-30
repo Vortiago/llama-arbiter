@@ -46,10 +46,10 @@ class Slots:
         conversation mid-turn is left alone, because its own thread owns
         that slot, and so is one a save is reading."""
         pool = self.pool
-        for conv, record in pool.conversations.items():
+        for conv, record in list(pool.conversations.items()):
             if (record.slot == name and not pool.ledger.in_flight(conv)
                     and not record.parking):
-                record.lost_slot()
+                pool.conversations.lost_slot(conv)
         pool.holds.forget(name)
 
     def take_slot(self, be, conv):
@@ -58,10 +58,11 @@ class Slots:
         a copy. A record left naming the slot was saved again before every
         later turn on the backend, with this conversation's cache under the
         other's name."""
+        conversations = self.pool.conversations
         with self.pool.cv:
-            for name, record in self.pool.conversations.items():
+            for name, record in list(conversations.items()):
                 if name != conv and record.slot == be["name"]:
-                    record.lost_slot()
+                    conversations.lost_slot(name)
 
     def holds_slot(self, conv):
         """True when the router knows a slot holds this conversation."""

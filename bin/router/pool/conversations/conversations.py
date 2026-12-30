@@ -9,7 +9,9 @@ class Conversations:
     """The record of each conversation, the one used longest ago first.
 
     A turn makes a record when it takes a slot. After a restart Kept.adopt
-    makes one for each copy the last run left. There is no lock here: see
+    makes one for each copy the last run left. A record lives while a slot
+    or a copy holds the conversation's cache, or while a turn or a save
+    still uses it: `settle` drops it after that. There is no lock here: see
     Pool."""
 
     def __init__(self, pool):
@@ -54,28 +56,33 @@ class Conversations:
         record = self._records.get(key) or self.add(key, Conversation())
         record.took_slot(backend, tokens, turn, now=time.time())
         self._records.move_to_end(key)
-        self._evict()
         return record
+
+    def lost_slot(self, key):
+        """No slot holds this conversation's cache now."""
+        record = self._records.get(key)
+        if record:
+            record.lost_slot()
+            self.settle(key)
+
+    def copy_dropped(self, key):
+        """This conversation's copy is no longer kept. Returns its file
+        name, for the caller to delete."""
+        record = self._records.get(key)
+        name = record.copy_dropped() if record else None
+        self.settle(key)
+        return name
+
+    def settle(self, key):
+        """Drop the record if nothing holds its cache and nothing uses it."""
+        record = self._records.get(key)
+        pool = self.pool
+        if (record and record.slot is None and record.copy is None
+                and not record.parking and not pool.ledger.in_flight(key)
+                and key not in pool.waiting.turns):
+            del self._records[key]
 
     def forget(self, key):
         """Drop the record of a conversation the router keeps nothing of.
         Returns it, or None."""
         return self._records.pop(key, None)
-
-    def _evict(self):
-        """Keep max_pins records, least recently used first to go. Never a
-        record a save is reading or a turn is still on: evicting one drops its
-        copy from the map and its claim from the ledger, and its slot can
-        be handed out mid-read. Nor a record whose conversation holds its
-        turn: a turn waiting for a slot keeps its claim on the record."""
-        pool = self.pool
-        while len(self._records) > pool.tuning.max_pins:
-            victim = next((key for key, record in self._records.items()
-                           if not record.parking
-                           and not pool.ledger.in_flight(key)
-                           and key not in pool.waiting.turns), None)
-            if victim is None:
-                break
-            dropped = self._records.pop(victim)
-            if dropped.copy:
-                pool.store.drop(dropped.copy.name)   # its copy is orphaned
