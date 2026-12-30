@@ -1,12 +1,12 @@
-"""Which copies are kept: what park_budget has room for, and the list the next
-run reads."""
+"""Which copies are kept: what park_budget has room for, what park_max_age has
+not run out for, and the list the next run reads."""
 
 import threading
-from ...identity import last_used, short_key
+from ...identity import aged_out, last_used, short_key
 
 
 class Kept:
-    """The copies on disk, against park_budget.
+    """The copies on disk, against park_budget and park_max_age.
 
     A save asks for trim and save_pins. At startup Pool.adopt calls
     read_last_run and adopt. The dashboard reads report.
@@ -31,10 +31,10 @@ class Kept:
         return held
 
     def _doomed(self, held, keep=None):
-        """Which of `held` a park_budget sweep drops, in _sweep_order order.
-        The rule both halves of the sweep read: a copy past the budget goes,
-        except `keep` (the copy just written, which _sweep_order front-loads),
-        any record with `parking` set, which is the copy being written now
+        """Which of `held` a sweep drops, in _sweep_order order. The rule
+        both halves of the sweep read: a copy past the budget goes, and one
+        whose conversation has not run for park_max_age, except `keep` (the
+        copy just written, which _sweep_order front-loads), any record with `parking` set, which is the copy being written now
         and must not have its file pulled out from under it, and the copy of
         a conversation whose turn is open: a turn waiting for a generator is
         only in its copy. Held under the lock."""
@@ -43,14 +43,17 @@ class Kept:
         for name in held:
             record = pool.pins[name]
             total += record.get("bytes") or 0
-            if (total > pool.tuning.park_budget and name != keep
+            spent = (total > pool.tuning.park_budget
+                     or aged_out(record, pool.tuning))
+            if (spent and name != keep
                     and not record.get("parking") and name not in pool.waiting.turns):
                 doomed.add(name)
         return doomed
 
     def trim(self, keep=None):
-        """Drop copies until they fit park_budget, least recently used first.
-        Returns the file names to delete. Held under the lock.
+        """Drop the copies past park_max_age, then the least recently used
+        until the rest fit park_budget. Returns the file names to delete.
+        Held under the lock.
 
         `keep` names one copy that stays whatever its age: the one just
         written. Dropping that only has it written again, which is how cpu1_0
@@ -82,7 +85,7 @@ class Kept:
         # caches in one slot. `parked_at` is the park_budget sweep order.
         # `doomed` is the router's own mark for the next sweep. It reads
         # the same rule trim applies, through `_doomed`: the copies
-        # past park_budget in _sweep_order, minus one being written now
+        # past park_budget or park_max_age, minus one being written now
         # (`parking`) and minus `keep` when a sweep is in flight.
         doomed = self._doomed(self._sweep_order())
         return [{"name": p["parked"], "kind": "copy", "conv": short_key(conv),
@@ -100,8 +103,8 @@ class Kept:
                 if isinstance(row, dict) and row.get("file") and row.get("conv")}
 
     def adopt(self, rows):
-        """Pin the copies the last run left, then drop what park_budget has
-        no room for. `rows` is each file and its row from read_last_run.
+        """Pin the copies the last run left, then drop what trim drops.
+        `rows` is each file and its row from read_last_run.
         Returns the file names to delete. Held under the lock."""
         pool = self.pool
         for name, row in rows.items():
@@ -111,8 +114,9 @@ class Kept:
                 "slot": None, "tokens": row.get("tokens", 0),
                 # When it last ran, not now: the sweep drops what has
                 # gone longest without a turn, and `now` for every copy
-                # hides exactly that.
-                "last": row.get("last") or pool.store.mtime(name),
+                # hides exactly that. None when the row does not say: the
+                # file's time is no turn, and park_max_age counts turns.
+                "last": row.get("last"),
                 "parking": False,
                 "turns": row.get("turns", 1), "parked": name,
                 "bytes": row.get("bytes", 0),

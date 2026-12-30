@@ -1,6 +1,6 @@
 """What names a conversation, and what its files are called."""
 
-import hashlib, re, uuid
+import hashlib, re, time, uuid
 from .protocol.body import text_of
 
 def conversation_id(fields):
@@ -67,8 +67,19 @@ def last_used(record):
     kept 19 of them but only 7 of the 16 conversations in use that week,
     because the big copies of finished work outranked the small ones
     somebody was still typing into. Ranking by when each was last used kept
-    18, and all 16."""
-    return record.get("last") or 0
+    18, and all 16.
+
+    A record that does not say is ranked by when its copy was written."""
+    return record.get("last") or record.get("parked_at") or 0
+
+
+def aged_out(record, tuning):
+    """Whether this conversation has not run for park_max_age. A record that
+    does not say when it last ran is not old, and neither is one from a clock
+    that was ahead. The time of its file says nothing: see last_used."""
+    if tuning.park_max_age <= 0 or not record.get("last"):
+        return False
+    return time.time() - record["last"] > tuning.park_max_age
 
 
 def worth_keeping(record, tuning):
@@ -77,7 +88,12 @@ def worth_keeping(record, tuning):
     Only about storing one. A copy written to carry a turn to another
     instance is transport, and travels whatever it holds; so is the one that
     salvages a read the client gave up on, where the alternative is reading
-    an hour of prompt again from nothing."""
+    an hour of prompt again from nothing.
+
+    One past park_max_age earns none. Its cache can still be in a slot, and
+    copied from there it would only be deleted and copied again."""
+    if aged_out(record, tuning):
+        return False
     if not tuning.park_min_tokens:
         return True
     return (record.get("tokens") or 0) - tuning.reply_tokens >= tuning.park_min_tokens

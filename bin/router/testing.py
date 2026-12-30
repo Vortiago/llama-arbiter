@@ -22,7 +22,9 @@ class SANDBOX:
     """
 
     store = router.Store(tempfile.mkdtemp(prefix="router-run-"))
-    tuning = router.Tuning()
+    # No age limit: a case writes `last` as 1.0 or 2.0, which is 1970.
+    # copies/test_max_age.py sets one.
+    tuning = router.Tuning(park_max_age=0)
     events = router.EventLog(on=False)
 
 # Nothing else deletes this. The path is read now rather than at exit, because

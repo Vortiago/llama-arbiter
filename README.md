@@ -498,6 +498,9 @@ lists what those tests found.
   have asked for them, over its size. A question asked once and never returned
   to goes before a conversation in daily use, however recently it was written.
   The copy just written is never the one dropped.
+- A copy is deleted when its conversation has not run for `PARK_MAX_AGE_DAYS`,
+  7 by default. The copy just written, a copy being written and the copy of an
+  open turn stay. 0 turns this off.
 - Requests that wait for a slot get it oldest first. Two rules come before
   that. A conversation whose cache is still in the slot goes first, because
   that saves a copy out and a load. An older request that cannot use the slot
