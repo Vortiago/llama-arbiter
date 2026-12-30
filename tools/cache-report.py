@@ -13,6 +13,9 @@ running it twice with different --since-hours.
 import argparse, json, os, pathlib, statistics, sys, time
 from collections import Counter, defaultdict
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "bin"))
+from router.kinds import start_of
+
 ap = argparse.ArgumentParser()
 ap.add_argument("--dir", default=os.environ.get("CACHE_LOG_DIR") or os.environ.get("RUN")
                 or str(pathlib.Path(__file__).resolve().parent.parent / "run"))
@@ -58,7 +61,7 @@ print(f"{len(rows)} events, {time.strftime('%Y-%m-%d %H:%M', time.localtime(min(
 requests = [r for r in rows if r["event"] == "request"]
 if requests:
     part("turns")
-    started = Counter(r.get("started") for r in requests)
+    started = Counter(start_of(r.get("started")) for r in requests)
     print("started from:  " + "  ".join(f"{k}={v}" for k, v in started.most_common()))
     print("clients:       " + "  ".join(f"{k or '?'}={v}" for k, v in
                                         Counter(r.get("client") for r in requests).most_common()))
