@@ -148,7 +148,7 @@ What a park leaves on disk. Short form: **copy**.
 _Avoid_: conversation cache, live cache, state file, snapshot
 
 **Recall**:
-To put a parked copy back into a slot.
+To put a parked copy or an opening back into a slot.
 _Avoid_: load, restore, rehydrate
 
 **Opening**:
