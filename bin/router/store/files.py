@@ -108,7 +108,7 @@ class Store:
 
     def drop(self, name):
         """Delete a slot file, and whatever it points at. Never raises: it
-        runs before the turn ticket goes back, and claim_turn has no
+        runs before the turn releases its claim, and a claim has no
         deadline, so a throw here would hold the conversation for the life
         of the process."""
         path = self.slots / name

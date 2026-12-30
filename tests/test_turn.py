@@ -227,14 +227,14 @@ class ATurnNeedsABackendThatReads(unittest.TestCase):
 
 
 class ATurnThatLosesItsClientTakesNoSlot(unittest.TestCase):
-    """claim_turn has no deadline: it waits for the turn ahead of it. A
+    """A claim has no deadline: it waits for the turn ahead of it. A
     client that goes while it waits must leave the pool as it found it, or a
     slot stays busy on a reply nobody is there to read."""
 
     def test_a_client_that_goes_while_it_queues_takes_no_slot(self):
         pool = one_backend()
         ahead = pool.waiting.begin("conv", 10)
-        pool.waiting.claim_turn("conv", ahead)          # the turn ahead holds it
+        ahead.claim()          # the turn ahead holds it
         pool.waiting.end(ahead)
 
         client = FakeClient(alive=False)
@@ -249,7 +249,7 @@ class ATurnThatLosesItsClientTakesNoSlot(unittest.TestCase):
         serve: the second sends the reader looking for a fault."""
         pool = one_backend()
         ahead = pool.waiting.begin("conv", 10)
-        pool.waiting.claim_turn("conv", ahead)
+        ahead.claim()
         pool.waiting.end(ahead)
 
         client = FakeClient(alive=False)
@@ -260,11 +260,11 @@ class ATurnThatLosesItsClientTakesNoSlot(unittest.TestCase):
                          [(503, "the client left while waiting for a backend")])
 
     def test_the_turn_ahead_keeps_the_conversation(self):
-        """finish_turn matches on the ticket, so a turn that gave up waiting
-        must not end the turn that is running."""
+        """A turn that gave up waiting never held the conversation, so its
+        release must not end the turn that is running."""
         pool = one_backend()
         ahead = pool.waiting.begin("conv", 10)
-        pool.waiting.claim_turn("conv", ahead)
+        ahead.claim()
         pool.waiting.end(ahead)
 
         pool.turn(router.Ask("/v1/chat/completions", prompt(10), "conv"),
@@ -274,7 +274,7 @@ class ATurnThatLosesItsClientTakesNoSlot(unittest.TestCase):
 
 
 class ATurnRunsToTheEndAndPutsEverythingBack(unittest.TestCase):
-    """Every way out of a turn runs the same ending. claim_turn has no
+    """Every way out of a turn runs the same ending. A claim has no
     deadline, so a claim left behind stops the conversation for good, and a
     slot never released is one the pool stops offering."""
 
@@ -893,9 +893,9 @@ class AClientsOwnThinkingBudgetGoesThrough(unittest.TestCase):
 
 
 class AClaimIsNeverLeftBehind(unittest.TestCase):
-    """claim_turn has no deadline, so a claim a turn does not give back stops
-    that conversation for good. Every way out of a turn has to reach
-    finish_turn, including a way out nobody planned."""
+    """A claim has no deadline, so a claim a turn does not give back stops
+    that conversation for good. Every way out of a turn has to release it,
+    including a way out nobody planned."""
 
     def test_a_failure_while_taking_a_backend_gives_the_claim_back(self):
         pool = one_backend()
@@ -928,8 +928,61 @@ class AClaimIsNeverLeftBehind(unittest.TestCase):
                                  prompt(10, stream=True), "c1"), client)
 
         self.assertIn("settle", client.did, "the keep-alive was left running")
-        self.assertNotIn("c1", pool.dashboard.flow.live,
+        self.assertEqual(pool.dashboard.flow.live, {},
                          "the board still shows a turn that is gone")
+
+
+class EveryWayOutReleasesTheClaimOnce(unittest.TestCase):
+    """The turn's record holds its claim on the conversation. One release at
+    the end gives it back, on every way out of the turn."""
+
+    def run_turn(self, pool, client):
+        from router.pool.turn.turn import Turn
+        released = []
+        real = Turn.release
+
+        def counted(turn):
+            released.append(turn.number)
+            real(turn)
+
+        with mock.patch.object(Turn, "release", counted):
+            try:
+                pool.turn(router.Ask("/v1/chat/completions", prompt(10), "c1"),
+                          client)
+            except RuntimeError:
+                pass
+        self.assertEqual(len(released), 1, "the claim was not released once")
+        self.assertNotIn("c1", pool.waiting.turns)
+        self.assertEqual(pool.dashboard.flow.live, {})
+
+    def test_a_turn_that_answers(self):
+        self.run_turn(one_backend(), FakeClient())
+
+    def test_a_turn_whose_client_goes_mid_read(self):
+        client = FakeClient()
+        client.fails = router.Gone("the client left")
+        self.run_turn(one_backend(), client)
+
+    def test_a_turn_whose_backend_fails(self):
+        client = FakeClient()
+        client.fails = OSError("backend went away")
+        self.run_turn(one_backend(), client)
+
+    def test_a_turn_no_backend_serves(self):
+        pool = one_backend()
+        pool.readers.acquire = lambda *a, **kw: None
+        client = FakeClient()
+        self.run_turn(pool, client)
+        self.assertEqual([code for code, _ in client.failed], [503])
+
+    def test_a_turn_whose_wait_fails(self):
+        pool = one_backend()
+
+        def boom(*a, **kw):
+            raise RuntimeError("the pool fell over")
+
+        pool.readers.acquire = boom
+        self.run_turn(pool, FakeClient())
 
 
 class ARequestEventCarriesTheNumbers(unittest.TestCase):
@@ -1127,7 +1180,7 @@ class TheWaitReasonIsSnapshotted(unittest.TestCase):
                          events=self.log)
         pool.backends[0].update(up=True, n_ctx=150000)
         ahead = pool.waiting.begin("c1", 10)
-        pool.waiting.claim_turn("c1", ahead)             # the turn ahead holds it
+        ahead.claim()             # the turn ahead holds it
         pool.waiting.end(ahead)
         client = FakeClient()
 
@@ -1137,10 +1190,10 @@ class TheWaitReasonIsSnapshotted(unittest.TestCase):
             daemon=True)
         turn.start()
         self.addCleanup(turn.join, 10)
-        # claim_turn asks alive() once per pass of its wait.
+        # A claim asks alive() once per pass of its wait.
         self.assertTrue(client.asked.wait(10), "the turn never queued")
 
-        pool.waiting.finish_turn("c1", ahead)            # the turn ahead ends
+        ahead.release()            # the turn ahead ends
         turn.join(10)
 
         self.assertEqual(client.relayed, ["cpu"])

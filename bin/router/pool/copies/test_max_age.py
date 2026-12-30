@@ -73,9 +73,10 @@ class TheRule(AWeekOfAge):
 
     def test_the_copy_of_an_open_turn_stays(self):
         self.hold("old", 8)
-        self.pool.waiting.claim_turn("old", 1)
+        turn = self.pool.waiting.begin("old", 10)
+        turn.claim()
         self.assertEqual((self.marks(), self.kept.trim()), (set(), []))
-        self.pool.waiting.finish_turn("old", 1)
+        turn.release()
         self.assertEqual(self.kept.trim(), ["old.park"])
 
     def test_a_time_that_says_nothing_deletes_nothing(self):

@@ -39,7 +39,7 @@ class TheOldestRequestGoesFirst(unittest.TestCase):
         def run():
             try:
                 got.append(where(self.pool.readers.acquire(
-                    conv, tokens, alive, ticket=ticket)))
+                    conv, tokens, alive, ticket=ticket.number)))
             finally:
                 self.pool.waiting.end(ticket)
 
@@ -58,7 +58,7 @@ class TheOldestRequestGoesFirst(unittest.TestCase):
         ticket = self.pool.waiting.begin(conv, tokens)
         try:
             return where(self.pool.readers.acquire(conv, tokens, lambda: False,
-                                                   ticket=ticket))
+                                                   ticket=ticket.number))
         finally:
             self.pool.waiting.end(ticket)
 

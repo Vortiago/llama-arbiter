@@ -69,21 +69,21 @@ class Sample(unittest.TestCase):
         pool.waiting.end(ended)
         pool.waiting.end(reads)
         note = pool.dashboard
-        note.note_stage("x/1", "queued", turn=ended)
-        note.note_stage("x/1", "prefill", "gpu_a", 0, turn=ended)
+        note.note_stage("x/1", "queued", turn=ended.number)
+        note.note_stage("x/1", "prefill", "gpu_a", 0, turn=ended.number)
         asked = sample["turns"]["recent_requests"][0]
         own = ("conv", "turn", "backend", "path", "took", "waited", "started", "tokens",
                "read", "reused", "at", "model", "images", "image_tokens")
         note.note_request("x/1", be, asked["path"], asked["took"], asked["waited"],
-                          asked["started"], asked["tokens"], turn=ended,
+                          asked["started"], asked["tokens"], turn=ended.number,
                           read_prompt_n=asked["read"], read_cache_n=asked["reused"],
                           **{k: v for k, v in asked.items() if k not in own})
-        note.note_stage("x/1", "done", turn=ended)
-        note.note_file("park", "x/1", be, 0, 5, ended)
-        note.note_stage("y/2", "queued", turn=reads)
-        note.note_stage("y/2", "prefill", "gpu_a", 1, turn=reads)
-        note.note_file("recall", "y/2", be, 1, 5, reads)
-        note.note_start("y/2", "recall")
+        note.note_stage("x/1", "done", turn=ended.number)
+        note.note_file("park", "x/1", be, 0, 5, ended.number)
+        note.note_stage("y/2", "queued", turn=reads.number)
+        note.note_stage("y/2", "prefill", "gpu_a", 1, turn=reads.number)
+        note.note_file("recall", "y/2", be, 1, 5, reads.number)
+        note.note_start("y/2", "recall", reads.number)
         return parts_of(models.status())
 
     def test_the_sample_has_the_shape_the_router_sends(self):

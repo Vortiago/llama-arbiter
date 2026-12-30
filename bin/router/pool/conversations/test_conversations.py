@@ -129,13 +129,14 @@ class ARecordLivesWhileItHoldsSomething(unittest.TestCase):
 
     def turn(self, conv, lands=True):
         """One turn, through the calls the request path makes."""
-        self.pool.waiting.claim_turn(conv, 1)
+        turn = self.pool.waiting.begin(conv, 10)
+        turn.claim()
         lease = self.pool.slots.take(self.cpu, conv, tokens=10)
         if lands:
             self.pool.slots.take_slot(self.cpu, conv)
             self.pool.slots.note_slot(conv, self.cpu)
         lease.release()
-        self.pool.waiting.finish_turn(conv, 1)
+        turn.release()
 
     def test_a_turn_whose_cache_is_in_the_slot_leaves_a_record(self):
         self.turn("a")
@@ -183,11 +184,12 @@ class ARecordLivesWhileItHoldsSomething(unittest.TestCase):
 
     def test_a_waiting_turn_keeps_its_record_until_it_ends(self):
         self.pool.conversations.add("a", conversation("cpu"))
-        self.pool.waiting.claim_turn("a", 1)
+        turn = self.pool.waiting.begin("a", 10)
+        turn.claim()
         with self.pool.cv:
             self.pool.slots.forget_slots("cpu")
         self.assertIn("a", self.pool.conversations)
-        self.pool.waiting.finish_turn("a", 1)
+        turn.release()
         self.assertNotIn("a", self.pool.conversations)
 
     def test_no_count_of_records_drops_one_that_holds_a_copy(self):

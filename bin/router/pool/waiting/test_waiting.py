@@ -33,12 +33,13 @@ class WhoIsWaiting(unittest.TestCase):
         first = self.pool.waiting.begin("abc", 500)
         second = other.waiting.begin("abc", 500)
         third = self.pool.waiting.begin("abc", 500)
-        self.assertLess(first, second)
-        self.assertLess(second, third)
+        self.assertLess(first.number, second.number)
+        self.assertLess(second.number, third.number)
 
     def test_a_waiter_names_its_turn(self):
         ticket = self.pool.waiting.begin("abcdefghij", 500)
-        self.assertEqual(self.pool.status()["waiting_detail"][0]["turn"], ticket)
+        self.assertEqual(self.pool.status()["waiting_detail"][0]["turn"],
+                         ticket.number)
 
     def test_a_new_conversation_wants_a_reader(self):
         self.pool.waiting.begin("abcdefghij", 500)
@@ -76,38 +77,38 @@ class OneTurnAtATime(unittest.TestCase):
     def claim(self, conv, alive=None):
         """Claim in a thread, and say when it got in. Returns (thread, got)."""
         got = threading.Event()
-        ticket = self.pool.waiting.begin(conv, 500)
+        turn = self.pool.waiting.begin(conv, 500)
 
         def run():
-            if self.pool.waiting.claim_turn(conv, ticket, alive):
+            if turn.claim(alive):
                 got.set()
 
         thread = threading.Thread(target=run, daemon=True)
         thread.start()
-        return thread, got, ticket
+        return thread, got, turn
 
     def test_the_second_turn_waits_for_the_first(self):
         first = self.pool.waiting.begin("abc", 500)
-        self.assertTrue(self.pool.waiting.claim_turn("abc", first))
+        self.assertTrue(first.claim())
         _, got, _ = self.claim("abc")
         self.assertFalse(got.wait(2))
-        self.pool.waiting.finish_turn("abc", first)
+        first.release()
         self.assertTrue(got.wait(5))
 
     def test_another_conversation_is_not_held_up(self):
         first = self.pool.waiting.begin("abc", 500)
-        self.pool.waiting.claim_turn("abc", first)
+        first.claim()
         _, got, _ = self.claim("xyz")
         self.assertTrue(got.wait(5))
 
     def test_a_request_with_no_conversation_is_never_held(self):
-        self.assertTrue(self.pool.waiting.claim_turn(None, 1))
-        self.assertTrue(self.pool.waiting.claim_turn(None, 2))
+        self.assertTrue(self.pool.waiting.begin(None, 500).claim())
+        self.assertTrue(self.pool.waiting.begin(None, 500).claim())
         self.assertEqual(self.pool.waiting.turns, {})
 
     def test_a_client_that_leaves_stops_waiting_and_holds_nothing(self):
         first = self.pool.waiting.begin("abc", 500)
-        self.pool.waiting.claim_turn("abc", first)
+        first.claim()
         here = [True]
         thread, got, second = self.claim("abc", lambda: here[0])
         here[0] = False
@@ -115,21 +116,21 @@ class OneTurnAtATime(unittest.TestCase):
         self.assertFalse(got.is_set())
         self.assertEqual(self.pool.waiting.turns.get("abc"), first)
         # It never held the conversation, so its ending must not free it.
-        self.pool.waiting.finish_turn("abc", second)
+        second.release()
         self.assertEqual(self.pool.waiting.turns.get("abc"), first)
 
     def test_finishing_lets_the_next_turn_hold_it(self):
         first = self.pool.waiting.begin("abc", 500)
-        self.pool.waiting.claim_turn("abc", first)
-        self.pool.waiting.finish_turn("abc", first)
+        first.claim()
+        first.release()
         self.assertEqual(self.pool.waiting.turns, {})
         second = self.pool.waiting.begin("abc", 500)
-        self.assertTrue(self.pool.waiting.claim_turn("abc", second))
+        self.assertTrue(second.claim())
         self.assertEqual(self.pool.waiting.turns, {"abc": second})
 
     def test_the_waiter_says_it_waits_for_a_turn(self):
         first = self.pool.waiting.begin("abc", 500)
-        self.pool.waiting.claim_turn("abc", first)
+        first.claim()
         self.claim("abc")
         for _ in range(50):
             rows = self.pool.status()["waiting_detail"]
@@ -142,7 +143,7 @@ class OneTurnAtATime(unittest.TestCase):
     def test_the_turn_ahead_keeps_its_place_on_the_flow_board(self):
         """Both turns are one conversation, and the board has one row for it."""
         first = self.pool.waiting.begin("abc", 500)
-        self.pool.waiting.claim_turn("abc", first)
+        first.claim()
         self.pool.dashboard.note_stage("abc", "generate", "cpu", 0)
         self.claim("abc")
         time.sleep(0.3)
