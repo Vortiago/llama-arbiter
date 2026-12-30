@@ -36,8 +36,7 @@ class Watch:
             sink=lambda kind, value, name=be["name"]: pool.events.write(
                 "backend", backend=name, kind=kind, amount=value))
             for be in pool.backends}
-        self.history = History(pool.tuning.history_keep, pool.tuning.history_step,
-                               pool.tuning.stall_rate)
+        self.history = History(pool.tuning.history_keep, pool.tuning.history_step)
         self.machine = Machine(
             gpu_poll=pool.tuning.gpu_poll,
             disks=Disks((pool.store.slots, pool.store.blocks)))

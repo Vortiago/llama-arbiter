@@ -5,41 +5,35 @@ from pathlib import Path
 from collections import deque
 from ..identity import short_key
 from .disks import Disks
+from .slot_seconds import charge, empty
 
 class History:
     """Slot-seconds by phase, per history bucket. Between two polls a slot
     stays in the phase the earlier poll reported. A bucket edge inside the
     gap splits it."""
 
-    def __init__(self, keep=60, step=10.0, stall_rate=0.5):
+    def __init__(self, keep=60, step=10.0):
         self.keep, self.step = keep, step
-        self.stall_rate = stall_rate
         self.at = None
         self.since = None
         self.rows = {}        # backend name -> {"done": [...], "cur": {...}}
-        self.state = {}       # backend name -> [(phase, tg_rate)] last seen
+        self.state = {}       # backend name -> [phase] last seen
         # Machine load shares the buckets.
         # key -> {"done": [mean per bucket], "cur": [sum, count]}
         self.load = {}
 
     @staticmethod
     def _empty():
-        return {"read": 0.0, "gen": 0.0, "stalled": 0.0, "secs": 0.0}
+        return {**empty(), "secs": 0.0}
 
     def _row(self, name):
         return self.rows.setdefault(name, {"done": [], "cur": self._empty()})
 
     def _charge(self, dt):
-        for name, slots in self.state.items():
+        for name, phases in self.state.items():
             cur = self._row(name)["cur"]
             cur["secs"] += dt
-            for phase, tg_rate in slots:
-                if phase == "reading":
-                    cur["read"] += dt
-                elif phase == "generating":
-                    # No rate yet is not a stall.
-                    cur["gen" if tg_rate is None
-                        else ("stalled" if tg_rate < self.stall_rate else "gen")] += dt
+            charge(cur, phases, dt)
 
     def _roll(self):
         for row in self.rows.values():
@@ -73,8 +67,7 @@ class History:
             self.at = stop
             if stop == edge:
                 self._roll()
-        self.state = {be["name"]: [(s["phase"], s["tg_rate"])
-                                   for s in be.get("slots_detail") or []]
+        self.state = {be["name"]: [s["phase"] for s in be.get("slots_detail") or []]
                       for be in backends if be.get("up")}
         for name in self.state:
             self._row(name)

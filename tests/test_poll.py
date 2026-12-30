@@ -137,7 +137,7 @@ class ASlotRateCountsOnlyTheTimeSpentOnThatWork(unittest.TestCase):
                                    next_token={"n_decoded": 70})
         self.assertEqual(detail[0]["tg_rate"], 30.0)    # 60 tokens over 2 s generating
 
-    def test_a_stalled_slot_still_shows_its_low_rate(self):
+    def test_a_slow_slot_still_shows_its_low_rate(self):
         sample, _ = self.poll({}, 100.0, next_token={"n_decoded": 10})
         sample, detail = self.poll(sample, 110.0, next_token={"n_decoded": 13})
         self.assertEqual(detail[0]["tg_rate"], 0.3)

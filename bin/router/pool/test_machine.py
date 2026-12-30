@@ -22,33 +22,24 @@ class SlotTimeHistory(unittest.TestCase):
         h.push(self.polled("generating", 4.0), 110.0)
         h.push(self.polled("generating", 4.0), 115.0)
         cur = h.snapshot()["backends"]["cpu"]["cur"]
-        self.assertEqual(cur, {"read": 10.0, "gen": 5.0, "stalled": 0.0, "secs": 15.0})
+        self.assertEqual(cur, {"read": 10.0, "gen": 5.0, "secs": 15.0})
 
-    def test_a_slow_generating_slot_counts_as_stalled(self):
+    def test_a_slow_generating_slot_is_generating(self):
+        """One slot a backend: no other read runs beside a reply, so a slow
+        step is generation all the same."""
         h = router.History(keep=10, step=60.0)
         h.push(self.polled("generating", 0.05), 100.0)
-        h.push(self.polled("generating", 0.05), 102.0)
-        cur = h.snapshot()["backends"]["cpu"]["cur"]
-        self.assertEqual(cur["stalled"], 2.0)
-        self.assertEqual(cur["gen"], 0.0)
-
-    def test_a_rate_not_yet_measured_is_not_a_stall(self):
-        """None is "no rate yet", which a slot carries for its first
-        RATE_WINDOW of generating. Banked as a stall it put up to ten seconds
-        of phantom contention into the graph on every turn."""
-        h = router.History(keep=10, step=60.0)
-        h.push(self.polled("generating", None), 100.0)
+        h.push(self.polled("generating", None), 102.0)
         h.push(self.polled("generating", None), 108.0)
         cur = h.snapshot()["backends"]["cpu"]["cur"]
-        self.assertEqual(cur["stalled"], 0.0)
-        self.assertEqual(cur["gen"], 8.0, "the slot was generating all the same")
+        self.assertEqual(cur, {"read": 0.0, "gen": 8.0, "secs": 8.0})
 
     def test_a_minute_edge_splits_the_gap(self):
         h = router.History(keep=10, step=60.0)
         h.push(self.polled("reading"), 50.0)
         h.push(self.polled("reading"), 70.0)
         row = h.snapshot()["backends"]["cpu"]
-        self.assertEqual(row["done"], [{"read": 10.0, "gen": 0.0, "stalled": 0.0, "secs": 10.0}])
+        self.assertEqual(row["done"], [{"read": 10.0, "gen": 0.0, "secs": 10.0}])
         self.assertEqual(row["cur"]["read"], 10.0)
 
     def test_keeps_only_the_last_buckets(self):

@@ -37,9 +37,6 @@ class Tuning:
     max_pins: int = 512               # conversations to remember
     poll: float = 2.0                 # seconds between backend checks
     rate_window: float = 10.0         # seconds a per-slot rate is measured over
-    stall_rate: float = 0.5           # tokens/s. Under this a generating slot
-                                      # is stalled behind another slot's read.
-                                      # Measured 0.02 to 0.06 against 6.3 solo.
 
     # -- what a turn may take
     forward_timeout: float = 7200.0   # longest a backend may take to answer

@@ -115,8 +115,8 @@
     "keep": 60,
     "since": 0.0,
     "backends": {
-      "gpu_a": {"done": [{"read": 0.0, "gen": 1.0, "stalled": 0.0, "secs": 10.0}],
-                "cur": {"read": 0.0, "gen": 0.0, "stalled": 0.0, "secs": 0.0}}
+      "gpu_a": {"done": [{"read": 0.0, "gen": 1.0, "secs": 10.0}],
+                "cur": {"read": 0.0, "gen": 0.0, "secs": 0.0}}
     },
     "load": {"node0.cpu": {"done": [0.1], "cur": 0.1}}
   },

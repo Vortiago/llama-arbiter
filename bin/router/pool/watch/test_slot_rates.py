@@ -7,9 +7,7 @@ from router.testing import SANDBOX, make_pool
 class ASlotRateIsNullUntilOneIsMeasured(unittest.TestCase):
     """A rate needs a window, and there is no rate before the first one.
 
-    Reported as 0.0 that is indistinguishable from a slot crawling at zero,
-    which is exactly what STALL_RATE tests for - so every turn read as stalled
-    for its first RATE_WINDOW, on the dashboard and in the history."""
+    Reported as 0.0 that is indistinguishable from a slot crawling at zero."""
 
     def setUp(self):
         self.pool = make_pool([{"name": "cpu", "url": "http://cpu"}],

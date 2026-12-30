@@ -1,5 +1,6 @@
 """The `sample` event: the series a slow question is answered from."""
 
+from ..slot_seconds import charge, empty
 from .rates import rise
 
 
@@ -18,10 +19,10 @@ class Samples:
         self.last_event = None
         self.counters = {}             # backend name -> what it last read
         self.rises = {}                # backend name -> the rise since the event
-        self.charge = {}               # backend name -> its slot-seconds
-        # backend name -> [(phase, tg_rate)] the last poll saw. Slot-seconds
-        # are charged to this, the earlier poll's phase, as History charges
-        # its own `state`.
+        self.slot_seconds = {}         # backend name -> its slot-seconds
+        # backend name -> [phase] the last poll saw. Slot-seconds are
+        # charged to this, the earlier poll's phase, as History charges its
+        # own `state`.
         self.phases = {}
 
     def take(self, now):
@@ -36,27 +37,17 @@ class Samples:
                 self._add_rises(be)
             # The phase this poll saw, for the interval that follows it.
             self.phases = {
-                be["name"]: [(s.get("phase"), s.get("tg_rate"))
-                             for s in be.get("slots_detail") or []]
+                be["name"]: [s.get("phase") for s in be.get("slots_detail") or []]
                 for be in pool.backends if be.get("up")}
         if self.polls % pool.tuning.sample_every == 0:
             self._write(now)
-
-    @staticmethod
-    def _charge_empty():
-        return {"read": 0.0, "gen": 0.0, "stalled": 0.0}
 
     def _charge_slots(self, name, seconds):
         """Slot-seconds follow History's rule: between two polls a slot stays
         in the phase the earlier poll saw, so a phase boundary is charged to
         the phase that opened the interval, not the one that closed it."""
-        charge = self.charge.setdefault(name, self._charge_empty())
-        for phase, rate in self.phases.get(name) or ():
-            if phase == "reading":
-                charge["read"] += seconds
-            elif phase == "generating":
-                stalled = rate is not None and rate < self.pool.tuning.stall_rate
-                charge["stalled" if stalled else "gen"] += seconds
+        charge(self.slot_seconds.setdefault(name, empty()),
+               self.phases.get(name) or (), seconds)
 
     def _add_rises(self, be):
         """Counters are cumulative, so the event carries their rise."""
@@ -75,8 +66,8 @@ class Samples:
         charges = {}
         for be in pool.backends:
             name = be["name"]
-            charges[name] = {k: round(v, 1) for k, v in self.charge[name].items()}
-            self.charge[name] = self._charge_empty()
+            charges[name] = {k: round(v, 1) for k, v in self.slot_seconds[name].items()}
+            self.slot_seconds[name] = empty()
         # model, seconds and up first: the models view reads them from the
         # head of the row (store/stats.py) and parses nothing else.
         pool.events.write(
