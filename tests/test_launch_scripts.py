@@ -401,7 +401,8 @@ class Arbiter(unittest.TestCase):
         self.assertEqual(flag(out, "--draft"), "/w/block.gguf,/w/head.gguf")
 
     def test_a_row_without_a_draft_drafts_nothing(self):
-        for words in ({"DRAFT": "none"}, {"DRAFT": "", "DRAFT_TYPE": "none"}):
+        for words in ({"DRAFT": "none"}, {"DRAFT": "", "DRAFT_TYPE": "none"},
+                      {"DRAFT_TYPE": "none"}):
             code, out, err = launch("arbiter-nano.sh", **{**self.ROW, **words})
             self.assertEqual(code, 0, err)
             self.assertNotIn("--draft", out)
@@ -418,6 +419,12 @@ class Arbiter(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertNotIn("--vk-chunk", out)
         self.assertEqual(read_config(err.splitlines()), {})
+
+    def test_a_row_can_state_the_effort(self):
+        _, out, _ = launch("arbiter-nano.sh", **self.ROW, EFFORT="high")
+        self.assertEqual(flag(out, "--effort"), "high")
+        _, out, _ = launch("arbiter-nano.sh", **self.ROW)
+        self.assertNotIn("--effort", out)
 
     def test_it_writes_in_the_folder_its_row_names(self):
         with tempfile.TemporaryDirectory() as run:

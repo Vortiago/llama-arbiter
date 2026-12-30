@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Backend with `arbiter serve` in place of llama-server. One slot.
 # A row launches it with SERVER_ARBITER, MODEL (the first shard), DRAFT (the
-# file of the draft block, or none), DRAFT_HEAD, DRAFT_N_MAX, CTX, UBATCH and
-# the sampling.
+# file of the draft block, or none), DRAFT_HEAD, DRAFT_N_MAX, CTX, UBATCH, EFFORT
+# and the sampling.
 set -euo pipefail
 source "$(dirname "$0")/common.sh"
 
@@ -22,9 +22,11 @@ args=(serve "$MODEL"
   --slot-save-path "$slots"
   "${SAMPLING[@]}"
   --no-web)
-if [[ ${DRAFT:-none} != none ]]; then
+if [[ $DRAFT_TYPE != none && ${DRAFT:-none} != none ]]; then
   args+=(--draft "$DRAFT${DRAFT_HEAD:+,$DRAFT_HEAD}" --spec-k "${DRAFT_N_MAX:-2}")
 fi
+# EFFORT is how long the model thinks where a request does not say it.
+[[ -n ${EFFORT:-} ]] && args+=(--effort "$EFFORT")
 # UBATCH is how many tokens of a prompt one pass reads, as for llama-server. The
 # line has llama.cpp's name, so the config page shows it.
 if [[ -n ${UBATCH:-} ]]; then
