@@ -108,10 +108,12 @@ Measure the values for your own machine.
 - **One slot per process scales better than two slots in one process.** Two
   one-slot backends write more at once than one backend with two slots, for
   about the same memory.
-- **Give each backend its own cores, and pin both thread pools.** Set
-  `STRICT=1` and `PIN_BATCH=1` on its row. Without `PIN_BATCH=1`, the batch
-  pool runs every prefill batch and every MTP verify step, and it is not held
-  to `CPUSET`.
+- **Give each backend its own cores, and pin both thread pools.** The launch
+  scripts set no cpu range: a row binds its backend to a `NODE`.
+  `--cpu-range` and `--cpu-strict` pin only the single-token pool. Given
+  `--threads-batch`, the batch pool runs every prefill batch and every MTP
+  verify step, and it is not pinned. `--cpu-range-batch` and
+  `--cpu-strict-batch` pin it too.
 - **A long read on the same cores costs the others generation.** `NICE=10` on
   the backend that reads lowers the cost, but cores of its own lower it more.
 - **A backend that reads long prompts can take the remaining cores and their

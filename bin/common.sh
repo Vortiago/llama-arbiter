@@ -205,34 +205,6 @@ kv_args() {
   fi
 }
 
-# batch_pin_args <cpus> <strict>: with PIN_BATCH=1, the flags that pin the
-# batch pool as well. Given --threads-batch, llama.cpp copies neither the cpu
-# mask nor the strictness to that pool (postprocess_cpu_params), and it runs
-# every prefill batch and every MTP verify step. Empty without PIN_BATCH=1.
-batch_pin_args() {
-  [[ ${PIN_BATCH:-0} == 1 ]] || return 0
-  printf '%s\n' --cpu-range-batch "$1" --cpu-strict-batch "$2"
-}
-
-# tools_args: a podman sandbox for the tool calls --agent makes, and the MCP
-# servers in MCP_CONFIG. Empty when TOOLS_CONTAINER is unset or not running.
-# A backend that answers without tools is worth more than one that will not
-# start: a unit that made this fatal restarted 6448 times.
-TOOLS_CONTAINER=${TOOLS_CONTAINER:-}
-MCP_CONFIG=${MCP_CONFIG:-}
-tools_args() {
-  [[ -n $TOOLS_CONTAINER ]] || return 0
-  if ! podman container inspect "$TOOLS_CONTAINER" \
-       --format '{{.State.Running}}' 2>/dev/null | grep -qx true; then
-    echo "${0##*/}: container '$TOOLS_CONTAINER' is not running," \
-         "starting without a tools sandbox" >&2
-    return 0
-  fi
-  printf '%s\n' --tools-runtime "podman-container:$TOOLS_CONTAINER"
-  [[ -n $MCP_CONFIG && -f $MCP_CONFIG ]] && printf '%s\n' --mcp-servers-config "$MCP_CONFIG"
-  return 0
-}
-
 # --agent gives any client shell and file access, and there is no API key.
 # The backends listen on localhost. Only the router is public.
 COMMON=(

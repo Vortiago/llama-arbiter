@@ -54,11 +54,6 @@
 # One NUMA node: nothing to bind away from, so no numactl and no --numa.
 # export NUMA_MODE=off
 
-# A podman container for the tool calls --agent makes, and the MCP servers it
-# reaches, for a launch script that calls tools_args. Unset: no tools sandbox.
-# TOOLS_CONTAINER=llama-tools
-# MCP_CONFIG=/srv/llama-tools/mcp-servers.json
-
 # Context per slot. Every backend of one model must use the same number: a
 # conversation that outgrew one can never move back to it. 150000 needs about 15.3 GiB of
 # VRAM at f16 KV, about 36.5 KiB a token. Size it to your own card;
@@ -94,31 +89,9 @@
 # older table: "pref", "prefill", "generate" and "node". NODE in a launch
 # says where the backend runs, and the router reads it from the process.
 #
-# The launch lines below show the words. One socket and no GPU: two
-# one-slot backends over every core, and a two-slot backend that floats
-# over the same cores.
-#
-#   pre0 :8080  "launch": "cpu-prefill.sh  CPUSET=0-31 THREADS=32"
-#   pre1 :8081  "launch": "cpu-prefill.sh  CPUSET=0-31 THREADS=32"
-#   gen0 :8082  "launch": "cpu-generate.sh CPUSET=0-31 THREADS=16 SLOTS=2"
-#
-# Launch variables beyond CPUSET, THREADS and SLOTS:
-#   NICE       any row: the backend starts through `nice -n $NICE`. Unset: nice 0.
+# Launch variables for any row:
+#   NICE       the backend starts through `nice -n $NICE`. Unset: nice 0.
 #              A NICE that is not a whole number stops the start.
-#   STRICT     cpu-generate.sh: 1 pins one thread to each cpu of CPUSET.
-#              Default 0. STRICT=1 needs CPUSET. A cpu-prefill.sh row is
-#              always strict.
-#   PIN_BATCH  1 pins the batch pool the same way. Without it only the
-#              single-token pool is pinned, and where the batch pool runs
-#              depends on what the server ran first. Default 0.
-#
-# Several backends, each on its own cpus. The numbers only show the
-# syntax. The right values depend on the machine: docs/LAYOUT.md says how
-# to measure them.
-#
-#   pre0 :8080  "launch": "cpu-prefill.sh  CPUSET=8-15 THREADS=8 NICE=10 PIN_BATCH=1"
-#   gen0 :8082  "launch": "cpu-generate.sh CPUSET=0-3  THREADS=4 STRICT=1 PIN_BATCH=1 SLOTS=1"
-#   gen1 :8083  "launch": "cpu-generate.sh CPUSET=4-7  THREADS=4 STRICT=1 PIN_BATCH=1 SLOTS=1"
 #
 # A gpu whose experts are in RAM copies them over PCIe for each batch, so it
 # reads short prompts slowly. A high GGML_OP_OFFLOAD_MIN_BATCH
@@ -152,7 +125,7 @@
 #
 # export DEFAULT_MODEL=alpha
 #   a0 :8080  "model": "alpha", "launch": "qwen-mtp.sh"
-#   b0 :8084  "model": "beta",  "launch": "cpu-generate.sh MODEL=/srv/models/beta-Q8_0.gguf DRAFT_TYPE=none VISION=0 CTX=65536 CPUSET=0-15"
+#   b0 :8084  "model": "beta",  "launch": "qwen-mtp-cpu.sh MODEL=/srv/models/beta-Q8_0.gguf DRAFT_TYPE=none VISION=0 CTX=65536"
 #
 # Every row names its model, and DEFAULT_MODEL must be one of them. A
 # request whose `model` field names a model goes to that model's backends.
@@ -171,7 +144,7 @@
 #     {"name": "a0", "url": "http://127.0.0.1:8080",
 #      "model": "alpha", "launch": "qwen-mtp.sh"},
 #     {"name": "b0", "url": "http://127.0.0.1:8084",
-#      "model": "beta", "launch": "cpu-generate.sh MODEL=/srv/models/beta-Q8_0.gguf ..."}]}
+#      "model": "beta", "launch": "qwen-mtp-cpu.sh MODEL=/srv/models/beta-Q8_0.gguf ..."}]}
 #
 # The default model keeps RUN/slots and BLOCK_DIR. Every other model keeps
 # its files in a folder of its name in each. The table gives each launched

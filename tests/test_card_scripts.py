@@ -30,7 +30,7 @@ needs_tmpfs = unittest.skipUnless(os.path.isdir("/dev/shm"), "needs a tmpfs at /
 TABLE = """
 a0 8080 qwen-mtp.sh ALIAS=alpha CTX=1
 b0 8081 qwen-mtp.sh CTX=2 ALIAS=beta
-b1 8082 cpu-generate.sh ALIAS=beta
+b1 8082 qwen-mtp-cpu.sh ALIAS=beta
 """
 
 STUBS = ('start_backend() { echo "start $1 $2 $3 ${*:4}"; }; '
@@ -64,7 +64,7 @@ class Rows(unittest.TestCase):
         code, out, err = run_lib("start_backends beta", self.run_dir)
         self.assertEqual(code, 0, err)
         self.assertEqual(out, ["start b0 8081 qwen-mtp.sh CTX=2 ALIAS=beta",
-                               "start b1 8082 cpu-generate.sh ALIAS=beta"])
+                               "start b1 8082 qwen-mtp-cpu.sh ALIAS=beta"])
 
     def test_start_backends_with_no_model_starts_every_row(self):
         _, out, _ = run_lib("start_backends", self.run_dir)

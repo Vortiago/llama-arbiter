@@ -1,4 +1,4 @@
-"""The command lines bin/cpu-generate.sh and bin/cpu-prefill.sh build from a row.
+"""The command lines the launch scripts in bin/ build from a row.
 
 Each test runs a script with a fake llama-server that prints its niceness and
 its arguments, so no model loads and no server starts.
@@ -147,56 +147,16 @@ class OnMacOS(unittest.TestCase):
         self.assertNotIn("--numa", out)
 
 
-class Generator(unittest.TestCase):
-    def test_a_row_without_the_new_variables_pins_nothing_new(self):
-        code, out, _ = launch("cpu-generate.sh", CPUSET="0-31", SLOTS="2")
-        self.assertEqual(code, 0)
-        self.assertTrue(out.startswith(niceness_after(0)))
-        self.assertIn("--cpu-range 0-31 --cpu-strict 0 --batch-size", out)
-        self.assertNotIn("--cpu-range-batch", out)
-        self.assertNotIn("--prio", out)
-
-    def test_strict_nice_and_pin_batch_pin_both_pools(self):
-        code, out, _ = launch("cpu-generate.sh", CPUSET="0-11", STRICT="1", NICE="10",
-                              PIN_BATCH="1", SLOTS="1")
-        self.assertEqual(code, 0)
+class Nice(unittest.TestCase):
+    def test_nice_lowers_the_priority_of_the_backend(self):
+        code, out, err = launch("qwen-mtp-cpu.sh", NICE="10")
+        self.assertEqual(code, 0, err)
         self.assertTrue(out.startswith(niceness_after(10)))
-        self.assertIn("--cpu-range 0-11 --cpu-strict 1 --cpu-range-batch 0-11"
-                      " --cpu-strict-batch 1", out)
-
-    def test_strict_without_a_cpuset_is_refused(self):
-        code, _, err = launch("cpu-generate.sh", STRICT="1", SLOTS="1")
-        self.assertNotEqual(code, 0)
-        self.assertIn("STRICT=1 needs CPUSET", err)
 
     def test_a_nice_that_is_not_a_number_is_refused(self):
-        code, _, err = launch("cpu-generate.sh", CPUSET="0-31", NICE="ten")
+        code, _, err = launch("qwen-mtp-cpu.sh", NICE="ten")
         self.assertNotEqual(code, 0)
         self.assertIn("NICE must be a whole number, got 'ten'", err)
-
-
-class Reader(unittest.TestCase):
-    def test_a_row_without_the_new_variables_pins_nothing_new(self):
-        code, out, _ = launch("cpu-prefill.sh", CPUSET="0-31", THREADS="32")
-        self.assertEqual(code, 0)
-        self.assertIn("--cpu-range 0-31 --cpu-strict 1 --batch-size", out)
-        self.assertNotIn("--cpu-range-batch", out)
-
-    def test_a_reader_on_its_cores_and_every_sibling_takes_one_range(self):
-        code, out, _ = launch("cpu-prefill.sh", CPUSET="24-63", THREADS="32", NICE="10",
-                              PIN_BATCH="1")
-        self.assertEqual(code, 0)
-        self.assertIn("--threads 32 ", out)
-        self.assertIn("--cpu-range 24-63 --cpu-strict 1 --cpu-range-batch 24-63"
-                      " --cpu-strict-batch 1", out)
-
-    def test_pin_batch_pins_the_batch_pool_strictly(self):
-        code, out, _ = launch("cpu-prefill.sh", CPUSET="24-31", THREADS="8", NICE="10",
-                              PIN_BATCH="1")
-        self.assertEqual(code, 0)
-        self.assertTrue(out.startswith(niceness_after(10)))
-        self.assertIn("--cpu-range 24-31 --cpu-strict 1 --cpu-range-batch 24-31"
-                      " --cpu-strict-batch 1", out)
 
 
 class Draft(unittest.TestCase):
@@ -341,8 +301,7 @@ class ARowNamesItsModel(unittest.TestCase):
         self.assertNotIn("--spec-type", out)
 
     def test_every_script_takes_the_model_and_the_alias(self):
-        for script in ("qwen-mtp.sh", "qwen-mtp-cpu.sh", "cpu-generate.sh",
-                       "cpu-prefill.sh"):
+        for script in ("qwen-mtp.sh", "qwen-mtp-cpu.sh"):
             code, out, err = launch(script, MODEL=STAND_IN_MODEL, ALIAS="beta")
             self.assertEqual(code, 0, f"{script}: {err}")
             self.assertEqual(flag(out, "--model"), STAND_IN_MODEL, script)
