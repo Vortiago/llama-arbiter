@@ -17,6 +17,10 @@ which the router does not do)
 
 **Turn**:
 One prompt the client sends, and the reply it gets, inside a conversation.
+The router keeps one record of a running turn: its number, its conversation,
+its kind, whether it stays on its reader and what it has left to read. The
+record holds the turn's claim on its conversation, and releases it once. The
+handoff and the park get this record.
 _Avoid_: exchange, round, request as a name for the whole turn
 
 **Turn number**:
