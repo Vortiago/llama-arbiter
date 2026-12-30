@@ -86,6 +86,12 @@ test("waiting: turns with no slot, then the models that wait for the card", () =
     waiting_on: "prefill" }] })).find((r) => r.what === "other")?.key, "a waiter is known by its turn");
 });
 
+test("a turn that waits while its backends are down says so", () => {
+  const [row] = waitingOf(now({ waiting_detail: [{ conv: "c", turn: 4, since: 1, waited: 3, tokens: 9,
+    waiting_on: "down" }] }));
+  assert.equal(row.why, "backend down");
+});
+
 test("waiting for the model that is being loaded says so", () => {
   const [row] = waitingOf(now({ card: card({ swap_to: "b", waiting: { a: 0, b: 1 }, oldest_wait: { a: 0, b: 5 } }) }));
   assert.equal(row.why, "loading");

@@ -132,7 +132,7 @@ export function stateOf(now, card) {
 /** @typedef {{ key: string, what: string, count: number, waited: number, tokens: number | null, why: string }} Waiting */
 
 /** @type {Record<string, string>} */
-const WHY = { turn: "previous turn", big: "too large", prefill: "slot busy" };
+const WHY = { turn: "previous turn", big: "too large", prefill: "slot busy", down: "backend down" };
 
 /** The turns with no slot yet, then the models with turns that wait for the card.
  * @param {Now} now @param {import("./card.js").Reading} card @returns {Waiting[]} */

@@ -59,6 +59,36 @@ class WhoIsWaiting(unittest.TestCase):
         self.pool.waiting.begin("abc", 5000)
         self.assertEqual(self.pool.status()["waiting_detail"][0]["waiting_on"], "big")
 
+    def reason(self, tokens=500):
+        self.pool.waiting.begin("abc", tokens)
+        return self.pool.status()["waiting_detail"][0]["waiting_on"]
+
+    def test_with_every_backend_down_it_waits_for_one_to_come_up(self):
+        for be in self.pool.backends:
+            be["up"] = False
+        self.assertEqual(self.reason(), "down")
+
+    def test_with_every_backend_down_a_big_turn_is_down_too(self):
+        for be in self.pool.backends:
+            be["up"] = False
+        self.assertEqual(self.reason(5000), "down")
+
+    def test_with_every_backend_draining_it_waits_for_one_to_come_back(self):
+        for be in self.pool.backends:
+            be["draining"] = True
+        self.assertEqual(self.reason(), "down")
+
+    def test_a_turn_that_only_a_draining_backend_holds_waits_for_it(self):
+        """It is not too big: it waits for that backend to come back."""
+        gpu, cpu = self.pool.backends
+        gpu.update(n_ctx=8000, draining=True)
+        self.assertEqual(self.reason(5000), "down")
+
+    def test_a_turn_too_big_for_every_backend_is_big(self):
+        gpu, _ = self.pool.backends
+        gpu.update(draining=True)
+        self.assertEqual(self.reason(5000), "big")
+
 
 class OneTurnAtATime(unittest.TestCase):
     """A conversation is one record, one slot and one copy, so one turn at a time.

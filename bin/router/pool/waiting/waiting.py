@@ -96,20 +96,27 @@ class Waiting:
             pool.cv.notify_all()
 
     def _reason(self, ticket, w):
-        """Why one waiter is waiting: `turn`, `big` or `prefill`, or None
-        when there is no such waiter. Held under the lock."""
+        """Why one waiter is waiting, or None when there is no such waiter:
+        `turn`, the turn ahead of it holds its conversation. `prefill`, a
+        backend in service holds it, and its slot is busy. `down`, every
+        backend that holds it is down or draining. `big`, no backend holds
+        it. Held under the lock."""
         pool = self.pool
         if w is None:
             return None
-        takers = [be for be in pool.backends
-                  if be["up"] and not be.get("draining")]
-        largest = max([be["n_ctx"] for be in takers], default=0)
         held = self.turns.get(w["conv"]) if w["conv"] else None
         if held is not None and held.number != ticket:
             return "turn"
-        if w["tokens"] > largest:
-            return "big"
-        return "prefill"
+        fits = [be for be in pool.backends if w["tokens"] <= be["n_ctx"]]
+        if any(self._takes_work(be) for be in fits):
+            return "prefill"
+        if fits or not any(self._takes_work(be) for be in pool.backends):
+            return "down"
+        return "big"
+
+    @staticmethod
+    def _takes_work(be):
+        return be["up"] and not be.get("draining")
 
     def report(self, now):
         """Each waiter, and what it waits for. Held under the lock."""
