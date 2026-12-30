@@ -235,15 +235,20 @@ class Models:
 
     def client_model(self):
         """The model name and context a client config offers: the default
-        model's. A client that names it reaches it, and a name no model
-        serves goes there too."""
+        model's. A client that names it reaches it. The context is the
+        smallest last known n_ctx of its backends: what the backend said
+        while it was up, else what its log says. A model off the card keeps
+        its size."""
         pool = self.default_pool
+        # Before the lock: read_settings reads a backend's log.
+        logged = {be["name"]: pool.watch.read_settings(be).get("n_ctx")
+                  for be in pool.backends}
         with pool.cv:
-            up = [be for be in pool.backends if be["up"]]
-            model = pool.model or next((be["model"] for be in up if be["model"]),
-                                       "qwen")
-            n_ctx = min([be["n_ctx"] for be in up if be["n_ctx"]], default=150000)
-        return model, n_ctx
+            model = pool.model or next((be["model"] for be in pool.backends
+                                        if be["model"]), "qwen")
+            known = [be["n_ctx"] or logged[be["name"]] for be in pool.backends]
+        return model, min([n for n in known if isinstance(n, int) and n > 0],
+                          default=150000)
 
     def reset_rates(self):
         """Start every model's averages again. Returns when, as the default
