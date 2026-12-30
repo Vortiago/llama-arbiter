@@ -64,7 +64,7 @@ export function createStage(place, signal) {
 
   /** @param {ReturnType<typeof look>} scene @param {number} each */
   function tell(scene, each) {
-    const { shown, move, read } = scene, card = cardGate(read), { swap } = card;
+    const { shown, move, read } = scene, card = cardGate(read), { swap } = read.card;
     const rows = stepsOf({ shown, move, swap, waiting: waitingOf(/** @type {Said} */ (said).now, read.card) });
     const view = slotGate(card, scene, place.model, rows.findIndex((s) => s.state === "now"));
     el.dataset.mode = view.mode;

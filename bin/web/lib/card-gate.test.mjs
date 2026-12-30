@@ -18,7 +18,7 @@ const gateOf = (/** @type {any} */ n, link = true, at = 0) => cardGate(readCard(
 
 test("an idle card shows its model and no work", () => {
   assert.deepEqual(gateOf(now()),
-    { mode: "idle", model: "a", figure: "0", unit: "tok/s", arc: 0, turn: 0, rain: 0, swap: null });
+    { mode: "idle", model: "a", figure: "0", unit: "tok/s", arc: 0, turn: 0, rain: 0, lit: 7, locked: 7, spin: 0.8, swapping: false });
 });
 
 test("a writing card rains at its write rate", () => {
@@ -33,7 +33,13 @@ test("a reading card draws how much of the prompt it has read", () => {
 
 test("a swap shows its time so far, of the usual time, and how far it is", () => {
   const g = gateOf(now({ card: card({ swap_to: "b", swap_since: 10 }) }), true, 35);
-  assert.deepEqual([g.mode, g.model, g.figure, g.unit, g.arc, g.swap], ["swap", "b", "25 s", "of 100 s", 0.25, { sofar: 25, usual: 100, share: 0.25 }]);
+  assert.deepEqual([g.mode, g.model, g.figure, g.unit, g.arc], ["swap", "b", "25 s", "of 100 s", 0.25]);
+  assert.deepEqual([g.lit, g.locked, g.spin, g.swapping], [1, 2, 6, true]);
+});
+
+test("a short swap spins the ring a seventh of its usual time to each glyph", () => {
+  const g = gateOf(now({ card: card({ swap_to: "b", swap_since: 10, usual_swap: { b: 14 } }) }), true, 35);
+  assert.deepEqual([g.lit, g.locked, g.spin], [6, 7, 1.6]);
 });
 
 test("a card hold draws what is left of it", () => {
@@ -44,5 +50,6 @@ test("a card hold draws what is left of it", () => {
 test("with no stream the card is down, even in a swap", () => {
   const read = readCard(now({ card: card({ swap_to: "b", swap_since: 10 }) }), false, 35);
   assert.deepEqual([read.state.mode, read.state.word, read.state.rate], ["down", "Offline", null]);
-  assert.deepEqual(cardGate(read), { mode: "down", model: "b", figure: "–", unit: "", arc: 0, turn: 0, rain: 0, swap: null });
+  assert.deepEqual(cardGate(read), { mode: "down", model: "b", figure: "–", unit: "", arc: 0, turn: 0, rain: 0,
+    lit: 0, locked: 0, spin: 0.8, swapping: false });
 });

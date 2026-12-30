@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { slotGate } from "./gate.js";
 
 const card = (over = {}) => /** @type {import("../../components/gate/gate.js").GateView} */ ({ mode: "idle", model: "a",
-  figure: "0", unit: "tok/s", arc: 0, turn: 0, rain: 0, swap: null, ...over });
+  figure: "0", unit: "tok/s", arc: 0, turn: 0, rain: 0, lit: 7, locked: 7, spin: 0.8, swapping: false, ...over });
 const shown = (over = {}) => /** @type {any} */ ({ phase: "read", read: 40, toRead: 100, written: 0, limit: 50, ...over });
 const move = (k = 0.5) => /** @type {any} */ ({ did: "recall", name: "c1", k });
 const scene = (over = {}) => ({ shown: null, move: null, ...over });
@@ -43,7 +43,7 @@ test("the arc is how far the step is, else the card's", () => {
 });
 
 test("the slot's gate shows the slot's model, turns three glyphs a step and has no rain", () => {
-  const g = slotGate(card({ mode: "write", rain: 27, swap: { sofar: 1, usual: 2, share: 0.5 } }), scene({ shown: shown() }), "b", 2);
-  assert.deepEqual([g.model, g.turn, g.rain, g.swap], ["b", 55.4, 0, { sofar: 1, usual: 2, share: 0.5 }]);
+  const g = slotGate(card({ mode: "write", rain: 27, lit: 3, locked: 4, spin: 2, swapping: true }), scene({ shown: shown() }), "b", 2);
+  assert.deepEqual([g.model, g.turn, g.rain, g.lit, g.locked, g.spin, g.swapping], ["b", 55.4, 0, 3, 4, 2, true]);
   assert.equal(slotGate(card(), scene(), "b", -1).turn, 0);
 });

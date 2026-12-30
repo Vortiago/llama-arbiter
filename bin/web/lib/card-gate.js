@@ -3,12 +3,16 @@
 import { stateOf } from "./status.js";
 import { cardOf } from "./card.js";
 import { rate, secs } from "./units.js";
+import { dial } from "../components/gate/geometry.js";
 
 /** @typedef {import("./status.js").Now} Now */
 /** @typedef {import("./status.js").State} State */
 /** @typedef {import("./card.js").Reading} Reading */
 /** @typedef {import("../components/gate/gate.js").GateView} GateView */
 /** @typedef {{ state: State, card: Reading }} CardRead */
+
+/** Slower than this and the ring looks stuck; the usual swap turns it seven times. */
+const SLOWEST_SPIN = 6;
 
 /** The card, and what it does. With no stream the card is down.
  * @param {Now} now @param {boolean} link whether the stream is open
@@ -30,13 +34,16 @@ function arcOf({ state, card }) {
   return state.mode === "hold" ? card.hold?.share ?? 1 : 0;
 }
 
-/** @param {CardRead} read @returns {GateView} */
+/** A down card draws no chevron and no glyph. @param {CardRead} read @returns {GateView} */
 export function cardGate({ state, card }) {
   const down = state.mode === "down", swap = down ? null : card.swap;
   const moving = state.mode === "write" || state.mode === "read";
   const [figure, unit] = swap ? [secs(swap.sofar), swap.usual ? `of ${secs(swap.usual)}` : ""]
     : down ? ["–", ""] : [moving ? rate(state.rate) : "0", "tok/s"];
-  return { mode: state.mode, model: state.model, figure, unit, turn: 0, swap,
+  const { lit, locked } = down ? { lit: 0, locked: 0 } : dial(swap ? swap.share : null);
+  return { mode: state.mode, model: state.model, figure, unit, turn: 0,
     arc: down ? 0 : arcOf({ state, card }),
-    rain: state.mode === "write" ? state.rate ?? 0 : 0 };
+    rain: state.mode === "write" ? state.rate ?? 0 : 0,
+    lit, locked, spin: swap?.usual ? Math.min(SLOWEST_SPIN, (0.8 * swap.usual) / 7) : 0.8,
+    swapping: swap !== null };
 }
