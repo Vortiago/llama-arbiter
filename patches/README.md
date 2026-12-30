@@ -660,7 +660,7 @@ and 12.2% on tg128, so a smaller single-run change is not a result.
 - **pp512**, **pp2048** and **tg128** are `llama-bench` at 32 threads.
 - **8k prefill** is one backend with the cpu-prefill flags reading 8192
   tokens.
-- **generate** is one backend with the generator flags and the MTP draft,
+- **generate** is one backend with the cpu-generate flags and the MTP draft,
   writing a reply to each of three prompts.
 - **depth** restores a saved slot of 32k or 128k tokens, reads about 1800 more
   and writes 256.

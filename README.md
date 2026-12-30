@@ -249,14 +249,14 @@ Check `CTX` first. The default of 150000 fits 16 GiB of VRAM at f16 KV. Every
 backend of one model must use the same number, because a conversation that
 outgrows one backend can never move back to it.
 
-By default the router starts one `llama-server` on :8080. That instance both
-prefills and generates. A single instance needs no further configuration.
+By default the router starts one `llama-server` on :8080. A single instance
+needs no further configuration.
 
 For more than one instance, set one table. `ROUTER_BACKENDS` in
 `config.local.sh` names a JSON file with a row for each instance:
 
-- `name`, `url`, `prefill`, `generate` and `pref` tell the router where to
-  send a turn. `pref` orders where a turn generates, lowest first.
+- `name`, `url` and `node` name the instance, the address of its server and
+  the socket it runs on.
 - `launch` tells `start-all.sh` and `bin/restart-backend.sh` how to start the
   instance: its script, then `VAR=value` words. A row with no `launch` runs
   on another machine. The port is the url's, so a launch does not set
@@ -269,31 +269,15 @@ refuses. Before you change the program of a row, hold the card for its model,
 drain the row, stop the backend, and move the folders of that model under
 `run/slots` and `run/blocks` away.
 
-To prefill is to read a prompt. That work is compute bound, and it runs for
-tens of minutes. To generate is to write the reply. That work is memory bound,
-and it runs for seconds. The two are separate settings, because an instance can
-be good at one, at the other, or at both. Each is a boolean, or a list of
-request paths: a list means the instance reads, or generates, only those paths.
-No path asks whether the instance does that job at all.
+Every backend reads the prompt of a turn and writes the reply in the same
+slot. A turn never moves to another backend. A turn goes to the backend whose
+free slot holds its conversation. Else it goes to the backend with the fewest
+busy turns, and on a tie to the first one in the table. There the router
+recalls the parked copy of the conversation, if it has one.
 
-| `prefill` | `generate` | what the instance is |
-|---|---|---|
-| true | true | It reads and answers in the same slot. One instance wants this. |
-| false | true | A **generator**. Turns migrate here after another instance reads the prompt. Several generators of one `pref` share the turns that wait for them. |
-| true | false | It reads for the pool. It hands on every turn, and never spends a slot on a reply. |
-| true | `["/v1/systemone"]` | It reads every prompt, but answers only a typed question. A chat turn it reads waits for a generator rather than spending a slot on a slow reply. |
-
-Hardware does not decide this. For example, the machine these defaults came
-from sets `prefill: false` on the instance that holds the GPU. That card
-prefilled no faster than a cpu socket, but it generated five times faster. A
-machine whose card is also its fastest prefiller leaves both settings on.
-
-The router refuses three tables at startup, rather than at the turn that first
-needs them:
-
-- a table where nothing prefills
-- a table where nothing generates
-- a table that holds an instance which does neither
+The router ignores the keys of an older table: `pref`, `prefill`, `generate`
+and `reads`. It refuses a row without `name`, `url` or `node` at startup,
+rather than at the turn that first needs it.
 
 At startup the router prints which table it loaded, and where it read it from.
 
@@ -353,9 +337,9 @@ only.
 ## Two models
 
 The router can serve two models or more from one checkout. Each model has its
-own pool: its own backends, conversations, openings, generate queue and
-store. A turn, a parked copy or an opening never moves from one model to
-another. A router with one model needs none of this, and behaves as before.
+own pool: its own backends, conversations, openings and store. A turn, a
+parked copy or an opening never moves from one model to another. A router
+with one model needs none of this, and behaves as before.
 
 - Each row names its `model`. The backend starts with that name as its
   `ALIAS`, so a launch does not set `ALIAS`. The router keeps a backend out
@@ -408,8 +392,8 @@ Two models at once cost memory. These rules hold on any machine:
   nothing in the router starts or stops
   a model on demand.
 - Each model spends its own disk budgets, so the disk must hold the sum.
-- The rule that keeps two reads off one socket counts the readers of one
-  model only. Readers of two models on one socket can slow each other.
+- Backends of two models on one socket can slow each other. The router does
+  not count the work of another model.
 
 ## Two models on one card
 
@@ -516,10 +500,6 @@ lists what those tests found.
 - A read sends nothing for tens of minutes. The router holds the stream open
   with the keep-alive of that protocol: a comment for OpenAI, a `ping` event
   for anthropic.
-- A turn read on a backend that may not answer it waits for a generator. It
-  holds no slot on the reader while it waits, and the turns that wait get a
-  generator slot first come, first served. After 30 minutes the turn gets a
-  529 `overloaded_error`, which Claude Code sends again.
 - The router names a conversation from `x-claude-code-session-id` or
   `prompt_cache_key`. If a request carries neither, it hashes the start of the
   prompt.
