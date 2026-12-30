@@ -126,9 +126,11 @@ class Dashboard:
         """One backend, as the dashboard lists it. Held under the lock."""
         busy = self.pool.ledger.busy(be)
         keys = ("name", "url", "model", "slots", "n_ctx", "up", "served",
-                "stats", "slots_detail", "cache", "draining", "down_reason")
+                "stats", "cache", "draining", "down_reason")
         detail = be.get("slots_detail") or []
         return dict({k: be[k] for k in keys},
+                    slots_detail=[dict(s, turn=self.flow.turn_at(be["name"], s["id"]))
+                                  for s in detail],
                     # The raw setting, not a yes/no: a list names the paths
                     # this backend may serve, and "generates anything" hid it.
                     prefill=be.get("prefill", True),

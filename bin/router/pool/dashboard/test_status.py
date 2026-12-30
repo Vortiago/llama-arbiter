@@ -24,6 +24,19 @@ class DiskSummary(unittest.TestCase):
         self.assertEqual(got["deeps"], {"count": 1})
 
 
+class ASlotNamesItsTurn(unittest.TestCase):
+    """The dashboard joins a slot to its turn by the turn's number."""
+
+    def test_each_slot_names_the_turn_in_it(self):
+        pool = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0}], watch=False)
+        be = pool.backends[0]
+        be["slots_detail"] = [{"id": 0, "busy": False}, {"id": 1, "busy": True}]
+        pool.dashboard.note_stage("c1", "prefill", "cpu", 1, turn=7)
+        row = pool.status()["backends"][0]
+        self.assertEqual([s["turn"] for s in row["slots_detail"]], [None, 7])
+        self.assertNotIn("turn", be["slots_detail"][1], "the poll's own rows changed")
+
+
 class RecentRequests(unittest.TestCase):
     def test_the_newest_comes_first_and_the_list_is_bounded(self):
         pool = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0}], watch=False)
