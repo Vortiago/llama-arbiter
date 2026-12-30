@@ -15,15 +15,13 @@ class Slots:
         self.pool = pool
 
     def take(self, be, conv, tokens=0):
-        """Claim a backend and a slot on it. Answers the ReaderLease, or
-        None when every slot here is held: by another turn, or by a copy
-        being read out of it. Both are claimed under one hold of the
-        lock, because asked as two questions a copy could start on the last
-        free slot between them, and the turn was refused where a busy box
-        should queue."""
+        """Claim a backend's slot. Answers the ReaderLease, or None when the
+        slot is held: by another turn, or by a copy being read out of it.
+        Both are asked under one hold of the lock, because asked as two
+        questions a copy could start on the slot between them, and the turn
+        was refused where a busy box should queue."""
         pool = self.pool
-        slot = pool.ledger.pick_slot(be, conv)
-        if slot is None:
+        if not pool.ledger.free(be):
             return None
         be["served"] += 1
         record = None
@@ -42,13 +40,11 @@ class Slots:
                 tokens=tokens,
                 last=time.time(),
                 turns=record.get("turns", 0) + 1)
-        # Here and not in pick_slot, where a first turn has no record yet, so
-        # the next turn was handed the slot this one reads in.
-        pool.ledger.claim_read(be, slot, conv)
+        pool.ledger.claim_read(be, conv)
         if conv:
             pool.pins.move_to_end(conv)
             self._evict_pins()
-        return ReaderLease(pool, be, conv, slot)
+        return ReaderLease(pool, be, conv)
 
     def _evict_pins(self):
         """Keep max_pins records, least recently used first to go. Never a

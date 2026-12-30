@@ -1,29 +1,30 @@
-"""Every claim on the slots of a backend, and which slots are free."""
+"""Every claim on the slot of a backend, and whether it is free."""
 
 import time
-from collections import Counter
 from dataclasses import dataclass, field
+
+# A backend runs one slot, so every call to it names this one.
+ONE_SLOT = 0
 
 
 @dataclass
 class Claims:
-    """What holds the slots of one backend. Only the Ledger reads it."""
+    """What holds the slot of one backend. Only the Ledger reads it."""
 
-    # Turns counted against the backend's slots.
+    # Turns counted against the backend's slot.
     busy: int = 0
-    # Conversation -> the slot its turn in flight holds here.
-    reading: dict = field(default_factory=dict)
-    # Slot id -> how many saves read it. Two pins can name one slot, so two
-    # saves of it can overlap.
-    saving: Counter = field(default_factory=Counter)
+    # The conversations whose turn in flight reads here.
+    reading: set = field(default_factory=set)
+    # How many saves read the slot.
+    saving: int = 0
 
 
 class Ledger:
-    """Claim a slot for a turn or a save, and release it.
+    """Claim a backend's slot for a turn or a save, and release it.
 
-    Three accounts hold a slot: a turn in flight (`reading`), a save that
-    reads it, and the last poll. Every free-slot answer reads all three.
-    There is no lock here: see Pool."""
+    A backend is one slot. Two accounts hold it: a turn in flight and a save
+    that reads it. Every free-slot answer reads both. There is no lock here:
+    see Pool."""
 
     def __init__(self, pool):
         self.pool = pool
@@ -32,13 +33,13 @@ class Ledger:
 
     @staticmethod
     def busy(be):
-        """How many turns count against this backend's slots."""
+        """How many turns count against this backend's slot."""
         return be["claims"].busy
 
     @staticmethod
     def copying(be):
-        """True while a save reads any slot of this backend."""
-        return bool(be["claims"].saving)
+        """True while a save reads this backend's slot."""
+        return be["claims"].saving > 0
 
     def in_flight(self, conv):
         """True while a turn of this conversation holds a read claim."""
@@ -46,12 +47,12 @@ class Ledger:
 
     # Read claims.
 
-    def claim_read(self, be, slot, conv=None):
-        """A turn of `conv` reads in `slot`. A turn with no conversation is
-        only counted."""
+    def claim_read(self, be, conv=None):
+        """A turn of `conv` reads in this backend's slot. A turn with no
+        conversation is only counted."""
         be["claims"].busy += 1
         if conv:
-            be["claims"].reading[conv] = slot
+            be["claims"].reading.add(conv)
 
     def release(self, be, conv=None):
         """The turn on this backend has ended. A turn with no conversation
@@ -69,76 +70,29 @@ class Ledger:
 
     def _drop_read(self, conv):
         for be in self.pool.backends:
-            be["claims"].reading.pop(conv, None)
+            be["claims"].reading.discard(conv)
 
     # Save claims.
 
     @staticmethod
-    def claim_save(be, slot):
-        be["claims"].saving[slot] += 1
+    def claim_save(be):
+        be["claims"].saving += 1
 
     @staticmethod
-    def release_save(be, slot):
-        saving = be["claims"].saving
-        saving[slot] -= 1
-        if saving[slot] <= 0:
-            del saving[slot]        # the last save of it lets it go
+    def release_save(be):
+        be["claims"].saving -= 1
 
-    # Which slots are free.
+    # Whether the slot is free.
 
-    def _free_slots(self, be, skip=None):
-        """The slots of this backend that no claim holds, those the last poll
-        saw idle, then those it saw working. `skip` leaves out one
-        conversation's own claim."""
-        claims = be["claims"]
-        taken = self._turn_slots(be, skip) | set(claims.saving)
-        ids = self._ids(be)
-        working = self._working(be)
-        free = [i for i in ids if i not in taken]
-        return ([i for i in free if i not in working],
-                [i for i in free if i in working])
-
-    def pick_slot(self, be, conv):
-        """The slot a read of this conversation takes on this backend, or
-        None. A conversation holding a slot here keeps it, unless a save
+    @staticmethod
+    def free(be):
+        """True when no turn counts against this backend's slot and no save
         reads it."""
-        pool = self.pool
-        with pool.cv:
-            record = pool.pins.get(conv) if conv else None
-            claims = be["claims"]
-            if (record and record["backend"] == be["name"]
-                    and record["slot"] is not None
-                    and record["slot"] not in claims.saving):
-                return record["slot"]
-            idle, working = self._free_slots(be, skip=conv)
-            free = idle or working
-            return free[0] if free else None
+        claims = be["claims"]
+        return claims.busy <= 0 and claims.saving <= 0
 
     def usable(self, be, tokens):
-        """True if this backend is up, has a free slot, and is big enough. A
-        slot a save reads counts as busy, unless a turn already counts it."""
-        claims = be["claims"]
-        copying = 0
-        if claims.saving:
-            owned = self._turn_slots(be)
-            copying = sum(1 for slot in claims.saving if slot not in owned)
-        return (be["up"] and not be.get("draining")
-                and claims.busy + copying < be["slots"]
+        """True if this backend is up, its slot is free, and it is big
+        enough."""
+        return (be["up"] and not be.get("draining") and self.free(be)
                 and tokens <= be["n_ctx"])
-
-    @staticmethod
-    def _turn_slots(be, skip=None):
-        """The slots on this backend a turn in flight holds."""
-        held = {slot for conv, slot in be["claims"].reading.items()
-                if conv != skip}
-        held.discard(None)
-        return held
-
-    @staticmethod
-    def _ids(be):
-        detail = be.get("slots_detail") or []
-        return [s["id"] for s in detail] or list(range(max(1, be.get("slots", 1))))
-
-    @staticmethod
-    def _working(be):
-        return {s["id"] for s in be.get("slots_detail") or [] if s.get("busy")}

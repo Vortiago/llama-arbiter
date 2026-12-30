@@ -29,7 +29,7 @@ class ATurnTakesAFreeBackend(unittest.TestCase):
             lease = self.pool.readers.acquire(
                 conv, tokens, lambda: not self.leave.is_set())
             if lease:
-                got.update(backend=lease.backend["name"], slot=lease.slot)
+                got.update(backend=lease.backend["name"])
 
         thread = threading.Thread(target=run, daemon=True)
         thread.start()
@@ -41,7 +41,7 @@ class ATurnTakesAFreeBackend(unittest.TestCase):
             self.pool.cv.notify_all()
 
     def test_a_parked_copy_is_recalled_on_a_free_backend_at_once(self):
-        self.pool.ledger.claim_read(self.a, 0)
+        self.pool.ledger.claim_read(self.a)
         self.pool.pins["c1"] = pin("a", slot=None, parked="c1.park")
         got, thread = self.acquire()
         thread.join(2.0)
@@ -49,7 +49,7 @@ class ATurnTakesAFreeBackend(unittest.TestCase):
                          "it waited for the backend it last ran on")
 
     def test_a_slot_another_turn_took_is_not_waited_for(self):
-        self.pool.ledger.claim_read(self.a, 0)
+        self.pool.ledger.claim_read(self.a)
         self.pool.pins["c1"] = pin("a", slot=0, parked="c1.park")
         got, thread = self.acquire()
         thread.join(2.0)
@@ -59,34 +59,16 @@ class ATurnTakesAFreeBackend(unittest.TestCase):
         self.pool.pins["c1"] = pin("b", slot=0)
         got, thread = self.acquire()
         thread.join(2.0)
-        self.assertEqual(got, {"backend": "b", "slot": 0})
+        self.assertEqual(got, {"backend": "b"})
 
     def test_with_no_slot_of_its_own_the_first_in_the_table(self):
         got, thread = self.acquire()
         thread.join(2.0)
-        self.assertEqual(got, {"backend": "a", "slot": 0})
-
-    def test_the_backend_with_the_fewest_turns_before_the_table_order(self):
-        """The first slot reading on a backend takes its whole batch."""
-        for be in self.pool.backends:
-            be["slots"] = 2
-        self.pool.ledger.claim_read(self.a, 0, "other")
-        got, thread = self.acquire()
-        thread.join(2.0)
-        self.assertEqual(got.get("backend"), "b")
-
-    def test_its_own_slot_beats_a_quieter_backend(self):
-        for be in self.pool.backends:
-            be["slots"] = 2
-        self.pool.ledger.claim_read(self.a, 0, "other")
-        self.pool.pins["c1"] = pin("a", slot=1)
-        got, thread = self.acquire()
-        thread.join(2.0)
-        self.assertEqual(got, {"backend": "a", "slot": 1})
+        self.assertEqual(got, {"backend": "a"})
 
     def test_with_every_slot_busy_it_takes_the_first_that_frees(self):
-        self.pool.ledger.claim_read(self.a, 0)
-        self.pool.ledger.claim_read(self.b, 0)
+        self.pool.ledger.claim_read(self.a)
+        self.pool.ledger.claim_read(self.b)
         self.pool.pins["c1"] = pin("a", slot=None, parked="c1.park")
         got, thread = self.acquire()
         thread.join(0.5)

@@ -47,7 +47,7 @@ class AWaitingCacheKeepsItsSlot(unittest.TestCase):
     def test_a_waiter_already_in_flight_holds_nothing(self):
         self.pool.pins["warm"] = pin("a", slot=0)
         self.pool.waiting.begin("warm", 1000)
-        self.pool.ledger.claim_read(self.b, 0, "warm")
+        self.pool.ledger.claim_read(self.b, "warm")
         self.pool.ledger.release(self.b)
         self.assertEqual(self.reader("new", 10), "a")
 
@@ -67,7 +67,7 @@ class AWaitingCacheKeepsItsSlot(unittest.TestCase):
     def test_with_no_other_slot_free_it_waits_for_one(self):
         self.pool.pins["warm"] = pin("a", slot=0)
         self.pool.waiting.begin("warm", 1000)
-        self.pool.ledger.claim_read(self.b, 0, "x")
+        self.pool.ledger.claim_read(self.b, "x")
         got = {}
 
         def ask():

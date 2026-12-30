@@ -51,7 +51,7 @@ class Recall(unittest.TestCase):
         its own, but leaves the old slot claim on the record. recall read that
         claim as `already here` and refused, so the conversation read cold.
         The requested slot, not the claim, decides."""
-        self.pool.ledger.claim_save(self.gpu, 0)       # a save reads its slot
+        self.pool.ledger.claim_save(self.gpu)       # a save reads its slot
         post = linked(self.pool, FakeLink())
         self.assertTrue(self.pool.copies.recall("conv1", self.gpu, 1))
         self.assertEqual(post.ops(), ["restore"])

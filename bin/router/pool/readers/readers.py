@@ -67,16 +67,14 @@ class Readers:
         return False
 
     def _take_one(self, choices, conv, tokens):
-        """Take a slot on the first of these backends that has one, or None.
-        The backend with the conversation's slot comes first: its cache is
-        there, so it needs no recall. Then the one with the fewest turns, in
-        table order. One owed to another turn is passed over. Held under the
-        lock."""
+        """Take the slot of the first of these backends whose slot is free,
+        or None. The backend with the conversation's slot comes first: its
+        cache is there, so it needs no recall. Then table order. One owed to
+        another turn is passed over. Held under the lock."""
         record = self.pool.pins.get(conv) if conv else None
         free = [b for b in choices if self.pool.ledger.usable(b, tokens)
                 and not self._owed(b, conv)]
-        for be in sorted(free, key=lambda b: (not self.holds_here(record, b),
-                                              self.pool.ledger.busy(b))):
+        for be in sorted(free, key=lambda b: not self.holds_here(record, b)):
             got = self.pool.slots.take(be, conv, tokens)
             if got:
                 return got

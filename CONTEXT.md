@@ -78,10 +78,10 @@ because a slot reading a long prompt stops every other slot beside it.
 _Avoid_: worker, lane, seat
 
 **Conversation's slot**:
-The backend and slot that hold a conversation's cache, or none. The next
-turn takes the conversation's slot when it is free. Else it takes the free
-backend with the fewest busy turns, the first in the table on a tie, and
-recalls the parked copy there. A turn never waits for one
+The backend whose slot holds a conversation's cache, or none. A backend is
+one slot, so the backend says it all. The next turn takes the
+conversation's slot when it is free. Else it takes the first free backend
+in the table, and recalls the parked copy there. A turn never waits for one
 backend. The conversation's slot holds no claim: the ledger does.
 _Avoid_: pin, assignment, binding, lease, affinity, home
 
@@ -92,8 +92,8 @@ A slot with no claim is free.
 _Avoid_: lock, reservation, booking
 
 **Slot ledger**:
-The one record of every claim on the slots of a backend. Every answer to
-"which slot is free" reads it. It also says which turn reads in which slot,
+The one record of every claim on the slot of a backend. Every answer to
+"is the slot free" reads it. It also says which turn reads in which slot,
 and so which conversation has a turn in flight. Short form: **ledger**.
 _Avoid_: busy count, slot accounts, `inflight` or `using` on the conversation
 

@@ -43,6 +43,7 @@ from ..protocol.dialect import dialect_of
 from ..protocol.reply import Reply
 from ..sizing import request_cost
 from ..transport import Gone
+from .slots import ONE_SLOT
 
 
 def capture(directory, conv, body, keep):
@@ -306,7 +307,7 @@ class Turn:
                                if client.alive()
                                else "the client left while waiting for a backend")
         lease = got
-        be, slot = lease.backend, lease.slot
+        be, slot = lease.backend, ONE_SLOT
         answered = False                       # the reply began
         left = False                           # the client gave up
         timing = {}                            # what it says of the read

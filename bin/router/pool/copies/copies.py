@@ -85,7 +85,7 @@ class Copies:
         conv, be, slot = reservation.conv, reservation.be, reservation.slot
         remove = remove or self.pool.store.drop
         with self.pool.cv:
-            self.pool.ledger.claim_save(be, slot)
+            self.pool.ledger.claim_save(be)
         try:
             return self._park_slot(conv, be, slot, remove, timeout)
         finally:
@@ -95,7 +95,7 @@ class Copies:
         """This save reads the slot no more."""
         pool = self.pool
         with pool.cv:
-            pool.ledger.release_save(reservation.be, reservation.slot)
+            pool.ledger.release_save(reservation.be)
             let_go(pool, reservation)
             pool.cv.notify_all()
 

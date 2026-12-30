@@ -46,7 +46,7 @@ class Rules(unittest.TestCase):
         self.assertTrue(self.reserve(PARTIAL, 0))
 
     def test_a_record_in_use_is_parked_only_by_its_turn(self):
-        in_flight(self.pool, "a", 0)
+        in_flight(self.pool, "a")
         self.assertIsNone(self.reserve(SWEEP))
         self.assertTrue(self.reserve(PARTIAL, 0))
 

@@ -8,11 +8,10 @@ class ReaderLease:
     whatever happened, and the claim goes back once. There is no lock
     here: see Pool."""
 
-    def __init__(self, pool, be, conv, slot=None):
+    def __init__(self, pool, be, conv):
         self.pool = pool
         self.conv = conv
         self.backend = be      # where the claim is, or None once released
-        self.slot = slot       # the slot it holds there
 
     def release(self):
         """The turn has ended. Twice is safe."""

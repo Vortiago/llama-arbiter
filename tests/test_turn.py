@@ -607,7 +607,7 @@ class ATurnWithNoFreeSlotWaits(unittest.TestCase):
                                 slots_detail=[{"id": 0, "busy": False}])
         pool.pins["first"] = parked_copy()
         pool.pins["first"]["slot"] = 0
-        pool.ledger.claim_read(pool.backends[0], 0, "first")
+        pool.ledger.claim_read(pool.backends[0], "first")
         client = FakeClient()
 
         turn = threading.Thread(
@@ -635,7 +635,7 @@ class ATurnWithNoFreeSlotWaits(unittest.TestCase):
                                 slots_detail=[{"id": 0, "busy": False}])
         pool.pins["first"] = parked_copy()
         pool.pins["first"]["slot"] = 0
-        pool.ledger.claim_read(pool.backends[0], 0, "first")
+        pool.ledger.claim_read(pool.backends[0], "first")
         client = FakeClient()
         turn = threading.Thread(
             target=pool.turn,
@@ -1038,7 +1038,7 @@ class ATurnRecallsItsCopyWhereASlotIsFree(unittest.TestCase):
         cpu.update(up=True, n_ctx=150000, slots=1,
                    slots_detail=[{"id": 0, "busy": True}])
         cpu2.update(up=True, n_ctx=150000)
-        pool.ledger.claim_read(cpu, 0)
+        pool.ledger.claim_read(cpu)
         pool.pins["c1"] = parked_copy()
         client = FakeClient()
 
@@ -1104,7 +1104,7 @@ class TheWaitReasonIsSnapshotted(unittest.TestCase):
         be = pool.backends[0]
         be.update(up=True, n_ctx=150000, slots=1,
                   slots_detail=[{"id": 0, "busy": True}])
-        pool.ledger.claim_read(be, 0)
+        pool.ledger.claim_read(be)
         pool.pins["c1"] = parked_copy()
         client = FakeClient()
 
@@ -1198,12 +1198,15 @@ class ANonDictTimingsObjectIsTolerated(unittest.TestCase):
 
 class ATurnWaitsForTheCopyOfItsOwnConversation(unittest.TestCase):
     """Another turn took this conversation's slot and is writing its cache to
-    a new file. The recall wants that file: the one before it is a turn older,
-    and it is deleted when the save ends."""
+    a new file, so this turn takes the other backend. The recall wants that
+    file: the one before it is a turn older, and it is deleted when the save
+    ends."""
 
     def setUp(self):
-        self.pool = make_pool([{"name": "cpu", "url": "http://cpu"}])
-        self.pool.backends[0].update(up=True, n_ctx=150000, slots=2)
+        self.pool = make_pool([{"name": "cpu", "url": "http://cpu"},
+                               {"name": "gpu", "url": "http://gpu"}])
+        for be in self.pool.backends:
+            be.update(up=True, n_ctx=150000)
         self.pool.pins["c1"] = dict(parked_copy("c1.park"), backend="cpu",
                                     slot=0, turns=2, parked_turn=1,
                                     turn=7, tokens=90000)
@@ -1238,7 +1241,7 @@ class ATurnWaitsForTheCopyOfItsOwnConversation(unittest.TestCase):
         self.assertFalse(turn.is_alive())
         self.assertEqual([call for call in self.pool.link.calls
                           if call[0] == "restore"],
-                         [("restore", "cpu", "c1~2.park")])
+                         [("restore", "gpu", "c1~2.park")])
 
     def test_the_copy_names_the_turn_it_holds(self):
         """The save began after turn 7. The next turn's number is in the pin

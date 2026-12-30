@@ -93,12 +93,12 @@ def conversation(slot=None, *, tokens=SANDBOX.tuning.reply_tokens + 8192,
                         parking=parking)
 
 
-def in_flight(pool, conv, slot=None):
-    """Put a turn of `conv` in flight on its pin's backend, holding `slot`,
-    with no count against the slots, so a test can still take one."""
+def in_flight(pool, conv):
+    """Put a turn of `conv` in flight on its record's backend, with no count
+    against the slot, so a test can still take it."""
     record = pool.pins[conv]
     be = next(b for b in pool.backends if b["name"] == record["backend"])
-    pool.ledger.claim_read(be, slot, conv)
+    pool.ledger.claim_read(be, conv)
     pool.ledger.release(be)
 
 
