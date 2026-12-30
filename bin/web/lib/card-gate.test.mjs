@@ -4,14 +4,12 @@ import assert from "node:assert/strict";
 import { cardGate, readCard } from "./card-gate.js";
 import { feed } from "../testing/feed.mjs";
 
-const slot = (over = {}) => ({ id: 0, busy: false, phase: "idle", prompt: 0, done: 0, cached: 0,
-  decoded: 0, whole: null, limit: null, pp_rate: null, tg_rate: null, ...over });
-const backend = (over = {}) => ({ name: "gpu_a", url: "", model: "a", slots: 1, n_ctx: 1000, busy: 0,
-  up: true, served: 0, active: 0, draining: false, down_reason: null, prefill: true, generate: true,
-  node: 0, slots_detail: [slot()], ...over });
-const card = (over = {}) => ({ ...feed().now.card, usual_swap: { b: 100 }, ...over });
-const now = (over = {}) => /** @type {any} */ ({ backends: [backend(), backend({ name: "gpu_b", model: "b", up: false })],
-  models: feed().now.models,
+const sample = feed().now;
+/** The sample's idle slot and its backend, with one slot. */
+const slot = (over = {}) => ({ ...sample.backends[0].slots_detail[0], ...over });
+const backend = (over = {}) => ({ ...sample.backends[0], slots_detail: [slot()], ...over });
+const card = (over = {}) => ({ ...sample.card, usual_swap: { b: 100 }, ...over });
+const now = (over = {}) => /** @type {any} */ ({ ...sample, backends: [backend(), sample.backends[1]],
   card: card(), flow: { live: [], log: [] }, ...over });
 const slots = (/** @type {any[]} */ detail) => ({ backends: [backend({ slots_detail: detail })] });
 const gateOf = (/** @type {any} */ n, link = true, at = 0) => cardGate(readCard(n, link, at));
