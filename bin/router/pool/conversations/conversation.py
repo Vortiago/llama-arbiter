@@ -82,7 +82,7 @@ class Conversation:
 
     def took_slot(self, backend, tokens, turn, now):
         """A turn took this backend's slot. The cache is in it only if it
-        was already: a turn from another backend recalls or reads first. The
+        was already: else the turn recalls or reads first. The
         cuts stay until the turn ends."""
         if self.slot != backend:
             self.slot = None

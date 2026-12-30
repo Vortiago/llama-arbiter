@@ -1,7 +1,7 @@
-"""One turn: the steps from a prompt to the reply, and the seam back to
+"""The steps of one turn from a prompt to the reply, and the seam back to
 whoever asked.
 
-A Turn talks to its client through these operations and values. The
+The Runner talks to its client through these operations and values. The
 handler is the only real client; a test writes its own, which is what lets a
 whole turn run with no socket.
 
@@ -47,7 +47,7 @@ from .timings import read_timings, timing_fields
 
 
 class Runner:
-    """One prompt the client sends, and the reply it gets."""
+    """Run one turn of one conversation, from the prompt to the reply."""
 
     def __init__(self, pool):
         self.pool = pool

@@ -14,9 +14,10 @@ class Waiting:
     """Count the requests with no slot yet, and let one turn of a
     conversation run at a time.
 
-    begin makes a turn's record, and a turn calls end once its wait is
-    over. The record claims its conversation and releases it. Readers.acquire calls note_reason. The
-    dashboard reads report. There is no lock here: see Pool."""
+    begin makes a turn's record, and the turn calls end once its wait is
+    over. The record claims its conversation and releases it through claim
+    and release. Readers.acquire calls note_reason. The dashboard reads
+    report. There is no lock here: see Pool."""
 
     def __init__(self, pool):
         self.pool = pool
