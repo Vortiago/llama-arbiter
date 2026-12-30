@@ -10,6 +10,12 @@ import { createRain } from "./rain.js";
 /** `move` is a turn whose cache goes to or from the disk.
  * @typedef {Omit<import("../../lib/status.js").State, "mode"> & { mode: import("../../lib/status.js").State["mode"] | "move" }} State */
 /** @typedef {import("../../lib/card.js").Swap} Swap */
+/** `move` is a turn whose cache goes to or from the disk.
+ * @typedef {"swap" | "write" | "read" | "hold" | "drain" | "down" | "idle" | "move"} GateMode */
+/** What one gate draws. `arc` is how much of the outer line is drawn, 0 to 1. `turn` is
+ * how far the ring stands from its place, in degrees. `rain` is in marks a second.
+ * @typedef {{ mode: GateMode, model: string, figure: string, unit: string, arc: number,
+ *             turn: number, rain: number, swap: Swap | null }} GateView */
 
 /** Slower than this and the ring looks stuck; the usual swap turns it seven times. */
 const SLOWEST_SPIN = 6;
