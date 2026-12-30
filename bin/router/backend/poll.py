@@ -170,22 +170,13 @@ def slot_state(raw, previous, rate_window, now):
                         "pp_rate": pp_rate, "tg_rate": tg_rate,
                         "measured": measured}
 
-        # n_prompt_tokens_total is the prompt the task arrived with, from
-        # patches/slots-report-the-prompt-size.patch. n_prompt_tokens grows
-        # while the prompt is read and with every token generated: a slot 98%
-        # served from cache reported "512 / 89,848 read".
+        # The prompt the task arrived with, from
+        # patches/slots-report-the-prompt-size.patch. A slot with no task
+        # has none. n_prompt_tokens grows while the prompt is read and with
+        # every token generated: a slot 98% served from cache reported
+        # "512 / 89,848 read".
         whole = slot.get("n_prompt_tokens_total")
-        if whole is None:
-            # Without the patch, the old arithmetic is the fallback. It is not
-            # the prompt's size: it is only what the slot holds, and it grows
-            # while the prompt is read. Left unnamed so the bar does not pin
-            # its track to a number that moves.
-            whole = max(0, slot.get("n_prompt_tokens", 0) - decoded)
-            to_read = max(0, whole - cached)
-            known = None
-        else:
-            to_read = max(0, whole - cached - processed)
-            known = whole
+        to_read = max(0, (whole or 0) - cached - processed)
         detail.append({
             "id": sid,
             "busy": busy,
@@ -196,10 +187,8 @@ def slot_state(raw, previous, rate_window, now):
             "decoded": decoded,
             # The most tokens the reply may have, or null.
             "limit": decoded + remain if remain >= 0 else None,
-            # The prompt the task arrived with, when the backend reports it
-            # (patches/slots-report-the-prompt-size.patch). The bar pins its
-            # track to this; absent, it falls back to cached + done + left.
-            "whole": known,
+            # The bar pins its track to this; null when the slot has no task.
+            "whole": whole,
             # null, not 0.0, until a window has resolved.
             "pp_rate": round(pp_rate, 1) if measured else None,
             "tg_rate": round(tg_rate, 1) if measured else None,

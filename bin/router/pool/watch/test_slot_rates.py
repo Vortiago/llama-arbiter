@@ -108,12 +108,3 @@ class WhatIsLeftToRead(unittest.TestCase):
         self.assertEqual(row["cached"] + row["done"] + row["prompt"], 89848)
         self.assertEqual(row["phase"], "generating")
 
-    def test_a_backend_without_the_patch_still_answers(self):
-        """It has no better number to offer, so the old arithmetic stands."""
-        slot = self.raw()
-        del slot["n_prompt_tokens_total"]
-        pool = self.pool()
-        pool.watch._read_slots(pool.backends[0], [slot])
-        row = pool.backends[0]["slots_detail"][0]
-        self.assertEqual(row["cached"], 88824)
-        self.assertGreaterEqual(row["prompt"], 0)

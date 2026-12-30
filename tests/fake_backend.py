@@ -483,10 +483,6 @@ class FakeBackend:
                     "id": 0, "n_ctx": self.n_ctx,
                     "params": {"n_predict": -1, "seed": 0}}}
 
-    # A backend without patches/slots-report-the-prompt-size.patch answers
-    # without n_prompt_tokens_total. Set by a test that wants the fallback.
-    old_slots = False
-
     def slot_view(self):
         with self.lock:
             return [{"id": slot.id,
@@ -497,8 +493,7 @@ class FakeBackend:
                      # plus everything generated since. It grows all through a
                      # turn, which is why the total beside it has to exist.
                      "n_prompt_tokens": slot.n_prompt + slot.decoded,
-                     **({} if self.old_slots
-                        else {"n_prompt_tokens_total": slot.n_prompt}),
+                     "n_prompt_tokens_total": slot.n_prompt,
                      "n_prompt_tokens_processed": slot.processed,
                      "n_prompt_tokens_cache": slot.cached,
                      # A list, as llama.cpp sends it (server-context.cpp,

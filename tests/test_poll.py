@@ -144,8 +144,8 @@ class ASlotRateCountsOnlyTheTimeSpentOnThatWork(unittest.TestCase):
 
 
 class WhatIsLeftToReadIsWhatTheDashboardCountsDown(unittest.TestCase):
-    """`prompt` is what a slot has still to read. Its two arithmetics differ:
-    one needs patches/slots-report-the-prompt-size.patch."""
+    """`prompt` is what a slot has still to read, out of the prompt the task
+    arrived with (patches/slots-report-the-prompt-size.patch)."""
 
     def test_a_patched_backend_reports_the_prompt_it_arrived_with(self):
         _, detail = router.slot_state(
@@ -154,15 +154,12 @@ class WhatIsLeftToReadIsWhatTheDashboardCountsDown(unittest.TestCase):
         self.assertEqual(detail[0]["prompt"], 300)
         self.assertEqual(detail[0]["whole"], 1000)
 
-    def test_an_unpatched_backend_falls_back_to_what_it_does_report(self):
-        """n_prompt_tokens grows with every token generated, so the generated
-        ones come off before the cached ones."""
-        row = slot(n_prompt_tokens_cache=600, next_token={"n_decoded": 50})
-        row.pop("n_prompt_tokens_total")
-        row["n_prompt_tokens"] = 1000
+    def test_a_slot_with_no_task_has_nothing_to_read(self):
+        """The backend sends no prompt size for a slot that has no task."""
+        row = {"id": 0, "is_processing": False, "next_token": {"n_decoded": 0}}
         _, detail = router.slot_state([row], {}, 10.0, 100.0)
-        self.assertEqual(detail[0]["prompt"], 350)     # 1000 - 50 - 600
-        self.assertIsNone(detail[0]["whole"], "the fallback is not the prompt's size")
+        self.assertEqual(detail[0]["prompt"], 0)
+        self.assertIsNone(detail[0]["whole"])
 
     def test_a_slot_says_which_of_the_three_things_it_is_doing(self):
         idle = router.slot_state([slot(is_processing=False)], {}, 10.0, 1.0)[1]
