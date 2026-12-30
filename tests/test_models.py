@@ -482,6 +482,21 @@ class OneModelInTheStatus(unittest.TestCase):
                                                "backends": ["solo"], "up": False}])
         self.assertEqual(models.names, ["model"])
 
+    def test_one_unnamed_model_is_keyed_by_that_name(self):
+        """Its pool still serves backends that name no model."""
+        models = self.build([row("solo")], None)
+        self.assertEqual((list(models.pools), models.default), (["model"], "model"))
+        self.assertIsNone(models.default_pool.model)
+        self.assertFalse(models.named)
+
+    def test_each_row_of_one_model_names_it_as_the_list_does(self):
+        for table, default, name in (([row("solo")], None, "model"),
+                                     ([row("a0", "alpha")], "alpha", "alpha")):
+            with self.subTest(name=name):
+                status = self.build(table, default).status()
+                self.assertEqual([be["model"] for be in status["backends"]], [name])
+                self.assertEqual(status["models"][0]["name"], name)
+
     def test_the_entry_carries_the_files(self):
         status = self.build([row("solo")], None).status()
         self.assertEqual(status["models"][0]["disk"], status["disk"])

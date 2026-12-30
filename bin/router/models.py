@@ -29,13 +29,13 @@ def build_models(table, settings, default, *, tuning, run, block_dir=None,
             # The launch scripts make it too. Either may start first, and a
             # save into a folder that is not there fails.
             store.slots.mkdir(parents=True, exist_ok=True)
-        pools[model] = Pool([be for be in table if be.get("model") == model],
+        pools[name_of(model)] = Pool([be for be in table if be.get("model") == model],
                             store=store,
                             tuning=model_tuning(tuning, settings.get(model) or {},
                                                 model),
                             events=events, capture_dir=capture_dir,
                             watch=watch, model=model)
-    return Models(pools, default)
+    return Models(pools, name_of(default))
 
 
 def refuse_unmarked_copies(store, default):
@@ -63,12 +63,12 @@ class Models:
     Nothing crosses from one pool to another: each has its own backends,
     pins, openings, queue and store. So a copy of one model is never offered
     to a backend of another, and never deleted because another refused it.
-    One model that the table does not name is keyed None, and behaves as the
-    router did before it knew of models.
+    One model that the table does not name is keyed by the name "model". Its
+    pool's own model is None: its backends may serve any model.
     """
 
     def __init__(self, pools, default):
-        """`pools` maps each model to its pool, the default first."""
+        """`pools` maps each model's name to its pool, the default first."""
         self.pools = dict(pools)
         self.default = default
         # The Card when the models take turns on one card (CARD_TURNS=1),
@@ -78,7 +78,7 @@ class Models:
     @classmethod
     def of(cls, pool):
         """The one pool of a router that serves one model."""
-        return cls({pool.model: pool}, pool.model)
+        return cls({name_of(pool.model): pool}, name_of(pool.model))
 
     @property
     def default_pool(self):
@@ -86,13 +86,13 @@ class Models:
 
     @property
     def names(self):
-        """Each model's name as the status gives it, the default first."""
-        return [name_of(model) for model in self.pools]
+        """Each model's name, the default first."""
+        return list(self.pools)
 
     @property
     def named(self):
         """True when the table names the models it serves."""
-        return self.default is not None
+        return self.default_pool.model is not None
 
     def select(self, asked):
         """The pool of the model a request asked for. A name no pool serves
@@ -144,13 +144,10 @@ class Models:
 
     def status(self):
         """What /router/json reports: the default model's status and one
-        entry for each model in `models`. With several models, every model's
-        backends, turns and files are in its lists, each row naming its
-        model."""
-        parts = dict(zip(self.names, (pool.status() for pool in self.pools.values())))
-        if len(parts) == 1:
-            return dict(*parts.values(), models=self._entries(parts))
-        merged = dict(parts[name_of(self.default)])
+        entry for each model in `models`. Every model's backends, turns and
+        files are in its lists, each row naming its model."""
+        parts = {name: pool.status() for name, pool in self.pools.items()}
+        merged = dict(parts[self.default])
         for key in MERGED_LISTS:
             merged[key] = [dict(item, model=model)
                            for model, part in parts.items()
@@ -174,7 +171,7 @@ class Models:
 
     def _entries(self, parts):
         """One entry for each model, from {name: its pool's status}."""
-        return [{"name": name, "default": name == name_of(self.default),
+        return [{"name": name, "default": name == self.default,
                  "backends": [row["name"] for row in part["backends"]],
                  "up": any(row["up"] for row in part["backends"]),
                  "disk": part["disk"], "openings": part["openings"]}
@@ -311,8 +308,8 @@ class Unanswered(Exception):
     name."""
 
 
-# The status lists that hold one row for each backend, turn or file. With
-# several models each row is kept and names its model.
+# The status lists that hold one row for each backend, turn or file. Each
+# row names its model.
 MERGED_LISTS = ("backends", "slots_hold", "cache_choices", "waiting_detail",
                 "recent_files", "recent_requests")
 

@@ -26,12 +26,12 @@ const same = (a, b) => a.backend === b.backend && a.slot === b.slot;
  * @returns {(Place & { key: string, model: string })[]} */
 export function placesOf(now, card, kept) {
   const { models } = card;
-  const running = card.swap ? [] : workOf(now).map(({ backend, slot }) => ({ backend, slot }));
+  const running = card.swap ? [] : workOf(now).map(({ backend, slot, model }) => ({ backend, slot, model }));
   const own = models.find((m) => m.name === card.model) ?? models[0];
   const names = own.backends.map((be) => be.name);
-  const idle = kept.find((p) => names.includes(p.backend)) ?? { backend: names[0], slot: 0 };
-  return (running.length ? running : [idle]).map(({ backend, slot }) => ({ backend, slot, key: `${backend} ${slot}`,
-    model: now.backends.find((be) => be.name === backend)?.model ?? own.name }));
+  const { backend, slot } = kept.find((p) => names.includes(p.backend)) ?? { backend: names[0], slot: 0 };
+  return (running.length ? running : [{ backend, slot, model: own.name }])
+    .map((p) => ({ ...p, key: `${p.backend} ${p.slot}` }));
 }
 
 /** @param {Said} said @param {Place} place @returns {FileMove[]} newest first */

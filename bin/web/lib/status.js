@@ -9,7 +9,8 @@
  *              prompt: number, done: number, cached: number, decoded: number,
  *              whole: number | null, limit?: number | null,
  *              pp_rate: number | null, tg_rate: number | null }} Slot */
-/** @typedef {{ name: string, url: string, model: string | null, slots: number, n_ctx: number | null,
+/** `model` names the model as `models` does.
+ * @typedef {{ name: string, url: string, model: string, slots: number, n_ctx: number | null,
  *              busy: number, up: boolean, served: number, active: number, draining: boolean,
  *              down_reason: string | null, prefill: boolean | string[], generate: boolean | string[],
  *              node: number | null, engine?: string, stats?: { accept?: number }, slots_detail?: Slot[],
@@ -77,7 +78,7 @@ export function ctxOf(backends, settings = {}) {
 }
 
 /** What one busy slot does. `turn` is the router's number for the turn in it, or null.
- * @typedef {{ backend: string, slot: number, turn: number | null, model: string | null, writing: boolean,
+ * @typedef {{ backend: string, slot: number, turn: number | null, model: string, writing: boolean,
  *              total: number, cached: number, read: number, left: number, written: number,
  *              limit: number | null, rate: number | null, accept: number | null }} Work */
 

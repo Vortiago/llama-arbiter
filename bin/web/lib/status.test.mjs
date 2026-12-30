@@ -98,7 +98,7 @@ test("waiting while another model holds the card says so", () => {
 
 test("one model the table does not name, and no card", () => {
   const n = now({ models: [{ name: "model", default: true, backends: ["gpu_a", "cpu"], up: true }], card: undefined,
-    backends: [backend({ model: null }), backend({ name: "cpu", model: null, up: false })] });
+    backends: [backend({ model: "model" }), backend({ name: "cpu", model: "model", up: false })] });
   assert.deepEqual(modelsOf(n).map((m) => [m.name, m.backends.length, "on" in m]), [["model", 2, false]]);
   assert.equal(stateOf(n).mode, "idle");
 });

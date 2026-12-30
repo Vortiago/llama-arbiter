@@ -4,7 +4,7 @@ import argparse, os, signal, socket, subprocess, sys, threading, time
 from pathlib import Path
 from .backends import card_loaded, models_in, read_table, run_dir
 from .card import Card
-from .models import Models, build_models, name_of
+from .models import Models, build_models
 from .settings import Tuning
 from .store.events import EventLog
 from .store.stats import ModelStats
@@ -101,7 +101,7 @@ if __name__ == "__main__":
     MODELS.adopt()
     stats = None
     if POOL.events.on:
-        stats = ModelStats(POOL.events, MODELS.names, name_of(MODELS.default))
+        stats = ModelStats(POOL.events, MODELS.names, MODELS.default)
         stats.read_in_background()
     MODELS.card = card_for(MODELS, os.environ, POOL.events, stats)
 
@@ -124,8 +124,8 @@ if __name__ == "__main__":
     signal.signal(signal.SIGINT, shut_down)
     for model, pool in MODELS.pools.items():
         print(f"[router] {len(pool.backends)} backend(s) from {BACKENDS_FROM}"
-              + (f" for model {model}" if model else "")
-              + (" (the default)" if model and model == MODELS.default else "")
+              + (f" for model {model}" if pool.model else "")
+              + (" (the default)" if pool.model and model == MODELS.default else "")
               + f": {', '.join(b['name'] for b in pool.backends)}", flush=True)
     if MODELS.named:
         print(f"[router] disk budgets, {MODELS.budgets()}", flush=True)
