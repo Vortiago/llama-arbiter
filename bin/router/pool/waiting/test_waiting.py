@@ -141,10 +141,10 @@ class OneTurnAtATime(unittest.TestCase):
         self.assertEqual(waiting_on, ["prefill", "turn"])
 
     def test_the_turn_ahead_keeps_its_place_on_the_flow_board(self):
-        """Both turns are one conversation, and the board has one row for it."""
+        """A turn that waits for the turn ahead has no row yet."""
         first = self.pool.waiting.begin("abc", 500)
         first.claim()
-        self.pool.dashboard.note_stage("abc", "generate", "cpu", 0)
+        self.pool.dashboard.note_stage(first, "generate", "cpu", 0)
         self.claim("abc")
         time.sleep(0.3)
         live = self.pool.dashboard.flow.report()["live"]

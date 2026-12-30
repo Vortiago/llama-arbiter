@@ -31,7 +31,7 @@ class Waiting:
         """Count a turn as waiting until end. Returns the turn's record, with
         its number."""
         with self.pool.cv:
-            turn = Turn(self, next(NUMBERS), conv, kind)
+            turn = Turn(next(NUMBERS), conv, kind, waiting=self)
             self.waiters[turn.number] = {
                 "conv": conv, "tokens": tokens,
                 "images": images, "image_tokens": image_tokens_,
@@ -73,10 +73,7 @@ class Waiting:
             if conv:
                 self.turns[conv] = turn
             turn.held = True
-            # Noted here, not in begin: a waiting turn must not move the
-            # row of the turn ahead, which is keyed by conversation too.
-            pool.dashboard.flow.note(conv, "queued", kind=turn.kind,
-                                     turn=turn.number)
+            pool.dashboard.flow.note(turn, "queued")
         if began is not None:
             print(f"[router] {short_key(conv)} waited "
                   f"{time.time() - began:.0f}s for the turn ahead of it",
@@ -92,7 +89,7 @@ class Waiting:
             if not turn.held:
                 return
             turn.held = False
-            pool.dashboard.flow.note(conv, "done", turn=turn.number)
+            pool.dashboard.flow.note(turn, "done")
             if conv:
                 del self.turns[conv]
                 pool.conversations.settle(conv)

@@ -49,7 +49,7 @@ from .pool.machine import (GPU_CMD, Flow, History, Machine,
 from .pool.dashboard import disk_summary
 from .pool.pool import Pool
 from .kinds import how_started
-from .pool.turn import Ask, Wait
+from .pool.turn import Ask, Turn, Wait
 from .pool.turn.ask import name_conversation
 from .pool.turn.capture import capture
 from .pool.turn.timings import timing_fields
@@ -96,7 +96,7 @@ __all__ = ["ANTHROPIC", "AnthropicSplice", "Ask", "CONFIG_FILES",
     "INFERENCE", "MIME", "Machine", "OaiUsageSplice", "OPENAI", "PASSED", "Reply",
     "Pool", "PortSettings", "RATE_FLOOR", "Refused", "Rejected", "SHELF_MARKS", "SYSTEMONE",
     "SYSTEMONE_LETTERS", "SYSTEMONE_RUBRIC", "SYSTEMONE_UP", "SYSTEM_ROLES",
-    "Server", "Stamped", "Store", "Tuning", "VISION", "WEB",
+    "Server", "Stamped", "Store", "Tuning", "Turn", "VISION", "WEB",
     "accepted_positions", "adopt_files", "answers", "by_place", "engine",
     "cache_event", "capture", "client_config", "client_facts", "client_kind", "closes",
     "common_prefix", "content_size", "conversation_id",

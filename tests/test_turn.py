@@ -527,7 +527,8 @@ class ATurnSaysHowItStartedBeforeItReads(unittest.TestCase):
         relay = client.relay
 
         def reading(*a, **kw):
-            seen.append(pool.dashboard.flow.live["c1"]["started"])
+            seen.extend(row["started"] for row in pool.dashboard.flow.live.values()
+                        if row["conv"] == "c1")
             return relay(*a, **kw)
 
         client.relay = reading

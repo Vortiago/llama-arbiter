@@ -52,17 +52,16 @@ class Dashboard:
                                "at": time.time(), "backend": be["name"],
                                "slot": slot, "bytes": size})
 
-    def note_stage(self, conv, stage, backend=None, slot=None, kind=None,
-                   turn=None):
+    def note_stage(self, turn, stage, backend=None, slot=None):
         """Move a turn along its stages, for the flow dashboard. `turn` is
-        the turn's number."""
+        its record."""
         with self.pool.cv:
-            self.flow.note(conv, stage, backend, slot, kind, turn)
+            self.flow.note(turn, stage, backend, slot)
 
-    def note_start(self, conv, started, turn=None):
+    def note_start(self, turn, started):
         """Say how a live turn started, once its cache is in its slot."""
         with self.pool.cv:
-            self.flow.note_start(conv, started, turn)
+            self.flow.note_start(turn, started)
 
     def note_request(self, conv, be, path, took, waited, started, tokens,
                      turn=None, read_prompt_n=None, read_cache_n=None,
@@ -75,7 +74,7 @@ class Dashboard:
 
         The names differ by reader: the dashboard row shows them as `read`
         and `reused`, the event keeps the reply's own `read_prompt_n` and
-        `read_cache_n` (see turn.run)."""
+        `read_cache_n` (see turn/run.py)."""
         with self.pool.cv:
             row = {"conv": short_key(conv), "turn": turn,
                    "backend": be["name"], "path": path,

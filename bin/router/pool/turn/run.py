@@ -87,7 +87,6 @@ class Runner:
             return client.fail(503, "no backend is up yet")
 
         conv, conv_source = ask.naming
-        work = "typed" if ask.plan else None
         # The backend has never heard of the router's typed path.
         up_path = SYSTEMONE_UP if ask.plan else ask.path
         # What came in, not what the router rebuilt from it: a capture of the
@@ -115,7 +114,8 @@ class Runner:
         if asked is not None and wants_stream(fields):
             client.open(ask.dialect.opening(fields))
 
-        turn = pool.waiting.begin(conv, tokens, images, image_charge, work)
+        turn = pool.waiting.begin(conv, tokens, images, image_charge,
+                                  kind="typed" if ask.plan else None)
         try:
             waited_on = None
             try:
@@ -153,13 +153,11 @@ class Runner:
                 answered = True
                 if one_call:
                     pool.slots.note_slot(conv, be)
-                pool.dashboard.note_stage(conv, "generate", be["name"], slot, work,
-                                          turn=turn.number)
+                pool.dashboard.note_stage(turn, "generate", be["name"], slot)
 
             try:
                 warm = bool(conv) and pool.slots.holds_slot(conv)
-                pool.dashboard.note_stage(conv, "prefill", be["name"], slot, work,
-                                          turn=turn.number)
+                pool.dashboard.note_stage(turn, "prefill", be["name"], slot)
                 if not pool.copies.parks.wait_for_copy(conv, client.alive):
                     raise Gone("while its copy was written")
                 pool.copies.parks.ensure_parked(be, conv)
@@ -175,8 +173,8 @@ class Runner:
                               conv, cuts, messages, system, tools, be, slot,
                               ask.dialect, alive=client.alive,
                               template=(asked or {}).get("chat_template_kwargs")))
-                pool.dashboard.note_start(conv, how_started(warm, recalled, loaded),
-                                          turn.number)
+                pool.dashboard.note_start(
+                    turn, how_started(warm, recalled, loaded))
                 if one_call:
                     fields, body = dict(fields, id_slot=slot), None
                 elif asked is not None:

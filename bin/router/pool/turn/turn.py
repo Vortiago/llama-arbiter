@@ -5,15 +5,16 @@ class Turn:
     """One running turn: its number, its conversation and its kind.
 
     Waiting makes it when the turn is admitted. It holds the turn's claim on
-    its conversation from claim to release, and gives it back once.
-    `conv` is None for a turn with no conversation, and `kind` is None for
-    an ordinary turn. There is no lock here: see Pool."""
+    its conversation from claim to release, and gives it back once. `conv` is
+    None for a turn with no conversation, and `kind` is None for an ordinary
+    turn. A record with no `waiting` claims nothing: a test of the dashboard
+    makes one. There is no lock here: see Pool."""
 
-    def __init__(self, waiting, number, conv=None, kind=None):
-        self.waiting = waiting
+    def __init__(self, number, conv=None, kind=None, waiting=None):
         self.number = number
         self.conv = conv
         self.kind = kind
+        self.waiting = waiting
         self.held = False          # True from claim to release
 
     def claim(self, alive=None):

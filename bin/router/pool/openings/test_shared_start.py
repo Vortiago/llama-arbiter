@@ -95,7 +95,7 @@ class TheSharedStartOfAMessage(StartCase, unittest.TestCase):
         """An opening is no conversation's, so the turn that reads or
         recalls it is the one in its slot."""
         self.ask("one", "case one")
-        self.pool.dashboard.note_stage("two", "prefill", "cpu", 1, turn=9)
+        self.pool.dashboard.note_stage(router.Turn(9, "two"), "prefill", "cpu", 1)
         self.ask("two", "case two")
         self.assertEqual({f["turn"] for f in list(self.pool.dashboard.files)[:2]}, {9})
 

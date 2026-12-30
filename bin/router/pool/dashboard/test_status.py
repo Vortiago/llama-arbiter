@@ -52,7 +52,7 @@ class ASlotNamesItsTurn(unittest.TestCase):
         pool = make_pool([{"name": "cpu", "url": "http://cpu"}], watch=False)
         be = pool.backends[0]
         be["slots_detail"] = [{"id": 0, "busy": False}, {"id": 1, "busy": True}]
-        pool.dashboard.note_stage("c1", "prefill", "cpu", 1, turn=7)
+        pool.dashboard.note_stage(router.Turn(7, "c1"), "prefill", "cpu", 1)
         row = pool.status()["backends"][0]
         self.assertEqual([s["turn"] for s in row["slots_detail"]], [None, 7])
         self.assertNotIn("turn", be["slots_detail"][1], "the poll's own rows changed")
