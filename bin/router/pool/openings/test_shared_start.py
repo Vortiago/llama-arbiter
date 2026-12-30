@@ -91,6 +91,14 @@ class TheSharedStartOfAMessage(StartCase, unittest.TestCase):
         self.assertEqual(did[0], "park opening")
         self.assertLessEqual(set(did), {"park opening", "recall opening"})
 
+    def test_the_moves_of_an_opening_name_the_turn_in_the_slot(self):
+        """An opening is no conversation's, so the turn that reads or
+        recalls it is the one in its slot."""
+        self.ask("one", "case one")
+        self.pool.dashboard.note_stage("two", "prefill", "cpu", 1, turn=9)
+        self.ask("two", "case two")
+        self.assertEqual({f["turn"] for f in list(self.pool.dashboard.files)[:2]}, {9})
+
     def test_a_short_shared_start_is_not_worth_a_file(self):
         self.RUBRIC = "Judge it.\n"
         self.ask("one", "case one")

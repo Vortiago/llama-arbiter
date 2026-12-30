@@ -226,10 +226,12 @@ class Carry:
         pool, conv = self.pool, self.conv
         with pool.cv:
             self.queue.note_refusals(self.place, target)
-            if pool.pins.get(conv):
+            record = pool.pins.get(conv)
+            if record:
                 pool.slots.end_claims(target, slot, conv)
             self.lease.move()
-            pool.dashboard.note_file(HANDOFF, conv, target, slot, self.size)
+            pool.dashboard.note_file(HANDOFF, conv, target, slot, self.size,
+                                     (record or {}).get("turn"))
             pool.dashboard.flow.note(conv, "generate", target["name"], slot)
             pool.cv.notify_all()
         pool.events.write("migrate", conv=short_key(conv),

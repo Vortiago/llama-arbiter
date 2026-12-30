@@ -189,7 +189,8 @@ class Copies:
             record["parked_turn"] = saved.turn       # for copy_is_current
             record["parked_tokens"] = saved.tokens
             record["parked_holds"] = saved.holds
-            self.pool.dashboard.note_file(PARK, conv, be, slot, saved.written)
+            self.pool.dashboard.note_file(PARK, conv, be, slot, saved.written,
+                                          record.get("turn"))
             return
         # The copy from an earlier turn stays: it is in the other file, and it
         # is still a prefix. The slot goes only if no later turn started while
@@ -240,7 +241,8 @@ class Copies:
                 record["backend"] = be["name"]
                 record["slot"] = target_slot
             note_bytes = record.get("bytes", 0) if record else 0
-            pool.dashboard.note_file(RECALL, conv, be, target_slot, note_bytes)
+            pool.dashboard.note_file(RECALL, conv, be, target_slot, note_bytes,
+                                     (record or {}).get("turn"))
         pool.store.settle(name)
         pool.events.write("recall", conv=short_key(conv), backend=be["name"],
                      slot=target_slot, ok=True, bytes=note_bytes,

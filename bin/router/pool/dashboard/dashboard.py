@@ -41,11 +41,12 @@ class Dashboard:
         # The last few requests, with what each one started from.
         self.requests = deque(maxlen=pool.tuning.recent_requests)
 
-    def note_file(self, did, name, be, slot, size=0):
-        """Record one slot file written or read. Held under the lock."""
-        self.files.appendleft({"did": did, "name": name[:8], "at": time.time(),
-                               "backend": be["name"], "slot": slot,
-                               "bytes": size})
+    def note_file(self, did, name, be, slot, size=0, turn=None):
+        """Record one slot file written or read, and the number of the turn
+        it serves. Held under the lock."""
+        self.files.appendleft({"did": did, "name": name[:8], "turn": turn,
+                               "at": time.time(), "backend": be["name"],
+                               "slot": slot, "bytes": size})
 
     def note_stage(self, conv, stage, backend=None, slot=None, kind=None,
                    stays=None, turn=None):
