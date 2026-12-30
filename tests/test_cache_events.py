@@ -148,22 +148,16 @@ class TheBackendSaysWhatHappened(unittest.TestCase):
         log_file.write_text(
             "restored context checkpoint (pos_min = 9, pos_max = 9, "
             "n_tokens = 10, n_past = 10, size = 1.0 MiB)\n"
-            "removing oldest entry (size = 3.0 MiB)\n")
+            "forcing full prompt re-processing due to lack of cache data\n")
         watch.poll()
         self.assertNotIn(("checkpoint", 10.0), seen)
-        self.assertIn(("evicted", 3.0), seen)
+        self.assertIn(("reread", 0.0), seen)
         self.assertEqual(watch.stats["checkpoints"], 1)
-        self.assertEqual(watch.stats["evictions"], 1)
+        self.assertEqual(watch.stats["rereads"], 1)
 
 
-class TheStartupFitAndACrashAreRead(unittest.TestCase):
-    """Two lines that appear in no other file: what the backend projected it
-    would need, and why it died."""
-
-    def test_the_fit_line_is_memory_against_free_memory(self):
-        line = ("0.03.586 I common_params_fit_impl: projected to use 13361 MiB "
-                "of device memory vs. 15018 MiB of free device memory")
-        self.assertEqual(router.cache_event(line), ("fit", (13361.0, 15018.0)))
+class ACrashIsRead(unittest.TestCase):
+    """Why a backend died appears in no other file."""
 
     def test_a_crash_is_kept_as_the_last_error(self):
         self.assertEqual(router.cache_event("CUDA error: out of memory"),
@@ -171,16 +165,11 @@ class TheStartupFitAndACrashAreRead(unittest.TestCase):
         self.assertEqual(router.cache_event("failed to allocate a buffer"),
                          ("error", "failed to allocate a buffer"))
 
-    def test_a_watch_keeps_the_fit_and_the_error(self):
+    def test_a_watch_keeps_the_error(self):
         log_file = Path(tempfile.mkdtemp()) / "gpu.log"
         watch = router.CacheWatch(log_file)
-        log_file.write_text(
-            "projected to use 100 MiB of device memory vs. 40 MiB of free "
-            "device memory\n"
-            "CUDA error: out of memory\n")
+        log_file.write_text("CUDA error: out of memory\n")
         watch.poll()
-        self.assertEqual((watch.stats["fit_used_mib"],
-                          watch.stats["fit_free_mib"]), (100.0, 40.0))
         self.assertEqual(watch.stats["last_error"], "CUDA error: out of memory")
 
 

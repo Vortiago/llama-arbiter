@@ -34,7 +34,7 @@ class TheSampleEventKeepsTheLongSeries(unittest.TestCase):
         be = pool.backends[0]
         be.update(up=True, counters={"tokens_predicted_total": 100.0},
                   slots_detail=[{"phase": "generating", "tg_rate": 10.0}],
-                  cache={"evictions": 2, "checkpoints": 5})
+                  cache={"rereads": 2, "checkpoints": 5})
         for i in range(3):
             be["counters"]["tokens_predicted_total"] += 5
             pool.watch.samples.take(100.0 + i)

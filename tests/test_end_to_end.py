@@ -716,7 +716,7 @@ class MissingBackendLog(EndToEnd):
         pool = self.pool([self.stub("cpu")])
         self.assertFalse((SANDBOX.store.run / "cpu.log").exists())
         self.assertTrue(wait_for(lambda: self.backend(pool, "cpu")["cache"]))
-        self.assertEqual(self.backend(pool, "cpu")["cache"]["evictions"], 0)
+        self.assertEqual(self.backend(pool, "cpu")["cache"]["rereads"], 0)
         self.assertEqual(self.backend(pool, "cpu")["up"], True)
 
 

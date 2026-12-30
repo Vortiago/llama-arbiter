@@ -49,7 +49,7 @@
           {"id": 1, "busy": true, "phase": "reading", "prompt": 60, "done": 40, "cached": 100, "decoded": 0,
            "limit": null, "whole": 200, "pp_rate": 20.0, "tg_rate": null, "turn": 2}
         ],
-        "cache": {"prompts": 1, "used_mib": 10.0, "limit_mib": 100.0},
+        "cache": {"rereads": 0, "checkpoints": 1, "mapped_mib": 10.0, "lazy_mib": 0.0, "last_error": null},
         "draining": false, "down_reason": null, "node": 0,
         "engine": "llama.cpp", "park_min_tokens": 1024, "park_min_new_tokens": 0, "busy": 0, "active": 0
       },

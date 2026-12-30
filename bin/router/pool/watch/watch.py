@@ -30,7 +30,7 @@ class Watch:
         self.pool = pool
         # One poll at a time: resume polls too, beside the watch loop.
         self.polling = threading.Lock()
-        # Each backend reports prompt cache evictions only in its own log.
+        # Each backend reports its rereads only in its own log.
         self.cache_watch = {be["name"]: CacheWatch(
             pool.store.log(be["name"]),
             sink=lambda kind, value, name=be["name"]: pool.events.write(
@@ -187,18 +187,10 @@ class Watch:
                                     if d["phase"] == "generating"), 1)
 
     def _read_cache(self, be):
-        """Total the prompt cache events this backend has logged."""
+        """Total what this backend has logged about its cache and memory."""
         watch = self.cache_watch[be["name"]]
-        before = watch.stats["evictions"]
         watch.poll()
         be["cache"] = dict(watch.stats)
-        if watch.stats["evictions"] > before:
-            print(f"[router] {be['name']} prompt cache: "
-                  f"{watch.stats['evictions']} evictions, "
-                  f"{watch.stats['evicted_mib']:.0f} MiB dropped, "
-                  f"holding {watch.stats['prompts']} prompts "
-                  f"in {watch.stats['used_mib']:.0f} of "
-                  f"{watch.stats['limit_mib']:.0f} MiB", flush=True)
 
     def read_settings(self, be):
         """A backend's startup settings, from its log. Read again when the

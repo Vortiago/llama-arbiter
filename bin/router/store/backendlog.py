@@ -4,20 +4,6 @@ import re
 from pathlib import Path
 from ..sizing import VISION
 
-EVICTED_RE = re.compile(r"removing oldest entry \(size = ([\d.]+) MiB\)")
-
-
-SKIPPED_RE = re.compile(r"prompt state size ([\d.]+) MiB exceeds cache size limit")
-
-
-STATE_RE = re.compile(r"cache state: (\d+) prompts, ([\d.]+) MiB "
-                      r"\(limits: ([\d.]+) MiB")
-
-
-# Printed once, at startup.
-LIMIT_RE = re.compile(r"prompt cache is enabled, size limit: (\d+) MiB")
-
-
 # A slot restored from a file has no checkpoint. The recurrent state cannot
 # be rewound without one, so the backend re-reads the whole prompt.
 REREAD_RE = re.compile(r"forcing full prompt re-processing")
@@ -50,12 +36,6 @@ BUILD_RE = re.compile(r"\bbuild (\d+ \([\w]+\))")
 
 # The same line's neighbour, and the whole of what the box is.
 SYSTEM_RE = re.compile(r"\bsystem_info:\s*(.+?)\s*$")
-
-
-# The startup fit. A backend that projects past the card still starts and
-# falls back to the host, at a fraction of the speed.
-FIT_RE = re.compile(r"projected to use ([\d.]+) MiB of (?:device|host) memory "
-                    r"vs\. ([\d.]+) MiB of (?:free |total )?(?:device|host) memory")
 
 
 # A backend that dies says why here. It prints no other line the router reads.
@@ -137,18 +117,10 @@ def read_vision(lines):
 def cache_event(line):
     """Classify one backend log line, or return None.
 
-    Returns ("evicted", mib), ("skipped", mib), ("reread", 0.0),
-    ("checkpoint", tokens), ("mapped", mib), ("lazy", mib), ("limit", mib),
-    ("fit", (used_mib, free_mib)), ("error", text) or
-    ("state", (prompts, used_mib, limit_mib))."""
+    Returns ("reread", 0.0), ("checkpoint", tokens), ("mapped", mib),
+    ("lazy", mib) or ("error", text)."""
     if not line:
         return None
-    found = LIMIT_RE.search(line)
-    if found:
-        return "limit", float(found.group(1))
-    found = FIT_RE.search(line)
-    if found:
-        return "fit", (float(found.group(1)), float(found.group(2)))
     if ERROR_RE.search(line):
         return "error", line.strip()[:200]
     if REREAD_RE.search(line) or ARBITER_REREAD_RE.search(line):
@@ -162,29 +134,18 @@ def cache_event(line):
     found = LAZY_RE.search(line)
     if found:
         return "lazy", float(found.group(1))
-    found = EVICTED_RE.search(line)
-    if found:
-        return "evicted", float(found.group(1))
-    found = SKIPPED_RE.search(line)
-    if found:
-        return "skipped", float(found.group(1))
-    found = STATE_RE.search(line)
-    if found:
-        return "state", (int(found.group(1)), float(found.group(2)),
-                         float(found.group(3)))
     return None
 
 
 class CacheWatch:
-    """Follow one backend log and total what it says about the prompt cache.
-    The totals cover the life of that backend. `sink(kind, value)` gets the
-    per-request events.
+    """Follow one backend log and total what it says about its cache and
+    its memory. The totals cover the life of that backend. `sink(kind,
+    value)` gets each reread.
 
     `checkpoint` is counted and not sunk: one is printed for every restored
-    slot, and they were 71,644 of the log's lines over nine days. The count
-    is shown in the caching view's prompt-cache-in-RAM row."""
+    slot, and they were 71,644 of the log's lines over nine days."""
 
-    SUNK = ("evicted", "skipped", "reread")
+    SUNK = ("reread",)
 
     def __init__(self, path, sink=None):
         self.path = Path(path)
@@ -199,14 +160,14 @@ class CacheWatch:
             self.replay_to = self.path.stat().st_size
         except OSError:
             self.replay_to = 0
-        self.stats = {"evictions": 0, "evicted_mib": 0.0, "skipped": 0,
-                      "rereads": 0, "checkpoints": 0,
-                      "mapped_mib": 0.0, "lazy_mib": 0.0,
-                      "prompts": 0, "used_mib": 0.0, "limit_mib": 0.0,
-                      # Why a backend that went down did, and what it said its
-                      # memory would be. Both read where no other line is.
-                      "fit_used_mib": 0.0, "fit_free_mib": 0.0,
-                      "last_error": None}
+        self.stats = self.empty_totals()
+
+    @staticmethod
+    def empty_totals():
+        """The totals of a backend that has said nothing yet. `last_error` is
+        why a backend that went down did: no other line says it."""
+        return {"rereads": 0, "checkpoints": 0, "mapped_mib": 0.0,
+                "lazy_mib": 0.0, "last_error": None}
 
     def poll(self):
         """Read the lines added since the last call."""
@@ -220,11 +181,7 @@ class CacheWatch:
         if size < self.offset or (self.inode is not None and inode != self.inode):
             self.offset = 0
             self.replay_to = 0        # a new log: none of it predates this run
-            self.stats.update(evictions=0, evicted_mib=0.0, skipped=0, rereads=0,
-                              checkpoints=0, mapped_mib=0.0, lazy_mib=0.0,
-                              prompts=0, used_mib=0.0, limit_mib=0.0,
-                              fit_used_mib=0.0, fit_free_mib=0.0,
-                              last_error=None)
+            self.stats.update(self.empty_totals())
         self.inode = inode
         try:
             with self.path.open("rb") as handle:
@@ -248,12 +205,7 @@ class CacheWatch:
             kind, value = event
             if kind in self.SUNK and self.sink and at > self.replay_to:
                 self.sink(kind, value)
-            if kind == "evicted":
-                self.stats["evictions"] += 1
-                self.stats["evicted_mib"] = round(self.stats["evicted_mib"] + value, 1)
-            elif kind == "skipped":
-                self.stats["skipped"] += 1
-            elif kind == "reread":
+            if kind == "reread":
                 self.stats["rereads"] += 1
             elif kind == "checkpoint":
                 self.stats["checkpoints"] += 1
@@ -261,13 +213,5 @@ class CacheWatch:
                 self.stats["mapped_mib"] += value
             elif kind == "lazy":
                 self.stats["lazy_mib"] += value
-            elif kind == "limit":
-                self.stats["limit_mib"] = value
-            elif kind == "fit":
-                used, free = value
-                self.stats["fit_used_mib"], self.stats["fit_free_mib"] = used, free
             elif kind == "error":
                 self.stats["last_error"] = value
-            else:
-                prompts, used, limit = value
-                self.stats.update(prompts=prompts, used_mib=used, limit_mib=limit)
