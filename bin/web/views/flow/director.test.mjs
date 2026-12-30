@@ -29,7 +29,7 @@ test("a recalled copy plays with the turn that loads it, then the turn goes on",
 test("the old turn's reply is saved before the next turn shows, then that turn's copy loads", () => {
   const d = createDirector(place);
   assert.equal(d(said(aDone), 51).shown?.conv, "x/1");
-  const now = said({ ...bReads, files: [file("recall", 62, { name: "y" }), file("park", 61)] });
+  const now = said({ ...bReads, files: [file("recall", 62, { name: "y", turn: 2 }), file("park", 61)] });
   assert.deepEqual([d(now, 63).shown?.conv, d(now, 63).move?.did], ["x/1", "park"]);
   const next = d(now, 63 + MOVE_SECONDS);
   assert.deepEqual([next.shown?.conv, next.move?.did], ["y/2", "recall"]);

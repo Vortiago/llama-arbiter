@@ -50,6 +50,7 @@ export function turnsOf({ now, turns = {} }) {
     /** @type {Place[]} */ const places = [];
     for (const e of events) addPlace(places, e);
     if (row) addPlace(places, row);
+    if (request) addPlace(places, { backend: request.serving ?? null, slot: request.slot ?? null });
     return { id, conv: row?.conv ?? request?.conv ?? events[0]?.conv ?? "",
       kind: row?.kind ?? events.find((e) => e.kind)?.kind ?? null,
       stage: row ? STAGES[row.stage] ?? "waiting" : "done",

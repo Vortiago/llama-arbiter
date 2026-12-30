@@ -6,7 +6,9 @@ import { cardOf } from "../../lib/card.js";
 import { backend, card, file, on, reads, request, row, said, slot, writes } from "./fixtures.mjs";
 
 const place = { backend: "gpu_a", slot: 0 };
-const placesOf = (/** @type {any} */ now, /** @type {string[]} */ kept) => placesWith(now, cardOf(now, 0), kept);
+const placesOf = (/** @type {any} */ now, /** @type {any[]} */ kept) => placesWith(now, cardOf(now, 0), kept);
+const at = (/** @type {string} */ backend, slot = 0) => ({ backend, slot });
+const where = (/** @type {any[]} */ places) => places.map((p) => [p.backend, p.slot]);
 
 test("a turn that reads: what the cache gave, and how far the rest is", () => {
   const t = liveOf(said({ slots: [reads], live: on(), log: [row("prefill", 12), row("queued", 10)] }), place);
@@ -19,12 +21,11 @@ test("a turn that writes has read its whole prompt", () => {
   assert.deepEqual([t?.phase, t?.read, t?.toRead, t?.written, t?.limit, t?.rate], ["write", 100, 100, 7, 50, 27]);
 });
 
-test("the file that this turn loaded says how it started, and an older file does not", () => {
+test("the file that this turn loaded says how it started, and another turn's file does not", () => {
   const start = (/** @type {any[]} */ files, over = {}) => liveOf(said({ slots: [{ ...reads, ...over }], live: on(), log: [row("prefill", 12)], files }), place)?.started;
   assert.equal(start([file("recall", 13)]), "recall");
   assert.equal(start([file("recall opening", 13)]), "opening");
-  assert.equal(start([file("recall", 11)]), "slot");
-  assert.equal(start([file("recall", 13, { slot: 1 })]), "slot");
+  assert.equal(start([file("recall", 13, { turn: 5 })]), "slot");
   assert.equal(start([], { cached: 0 }), "cold");
 });
 
@@ -33,31 +34,37 @@ test("a turn keeps its key when it finishes, and the next turn of the conversati
   const live = liveOf(said({ slots: [writes], live: on(), log: log.slice(1) }), place);
   const [done] = finishedOf(said({ log, requests: [request()] }), place);
   assert.equal(live?.key, done.key);
-  const next = liveOf(said({ slots: [reads], live: on(), log: [row("prefill", 61), row("queued", 60), ...log] }), place);
+  const next = liveOf(said({ slots: [reads], live: on("x/1", 3), log: [row("prefill", 61, "x/1", 3), row("queued", 60, "x/1", 3), ...log] }), place);
   assert.notEqual(next?.key, done.key);
 });
 
 test("a finished turn: its own numbers, and its copy once there is one", () => {
-  const of = (/** @type {any[]} */ files) => finishedOf(said({ requests: [request(), request({ conv: "z/9", slot: 1 })], files }), place);
+  const of = (/** @type {any[]} */ files) => finishedOf(said({ requests: [request(), request({ conv: "z/9", turn: 9, slot: 1 })], files }), place);
   const [t, ...others] = of([]);
   assert.equal(others.length, 0);
   assert.deepEqual([t.phase, t.cached, t.read, t.toRead, t.written, t.waited, t.rate, t.saved], ["done", 100, 100, 100, 30, 2, 27.5, null]);
   assert.equal(of([file("park", 55, { bytes: 9 })])[0].saved, 9);
-  assert.equal(of([file("park", 40)])[0].saved, null);
+  assert.equal(of([file("park", 55, { turn: 5 })])[0].saved, null);
+});
+
+test("a turn read in one slot and written in another finishes in the slot that wrote it", () => {
+  const log = [row("done", 50), { ...row("generate", 20), slot: 1 }, row("prefill", 12)];
+  const done = (/** @type {any} */ at) => finishedOf(said({ log, requests: [request({ slot: 1 })] }), at);
+  assert.deepEqual([done(place).length, done({ backend: "gpu_a", slot: 1 }).length], [0, 1]);
 });
 
 test("each turn that runs has a gate, on whatever backend it runs", () => {
   const two = said({ backends: [backend({ slots_detail: [reads, slot({ id: 1 })] }), backend({ name: "cpu", slots_detail: [writes] })] });
-  assert.deepEqual(placesOf(two.now, []).map((p) => p.key), ["gpu_a:0", "cpu:0"]);
+  assert.deepEqual(where(placesOf(two.now, [])), [["gpu_a", 0], ["cpu", 0]]);
 });
 
 test("with no turn there is one gate: the last one, while its model is on the card", () => {
   const idle = said({ slots: [slot(), slot({ id: 1 })] }).now;
-  assert.deepEqual(placesOf(idle, []).map((p) => p.key), ["gpu_a:0"]);
-  assert.deepEqual(placesOf(idle, ["gpu_a:1", "gpu_a:0"]).map((p) => p.key), ["gpu_a:1"]);
-  assert.deepEqual(placesOf(idle, ["gpu_b:0"]).map((p) => p.key), ["gpu_a:0"]);
+  assert.deepEqual(where(placesOf(idle, [])), [["gpu_a", 0]]);
+  assert.deepEqual(where(placesOf(idle, [at("gpu_a", 1), at("gpu_a")])), [["gpu_a", 1]]);
+  assert.deepEqual(where(placesOf(idle, [at("gpu_b")])), [["gpu_a", 0]]);
 });
 
 test("in a swap the gate is the model that comes", () => {
-  assert.deepEqual(placesOf(said({ slots: [writes], card: card({ swap_to: "b" }) }).now, ["gpu_a:0"]).map((p) => p.key), ["gpu_b:0"]);
+  assert.deepEqual(where(placesOf(said({ slots: [writes], card: card({ swap_to: "b" }) }).now, [at("gpu_a")])), [["gpu_b", 0]]);
 });

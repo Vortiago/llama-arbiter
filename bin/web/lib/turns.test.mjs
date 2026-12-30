@@ -67,3 +67,9 @@ test("a busy slot that names no turn is no turn", () => {
   said.now.backends[0].slots_detail[0] = { ...said.now.backends[0].slots_detail[1], id: 0, turn: null };
   assert.deepEqual(turnsOf(said).map((t) => t.id), [2, 1]);
 });
+
+test("a turn whose steps the log has let go keeps the slot its request names", () => {
+  const said = feed();
+  said.now.flow.log = said.now.flow.log.filter((/** @type {any} */ r) => r.turn !== 1);
+  assert.deepEqual(byId(said).get(1)?.places, [{ backend: "gpu_a", slot: 0 }]);
+});
