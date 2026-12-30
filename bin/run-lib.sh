@@ -21,7 +21,8 @@ ours() {
   else
     cmd=$(ps -p "$1" -o command= 2>/dev/null) || return 1
   fi
-  [[ $cmd == *llama-server* || $cmd == *-m\ router* || $cmd == *qwen-mtp* ]]
+  [[ $cmd == *llama-server* || $cmd == *-m\ router* || $cmd == *qwen-mtp* ||
+     $cmd == *arbiter\ serve\ * || $cmd == *arbiter-nano.sh* ]]
 }
 
 # Who holds a port, from the kernel rather than a file. macOS has no ss: lsof

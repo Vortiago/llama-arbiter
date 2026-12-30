@@ -261,6 +261,13 @@ For more than one instance, set one table. `ROUTER_BACKENDS` in
   on another machine. The port is the url's, so a launch does not set
   `PORT`.
 
+A backend does not have to be `llama-server`. `bin/arbiter-nano.sh` starts
+`arbiter serve`, which answers the same slot and chat paths. The two cannot
+read each other's slot files, and the router deletes a file that a backend
+refuses. Before you change the program of a row, hold the card for its model,
+drain the row, stop the backend, and move the folders of that model under
+`run/slots` and `run/blocks` away.
+
 To prefill is to read a prompt. That work is compute bound, and it runs for
 tens of minutes. To generate is to write the reply. That work is memory bound,
 and it runs for seconds. The two are separate settings, because an instance can

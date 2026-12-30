@@ -141,10 +141,14 @@ class TheWayOut(CardCase):
             self.assert_live_again(before)
 
     def test_the_block_ends_before_the_hold_does(self):
+        # The test gives the signal of the timer, so that it comes in the block and not on the way to it.
         before = self.live_pid()
-        with self.assertRaises(card.HoldEnds):
-            with self.the_card(margin=59.5).hold("a", 60):
-                time.sleep(20)
+        with mock.patch.object(signal, "setitimer") as timer:
+            with self.assertRaises(card.HoldEnds):
+                with self.the_card(margin=20, again=5).hold("a", 60):
+                    timer.assert_called_once_with(signal.ITIMER_REAL, 40, 5)
+                    signal.raise_signal(signal.SIGALRM)
+                    self.fail("the block went on")
         self.assert_live_again(before)
 
     def test_a_block_that_hides_the_end_of_the_hold_hears_it_again(self):
@@ -199,7 +203,7 @@ class ASignal(CardCase):
                 before, child = self.live_pid(), self.child()
                 pid = self.pid_of_the_test_server(child)
                 child.send_signal(sig)
-                self.assertEqual(child.wait(20), 128 + sig)
+                self.assertEqual(self.code_of(child), 128 + sig)
                 self.assertFalse(alive(pid))
                 self.assertEqual(self.events()[-3:], ["restart a", "resume a", "release"])
                 self.assert_live_again(before)
@@ -210,7 +214,7 @@ class ASignal(CardCase):
         pid = self.pid_of_the_test_server(child)
         child.stdout.close()
         child.send_signal(signal.SIGINT)
-        child.wait(20)
+        self.code_of(child)
         self.assertFalse(alive(pid))
         self.assertEqual(self.events()[-3:], ["restart a", "resume a", "release"])
         self.assert_live_again(before)
@@ -223,7 +227,7 @@ class ASignal(CardCase):
         self.wait(lambda: "restart a" in self.events())
         child.send_signal(signal.SIGINT)
         child.send_signal(signal.SIGTERM)
-        self.assertGreater(child.wait(20), 128)
+        self.assertGreater(self.code_of(child), 128)
         self.assert_live_again(before)
 
     def test_a_signal_while_the_hold_waits_withdraws_the_hold(self):
@@ -232,7 +236,7 @@ class ASignal(CardCase):
         child = self.child()
         self.wait(lambda: "swap alpha" in self.events())
         child.send_signal(signal.SIGTERM)
-        self.assertEqual(child.wait(20), 143)
+        self.assertEqual(self.code_of(child), 143)
         self.router.swap_ends.set()
         self.wait(lambda: self.router.card.running == 0 and self.router.card.held is None)
         self.assertEqual(self.events(), ["hold alpha", "swap alpha", "release"])

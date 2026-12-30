@@ -642,14 +642,22 @@ class TwoModelsBehindOnePort(EndToEnd):
         self.assertIn("/tokenize", [r["path"] for r in self.b0.requests])
         self.assertNotIn("/tokenize", [r["path"] for r in self.a0.requests])
 
+    def watched_links(self):
+        """The link of each model. The polls stand still, because they read
+        the slots through it too."""
+        for pool in self.models.pools.values():
+            pool.watch.polling.acquire()
+            self.addCleanup(pool.watch.polling.release)
+        return {model: Watched(pool) for model, pool in self.models.pools.items()}
+
     def test_a_turn_on_another_model_goes_through_its_own_link(self):
-        links = {model: Watched(pool) for model, pool in self.models.pools.items()}
+        links = self.watched_links()
         self.ask("beta")
         self.assertEqual((links["alpha"].reached, links["beta"].reached),
                          ([], [("open", "b0")]))
 
     def test_a_tokenizer_path_goes_through_its_own_models_link(self):
-        links = {model: Watched(pool) for model, pool in self.models.pools.items()}
+        links = self.watched_links()
         request = urllib.request.Request(
             self.url + "/tokenize", method="POST",
             data=json.dumps({"model": "beta", "content": "hello"}).encode(),
@@ -662,7 +670,7 @@ class TwoModelsBehindOnePort(EndToEnd):
                          ([], [("open", "b0")]))
 
     def test_the_slots_of_each_model_come_through_its_own_link(self):
-        links = {model: Watched(pool) for model, pool in self.models.pools.items()}
+        links = self.watched_links()
         with urllib.request.urlopen(self.url + "/slots", timeout=10) as reply:
             reply.read()
         self.assertEqual((links["alpha"].reached, links["beta"].reached),
