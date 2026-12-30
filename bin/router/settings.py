@@ -90,6 +90,8 @@ class Tuning:
     # 36.6 KiB a token: 0.2 to 5.4 GiB at ctx 150000. Size it to the disk RUN
     # is on. Too low displaces a copy still in use, which costs a full re-read.
     park_budget: int = 256 * 1024 ** 3
+    # Seconds a copy stays after its conversation last ran. 0 turns it off.
+    park_max_age: float = 7 * 86400.0
     # A prompt shorter than this is read again rather than copied to disk. A
     # copy costs about the same whatever little it holds, and a prompt this
     # short is back in seconds. Measured over 3,806 turns: a floor halves the
@@ -153,6 +155,7 @@ class Tuning:
         env = os.environ if env is None else env
         return cls(
             park_budget=int(float(env.get("PARK_BUDGET_GB") or 256) * 1024 ** 3),
+            park_max_age=float(env.get("PARK_MAX_AGE_DAYS") or 7) * 86400,
             park_min_tokens=int(env.get("PARK_MIN_TOKENS") or 1024),
             block_budget=int(float(env.get("BLOCK_BUDGET_GB") or 64) * 1024 ** 3),
             handoff=handoff_on(env),
@@ -165,6 +168,7 @@ class Tuning:
 MODEL_SETTINGS = {
     "effort_map": ("effort_map", parse_effort_map),
     "park_budget_gb": ("park_budget", lambda gb: int(float(gb) * 1024 ** 3)),
+    "park_max_age_days": ("park_max_age", lambda days: float(days) * 86400),
     "block_budget_gb": ("block_budget", lambda gb: int(float(gb) * 1024 ** 3)),
     "park_min_tokens": ("park_min_tokens", int),
     "park_floor_mib": ("park_floor", lambda mib: int(float(mib) * 1024 ** 2)),
