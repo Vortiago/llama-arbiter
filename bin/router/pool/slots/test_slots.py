@@ -16,8 +16,7 @@ class TwoRequestsNeverShareASlot(unittest.TestCase):
     opening."""
 
     def setUp(self):
-        self.pool = make_pool([{"name": "cpu", "url": "http://cpu",
-                                  "pref": 0}], watch=False)
+        self.pool = make_pool([{"name": "cpu", "url": "http://cpu"}], watch=False)
         self.be = self.pool.backends[0]
         self.be.update(slots=2, slots_detail=[{"id": 0, "busy": False},
                                               {"id": 1, "busy": False}])
@@ -61,7 +60,7 @@ class SlotHistory(unittest.TestCase):
 
     def setUp(self):
         self.pool = make_pool(
-            [{"name": "cpu", "url": "http://cpu", "pref": 0}], watch=False)
+            [{"name": "cpu", "url": "http://cpu"}], watch=False)
         self.cpu = self.pool.backends[0]
 
     def test_records_the_cuts_a_slot_now_holds(self):
@@ -90,7 +89,7 @@ class WhichSlotReadIt(unittest.TestCase):
 
     def setUp(self):
         self.pool = make_pool(
-            [{"name": "cpu1_0", "url": "http://cpu", "pref": 1, "prefill": True, "generate": True}],
+            [{"name": "cpu1_0", "url": "http://cpu"}],
             watch=False)
         self.cpu = self.pool.backends[0]
         self.cpu.update(up=True, slots=2, n_ctx=150000,
@@ -126,7 +125,7 @@ class HowFarInASlotHolds(unittest.TestCase):
     what a slot holds, in messages. -1 is the system prompt alone."""
 
     def test_status_names_the_deepest_cut_each_slot_holds(self):
-        pool = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0}], watch=False)
+        pool = make_pool([{"name": "cpu", "url": "http://cpu"}], watch=False)
         cpu = pool.backends[0]
         pool.slots.take(cpu, "conv1", tokens=500)
         pool.slots.note_slot("conv1", 2)
@@ -135,7 +134,7 @@ class HowFarInASlotHolds(unittest.TestCase):
         self.assertEqual(held, [{"backend": "cpu", "slot": 2, "cuts": 3, "through": 3}])
 
     def test_a_slot_holding_only_the_system_prompt_says_so(self):
-        pool = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0}], watch=False)
+        pool = make_pool([{"name": "cpu", "url": "http://cpu"}], watch=False)
         cpu = pool.backends[0]
         pool.slots.take(cpu, "conv1", tokens=500)
         pool.slots.note_slot("conv1", 0)

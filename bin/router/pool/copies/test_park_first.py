@@ -45,7 +45,7 @@ class ParkIsReal(SlotDirCase):
     def setUp(self):
         super().setUp()                    # a slot directory of its own
         self.pool = make_pool(
-            [{"name": "cpu", "url": "http://cpu", "pref": 0}], watch=False)
+            [{"name": "cpu", "url": "http://cpu"}], watch=False)
         self.cpu = self.pool.backends[0]
         self.cpu.update(up=True, slots=1, n_ctx=150000)
         self.pool.pins["a"] = pin("cpu", slot=0, last=9.0)
@@ -73,7 +73,7 @@ class ParkBeforeAdmitting(SlotDirCase):
     def setUp(self):
         super().setUp()                    # a slot directory of its own
         self.pool = make_pool(
-            [{"name": "cpu", "url": "http://cpu", "pref": 0}], watch=False)
+            [{"name": "cpu", "url": "http://cpu"}], watch=False)
         self.cpu = self.pool.backends[0]
         self.cpu.update(up=True, slots=1, n_ctx=150000)
 

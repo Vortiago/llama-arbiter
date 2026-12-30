@@ -29,7 +29,7 @@ class ASlotNamesItsTurn(unittest.TestCase):
     """The dashboard joins a slot to its turn by the turn's number."""
 
     def test_each_slot_names_the_turn_in_it(self):
-        pool = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0}], watch=False)
+        pool = make_pool([{"name": "cpu", "url": "http://cpu"}], watch=False)
         be = pool.backends[0]
         be["slots_detail"] = [{"id": 0, "busy": False}, {"id": 1, "busy": True}]
         pool.dashboard.note_stage("c1", "prefill", "cpu", 1, turn=7)
@@ -40,7 +40,7 @@ class ASlotNamesItsTurn(unittest.TestCase):
 
 class RecentFiles(unittest.TestCase):
     def test_a_file_move_is_one_of_the_glossarys_words(self):
-        pool = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0}], watch=False)
+        pool = make_pool([{"name": "cpu", "url": "http://cpu"}], watch=False)
         be = pool.backends[0]
         pool.dashboard.note_file(kinds.PARK, "c1", be, 0, 5, 7)
         with self.assertRaises(ValueError):
@@ -50,7 +50,7 @@ class RecentFiles(unittest.TestCase):
 
 class RecentRequests(unittest.TestCase):
     def test_the_newest_comes_first_and_the_list_is_bounded(self):
-        pool = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0}], watch=False)
+        pool = make_pool([{"name": "cpu", "url": "http://cpu"}], watch=False)
         be = pool.backends[0]
         for i in range(SANDBOX.tuning.recent_requests + 5):
             pool.dashboard.note_request(f"conv{i:04d}xx", be, "/v1/messages", 12.34, 1.0, "cold", 100)
@@ -63,7 +63,7 @@ class RecentRequests(unittest.TestCase):
     def test_the_decomposed_fields_ride_on_the_dashboard_row(self):
         """The request event's numbers are the same ones the dashboard lists,
         so a reader can open the log and match a row to it."""
-        pool = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0}], watch=False)
+        pool = make_pool([{"name": "cpu", "url": "http://cpu"}], watch=False)
         pool.dashboard.note_request("c1", pool.backends[0], "/v1/chat/completions",
                           5.0, 1.0, "cold", 100, slot=2, node=1,
                           build="b1", ctx=500, pre_ms=3.0, gen_ms=4.0, gen_n=7,
@@ -80,11 +80,11 @@ class RecentRequests(unittest.TestCase):
 class TheFeedNamesEachBackendsEngine(unittest.TestCase):
     def test_the_engine_comes_from_the_launch(self):
         pool = make_pool([
-            {"name": "a", "url": "http://a", "pref": 0,
+            {"name": "a", "url": "http://a",
              "launch": "arbiter-nano.sh SERVER_ARBITER=arbiter"},
-            {"name": "b", "url": "http://b", "pref": 1,
+            {"name": "b", "url": "http://b",
              "launch": "qwen-mtp.sh"},
-            {"name": "c", "url": "http://c", "pref": 2}], watch=False)
+            {"name": "c", "url": "http://c"}], watch=False)
         rows = {row["name"]: row["engine"] for row in pool.status()["backends"]}
         self.assertEqual(rows, {"a": "arbiter-engine", "b": "llama.cpp",
                                 "c": "llama.cpp"})
@@ -94,7 +94,7 @@ class EachBackendSaysWhenItsModelSavesACopy(unittest.TestCase):
     def test_the_two_minimums_are_its_models_own(self):
         tuning = replace(SANDBOX.tuning, park_min_tokens=3000,
                          park_min_new_tokens=500)
-        pool = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0}],
+        pool = make_pool([{"name": "cpu", "url": "http://cpu"}],
                          tuning=tuning, watch=False)
         row = pool.status()["backends"][0]
         self.assertEqual((row["park_min_tokens"], row["park_min_new_tokens"]),
@@ -112,13 +112,13 @@ class TheDiskReportDrawsTheBudgetTheSweepsEnforce(unittest.TestCase):
                               block_budget=500 * 1024 ** 3)
 
     def test_the_copies_budget_is_the_pools_own(self):
-        pool = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0}],
+        pool = make_pool([{"name": "cpu", "url": "http://cpu"}],
                          tuning=self.tuning, watch=False)
         self.assertEqual(pool.status()["disk"]["copies"]["budget"],
                          1000 * 1024 ** 3)
 
     def test_the_openings_budget_is_the_pools_own(self):
-        pool = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0}],
+        pool = make_pool([{"name": "cpu", "url": "http://cpu"}],
                          tuning=self.tuning, watch=False)
         self.assertEqual(pool.status()["disk"]["openings"]["budget"],
                          500 * 1024 ** 3)

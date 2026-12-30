@@ -181,7 +181,7 @@ class AdoptFiles(unittest.TestCase):
         self.assertEqual(set(sizes), {"b0", "b1"})
 
     def test_the_pool_takes_them_over(self):
-        pool = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0}],
+        pool = make_pool([{"name": "cpu", "url": "http://cpu"}],
                            watch=False)
         removed = []
         pool.adopt(["base-k1.park", "base-k2.park", "old.park"],
@@ -237,7 +237,7 @@ class BlockOnTheFasterDisk(unittest.TestCase):
 
     def test_a_link_with_nothing_behind_it_is_dropped(self):
         SANDBOX.store.link_block("base-k1.park")
-        pool = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0}],
+        pool = make_pool([{"name": "cpu", "url": "http://cpu"}],
                            watch=False)
         pool.adopt()
         self.assertEqual(pool.openings.shelf.files, OrderedDict())

@@ -15,7 +15,7 @@ class MidCopy:
 
     def setUp(self):
         self.link = FakeLink(block=True, written=1 << 30)
-        self.pool = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0}],
+        self.pool = make_pool([{"name": "cpu", "url": "http://cpu"}],
                               link=self.link, watch=False)
         self.be = self.pool.backends[0]
         self.be.update(up=True, n_ctx=150000, slots=self.SLOTS,

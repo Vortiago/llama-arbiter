@@ -112,7 +112,7 @@ class TheSharedStartOfAMessage(StartCase, unittest.TestCase):
         (SANDBOX.store.slots / name).write_bytes(b"x")
         (SANDBOX.store.slots / f"base-{self.base}.park").write_bytes(b"x")
         self.pool.openings.shelf.save()
-        again = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0}],
+        again = make_pool([{"name": "cpu", "url": "http://cpu"}],
                           store=SANDBOX.store, watch=False)
         again.adopt(remove=lambda name: None)
         self.assertIn(name, again.openings.shelf.files.values())
@@ -157,7 +157,7 @@ class TheSharedStartAfterAShortSystemPrompt(TheSharedStartOfAMessage):
         name = made.files("save")[0]
         (SANDBOX.store.slots / name).write_bytes(b"x")
         self.pool.openings.shelf.save()
-        again = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0}],
+        again = make_pool([{"name": "cpu", "url": "http://cpu"}],
                           store=SANDBOX.store, watch=False)
         again.adopt(remove=lambda name: None)
         self.assertIn(name, again.openings.shelf.files.values())

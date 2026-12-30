@@ -159,7 +159,7 @@ class MachineLoad(unittest.TestCase):
         self.assertNotIn("gpu.util", {k for k, v in load.items() if v["done"]})
 
     def test_status_reports_the_machine(self):
-        pool = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0, "node": 0}],
+        pool = make_pool([{"name": "cpu", "url": "http://cpu", "node": 0}],
                            watch=False)
         machine = pool.status()["machine"]
         self.assertIn("nodes", machine)

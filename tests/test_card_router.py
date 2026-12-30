@@ -44,10 +44,10 @@ class TwoModels(EndToEnd):
     def setUp(self):
         super().setUp()
         tuning = test_end_to_end.SANDBOX.tuning
-        table = [dict(self.stub("a0", 0, model="alpha",
+        table = [dict(self.stub("a0", model="alpha",
                                 store=router.store_for("alpha", "alpha", self.root)),
                       model="alpha"),
-                 dict(self.stub("b0", 0, model="beta",
+                 dict(self.stub("b0", model="beta",
                                 store=router.store_for("beta", "alpha", self.root)),
                       model="beta")]
         self.models = router.build_models(table, {}, "alpha", tuning=tuning,

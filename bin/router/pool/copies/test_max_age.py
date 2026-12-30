@@ -25,7 +25,7 @@ class AWeekOfAge(unittest.TestCase):
         self.kept = self.pool.copies.kept
 
     def fresh(self):
-        return make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0}],
+        return make_pool([{"name": "cpu", "url": "http://cpu"}],
                          tuning=self.tuning, watch=False)
 
     def hold(self, conv, days, slot=None):

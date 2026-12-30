@@ -36,8 +36,8 @@ The modules, in the order a turn meets them:
     transport       how any of it reaches a backend
 """
 
-from .backends import (DEFAULT_BACKENDS, by_place, engine, generates,
-                       prefills, models_in, read_backend_table, read_table)
+from .backends import (DEFAULT_BACKENDS, by_place, engine, models_in,
+                       read_backend_table, read_table)
 from .identity import (SHELF_MARKS, client_facts, client_kind, conversation_id,
                        copy_is_current, file_safe, last_used, prompt_key,
                        session_key, short_key, worth_keeping)
@@ -98,12 +98,12 @@ __all__ = ["ANTHROPIC", "AnthropicSplice", "Ask", "CONFIG_FILES",
     "cache_event", "capture", "client_config", "client_facts", "client_kind", "closes",
     "common_prefix", "content_size", "conversation_id", "copy_is_current",
     "counters", "cpu_times", "deepest_shared", "default_provider",
-    "disk_summary", "fields_of", "file_safe", "generates", "gpu_query", "hoist_system",
+    "disk_summary", "fields_of", "file_safe", "gpu_query", "hoist_system",
     "host_only", "how_started", "http_post", "http_post_watched", "image_size",
     "image_tokens", "images_in", "last_used", "leading_system",
     "message_shape", "name_conversation", "node_busy", "node_meminfo",
     "noul_criteria", "on_the_page", "opening_key",
-    "own_names", "parse_cpulist", "passed_paths", "per_second", "prefills", "dialect_of",
+    "own_names", "parse_cpulist", "passed_paths", "per_second", "dialect_of",
     "prompt_cuts", "prompt_key", "read_backend_table", "read_config",
     "read_table", "models_in", "model_tuning", "MODEL_SETTINGS",
     "read_event", "read_nodes", "read_oai", "read_only", "read_vision",

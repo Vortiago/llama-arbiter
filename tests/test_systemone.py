@@ -44,7 +44,7 @@ class TypedCall(EndToEnd):
 
     def setUp(self):
         super().setUp()
-        self.one = self.pool([self.stub("solo", 0)])
+        self.one = self.pool([self.stub("solo")])
         self.url = self.serve(self.one)
 
     def ask(self, questions, state="the turn read 150000 tokens", conv=None):
@@ -279,7 +279,7 @@ class ItStaysWhereItRead(EndToEnd):
 
     def setUp(self):
         super().setUp()
-        self.duo = self.pool([self.stub("gpu", 0), self.stub("cpu", 1)])
+        self.duo = self.pool([self.stub("gpu"), self.stub("cpu")])
         self.url = self.serve(self.duo)
 
     def ask(self, conv="asker"):

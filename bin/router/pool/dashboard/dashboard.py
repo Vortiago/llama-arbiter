@@ -135,10 +135,6 @@ class Dashboard:
         return dict({k: be[k] for k in keys},
                     slots_detail=[dict(s, turn=self.flow.turn_at(be["name"], s["id"]))
                                   for s in detail],
-                    # The raw setting, not a yes/no: a list names the paths
-                    # this backend may serve, and "generates anything" hid it.
-                    prefill=be.get("prefill", True),
-                    generate=be.get("generate", True),
                     node=be.get("node"),
                     engine=engine(be),
                     # The model's, so the settings page shows them per row.

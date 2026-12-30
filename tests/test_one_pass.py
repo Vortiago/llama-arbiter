@@ -23,7 +23,7 @@ class OneBackend(_EndToEnd):
     def setUp(self):
         super().setUp()
         SANDBOX.tuning = replace(SANDBOX.tuning, ping_every=0.05)
-        self.the_pool = self.pool([self.stub("gpu", 0)])
+        self.the_pool = self.pool([self.stub("gpu")])
         self.url = self.serve(self.the_pool)
 
     def ask(self, conv, text="hello", path=CHAT, **extra):
@@ -180,7 +180,7 @@ class ATurnOnTwoBackendsIsOneCall(_EndToEnd):
     and answers it in one call."""
 
     def test_the_backend_that_takes_it_answers_it(self):
-        pool = self.pool([self.stub("gpu", 0), self.stub("cpu", 1)])
+        pool = self.pool([self.stub("gpu"), self.stub("cpu")])
         url = self.serve(pool)
         self.gpu.down = True
         self.assertTrue(wait_for(lambda: not self.backend(pool, "gpu")["up"]))

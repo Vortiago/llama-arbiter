@@ -17,7 +17,7 @@ class AParkedCopyKeepsItsSize(unittest.TestCase):
     its size has to survive with it, or a 2 GB copy is counted as free."""
 
     def test_the_size_survives_the_next_turn(self):
-        pool = make_pool([{"name": "cpu", "url": "http://x", "pref": 0}],
+        pool = make_pool([{"name": "cpu", "url": "http://x"}],
                            watch=False)
         pool.pins["c"] = {"backend": "cpu", "slot": 0, "parked": "c.park",
                           "bytes": 2_587_862_136, "turns": 1,
@@ -33,7 +33,7 @@ class TheStripShowsTheRoutersSweep(unittest.TestCase):
     nothing of a copy a save was still reading."""
 
     def setUp(self):
-        self.pool = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0}],
+        self.pool = make_pool([{"name": "cpu", "url": "http://cpu"}],
                               watch=False)
         self.cpu = self.pool.backends[0]
         self.cpu.update(up=True, slots=1, n_ctx=150000)
@@ -105,7 +105,7 @@ class ARefusedParkKeepsTheCopyItHad(unittest.TestCase):
     refused save during a backend restart was enough."""
 
     def setUp(self):
-        self.pool = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0}],
+        self.pool = make_pool([{"name": "cpu", "url": "http://cpu"}],
                                 watch=False)
         self.cpu = self.pool.backends[0]
         self.cpu.update(up=True, slots=1, n_ctx=150000)
@@ -152,7 +152,7 @@ class SavesToDisk(unittest.TestCase):
         self.addCleanup(shutil.rmtree, root)
         self.store = router.Store(root)
         self.store.slots.mkdir()
-        self.pool = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0}],
+        self.pool = make_pool([{"name": "cpu", "url": "http://cpu"}],
                               store=self.store, watch=False)
         self.cpu = self.pool.backends[0]
         self.cpu.update(up=True, slots=1, n_ctx=150000)
@@ -258,7 +258,7 @@ class ACopyIsMeasuredOnTheDisk(unittest.TestCase):
         SANDBOX.store = router.Store(root)
         self.addCleanup(shutil.rmtree, root)
         self.addCleanup(lambda: setattr(SANDBOX, "store", self.was))
-        self.pool = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0}],
+        self.pool = make_pool([{"name": "cpu", "url": "http://cpu"}],
                                 store=SANDBOX.store, watch=False)
         self.cpu = self.pool.backends[0]
         self.cpu.update(up=True, slots=1, n_ctx=150000)
@@ -286,7 +286,7 @@ class TheMapOnDiskNamesFilesThatExist(SavesToDisk):
 
     def on_the_next_start(self):
         """The copy a fresh router finds for the conversation, or None."""
-        fresh = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0}],
+        fresh = make_pool([{"name": "cpu", "url": "http://cpu"}],
                           store=router.Store(self.store.run), watch=False)
         fresh.adopt()
         return fresh.pins["a"]["parked"] if "a" in fresh.pins else None

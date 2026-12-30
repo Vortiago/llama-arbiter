@@ -145,7 +145,7 @@ def make_pool(backends, **kw):
 def one_backend(n_ctx=150000, **kw):
     """A pool of one backend that is up. Pool.__init__ rebuilds every backend
     with n_ctx 0 and up False, which the watcher fills in on a live run."""
-    pool = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0}], **kw)
+    pool = make_pool([{"name": "cpu", "url": "http://cpu"}], **kw)
     pool.backends[0].update(up=True, n_ctx=n_ctx)
     return pool
 
@@ -457,7 +457,7 @@ class EachModelSaysWhichOpeningsAreWorthAFile(unittest.TestCase):
         the table sets for beta."""
         root = Path(tempfile.mkdtemp(prefix="router-cuts-"))
         self.addCleanup(shutil.rmtree, root, ignore_errors=True)
-        table = [{"name": name, "url": f"http://{name}", "pref": 0,
+        table = [{"name": name, "url": f"http://{name}",
                   "model": model} for name, model in (("a0", "alpha"),
                                                       ("b0", "beta"))]
         models = router.build_models(table, {"beta": said}, "alpha",
@@ -1040,8 +1040,8 @@ class ATurnRecallsItsCopyWhereASlotIsFree(unittest.TestCase):
     ran on."""
 
     def test_the_copy_is_recalled_on_the_free_backend(self):
-        pool = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 1},
-                          {"name": "cpu2", "url": "http://cpu2", "pref": 0}])
+        pool = make_pool([{"name": "cpu", "url": "http://cpu"},
+                          {"name": "cpu2", "url": "http://cpu2"}])
         cpu, cpu2 = pool.backends
         cpu.update(up=True, n_ctx=150000, slots=1,
                    slots_detail=[{"id": 0, "busy": True}])
@@ -1065,8 +1065,8 @@ class ATurnRecallsItsCopyWhereASlotIsFree(unittest.TestCase):
         self.assertEqual(client.relayed, ["cpu2"])
 
     def test_its_own_free_slot_is_used_with_no_recall(self):
-        pool = make_pool([{"name": "cpu2", "url": "http://cpu2", "pref": 0},
-                          {"name": "cpu", "url": "http://cpu", "pref": 1}])
+        pool = make_pool([{"name": "cpu2", "url": "http://cpu2"},
+                          {"name": "cpu", "url": "http://cpu"}])
         for be in pool.backends:
             be.update(up=True, n_ctx=150000)
         pool.pins["c1"] = dict(parked_copy(), slot=0)
@@ -1097,7 +1097,7 @@ class TheWaitReasonIsSnapshotted(unittest.TestCase):
         return [r for r in rows if r["event"] == "request"][-1]
 
     def test_a_turn_served_at_once_records_no_reason(self):
-        pool = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0}],
+        pool = make_pool([{"name": "cpu", "url": "http://cpu"}],
                          events=self.log)
         pool.backends[0].update(up=True, n_ctx=150000)
 
@@ -1107,7 +1107,7 @@ class TheWaitReasonIsSnapshotted(unittest.TestCase):
         self.assertNotIn("waited_on", self.row())
 
     def test_a_turn_that_waits_for_a_slot_records_prefill(self):
-        pool = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0}],
+        pool = make_pool([{"name": "cpu", "url": "http://cpu"}],
                          events=self.log)
         be = pool.backends[0]
         be.update(up=True, n_ctx=150000, slots=1,
@@ -1134,7 +1134,7 @@ class TheWaitReasonIsSnapshotted(unittest.TestCase):
         self.assertEqual(self.row()["waited_on"], "prefill")
 
     def test_a_turn_behind_another_of_its_conversation_records_turn(self):
-        pool = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0}],
+        pool = make_pool([{"name": "cpu", "url": "http://cpu"}],
                          events=self.log)
         pool.backends[0].update(up=True, n_ctx=150000)
         ahead = pool.waiting.begin("c1", 10)
@@ -1210,7 +1210,7 @@ class ATurnWaitsForTheCopyOfItsOwnConversation(unittest.TestCase):
     and it is deleted when the save ends."""
 
     def setUp(self):
-        self.pool = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0}])
+        self.pool = make_pool([{"name": "cpu", "url": "http://cpu"}])
         self.pool.backends[0].update(up=True, n_ctx=150000, slots=2)
         self.pool.pins["c1"] = dict(parked_copy("c1.park"), backend="cpu",
                                     slot=0, turns=2, parked_turn=1,

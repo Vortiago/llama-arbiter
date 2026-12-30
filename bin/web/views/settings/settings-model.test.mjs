@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { setLocale } from "../../lib/format.js";
 import { count } from "../../lib/units.js";
 import { feed } from "../../testing/feed.mjs";
-import { backendRow, rolesOf, settingsTable, threadsOf } from "./settings-model.js";
+import { backendRow, settingsTable, threadsOf } from "./settings-model.js";
 
 setLocale("en");
 const sample = feed();
@@ -40,12 +40,9 @@ test("a backend that never answered has dashes", () => {
   assert.deepEqual(batch?.cells, [{ says: "–", odd: false }]);
 });
 
-test("threads and roles", () => {
+test("threads", () => {
   assert.equal(threadsOf(config()), 8);
   assert.equal(threadsOf({}), null);
-  assert.equal(rolesOf(backend()), "prefill, generate");
-  assert.equal(rolesOf(backend({ prefill: false })), "generate");
-  assert.equal(rolesOf(backend({ generate: ["/v1/messages"] })), "prefill, generate /v1/messages");
 });
 
 test("the engine sits after the backend, and never stands out", () => {

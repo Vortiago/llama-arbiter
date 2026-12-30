@@ -3,16 +3,6 @@
 import os
 from dataclasses import dataclass, replace
 
-def handoff_on(env=None):
-    """Whether a turn may move to another backend.
-
-    One reader, so every spelling that turns the handoff off also trips the
-    startup guard in backends.py. That guard catches a table with nothing
-    left to generate on."""
-    env = os.environ if env is None else env
-    return env.get("HANDOFF", "1") == "1"
-
-
 EFFORT_MAP_FORM = "level=level pairs, comma separated, as medium=high"
 
 
@@ -116,17 +106,6 @@ class Tuning:
     build_patience: float = 1800.0    # longest a request waits for another to
                                       # save the opening they share
 
-    # -- moving a turn
-    # A restored slot needs its context checkpoints in the state file, which
-    # needs patches/slot-state-carries-checkpoints.patch. Without the patch a
-    # move is followed by a full re-read: turn this off.
-    handoff: bool = True
-    # Longest a read turn waits for a generator, then it is answered as
-    # overloaded and sent again. Ten minutes ended 38 turns whose clients were
-    # still there. Thirty is the cap Claude Code puts on its byte watchdog,
-    # the longest quiet any of its settings allows.
-    generate_patience: float = 1800.0
-
     # -- what the dashboard is shown
     history_step: float = 10.0        # seconds per history bucket
     history_keep: int = 60            # buckets kept: ten minutes
@@ -161,7 +140,6 @@ class Tuning:
             park_min_tokens=int(env.get("PARK_MIN_TOKENS") or 1024),
             park_min_new_tokens=int(env.get("PARK_MIN_NEW_TOKENS") or 0),
             block_budget=int(float(env.get("BLOCK_BUDGET_GB") or 64) * 1024 ** 3),
-            handoff=handoff_on(env),
             effort_map=parse_effort_map(env.get("EFFORT_MAP")),
             cache_log=env.get("CACHE_LOG", "1") == "1")
 

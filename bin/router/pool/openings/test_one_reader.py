@@ -31,8 +31,7 @@ class OneSessionReadsTheOpeningForAll(unittest.TestCase):
         self.addCleanup(lambda: [setattr(SANDBOX, n, v)
                                  for n, v in self.kept.items()])
         self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
-        self.pool = make_pool([{"name": "cpu", "url": "http://cpu",
-                                  "pref": 0}],
+        self.pool = make_pool([{"name": "cpu", "url": "http://cpu"}],
                                 store=SANDBOX.store, watch=False)
         self.be = self.pool.backends[0]
         self.be.update(slots=4, slots_detail=[{"id": i, "busy": False}

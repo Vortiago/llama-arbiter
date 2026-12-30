@@ -170,15 +170,14 @@ class EndToEnd(unittest.TestCase):
 
     # ---- setup helpers ----------------------------------------------------
 
-    def stub(self, name, pref, prefill=True, generate=True, **kw):
+    def stub(self, name, **kw):
         """Start one stub backend and return the spec the Pool takes."""
         kw.setdefault("store", SANDBOX.store)
         kw.setdefault("park_floor", SANDBOX.tuning.park_floor)
         backend = FakeBackend(name=name, **kw)
         self.stubs.append(backend)
         setattr(self, name, backend)
-        return {"name": name, "url": backend.url, "pref": pref,
-                "prefill": prefill, "generate": generate}
+        return {"name": name, "url": backend.url}
 
     def pool(self, specs, watch=True, events=None):
         """Build a Pool and wait until it has seen every backend."""
@@ -307,7 +306,7 @@ class RecallFires(EndToEnd):
     """A parked cache goes back on whichever backend ends up serving it."""
 
     def test_a_parked_cache_is_restored_onto_the_backend_that_serves_it(self):
-        pool = self.pool([self.stub("cpu", 1), self.stub("cpu2", 1)])
+        pool = self.pool([self.stub("cpu"), self.stub("cpu2")])
         url = self.serve(pool)
 
         self.turn(url, "early")
@@ -346,7 +345,7 @@ class ParkBeforeTheNewcomer(EndToEnd):
     """A cache is copied out before anything can displace it."""
 
     def test_the_resident_cache_is_copied_out_before_the_newcomer_is_admitted(self):
-        pool = self.pool([self.stub("cpu", 1)])
+        pool = self.pool([self.stub("cpu")])
         url = self.serve(pool)
         self.turn(url, "resident")
         self.turn(url, "newcomer")
@@ -362,7 +361,7 @@ class ParkBeforeTheNewcomer(EndToEnd):
 
     def test_nothing_is_parked_when_the_slot_had_already_changed_hands(self):
         """A short file means the slot holds someone else. It is not a cache."""
-        pool = self.pool([self.stub("cpu", 1, save_bytes=1024)])
+        pool = self.pool([self.stub("cpu", save_bytes=1024)])
         url = self.serve(pool)
         self.turn(url, "resident")
         self.turn(url, "newcomer")
@@ -382,7 +381,7 @@ class TheFloorOnShortPrompts(EndToEnd):
 
     def test_a_short_prompt_leaves_no_copy_behind(self):
         SANDBOX.tuning = replace(SANDBOX.tuning, park_min_tokens=1024)
-        pool = self.pool([self.stub("cpu", 1)])
+        pool = self.pool([self.stub("cpu")])
         url = self.serve(pool)
         self.turn(url, "brief")
         self.turn(url, "newcomer")
@@ -395,7 +394,7 @@ class TheFloorOnShortPrompts(EndToEnd):
     def test_a_long_prompt_is_copied_as_before(self):
         """The same two turns, with a prompt over the floor."""
         SANDBOX.tuning = replace(SANDBOX.tuning, park_min_tokens=1024)
-        pool = self.pool([self.stub("cpu", 1)])
+        pool = self.pool([self.stub("cpu")])
         url = self.serve(pool)
         # CHARS_PER_TOK is 4, so this clears the floor by the router's own
         # estimate without the stub having to tokenise anything.
@@ -414,7 +413,7 @@ class DrainUnderLoad(EndToEnd):
         # Peers, so neither carries a turn to the other. Neither has read
         # yet, so a prompt with no cache anywhere is read on the first in the
         # table, cpu2. That is the backend with work on it to drain.
-        pool = self.pool([self.stub("cpu2", 1), self.stub("cpu", 1)])
+        pool = self.pool([self.stub("cpu2"), self.stub("cpu")])
         url = self.serve(pool)
 
         self.cpu2.hold()
@@ -444,7 +443,7 @@ class DrainUnderLoad(EndToEnd):
         self.assertTrue((SANDBOX.store.slots / "inflight.park").exists())
 
     def test_resume_puts_the_backend_back_in_service(self):
-        pool = self.pool([self.stub("cpu", 1), self.stub("cpu2", 1)])
+        pool = self.pool([self.stub("cpu"), self.stub("cpu2")])
         url = self.serve(pool)
         pool.drain("cpu", deadline=PATIENCE)
         self.turn(url, "while-drained")
@@ -478,7 +477,7 @@ class ControlEndpointsNeedTheKey(EndToEnd):
             return err.code, err.read()
 
     def test_with_no_key_set_a_drain_is_served(self):
-        pool = self.pool([self.stub("cpu", 1), self.stub("cpu2", 1)])
+        pool = self.pool([self.stub("cpu"), self.stub("cpu2")])
         url = self.serve(pool)                  # no key set on the server
 
         code, body = self.post(url, "/router/drain/cpu")
@@ -487,7 +486,7 @@ class ControlEndpointsNeedTheKey(EndToEnd):
         self.assertTrue(self.backend(pool, "cpu")["draining"])
 
     def test_a_drain_without_a_key_is_refused_when_one_is_set(self):
-        pool = self.pool([self.stub("cpu", 1), self.stub("cpu2", 1)])
+        pool = self.pool([self.stub("cpu"), self.stub("cpu2")])
         url = self.serve(pool, control_key="secret")
 
         code, _ = self.post(url, "/router/drain/cpu")
@@ -497,7 +496,7 @@ class ControlEndpointsNeedTheKey(EndToEnd):
                          "an unauthenticated drain took the backend out")
 
     def test_a_drain_with_a_wrong_key_is_refused(self):
-        pool = self.pool([self.stub("cpu", 1)])
+        pool = self.pool([self.stub("cpu")])
         url = self.serve(pool, control_key="secret")
 
         code, _ = self.post(url, "/router/drain/cpu", key="nope")
@@ -506,7 +505,7 @@ class ControlEndpointsNeedTheKey(EndToEnd):
         self.assertFalse(self.backend(pool, "cpu")["draining"])
 
     def test_a_drain_with_the_key_is_served(self):
-        pool = self.pool([self.stub("cpu", 1)])
+        pool = self.pool([self.stub("cpu")])
         url = self.serve(pool, control_key="secret")
 
         code, body = self.post(url, "/router/drain/cpu", key="secret")
@@ -520,7 +519,7 @@ class ShutdownRoundTrip(EndToEnd):
 
     def setUp(self):
         super().setUp()
-        self.spec = [self.stub("cpu", 1)]
+        self.spec = [self.stub("cpu")]
         self.first = self.pool(self.spec)
         self.url = self.serve(self.first)
         self.turn(self.url, "survivor")
@@ -583,7 +582,7 @@ class TheFirstSessionSavesTheOpening(EndToEnd):
     tokens again."""
 
     def test_it_reads_the_opening_and_keeps_it(self):
-        pool = self.pool([self.stub("cpu", 1, slots=2)])
+        pool = self.pool([self.stub("cpu", slots=2)])
         url = self.serve(pool)
         self.turn(url, "asker", system=LONG_SYSTEM)
 
@@ -599,7 +598,7 @@ class TheFirstSessionSavesTheOpening(EndToEnd):
         self.assertTrue((SANDBOX.store.blocks / name).exists())
 
     def test_the_next_session_loads_it_rather_than_reading_it(self):
-        pool = self.pool([self.stub("cpu", 1, slots=2)])
+        pool = self.pool([self.stub("cpu", slots=2)])
         url = self.serve(pool)
         self.turn(url, "first", system=LONG_SYSTEM)
         name = next(iter(pool.openings.shelf.files.values()))
@@ -629,7 +628,7 @@ class AnOpenCodeSessionHasAnOpeningToo(EndToEnd):
                            "parameters": {"type": "object"}}}]
 
     def test_the_opening_is_kept(self):
-        pool = self.pool([self.stub("cpu", 1, slots=2)])
+        pool = self.pool([self.stub("cpu", slots=2)])
         url = self.serve(pool)
         self.turn(url, "opencode", system=LONG_SYSTEM, tools=self.TOOLS)
 
@@ -639,7 +638,7 @@ class AnOpenCodeSessionHasAnOpeningToo(EndToEnd):
         self.assertTrue((SANDBOX.store.slots / name).exists())
 
     def test_the_next_session_loads_it(self):
-        pool = self.pool([self.stub("cpu", 1, slots=2)])
+        pool = self.pool([self.stub("cpu", slots=2)])
         url = self.serve(pool)
         self.turn(url, "first", system=LONG_SYSTEM, tools=self.TOOLS)
         name = next(iter(pool.openings.shelf.files.values()))
@@ -659,7 +658,7 @@ class SessionsThatStartTogether(EndToEnd):
     first reads it and saves it, and the rest wait for that and load it."""
 
     def test_the_opening_is_read_once_for_all_of_them(self):
-        pool = self.pool([self.stub("cpu", 1, slots=4, busy_ms=READ_MS)])
+        pool = self.pool([self.stub("cpu", slots=4, busy_ms=READ_MS)])
         url = self.serve(pool)
 
         boxes = [self.start_turn(url, f"s{n}", system=LONG_SYSTEM,
@@ -679,7 +678,7 @@ class SessionsThatStartTogether(EndToEnd):
                                 "no session loaded what the first one saved")
 
     def test_none_of_them_is_refused_or_left_waiting_for_ever(self):
-        pool = self.pool([self.stub("cpu", 1, slots=2, busy_ms=READ_MS)])
+        pool = self.pool([self.stub("cpu", slots=2, busy_ms=READ_MS)])
         url = self.serve(pool)
         boxes = [self.start_turn(url, f"q{n}", system=LONG_SYSTEM,
                                  text=f"task {n}") for n in range(3)]
@@ -697,7 +696,7 @@ class TheWatcherReadsTheBackend(EndToEnd):
     the shape is worth one test of its own."""
 
     def test_props_metrics_and_slots_all_arrive(self):
-        pool = self.pool([self.stub("cpu", 1, slots=2)])
+        pool = self.pool([self.stub("cpu", slots=2)])
         url = self.serve(pool)
         self.turn(url, "counted")
         cpu = self.backend(pool, "cpu")
@@ -715,7 +714,7 @@ class MissingBackendLog(EndToEnd):
     """CacheWatch follows a log the test directory does not have."""
 
     def test_a_backend_with_no_log_file_still_reports_its_cache(self):
-        pool = self.pool([self.stub("cpu", 1)])
+        pool = self.pool([self.stub("cpu")])
         self.assertFalse((SANDBOX.store.run / "cpu.log").exists())
         self.assertTrue(wait_for(lambda: self.backend(pool, "cpu")["cache"]))
         self.assertEqual(self.backend(pool, "cpu")["cache"]["evictions"], 0)
@@ -731,7 +730,7 @@ class TheReplyTimingsReachTheTurnRecord(EndToEnd):
         where = tempfile.mkdtemp(prefix="router-events-")
         self.addCleanup(shutil.rmtree, where, ignore_errors=True)
         events = router.EventLog(directory=where, on=True)
-        pool = self.pool([self.stub("cpu", 1)], events=events)
+        pool = self.pool([self.stub("cpu")], events=events)
         url = self.serve(pool)
         self.turn(url, "timed")
         # The client has the last byte, but the turn's thread still runs its
@@ -755,7 +754,7 @@ class TheRelayParsesNothingAgain(EndToEnd):
     client's behalf, and reads and changes that same parse to do it."""
 
     def test_a_streamed_turn_is_parsed_once_by_the_router(self):
-        url = self.serve(self.pool([self.stub("gpu", 0)]))
+        url = self.serve(self.pool([self.stub("gpu")]))
         body = self.body("c1", "x" * 200_000, stream=True)
         with json_calls(least=len(body)) as calls:
             self.send(url, body)
@@ -774,7 +773,7 @@ class TheStreamedReplyTimingsReachTheTurnRecord(EndToEnd):
         where = tempfile.mkdtemp(prefix="router-events-")
         self.addCleanup(shutil.rmtree, where, ignore_errors=True)
         events = router.EventLog(directory=where, on=True)
-        pool = self.pool([self.stub("cpu", 1)], events=events)
+        pool = self.pool([self.stub("cpu")], events=events)
         url = self.serve(pool)
         request = urllib.request.Request(
             url + "/v1/chat/completions",
@@ -807,7 +806,7 @@ class ASubagentIsACaller_Too(EndToEnd):
 
     def setUp(self):
         super().setUp()
-        self.url = self.serve(self.pool([self.stub("cpu", 1)]))
+        self.url = self.serve(self.pool([self.stub("cpu")]))
         self.agent_turn(self.url, "s-1", "a-1")
         self.turn(self.url, "newcomer")         # the one slot changes hands
         self.agent_turn(self.url, "s-1", "a-1")
@@ -838,7 +837,7 @@ class ASwapWaitsForTheNewBackend(EndToEnd):
     (17 Dec 2026)."""
 
     def test_wait_up_sees_a_backend_that_answers_now(self):
-        pool = self.pool([self.stub("gpu", 0)], watch=False)
+        pool = self.pool([self.stub("gpu")], watch=False)
         be = self.backend(pool, "gpu")
         self.gpu.down = True
         pool.watch.poll(be)
@@ -854,14 +853,14 @@ class TheFirstPoll(EndToEnd):
     backend up (the test machine, 11 Dec 2026)."""
 
     def test_after_the_first_poll_an_up_backend_is_up(self):
-        spec = self.stub("gpu", 0)
+        spec = self.stub("gpu")
         made = make_pool([spec], watch=True)
         self.pools.append(made)
         self.assertTrue(made.watch.wait_first_poll(PATIENCE))
         self.assertTrue(self.backend(made, "gpu")["up"])
 
     def test_without_a_watch_there_is_nothing_to_wait_for(self):
-        made = make_pool([self.stub("gpu", 0)], watch=False)
+        made = make_pool([self.stub("gpu")], watch=False)
         self.pools.append(made)
         self.assertTrue(made.watch.wait_first_poll(0.1))
 
@@ -873,7 +872,7 @@ class ADrainedBackendThatRestarts(EndToEnd):
     (11 Dec 2026)."""
 
     def test_a_turn_waits_while_the_drained_backend_restarts(self):
-        pool = self.pool([self.stub("gpu", 0)])
+        pool = self.pool([self.stub("gpu")])
         url = self.serve(pool)
         pool.drain("gpu", deadline=PATIENCE)
         self.gpu.down = True
@@ -896,7 +895,7 @@ class ADrainedBackendThatRestarts(EndToEnd):
         "no backend can serve this request" at the moment of the resume
         (the test machine, 17 Dec 2026). The polls here are run by hand, so the resume
         always comes before the next one."""
-        pool = self.pool([self.stub("gpu", 0)], watch=False)
+        pool = self.pool([self.stub("gpu")], watch=False)
         be = self.backend(pool, "gpu")
         pool.watch.poll(be)
         self.assertTrue(be["up"])
@@ -917,7 +916,7 @@ class ADrainedBackendThatRestarts(EndToEnd):
         self.assertNotIn("error", box, f"{box.get('error')}")
 
     def test_a_backend_that_is_down_and_not_drained_still_fails_at_once(self):
-        pool = self.pool([self.stub("gpu", 0)])
+        pool = self.pool([self.stub("gpu")])
         url = self.serve(pool)
         self.gpu.down = True
         self.assertTrue(wait_for(lambda: not self.backend(pool, "gpu")["up"]))
@@ -937,8 +936,8 @@ class OneTurnOfAConversationAtATime(EndToEnd):
 
     def setUp(self):
         super().setUp()
-        self.both = self.pool([self.stub("cpu0", 0, busy_ms=READ_MS),
-                               self.stub("cpu1", 1, busy_ms=READ_MS)])
+        self.both = self.pool([self.stub("cpu0", busy_ms=READ_MS),
+                               self.stub("cpu1", busy_ms=READ_MS)])
         self.url = self.serve(self.both)
 
     def busy(self):
@@ -992,7 +991,7 @@ class AFullBoxMakesTheClientWait(EndToEnd):
     def setUp(self):
         super().setUp()
         SANDBOX.tuning = replace(SANDBOX.tuning, ping_every=0.05)
-        self.only = self.pool([self.stub("cpu", 0, busy_ms=READ_MS)])
+        self.only = self.pool([self.stub("cpu", busy_ms=READ_MS)])
         self.url = self.serve(self.only)
 
     def test_it_waits_for_the_slot_instead_of_refusing(self):
@@ -1050,7 +1049,7 @@ class WorkNobodyIsWaitingForIsStopped(EndToEnd):
 
     def setUp(self):
         super().setUp()
-        self.only = self.pool([self.stub("cpu", 1, gate_wait=60)])
+        self.only = self.pool([self.stub("cpu", gate_wait=60)])
         self.url = self.serve(self.only)
 
     def leave_mid_read(self):
@@ -1147,7 +1146,7 @@ class TheClientIsNeverLeftInSilence(EndToEnd):
         SANDBOX.tuning = replace(was, ping_every=0.2)
         self.addCleanup(lambda: setattr(SANDBOX, "tuning", was))
 
-        pool = self.pool([self.stub("cpu", 1)])
+        pool = self.pool([self.stub("cpu")])
         url = self.serve(pool)
         self.cpu.hold()                  # the read pass never finishes
 
@@ -1163,7 +1162,7 @@ class TheClientIsNeverLeftInSilence(EndToEnd):
             conn.close()
 
     def test_a_streamed_reply_says_so_from_the_start(self):
-        pool = self.pool([self.stub("cpu", 1)])
+        pool = self.pool([self.stub("cpu")])
         url = self.serve(pool)
         headers_at, _, _, reply, conn = self.stream_until(url, "quick", 10)
         try:
@@ -1187,7 +1186,7 @@ class AnAnthropicStreamIsAMessageFromTheStart(EndToEnd):
         was = SANDBOX.tuning
         SANDBOX.tuning = replace(was, ping_every=0.2)
         self.addCleanup(lambda: setattr(SANDBOX, "tuning", was))
-        self.only = self.pool([self.stub("cpu", 0)])
+        self.only = self.pool([self.stub("cpu")])
         self.url = self.serve(self.only)
 
     def open_stream(self, key="agent", path="/v1/messages", timeout=30):
@@ -1259,7 +1258,7 @@ class AnIdleClientIsNotAGoneOne(EndToEnd):
     assumed to be."""
 
     def test_a_client_that_sits_quiet_through_several_polls_keeps_its_read(self):
-        pool = self.pool([self.stub("cpu", 0, gate_wait=60)])
+        pool = self.pool([self.stub("cpu", gate_wait=60)])
         url = self.serve(pool)
         self.cpu.hold()
         held = self.start_turn(url, "quiet")
@@ -1286,7 +1285,7 @@ class ARefusalReachesAStreamAsAnEvent(EndToEnd):
     where an SSE frame should be."""
 
     def test_a_backend_refusal_arrives_as_an_error_event(self):
-        pool = self.pool([self.stub("cpu", 0)])
+        pool = self.pool([self.stub("cpu")])
         url = self.serve(pool)
         self.cpu.refuse = True
         parts = urllib.parse.urlsplit(url)
@@ -1310,7 +1309,7 @@ class OnlyTheRoutersOwnPageMayAsk(EndToEnd):
 
     def ask(self, origin=None, host=None, **extra):
         """A page asks. `host` is the name the browser knows the router by."""
-        url = self.serve(self.pool([self.stub("gpu", 0)]))
+        url = self.serve(self.pool([self.stub("gpu")]))
         here = url.replace("127.0.0.1", host) if host else url
         request = urllib.request.Request(url + "/v1/chat/completions", self.body("page", **extra), {
             "Content-Type": "application/json", "Origin": origin or here,
@@ -1368,7 +1367,7 @@ class ABodyIsBoundedInTimeAndInTotal(EndToEnd):
 
     def test_a_trickling_body_is_refused_and_closed(self):
         SANDBOX.tuning = replace(SANDBOX.tuning, body_timeout=0.5)
-        pool = self.pool([self.stub("cpu", 1)])
+        pool = self.pool([self.stub("cpu")])
         url = self.serve(pool)
 
         sock = socket.create_connection(self.addr(url), timeout=5)
@@ -1396,7 +1395,7 @@ class ABodyIsBoundedInTimeAndInTotal(EndToEnd):
     def test_a_second_body_over_the_total_is_refused(self):
         SANDBOX.tuning = replace(SANDBOX.tuning, body_total=1024,
                                   body_timeout=30.0)
-        pool = self.pool([self.stub("cpu", 1)])
+        pool = self.pool([self.stub("cpu")])
         url = self.serve(pool)
         server = self.servers[-1][0]
 
@@ -1421,7 +1420,7 @@ class ABodyIsBoundedInTimeAndInTotal(EndToEnd):
         """A client that promises Content-Length and then closes its end has
         sent a short body. `read1` returns what arrived and then b"", and
         `_read_body` answers 400 rather than handing a truncated body on."""
-        pool = self.pool([self.stub("cpu", 1)])
+        pool = self.pool([self.stub("cpu")])
         url = self.serve(pool)
 
         sock = socket.create_connection(self.addr(url), timeout=5)
@@ -1449,7 +1448,7 @@ class ABodyIsBoundedInTimeAndInTotal(EndToEnd):
         was = router.Handler.timeout
         router.Handler.timeout = 0.5
         self.addCleanup(setattr, router.Handler, "timeout", was)
-        pool = self.pool([self.stub("cpu", 1)])
+        pool = self.pool([self.stub("cpu")])
         url = self.serve(pool)
 
         sock = socket.create_connection(self.addr(url), timeout=5)
@@ -1473,7 +1472,7 @@ class AClientThatStopsReadingIsGone(EndToEnd):
                         router.Handler.timeout)
         router.Handler.timeout = 0.5
         SANDBOX.tuning = replace(SANDBOX.tuning, ping_every=0.05)
-        self.only = self.pool([self.stub("gpu", 0)])
+        self.only = self.pool([self.stub("gpu")])
         self.url = self.serve(self.only)
         # Accepted connections inherit it. A client that does not read fills
         # a small buffer at once.
@@ -1611,7 +1610,7 @@ class ABackendThatFailsMidReplyIsNamed(EndToEnd):
 
     def setUp(self):
         super().setUp()
-        self.only = self.pool([self.stub("gpu", 0)])
+        self.only = self.pool([self.stub("gpu")])
         self.url = self.serve(self.only)
         self.log = self.enterContext(contextlib.redirect_stdout(io.StringIO()))
 

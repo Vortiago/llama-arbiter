@@ -206,8 +206,7 @@ class TheLogFollowsWhatThePoolDecided(unittest.TestCase):
         SANDBOX.store = router.Store(self.dir)
         self.addCleanup(setattr, SANDBOX, "store", self.old_store)
         SANDBOX.store.slots.mkdir(parents=True, exist_ok=True)
-        self.pool = make_pool([{"name": "cpu", "url": "http://cpu",
-                                  "pref": 0}],
+        self.pool = make_pool([{"name": "cpu", "url": "http://cpu"}],
                                 store=SANDBOX.store, watch=False)
 
     def test_an_unshared_deep_cut_is_written_as_a_fork_of_its_holder(self):

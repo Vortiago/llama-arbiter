@@ -16,8 +16,7 @@ BIN = Path(__file__).resolve().parent.parent / "bin"
 
 
 def row(name, port, model=None, launch="qwen-mtp.sh CTX=1"):
-    said = {"name": name, "url": f"http://127.0.0.1:{port}", "pref": 0,
-            "prefill": True, "generate": True, "node": 0}
+    said = {"name": name, "url": f"http://127.0.0.1:{port}", "node": 0}
     if model is not None:
         said["model"] = model
     if launch is not None:

@@ -46,8 +46,8 @@ def make_pool(backends, **kw):
     return router.Pool(backends, **kw)
 
 
-def backend(name, pref, slots=1, n_ctx=150000, up=True):
-    return {"name": name, "pref": pref, "slots": slots,
+def backend(name, slots=1, n_ctx=150000, up=True):
+    return {"name": name, "slots": slots,
             "n_ctx": n_ctx, "up": up}
 
 

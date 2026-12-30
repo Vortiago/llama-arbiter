@@ -29,7 +29,7 @@ class TheSampleEventKeepsTheLongSeries(unittest.TestCase):
 
     def test_one_event_every_sample_every_polls(self):
         tuning = replace(SANDBOX.tuning, sample_every=3)
-        pool = make_pool([backend("cpu", 0)], events=self.log, tuning=tuning,
+        pool = make_pool([backend("cpu")], events=self.log, tuning=tuning,
                          watch=False)
         be = pool.backends[0]
         be.update(up=True, counters={"tokens_predicted_total": 100.0},
@@ -50,7 +50,7 @@ class TheSampleEventKeepsTheLongSeries(unittest.TestCase):
         """The models view (store/stats.py) counts the time a model was on
         the card from the samples of its pool with a backend up."""
         tuning = replace(SANDBOX.tuning, sample_every=1)
-        pool = make_pool([backend("a0", 0), backend("a1", 1)], events=self.log,
+        pool = make_pool([backend("a0"), backend("a1")], events=self.log,
                          tuning=tuning, watch=False, model="alpha")
         pool.backends[0].update(up=True)
         pool.watch.samples.take(100.0)
@@ -59,7 +59,7 @@ class TheSampleEventKeepsTheLongSeries(unittest.TestCase):
 
     def test_nothing_before_the_cadence(self):
         tuning = replace(SANDBOX.tuning, sample_every=30)
-        pool = make_pool([backend("cpu", 0)], events=self.log, tuning=tuning,
+        pool = make_pool([backend("cpu")], events=self.log, tuning=tuning,
                          watch=False)
         pool.backends[0].update(up=True)
         for i in range(5):
@@ -70,7 +70,7 @@ class TheSampleEventKeepsTheLongSeries(unittest.TestCase):
         """A backend restart zeroes its counters. The delta is the new value,
         the same rule since_reset uses, not a negative or a skipped poll."""
         tuning = replace(SANDBOX.tuning, sample_every=3)
-        pool = make_pool([backend("cpu", 0)], events=self.log, tuning=tuning,
+        pool = make_pool([backend("cpu")], events=self.log, tuning=tuning,
                          watch=False)
         be = pool.backends[0]
         be.update(up=True, counters={"tokens_predicted_total": 100.0})
@@ -88,7 +88,7 @@ class TheSampleEventKeepsTheLongSeries(unittest.TestCase):
         sample must agree, or the two series part at every boundary: a slot
         that read for the interval then generated would be charged the wrong
         way in one of them."""
-        pool = make_pool([backend("cpu", 0)], events=self.log, watch=False)
+        pool = make_pool([backend("cpu")], events=self.log, watch=False)
         be = pool.backends[0]
         be.update(up=True, slots_detail=[{"phase": "reading", "tg_rate": None}])
         pool.watch.samples.take(100.0)

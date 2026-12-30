@@ -17,8 +17,8 @@ class TheOldestRequestGoesFirst(unittest.TestCase):
     request, and one request waited 111 minutes."""
 
     def setUp(self):
-        self.pool = make_pool([{"name": "a", "url": "http://a", "pref": 0},
-                               {"name": "b", "url": "http://b", "pref": 0}],
+        self.pool = make_pool([{"name": "a", "url": "http://a"},
+                               {"name": "b", "url": "http://b"}],
                               watch=False)
         self.a, self.b = self.pool.backends
         self.a.update(up=True, slots=1, n_ctx=1000)

@@ -35,7 +35,7 @@ class TheUpTransitionNamesTheBuild(unittest.TestCase):
 
     def test_the_build_and_settings_ride_on_the_up_event(self):
         self.store.log("cpu").write_text(self.HEAD)
-        pool = make_pool([backend("cpu", 0)], store=self.store,
+        pool = make_pool([backend("cpu")], store=self.store,
                          events=self.log, watch=False)
         be = pool.backends[0]
         be.update(n_ctx=150000, node=1)
@@ -48,7 +48,7 @@ class TheUpTransitionNamesTheBuild(unittest.TestCase):
         self.assertEqual(up["config"]["n_batch"], 2048)
 
     def test_a_down_backend_keeps_the_last_error_from_its_log(self):
-        pool = make_pool([dict(backend("cpu", 0), url="http://cpu")],
+        pool = make_pool([dict(backend("cpu"), url="http://cpu")],
                          store=self.store, events=self.log, watch=False)
         be = pool.backends[0]
         be["cache"] = {"last_error": "CUDA error: out of memory"}
@@ -58,7 +58,7 @@ class TheUpTransitionNamesTheBuild(unittest.TestCase):
         self.assertEqual(row["down_reason"], "CUDA error: out of memory")
 
     def test_going_down_writes_one_event_with_the_reason_and_the_start(self):
-        pool = make_pool([dict(backend("cpu", 0), url="http://cpu")],
+        pool = make_pool([dict(backend("cpu"), url="http://cpu")],
                          store=self.store, events=self.log, watch=False)
         be = pool.backends[0]
         be.update(node=1, cache={"last_error": "CUDA error: out of memory"})
@@ -71,7 +71,7 @@ class TheUpTransitionNamesTheBuild(unittest.TestCase):
         self.assertEqual(be["down_since"], down["since"])
 
     def test_a_later_error_during_the_outage_replaces_the_reason(self):
-        pool = make_pool([dict(backend("cpu", 0), url="http://cpu")],
+        pool = make_pool([dict(backend("cpu"), url="http://cpu")],
                          store=self.store, events=self.log, watch=False)
         be = pool.backends[0]
         be["cache"] = {"last_error": "CUDA error: out of memory"}
@@ -98,7 +98,7 @@ class TheCheckpointLineIsCountedNotLogged(unittest.TestCase):
             "restored context checkpoint (pos_min = 9, pos_max = 9, "
             "n_tokens = 10, n_past = 10, size = 1.0 MiB)\n")
         events = router.EventLog(directory=logdir, on=True)
-        pool = make_pool([backend("cpu", 0)], store=store, events=events,
+        pool = make_pool([backend("cpu")], store=store, events=events,
                          watch=False)
         pool.watch._read_cache(pool.backends[0])
         events.flush()

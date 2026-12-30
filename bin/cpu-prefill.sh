@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# A prefill-only backend for a single-node CPU machine, one slot, pinned to
-# CPUSET.  PORT=8080 CPUSET=0-31 THREADS=32 ./cpu-prefill.sh
+# A CPU backend for a single-node machine, one slot, pinned to CPUSET. Like
+# every backend, it reads and answers its own turns.
+#   PORT=8080 CPUSET=0-31 THREADS=32 ./cpu-prefill.sh
 #
 # One slot, not two: a slot reading a long prompt stops every other slot on its
 # instance, so a second slot buys a queue rather than a second reader. Two

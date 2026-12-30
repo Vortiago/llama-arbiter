@@ -20,7 +20,7 @@ import unittest
 import urllib.request
 from pathlib import Path
 
-from harness import REREAD_LINE, LiveCase, prompt_evals, prose, read_tokens
+from harness import LiveCase, prompt_evals, prose, read_tokens
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent / "bin"))
 import router                                                    # noqa: E402
@@ -106,12 +106,6 @@ class LiveRouter(LiveCase):
     SYSTEM_CHARS = 9000
     CTX = 8192
 
-    # Router settings a test depends on are stated here and applied in setUp,
-    # never read from the checkout. HANDOFF_ON in particular has changed
-    # default twice while these tests were being written, and a test that
-    # inherited it measured a different router each time.
-    HANDOFF = False
-
     def setUp(self):
         super().setUp()
         self.kept = {name: getattr(SANDBOX, name) for name in
@@ -125,8 +119,7 @@ class LiveRouter(LiveCase):
         # slot and log paths the same way from the same root.
         SANDBOX.store = router.Store(self.root)
         SANDBOX.store.slots.mkdir(parents=True, exist_ok=True)
-        SANDBOX.tuning = replace(SANDBOX.tuning, handoff=self.HANDOFF,
-                                poll=0.2, park_all_timeout=30.0)
+        SANDBOX.tuning = replace(SANDBOX.tuning, poll=0.2, park_all_timeout=30.0)
         # "A real state is at least this big". The figure in the router is for
         # the production model's fixed recurrent state; the test model's
         # states are smaller. An empty save is still under a kilobyte, so this
@@ -167,9 +160,8 @@ class LiveRouter(LiveCase):
         self.http.append((server, thread))
         return f"http://127.0.0.1:{server.server_address[1]}"
 
-    def spec(self, server, pref, prefill=True, generate=True, node=0):
-        return {"name": server.name, "url": server.url, "pref": pref,
-                "prefill": prefill, "generate": generate, "node": node}
+    def spec(self, server, node=0):
+        return {"name": server.name, "url": server.url, "node": node}
 
     def backend(self, pool, name):
         return next(b for b in pool.backends if b["name"] == name)
@@ -235,103 +227,6 @@ class LiveRouter(LiveCase):
         self.assertFalse(alive, f"pool threads outlived the test: {pool_threads()}")
 
 
-class WithTheHandOffOff(LiveRouter):
-    """What a pool of two shapes does when nothing is carried.
-
-    HANDOFF_ON is set here rather than read, so this says what the router does
-    with the hand-off off whatever the checkout happens to default to.
-
-    The consequence is worth stating plainly: an instance with `reads` off is
-    never given a new conversation by `acquire`, and with the hand-off off
-    nothing can arrive there by being carried either. It serves nothing.
-    """
-
-    HANDOFF = False
-
-    def setUp(self):
-        super().setUp()
-        self.gen = self.start("gpu0_0", slots=1)
-        self.read = self.start("cpu1_0", slots=2)
-        self.pool_ = self.pool([self.spec(self.gen, 0, prefill=False, node=0),
-                                self.spec(self.read, 1, prefill=True, node=1)])
-        self.url = self.serve(self.pool_)
-        self.messages = self.opening("handoff") + [{"role": "user", "content": "Hello."}]
-
-    def test_the_prompt_is_read_on_the_instance_that_reads(self):
-        before = self.read.mark()
-        self.turn(self.url, "handoff", self.messages)
-        self.assertGreater(read_tokens(self.read.since(before)), 500,
-                           "the instance that reads did not read the prompt")
-
-    def test_the_conversation_stays_where_it_read(self):
-        self.turn(self.url, "handoff", self.messages)
-        self.assertEqual(self.pool_.pins["handoff"]["backend"], "cpu1_0")
-        self.assertEqual([row["did"] for row in self.pool_.dashboard.files
-                          if row["did"] == "handoff"], [])
-
-    def test_an_instance_that_does_not_read_is_given_nothing_at_all(self):
-        before = self.gen.mark()
-        for n in range(3):
-            self.turn(self.url, f"handoff-{n}", self.opening(f"h{n}")
-                      + [{"role": "user", "content": "Hello."}])
-        self.assertEqual(prompt_evals(self.gen.since(before)), [],
-                         "something reached the instance that does not read")
-
-
-class WithTheHandOffOn(LiveRouter):
-    """Carrying a slot to the instance that should generate.
-
-    HANDOFF_ON is set here rather than read. The hand-off saves the slot on
-    the instance that read the prompt and restores it on the one that will
-    generate, which is then handed the very same prompt. Whether that costs
-    nothing or costs the whole prompt again depends on whether the state file
-    carried the slot's context checkpoints, so this measures it rather than
-    assuming either build.
-    """
-
-    HANDOFF = True
-
-    def setUp(self):
-        super().setUp()
-        self.gen = self.start("gpu0_0", slots=1)
-        self.read = self.start("cpu1_0", slots=2)
-        self.pool_ = self.pool(
-            [self.spec(self.gen, 0, prefill=False, node=0),
-             self.spec(self.read, 1, prefill=True, node=1)])
-        self.url = self.serve(self.pool_)
-        self.messages = self.opening("cost") + [{"role": "user", "content": "Hello."}]
-
-    def test_the_slot_really_is_carried_across(self):
-        self.turn(self.url, "cost", self.messages)
-        self.assertIn("handoff", [row["did"] for row in self.pool_.dashboard.files],
-                      "no slot was carried, so there is nothing to measure")
-        self.assertEqual(self.pool_.pins["cost"]["backend"], "gpu0_0")
-
-    def test_what_the_instance_that_generates_then_has_to_read(self):
-        """The number the decision to keep the hand-off turns on.
-
-        A move costs a save and a restore of the whole state. It is worth it
-        only if the instance that generates then reads almost nothing. If this
-        says otherwise, the hand-off is paying a transfer for a full re-read.
-        """
-        before_read = self.read.mark()
-        before_gen = self.gen.mark()
-        self.turn(self.url, "cost", self.messages)
-        read_here = read_tokens(self.read.since(before_read))
-        read_there = read_tokens(self.gen.since(before_gen))
-        self.assertGreater(read_here, 500, "nothing was read on the reader")
-        rereading = REREAD_LINE in self.gen.since(before_gen)
-        if rereading:
-            self.assertGreaterEqual(
-                read_there, read_here - 4,
-                "the backend said it was re-reading everything and did not")
-        else:
-            self.assertLess(
-                read_there, read_here // 8,
-                f"the instance that generates read {read_there} of the "
-                f"{read_here} tokens carried to it, without the backend "
-                f"saying why")
-
 class SavedOpeningsAreLoaded(LiveRouter):
     """One session's system prompt, read once and reused by the next.
 
@@ -341,13 +236,10 @@ class SavedOpeningsAreLoaded(LiveRouter):
     only honest measure is the second session's prompt eval.
     """
 
-    # One instance, so a hand-off would be a no-op. Said out loud anyway.
-    HANDOFF = False
-
     def setUp(self):
         super().setUp()
         self.be = self.start("cpu1_0", slots=2)
-        self.pool_ = self.pool([self.spec(self.be, 0, prefill=True, node=0)])
+        self.pool_ = self.pool([self.spec(self.be, node=0)])
         self.url = self.serve(self.pool_)
         self.head = self.opening("shared")
 
@@ -399,11 +291,6 @@ class ParkedCachesComeBack(LiveRouter):
     one, and the copy has to follow it there.
     """
 
-    # A park is about losing a slot, not about where a turn generates.
-    # With the hand-off on, a turn could be carried to the other
-    # instance and this would be measuring two things at once.
-    HANDOFF = False
-
     def setUp(self):
         super().setUp()
         # One slot each, so a second conversation really does take the first
@@ -411,8 +298,8 @@ class ParkedCachesComeBack(LiveRouter):
         self.one = self.start("cpu1_0", slots=1)
         self.two = self.start("cpu1_1", slots=1)
         self.pool_ = self.pool(
-            [self.spec(self.one, 0, prefill=True, node=1),
-             self.spec(self.two, 1, prefill=True, node=1)])
+            [self.spec(self.one, node=1),
+             self.spec(self.two, node=1)])
         self.url = self.serve(self.pool_)
         self.head = self.opening("parked")
 
@@ -484,15 +371,11 @@ class ASecondConversationCostsTheFirstItsCache(LiveRouter):
     argument.
     """
 
-    # One instance. The flag under test here is llama.cpp's, not the
-    # router's, so the router's is pinned.
-    HANDOFF = False
-
     def cost_of_a_neighbour(self, extra):
         """One instance, two conversations. `extra` is the llama.cpp flag
         under test, passed here rather than taken from bin/common.sh."""
         be = self.start("cpu1_0", slots=2, unified=True, extra=list(extra))
-        pool = self.pool([self.spec(be, 0, prefill=True, node=0)])
+        pool = self.pool([self.spec(be, node=0)])
         url = self.serve(pool)
         head = self.opening("neighbour")
         first = self.turn(url, "mine", head + [{"role": "user", "content": "One."}])
@@ -522,16 +405,13 @@ class ASecondConversationCostsTheFirstItsCache(LiveRouter):
 class DrainUnderLoad(LiveRouter):
     """Taking an instance out of service while requests are running."""
 
-    # A drain is about slots, not about where a turn generates.
-    HANDOFF = False
-
     def setUp(self):
         super().setUp()
         self.one = self.start("cpu1_0", slots=1)
         self.two = self.start("cpu1_1", slots=1)
         self.pool_ = self.pool(
-            [self.spec(self.one, 0, prefill=True, node=1),
-             self.spec(self.two, 1, prefill=True, node=1)])
+            [self.spec(self.one, node=1),
+             self.spec(self.two, node=1)])
         self.url = self.serve(self.pool_)
         self.head = self.opening("drain")
 

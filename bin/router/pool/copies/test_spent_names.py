@@ -35,7 +35,7 @@ class SpentNames(unittest.TestCase):
         self.back = {}          # a name, and the conversation that comes back
 
     def fresh(self):
-        pool = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0}],
+        pool = make_pool([{"name": "cpu", "url": "http://cpu"}],
                          store=self.store, tuning=self.tuning, watch=False)
         pool.backends[0].update(up=True, slots=2, n_ctx=150000)
         return pool

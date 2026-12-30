@@ -10,8 +10,8 @@ from router.testing import FakeLink, in_flight, make_pool, pin, with_link
 class Rules(unittest.TestCase):
 
     def setUp(self):
-        self.pool = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0},
-                               {"name": "gpu", "url": "http://gpu", "pref": 1}],
+        self.pool = make_pool([{"name": "cpu", "url": "http://cpu"},
+                               {"name": "gpu", "url": "http://gpu"}],
                               watch=False)
         self.cpu, self.gpu = self.pool.backends
         for be in self.pool.backends:
@@ -68,7 +68,7 @@ class TheSaveEndsTheReservation(unittest.TestCase):
     the life of the process."""
 
     def setUp(self):
-        self.pool = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0}],
+        self.pool = make_pool([{"name": "cpu", "url": "http://cpu"}],
                               watch=False)
         self.cpu = self.pool.backends[0]
         self.cpu.update(up=True, slots=1, n_ctx=150000)

@@ -12,7 +12,7 @@ class ASlotRateIsNullUntilOneIsMeasured(unittest.TestCase):
     for its first RATE_WINDOW, on the dashboard and in the history."""
 
     def setUp(self):
-        self.pool = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0}],
+        self.pool = make_pool([{"name": "cpu", "url": "http://cpu"}],
                                 watch=False)
         self.be = self.pool.backends[0]
 
@@ -66,7 +66,7 @@ class WhatIsLeftToRead(unittest.TestCase):
     patches/slots-report-the-prompt-size.patch adds the prompt's own size."""
 
     def pool(self):
-        made = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0}],
+        made = make_pool([{"name": "cpu", "url": "http://cpu"}],
                            watch=False)
         made.backends[0].update(up=True, slots=1, n_ctx=150000)
         return made

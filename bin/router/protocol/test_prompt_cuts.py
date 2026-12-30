@@ -103,7 +103,7 @@ class ToolsBelongToTheOpening(unittest.TestCase):
     def test_the_opening_is_rendered_with_them(self):
         """Rendered without the tools it is not a prefix of the real prompt,
         because the template puts them inside the system block."""
-        pool = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0}],
+        pool = make_pool([{"name": "cpu", "url": "http://cpu"}],
                            watch=False)
         sent = []
 

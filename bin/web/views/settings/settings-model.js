@@ -14,13 +14,6 @@ export function threadsOf({ system_info = "" }) {
   return found ? Number(found[1]) : null;
 }
 
-/** A role is on, off, or on for some paths. @param {Backend} be */
-export const rolesOf = (be) => (/** @type {const} */ (["prefill", "generate"])).flatMap((role) => {
-  const on = be[role];
-  if (!on) return [];
-  return [Array.isArray(on) ? `${role} ${on.join(" ")}` : role];
-}).join(", ");
-
 /** One row per setting, one cell per backend. In `alike` rows a value stands out
  * when more than half of the backends share another one.
  * @param {Backend[]} backends @param {Record<string, Config>} settings @returns {Row[]} */
@@ -35,7 +28,6 @@ export function settingsTable(backends, settings) {
     ["Ubatch", true, (be) => count(of(be).n_ubatch)],
     ["Threads", true, (be) => count(threadsOf(of(be)))],
     ["Slots", true, (be) => count(be.slots)],
-    ["Roles", true, rolesOf],
     ["Node", false, (be) => count(be.node)],
     ["Build", true, (be) => of(be).build?.split(" ")[0] ?? count(null)],
     ["Save from", false, (be) => count(be.park_min_tokens)],

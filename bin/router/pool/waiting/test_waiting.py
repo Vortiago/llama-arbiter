@@ -12,8 +12,8 @@ class WhoIsWaiting(unittest.TestCase):
 
     def setUp(self):
         self.pool = make_pool(
-            [{"name": "gpu", "url": "http://gpu", "pref": 0},
-             {"name": "cpu", "url": "http://cpu", "pref": 1}], watch=False)
+            [{"name": "gpu", "url": "http://gpu"},
+             {"name": "cpu", "url": "http://cpu"}], watch=False)
         for be in self.pool.backends:
             be["up"] = True
             be["n_ctx"] = 1000
@@ -29,7 +29,7 @@ class WhoIsWaiting(unittest.TestCase):
     def test_a_ticket_is_the_turns_number_for_the_whole_router(self):
         """The dashboard joins the parts of a turn by this number. Two
         models are two pools, so a count of each pool's own would repeat."""
-        other = make_pool([{"name": "b", "url": "http://b", "pref": 0}], watch=False)
+        other = make_pool([{"name": "b", "url": "http://b"}], watch=False)
         first = self.pool.waiting.begin("abc", 500)
         second = other.waiting.begin("abc", 500)
         third = self.pool.waiting.begin("abc", 500)
@@ -58,20 +58,6 @@ class WhoIsWaiting(unittest.TestCase):
         self.pool.waiting.begin("abc", 5000)
         self.assertEqual(self.pool.status()["waiting_detail"][0]["waiting_on"], "big")
 
-    def test_status_says_what_each_backend_may_do(self):
-        """The raw setting, not "generates anything": a list names the paths
-        a backend may serve, and a cpu that answers only /v1/systemone must
-        not read as one that answers every path."""
-        pool = make_pool(
-            [{"name": "gpu", "url": "http://gpu", "pref": 0,
-              "prefill": False, "generate": True},
-             {"name": "cpu", "url": "http://cpu", "pref": 1,
-              "generate": [router.SYSTEMONE]}], watch=False)
-        can = {b["name"]: (b["prefill"], b["generate"])
-               for b in pool.status()["backends"]}
-        self.assertEqual(can, {"gpu": (False, True),
-                               "cpu": (True, [router.SYSTEMONE])})
-
 
 class OneTurnAtATime(unittest.TestCase):
     """A conversation is one pin, one slot and one copy, so one turn at a time.
@@ -83,7 +69,7 @@ class OneTurnAtATime(unittest.TestCase):
 
     def setUp(self):
         self.pool = make_pool(
-            [{"name": "cpu", "url": "http://cpu", "pref": 0}], watch=False)
+            [{"name": "cpu", "url": "http://cpu"}], watch=False)
         for be in self.pool.backends:
             be["up"] = True
             be["n_ctx"] = 1000

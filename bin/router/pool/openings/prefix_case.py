@@ -27,7 +27,7 @@ class PrefixCase:
         self.addCleanup(shutil.rmtree, root)
         self.addCleanup(self.put_back)
         self.pool = make_pool(
-            [{"name": "cpu", "url": "http://cpu", "pref": 0}],
+            [{"name": "cpu", "url": "http://cpu"}],
             store=SANDBOX.store, watch=False)
         self.cpu = self.pool.backends[0]
         self.cpu.update(up=True, slots=3, n_ctx=150000,

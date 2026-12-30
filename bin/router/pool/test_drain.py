@@ -22,8 +22,8 @@ class DrainABackend(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.root)
         self.addCleanup(lambda: setattr(SANDBOX, "store", self.was))
         self.pool = make_pool(
-            [{"name": "gpu", "url": "http://gpu", "pref": 0},
-             {"name": "cpu", "url": "http://cpu", "pref": 1}],
+            [{"name": "gpu", "url": "http://gpu"},
+             {"name": "cpu", "url": "http://cpu"}],
             store=SANDBOX.store, watch=False)
         self.gpu, self.cpu = self.pool.backends
         self.gpu.update(up=True, slots=1, n_ctx=150000)

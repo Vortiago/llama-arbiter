@@ -12,8 +12,7 @@
 /** `model` names the model as `models` does.
  * @typedef {{ name: string, url: string, model: string, slots: number, n_ctx: number | null,
  *              busy: number, up: boolean, served: number, active: number, draining: boolean,
- *              down_reason: string | null, prefill: boolean | string[], generate: boolean | string[],
- *              node: number | null, engine?: string, stats?: { accept?: number }, slots_detail?: Slot[],
+ *              down_reason: string | null, node: number | null, engine?: string, stats?: { accept?: number }, slots_detail?: Slot[],
  *              park_min_tokens?: number, park_min_new_tokens?: number }} Backend */
 /** Times are unix seconds on the router's clock. `hold_seconds` is the default card hold
  * length. `usual_swap` is the median swap to each model, in seconds.

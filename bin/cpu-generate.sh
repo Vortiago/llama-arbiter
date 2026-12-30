@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# A generate-only backend for a single-node CPU machine. It never reads a
-# prompt, so it is always free to answer one that another instance has read.
+# A CPU backend for a single-node machine, two slots and unpinned. Like
+# every backend, it reads and answers its own turns.
 #   PORT=8082 CPUSET=0-31 THREADS=16 SLOTS=2 STRICT=0 PIN_BATCH=0 ./cpu-generate.sh
 #
 # At two slots the KV is unified (kv_args in common.sh says why). That costs

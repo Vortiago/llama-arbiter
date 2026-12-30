@@ -24,8 +24,8 @@ class ShutDownCleanly(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.root)
         self.addCleanup(self.put_back)
         self.pool = make_pool(
-            [{"name": "gpu", "url": "http://gpu", "pref": 0},
-             {"name": "cpu", "url": "http://cpu", "pref": 1}],
+            [{"name": "gpu", "url": "http://gpu"},
+             {"name": "cpu", "url": "http://cpu"}],
             store=SANDBOX.store, watch=False)
         self.gpu, self.cpu = self.pool.backends
         self.gpu.update(up=True, slots=1, n_ctx=150000)
@@ -195,7 +195,7 @@ class ComeBackAfterRestart(unittest.TestCase):
         self.addCleanup(lambda: setattr(SANDBOX, "store", was))
         (SANDBOX.store.slots / "pins.json").write_text(json.dumps(
             [{"conv": "a", "file": "a.park", "tokens": 99, "cuts": [[0, "k1"]]}]))
-        pool = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0}],
+        pool = make_pool([{"name": "cpu", "url": "http://cpu"}],
                            store=SANDBOX.store, watch=False)
         pool.adopt(["a.park"], remove=lambda name: None)
         self.assertEqual(pool.pins["a"]["parked"], "a.park")
@@ -240,7 +240,7 @@ class ComeBackAfterRestart(unittest.TestCase):
         SANDBOX.store.slots.mkdir(parents=True, exist_ok=True)
         self.addCleanup(lambda: setattr(SANDBOX, "store", was))
         (SANDBOX.store.slots / "openings.json").write_text(json.dumps(openings))
-        pool = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0}],
+        pool = make_pool([{"name": "cpu", "url": "http://cpu"}],
                            store=SANDBOX.store, watch=False)
         pool.adopt(list(names), remove=lambda name: None)
         return pool
@@ -263,7 +263,7 @@ class ComeBackAfterRestart(unittest.TestCase):
         self.addCleanup(lambda: setattr(SANDBOX, "store", was))
         (SANDBOX.store.slots / "pins.json").write_text(json.dumps(
             [{"conv": "a", "file": "a.park", "tokens": 99, "cuts": []}]))
-        pool = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0}],
+        pool = make_pool([{"name": "cpu", "url": "http://cpu"}],
                            store=SANDBOX.store, watch=False)
         pool.adopt(["a.park"], remove=lambda name: None)
         self.assertNotEqual(pool.pins["a"]["backend"], "cpu")

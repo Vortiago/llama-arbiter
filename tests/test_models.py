@@ -23,10 +23,9 @@ import test_end_to_end
 from test_end_to_end import EndToEnd, wait_for
 
 
-def row(name, model=None, prefill=True, generate=True, pref=0):
+def row(name, model=None):
     """One row of a backend table, serving `model` when it names one."""
-    said = {"name": name, "url": f"http://{name}", "pref": pref,
-            "prefill": prefill, "generate": generate, "node": 0}
+    said = {"name": name, "url": f"http://{name}", "node": 0}
     if model is not None:
         said["model"] = model
     return said
@@ -55,7 +54,7 @@ class ABackendBelongsToAModel(TableCase):
         self.assertEqual(router.models_in(rows, {}), ([None], None))
 
     def test_one_named_model_is_the_default(self):
-        rows, _, _ = self.read([row("a0", "alpha"), row("a1", "alpha", pref=1)])
+        rows, _, _ = self.read([row("a0", "alpha"), row("a1", "alpha")])
         self.assertEqual(router.models_in(rows, {}), (["alpha"], "alpha"))
 
     def test_two_models_need_a_default(self):
@@ -113,14 +112,12 @@ class ABackendBelongsToAModel(TableCase):
                          DEFAULT_MODEL="alpha")
         self.assertIn("twice", said)
 
-    def test_each_model_must_be_servable_on_its_own(self):
-        """A reader of one model cannot read for another, so the table
-        checks run on each model's rows."""
-        said = self.read([row("a0", "alpha"),
-                          row("b0", "beta", prefill=False)],
-                         DEFAULT_MODEL="alpha")
+    def test_a_bad_row_names_its_model(self):
+        """The table checks run on each model's rows."""
+        bad = {"name": "b0", "model": "beta", "node": 0}
+        said = self.read([row("a0", "alpha"), bad], DEFAULT_MODEL="alpha")
         self.assertIn("for model beta", said)
-        self.assertIn("can prefill", said)
+        self.assertIn("has no url", said)
 
 
 class EachModelHasItsOwnSettings(TableCase):
@@ -552,9 +549,9 @@ class TwoModelsBehindOnePort(EndToEnd):
         tuning = test_end_to_end.SANDBOX.tuning
         self.alpha_store = router.store_for("alpha", "alpha", self.root)
         self.beta_store = router.store_for("beta", "alpha", self.root)
-        table = [dict(self.stub("a0", 0, model="alpha",
+        table = [dict(self.stub("a0", model="alpha",
                                 store=self.alpha_store), model="alpha"),
-                 dict(self.stub("b0", 0, model="beta",
+                 dict(self.stub("b0", model="beta",
                                 store=self.beta_store), model="beta")]
         self.models = router.build_models(table, self.SETTINGS, "alpha",
                                           tuning=tuning, run=self.root,

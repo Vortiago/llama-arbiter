@@ -10,8 +10,8 @@ class Recall(unittest.TestCase):
 
     def setUp(self):
         self.pool = make_pool(
-            [{"name": "gpu", "url": "http://gpu", "pref": 0},
-             {"name": "cpu", "url": "http://cpu", "pref": 1}], watch=False)
+            [{"name": "gpu", "url": "http://gpu"},
+             {"name": "cpu", "url": "http://cpu"}], watch=False)
         self.gpu, self.cpu = self.pool.backends
         self.gpu.update(up=True, slots=1, n_ctx=150000)
         self.cpu.update(up=True, slots=3, n_ctx=150000,
@@ -105,7 +105,7 @@ class ACopyIsNoUseWhenTheOpeningChanges(unittest.TestCase):
     was at 8,419, and 117,847 tokens were read from cold."""
 
     def setUp(self):
-        self.pool = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0}],
+        self.pool = make_pool([{"name": "cpu", "url": "http://cpu"}],
                                 watch=False)
         self.pool.backends[0].update(up=True, slots=1, n_ctx=150000)
         self.removed = []

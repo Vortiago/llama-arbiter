@@ -10,8 +10,8 @@ class Bookkeeping(unittest.TestCase):
 
     def setUp(self):
         self.pool = make_pool(
-            [{"name": "gpu", "url": "http://gpu", "pref": 0},
-             {"name": "cpu", "url": "http://cpu", "pref": 1}], watch=False)
+            [{"name": "gpu", "url": "http://gpu"},
+             {"name": "cpu", "url": "http://cpu"}], watch=False)
         self.cpu = self.pool.backends[1]
 
     def test_taking_a_slot_records_the_conversation_as_in_flight(self):
@@ -51,8 +51,8 @@ class ThePinRecordSurvivesTheNextTurn(unittest.TestCase):
 
     def setUp(self):
         self.pool = make_pool(
-            [{"name": "cpu", "url": "http://cpu", "pref": 0},
-             {"name": "gpu", "url": "http://gpu", "pref": 1}], watch=False)
+            [{"name": "cpu", "url": "http://cpu"},
+             {"name": "gpu", "url": "http://gpu"}], watch=False)
         self.cpu, self.gpu = self.pool.backends
         for be in self.pool.backends:
             be.update(up=True, slots=1, n_ctx=150000)
@@ -128,7 +128,7 @@ class TheOldestPinThatCanGoIsEvicted(unittest.TestCase):
         self.was = SANDBOX.tuning
         SANDBOX.tuning = replace(self.was, max_pins=2)
         self.addCleanup(lambda: setattr(SANDBOX, "tuning", self.was))
-        self.pool = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0}],
+        self.pool = make_pool([{"name": "cpu", "url": "http://cpu"}],
                               watch=False)
         self.cpu = self.pool.backends[0]
         self.cpu.update(up=True, slots=1, n_ctx=150000)

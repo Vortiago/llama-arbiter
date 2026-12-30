@@ -16,7 +16,7 @@ class OneBackend(SlotDirCase):
     def setUp(self):
         super().setUp()
         self.pool = make_pool(
-            [{"name": "cpu", "url": "http://cpu", "pref": 0}], watch=False,
+            [{"name": "cpu", "url": "http://cpu"}], watch=False,
             tuning=self.tuning)
         self.cpu = self.pool.backends[0]
         self.cpu.update(up=True, slots=1, n_ctx=150000)

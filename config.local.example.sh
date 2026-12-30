@@ -80,16 +80,22 @@
 # somewhere else. The port is the url's, and the model is ALIAS: a launch
 # that sets PORT, ALIAS or SLOT_DIR is refused. `python3 -m router.rows`
 # (PYTHONPATH=bin) prints the rows the scripts start. With no table: one
-# instance on :8080 that reads and generates, launched with qwen-mtp.sh.
+# instance on :8080, launched with qwen-mtp.sh.
 #
-#   [{"name": "gpu0_0", "url": "http://127.0.0.1:8080", "pref": 0,
-#     "prefill": true, "generate": true, "node": 0, "launch": "qwen-mtp.sh"},
-#    {"name": "cpu1_0", "url": "http://127.0.0.1:8081", "pref": 1,
-#     "prefill": true, "generate": true, "node": 1,
+#   [{"name": "gpu0_0", "url": "http://127.0.0.1:8080", "node": 0,
+#     "launch": "qwen-mtp.sh"},
+#    {"name": "cpu1_0", "url": "http://127.0.0.1:8081", "node": 1,
 #     "launch": "qwen-mtp-cpu.sh SLOTS=1 NODE=1"}]
 #
-# The launch lines below show the words. One socket and no GPU: two readers
-# over every core, and a generator that floats over the same cores.
+# Every backend reads and answers its own turns. A turn never moves to
+# another backend. A turn goes to the backend whose free slot holds its
+# conversation. Else it goes to the backend with the fewest busy turns, and
+# on a tie to the first one in the table. The router ignores the keys of an
+# older table: "pref", "prefill" and "generate".
+#
+# The launch lines below show the words. One socket and no GPU: two
+# one-slot backends over every core, and a two-slot backend that floats
+# over the same cores.
 #
 #   pre0 :8080  "launch": "cpu-prefill.sh  CPUSET=0-31 THREADS=32"
 #   pre1 :8081  "launch": "cpu-prefill.sh  CPUSET=0-31 THREADS=32"
@@ -105,58 +111,17 @@
 #              single-token pool is pinned, and where the batch pool runs
 #              depends on what the server ran first. Default 0.
 #
-# Several generators, each on its own cpus, and a reader on the others. The
-# numbers only show the syntax. The right values depend on the machine:
-# docs/LAYOUT.md says how to measure them.
+# Several backends, each on its own cpus. The numbers only show the
+# syntax. The right values depend on the machine: docs/LAYOUT.md says how
+# to measure them.
 #
 #   pre0 :8080  "launch": "cpu-prefill.sh  CPUSET=8-15 THREADS=8 NICE=10 PIN_BATCH=1"
 #   gen0 :8082  "launch": "cpu-generate.sh CPUSET=0-3  THREADS=4 STRICT=1 PIN_BATCH=1 SLOTS=1"
 #   gen1 :8083  "launch": "cpu-generate.sh CPUSET=4-7  THREADS=4 STRICT=1 PIN_BATCH=1 SLOTS=1"
 #
-# Each row also says what its instance may do: "prefill" and
-# "generate". "pref" orders the instances a turn would rather generate on,
-# lowest first. A turn read on one instance moves to the best pref in that
-# order that generates and can take it, if that one comes before the reader;
-# otherwise it is answered where it was read. Generators of one pref are
-# peers: a turn takes whichever has a free slot, and the turns that wait for
-# one share one queue, first come, first served. A turn read on one peer is
-# not moved to another: the move costs a copy and buys nothing.
-# Prefill off: an instance that only answers. Generate off: read for the pool
-# and hand every turn on. The router refuses a table with nothing to prefill
-# on, nothing to generate on, or an instance that does neither.
-#
-# "prefill" can also list the paths an instance reads for. At least one
-# instance must read every path. "generate" can list paths the same way, and
-# at least one instance must generate every path. A reader set to
-# "generate": ["/v1/systemone"] answers a typed question where it read it,
-# because carrying the state to write one token costs a park and a recall.
-# Chat still moves to a generator. The readers of any table that splits
-# reading from generating should run this way:
-#
-#   pre0 :8080  "prefill": true,  "generate": ["/v1/systemone"]
-#   gen0 :8082  "prefill": false, "generate": true
-#
-# With two generators, gen1 has the row of gen0 on its own port and the same
-# pref, so the two are peers:
-#
-#   {"name": "gen1", "url": "http://127.0.0.1:8083", "pref": 0,
-#    "prefill": false, "generate": true, "node": 0}
-# A prompt is read on the free reader with the highest measured prompt rate,
-# after the rule that keeps two reads off one socket. A reader that turns
-# move to reads only what it should finish before the first turn that needs
-# it to generate: none waiting to generate there, and every read in flight
-# whose turn moves there ends later. So a gpu that reads every path reads
-# short prompts and quiet-time long ones, and stays free for the rest.
-#
 # A gpu whose experts are in RAM copies them over PCIe for each batch, so it
 # reads short prompts slowly. A high GGML_OP_OFFLOAD_MIN_BATCH
-# (bin/qwen-mtp.sh) leaves the experts of a short prompt on the CPU. A gpu
-# that only generates, beside a cpu that reads and generates:
-#
-#   [{"name": "gpu0_0", "url": "http://127.0.0.1:8080", "pref": 0,
-#     "prefill": false, "generate": true,  "node": 0},
-#    {"name": "cpu1_0", "url": "http://127.0.0.1:8081", "pref": 1,
-#     "prefill": true,  "generate": true,  "node": 1}]
+# (bin/qwen-mtp.sh) leaves the experts of a short prompt on the CPU.
 #
 # A gpu backend can use both sockets (core/0036): each socket's threads read
 # the experts from that socket's own copy of the model files.
@@ -172,8 +137,8 @@
 # node (bin/place-pages.py). Both copies must be on their own node: a page
 # stays where it was first read, and one model ran 22% faster once every page
 # was on its node.
-# Give a CPU reader beside a gpu backend fewer threads than its node has
-# cores. A reader on every core halved the speed of the gpu backend.
+# Give a CPU backend beside a gpu backend fewer threads than its node has
+# cores. A CPU backend on every core halved the speed of the gpu backend.
 # export ROUTER_BACKENDS=$ROOT/backends.local.json
 
 # Two models side by side. A row's "model" is the model's name, which a
@@ -201,12 +166,10 @@
 #
 #   {"models": {"beta": {"effort_map": "medium=high", "park_budget_gb": 64}},
 #    "backends": [
-#     {"name": "a0", "url": "http://127.0.0.1:8080", "pref": 0,
-#      "prefill": true, "generate": true, "node": 0, "model": "alpha",
-#      "launch": "qwen-mtp.sh"},
-#     {"name": "b0", "url": "http://127.0.0.1:8084", "pref": 0,
-#      "prefill": true, "generate": true, "node": 0, "model": "beta",
-#      "launch": "cpu-generate.sh MODEL=/srv/models/beta-Q8_0.gguf ..."}]}
+#     {"name": "a0", "url": "http://127.0.0.1:8080", "node": 0,
+#      "model": "alpha", "launch": "qwen-mtp.sh"},
+#     {"name": "b0", "url": "http://127.0.0.1:8084", "node": 0,
+#      "model": "beta", "launch": "cpu-generate.sh MODEL=/srv/models/beta-Q8_0.gguf ..."}]}
 #
 # The default model keeps RUN/slots and BLOCK_DIR. Every other model keeps
 # its files in a folder of its name in each. The table gives each launched
@@ -338,12 +301,6 @@
 # only the operator can reach. Set the same value wherever the router and the
 # restart script run.
 # export ROUTER_CONTROL_KEY=<a shared secret>
-
-# Read and generate in the same slot, for one instance with one slot. Set 0
-# when the backend table has no generate-only instance, or when llama.cpp
-# cannot carry a slot's checkpoints across a restore (see
-# patches/slot-state-carries-checkpoints.patch).
-# export HANDOFF=1
 
 # The effort level the template gets for a level a client asks for, as
 # level=level pairs, comma separated. Set it for a template that refuses a

@@ -38,8 +38,8 @@ class ASlotFileLeavesThePageCache(unittest.TestCase):
         self.store = SettleWatch(self.root)
         self.post = self.store.link
         self.pool = make_pool(
-            [{"name": "gpu", "url": "http://gpu", "pref": 0},
-             {"name": "cpu", "url": "http://cpu", "pref": 1}],
+            [{"name": "gpu", "url": "http://gpu"},
+             {"name": "cpu", "url": "http://cpu"}],
             store=self.store, link=self.post, watch=False)
         self.gpu, self.cpu = self.pool.backends
         for be in self.pool.backends:

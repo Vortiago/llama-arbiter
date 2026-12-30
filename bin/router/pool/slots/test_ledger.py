@@ -12,7 +12,7 @@ class Accounts(unittest.TestCase):
     slot that is still in use."""
 
     def setUp(self):
-        self.pool = make_pool([{"name": "gen", "url": "http://gen", "pref": 0}],
+        self.pool = make_pool([{"name": "gen", "url": "http://gen"}],
                               watch=False)
         self.be = self.pool.backends[0]
         self.be.update(up=True, n_ctx=150000, slots=2,

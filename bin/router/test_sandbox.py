@@ -51,7 +51,7 @@ class TheSuiteCannotTouchARunningRouter(unittest.TestCase):
         lower it. A Tuning is passed in, and a frozen one cannot be edited by
         halves."""
         for name in ("POLL", "PIN_PATIENCE", "PARK_BUDGET", "BLOCK_BUDGET",
-                     "HANDOFF_ON", "DEEP_OPENINGS", "PREFIX_MIN_CHARS",
+                     "DEEP_OPENINGS", "PREFIX_MIN_CHARS",
                      "PING_EVERY", "MAX_BODY", "REPLY_TOKENS", "PARK_FLOOR"):
             self.assertFalse(
                 hasattr(router, name),
@@ -74,7 +74,7 @@ class TheSuiteCannotTouchARunningRouter(unittest.TestCase):
             router.EventLog(on=True)
 
     def test_a_pool_writes_no_events_unless_it_is_given_a_log(self):
-        pool = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0}],
+        pool = make_pool([{"name": "cpu", "url": "http://cpu"}],
                          events=None, watch=False)
         self.assertFalse(pool.events.on)
         self.assertIsNone(pool.events.directory)
