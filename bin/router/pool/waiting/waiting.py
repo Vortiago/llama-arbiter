@@ -20,9 +20,9 @@ class Waiting:
     def __init__(self, pool):
         self.pool = pool
         # conversation -> the wait ticket of the turn serving it now. A
-        # conversation is one pin, one slot and one copy on disk. Two turns at
-        # once corrupt all three: seen once as one conversation recalled onto
-        # two backends ninety seconds apart.
+        # conversation is one record, one slot and one copy on disk. Two
+        # turns at once corrupt all three: seen once as one conversation
+        # recalled onto two backends ninety seconds apart.
         self.turns = {}
         self.waiters = {}         # ticket -> the waiting request
 

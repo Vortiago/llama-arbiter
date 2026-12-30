@@ -1,6 +1,6 @@
 """Tests for /v1/systemone, the typed question endpoint.
 
-A typed question is an ordinary turn: the same pin, the same slot, the same
+A typed question is an ordinary turn: the same record, the same slot, the same
 queue, the same park, on the backend that reads it. Two things are its own. It
 reads its state in a pass of its own and asks each question against that slot.
 And it answers with a letter, which the router maps back to the answer's name.

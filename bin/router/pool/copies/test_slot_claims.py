@@ -63,7 +63,7 @@ class ASlotBeingSavedIsNotHandedOut(MidCopy, unittest.TestCase):
 
 
 class OneFlagPerClaim(MidCopy, unittest.TestCase):
-    """A read claim says this turn owns the pin and its slot. `parking` says a
+    """A read claim says this turn owns the record and its slot. `parking` says a
     copy of the record is being written. They were one flag, and the two
     readings disagree: a turn is over when its client has the reply, a park
     runs on past that."""

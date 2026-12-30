@@ -688,7 +688,7 @@ class ASlotHoldsOneConversation(unittest.TestCase):
         self.resident(pool)
         pool.turn(router.Ask("/v1/chat/completions", prompt(10), "c1"),
                   FakeClient())
-        pool.conversations["old"].copy_dropped()      # the budget took its copy
+        pool.conversations.copy_dropped("old")      # the budget took its copy
         pool.link.calls.clear()
         pool.turn(router.Ask("/v1/chat/completions", prompt(20), "c2"),
                   FakeClient())

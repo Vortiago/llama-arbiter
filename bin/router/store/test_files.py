@@ -158,7 +158,7 @@ class AdoptFiles(unittest.TestCase):
         self.assertEqual(openings, OrderedDict(k1="base-k1.park"))
         self.assertEqual(spent, ["deep-k2.park"])
 
-    def test_drops_a_copy_the_pin_file_does_not_vouch_for(self):
+    def test_drops_a_copy_the_map_does_not_vouch_for(self):
         openings, _, _, spent = self.sized(["abc123.park"])
         self.assertEqual(openings, OrderedDict())
         self.assertEqual(spent, ["abc123.park"])

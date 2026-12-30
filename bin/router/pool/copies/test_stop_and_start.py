@@ -73,7 +73,7 @@ class ShutDownCleanly(unittest.TestCase):
         self.assertEqual(self.pool.copies.parks.park_all(), 0)
         self.assertEqual(post.calls, [])
 
-    def test_writes_the_pins_beside_the_copies(self):
+    def test_writes_the_map_beside_the_copies(self):
         self.pool.conversations.add("a", conversation("cpu", tokens=4321))
         self.pool.holds.slots["cpu"] = {"k1"}
         with_link(self.pool, self.saver()).copies.parks.park_all()
@@ -153,7 +153,7 @@ class ShutDownCleanly(unittest.TestCase):
         self.pool.copies.kept.save_conversations()
         self.assertEqual(SANDBOX.store.read_conversations(), [])
 
-    def test_reads_nothing_when_there_is_no_pin_file(self):
+    def test_reads_nothing_when_there_is_no_map(self):
         self.assertEqual(router.Store(self.root / "empty").read_conversations(), [])
 
     def test_reads_nothing_from_a_damaged_map(self):
@@ -186,7 +186,7 @@ class ComeBackAfterRestart(unittest.TestCase):
             tuning=SANDBOX.tuning)
         self.assertEqual(parked, [])
 
-    def test_the_pool_takes_back_its_pins(self):
+    def test_the_pool_takes_back_its_records(self):
         root = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, root)
         was = SANDBOX.store

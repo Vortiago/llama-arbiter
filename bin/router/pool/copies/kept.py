@@ -30,7 +30,8 @@ class Kept:
         recently first, with `keep` (the copy just written) moved to the
         front, where the drop loop exempts it. Held under the lock."""
         held = [conv for conv, record in sorted(
-            self.pool.conversations.parked(), key=lambda item: item[1].last_used())]
+            self.pool.conversations.parked(),
+            key=lambda item: item[1].last_used())]
         held.reverse()                     # used most recently first
         if keep in held:
             held.remove(keep)

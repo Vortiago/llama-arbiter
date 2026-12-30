@@ -608,7 +608,7 @@ class TwoModelsBehindOnePort(EndToEnd):
         self.assertNotIn("asked_model", said)
 
     def test_one_conversation_under_two_models_keeps_two_copies(self):
-        """One session id can name two models. Each model's pool pins it on
+        """One session id can name two models. Each model's pool keeps it on
         its own, and each copy lands in its own model's folder."""
         self.ask("alpha", conv="shared")
         self.ask("beta", conv="shared")

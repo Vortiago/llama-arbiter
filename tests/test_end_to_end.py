@@ -546,7 +546,7 @@ class ShutdownRoundTrip(EndToEnd):
             server.models = router.Models.of(pool)
         return pool
 
-    def test_the_copies_survive_and_the_pin_map_names_them(self):
+    def test_the_copies_survive_and_the_map_names_them(self):
         self.assertEqual((self.parked, self.kept_rows), (1, 1))
         self.assertTrue((SANDBOX.store.slots / "survivor.park").exists())
         kept = json.loads((SANDBOX.store.slots / "conversations.json").read_text())

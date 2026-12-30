@@ -60,7 +60,7 @@ class WhoIsWaiting(unittest.TestCase):
 
 
 class OneTurnAtATime(unittest.TestCase):
-    """A conversation is one pin, one slot and one copy, so one turn at a time.
+    """A conversation is one record, one slot and one copy, so one turn at a time.
 
     Two turns of it at once each moved the same three. The second took a
     reader, cleared the slot the first was reading in, and wrote its own
