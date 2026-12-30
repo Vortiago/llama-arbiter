@@ -9,6 +9,8 @@ from .settings import model_tuning
 from .store.files import Store, store_for
 
 GIB = 1024 ** 3
+# The status's name for one model that the table does not name.
+UNNAMED = "model"
 
 
 def build_models(table, settings, default, *, tuning, run, block_dir=None,
@@ -50,6 +52,11 @@ def refuse_unmarked_copies(store, default):
             f"away. Then start again")
 
 
+def name_of(model):
+    """A model's name as the status gives it."""
+    return UNNAMED if model is None else model
+
+
 class Models:
     """One pool for each model, and the default model.
 
@@ -76,6 +83,11 @@ class Models:
     @property
     def default_pool(self):
         return self.pools[self.default]
+
+    @property
+    def names(self):
+        """Each model's name as the status gives it, the default first."""
+        return [name_of(model) for model in self.pools]
 
     @property
     def named(self):
@@ -131,14 +143,13 @@ class Models:
         return [be for pool in self.pools.values() for be in pool.backends]
 
     def status(self):
-        """What /router/json reports. One model reports as one pool always
-        has. Several report the default model's status, with every model's
-        backends, turns and files in its lists, each row naming its model,
-        and one entry for each model in `models`."""
-        if len(self.pools) == 1:
-            return self.default_pool.status()
-        parts = {model: pool.status() for model, pool in self.pools.items()}
-        merged = dict(parts[self.default])
+        """What /router/json reports: the default model's status, with
+        every model's backends, turns and files in its lists, each row naming
+        its model, and one entry for each model in `models`."""
+        parts = dict(zip(self.names, (pool.status() for pool in self.pools.values())))
+        if len(parts) == 1:
+            return dict(*parts.values(), models=self._entries(parts))
+        merged = dict(parts[name_of(self.default)])
         for key in MERGED_LISTS:
             merged[key] = [dict(item, model=model)
                            for model, part in parts.items()
@@ -155,15 +166,18 @@ class Models:
                                for name, series in
                                part["history"]["backends"].items()}
         merged["history"] = history
-        merged["models"] = [{"name": model, "default": model == self.default,
-                             "backends": [row["name"]
-                                          for row in part["backends"]],
-                             "up": any(row["up"] for row in part["backends"]),
-                             "disk": part["disk"], "openings": part["openings"]}
-                            for model, part in parts.items()]
+        merged["models"] = self._entries(parts)
         if self.card:
             merged["card"] = self.card.status()
         return merged
+
+    def _entries(self, parts):
+        """One entry for each model, from {name: its pool's status}."""
+        return [{"name": name, "default": name == name_of(self.default),
+                 "backends": [row["name"] for row in part["backends"]],
+                 "up": any(row["up"] for row in part["backends"]),
+                 "disk": part["disk"], "openings": part["openings"]}
+                for name, part in parts.items()]
 
     def adopt(self):
         """Take over what the last run left in each model's store."""
