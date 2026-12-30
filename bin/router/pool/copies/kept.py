@@ -39,16 +39,19 @@ class Kept:
         `parking` set, which is the copy being written now and must not have
         its file pulled out from under it, and the copy of a conversation
         whose turn is open: a turn waiting for a generator is only in its
-        copy. `budget` False asks for the age alone. Held under the lock."""
+        copy. A copy that goes for its age takes no room in the budget.
+        `budget` False asks for the age alone. Held under the lock."""
         pool = self.pool
         doomed, total = set(), 0
         for name in held:
             record = pool.pins[name]
+            exempt = (name == keep or record.get("parking")
+                      or name in pool.waiting.turns)
+            if not exempt and aged_out(record, pool.tuning):
+                doomed.add(name)
+                continue
             total += record.get("bytes") or 0
-            spent = (budget and total > pool.tuning.park_budget
-                     or aged_out(record, pool.tuning))
-            if (spent and name != keep
-                    and not record.get("parking") and name not in pool.waiting.turns):
+            if not exempt and budget and total > pool.tuning.park_budget:
                 doomed.add(name)
         return doomed
 

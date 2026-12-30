@@ -87,6 +87,34 @@ class TheRule(AWeekOfAge):
         self.assertEqual((self.marks(), self.kept.trim()), (set(), []))
 
 
+class WithABudget(AWeekOfAge):
+    """A copy that goes for its age frees its bytes for the copies after it."""
+
+    def setUp(self):
+        super().setUp()
+        self.pool.tuning = replace(self.tuning, park_budget=100)
+
+    def held(self, conv, days, size):
+        self.hold(conv, days)
+        self.pool.pins[conv]["bytes"] = size
+
+    def test_an_old_copy_takes_no_room_from_the_next(self):
+        self.held("recent", 1, 10)
+        self.held("old", 8, 80)
+        self.held("odd", 0, 20)
+        self.pool.pins["odd"].update(last=None, parked_at=NOW - 9 * DAY)
+        self.assertEqual(self.marks(), {"old"})
+        self.assertEqual(self.kept.trim(), ["old.park"])
+
+    def test_an_old_copy_that_stays_still_takes_room(self):
+        self.held("recent", 1, 10)
+        self.held("old", 8, 80)
+        self.pool.pins["old"]["parking"] = True
+        self.held("odd", 0, 20)
+        self.pool.pins["odd"].update(last=None, parked_at=NOW - 9 * DAY)
+        self.assertEqual(self.kept.trim(), ["odd.park"])
+
+
 class AtTheStart(AWeekOfAge):
     def adopt(self, *rows):
         SANDBOX.store.slots.mkdir(parents=True, exist_ok=True)
