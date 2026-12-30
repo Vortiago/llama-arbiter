@@ -179,9 +179,10 @@ class Models:
         return all([pool.copies.wait_for_saves(max(0.0, stop - time.time()))
                     for pool in self.pools.values()])
 
-    def park_all(self, timeout, budget):
+    def park_all(self, budget):
         """Copy every live cache to disk at shutdown. `budget` is one wall
-        clock over every model: the stop script waits for the router once."""
+        clock over every model and every save: the stop script waits for the
+        router once."""
         stop = time.time() + budget
         parked = 0
         for pool in self.pools.values():
@@ -190,7 +191,7 @@ class Models:
                 print(f"[router] out of time before model {pool.model}",
                       flush=True)
                 break
-            parked += pool.copies.parks.park_all(timeout=timeout, budget=left)
+            parked += pool.copies.parks.park_all(budget=left)
         return parked
 
     def save_conversations(self):

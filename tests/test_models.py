@@ -625,7 +625,7 @@ class TwoModelsBehindOnePort(EndToEnd):
         self.ask("beta", conv="shared")
         wait_for(lambda: all(not pool.waiting.turns
                              for pool in self.models.pools.values()))
-        self.models.park_all(timeout=5, budget=10)
+        self.models.park_all(budget=10)
         self.assertTrue(self.models.wait_for_saves(10))
         self.assertTrue((self.alpha_store.slots / "shared.park").exists())
         self.assertTrue((self.beta_store.slots / "shared.park").exists())
@@ -638,7 +638,7 @@ class TwoModelsBehindOnePort(EndToEnd):
         self.ask("beta", conv="shared")
         wait_for(lambda: all(not pool.waiting.turns
                              for pool in self.models.pools.values()))
-        self.models.park_all(timeout=5, budget=10)
+        self.models.park_all(budget=10)
         self.assertTrue(self.models.wait_for_saves(10))
         beta = self.models.pools["beta"]
         with beta.cv:

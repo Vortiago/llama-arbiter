@@ -59,11 +59,9 @@ class Tuning:
 
     # -- stopping and draining
     drain_deadline: float = 1800.0    # seconds a drain waits for running work
-    park_all_timeout: float = 75.0    # longest one save may take at shutdown.
-                                      # Measured: median 11 s, p90 19 s, 77 of
-                                      # 952 saves over 20 s.
-    park_all_budget: float = 80.0     # wall-clock cap over all shutdown saves.
-                                      # stop-all.sh gives the router 90 s.
+    park_all_timeout: float = 80.0    # seconds a stop spends parking, over
+                                      # every save. stop-all.sh gives the
+                                      # router 90 s.
 
     # -- the disk
     # Disk for the conversation copies, in bytes. A copy is about 115 MiB plus

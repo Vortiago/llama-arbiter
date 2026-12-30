@@ -36,12 +36,11 @@ def park_everything(models, tuning):
     at shutdown, and before a swap stops a model. A cache only exists in a
     slot."""
     # The saves already running first. park_all skips a record being copied.
-    began = time.time()
+    # Both share park_all_timeout.
+    stop = time.time() + tuning.park_all_timeout
     if not models.wait_for_saves(tuning.park_all_timeout):
         print("[router] a copy being written did not land in time", flush=True)
-    parked = models.park_all(timeout=tuning.park_all_timeout,
-                             budget=max(1.0, tuning.park_all_budget
-                                        - (time.time() - began)))
+    parked = models.park_all(budget=max(1.0, stop - time.time()))
     kept = models.save_conversations()
     print(f"[router] parked {parked} conversation(s), kept {kept} copy row(s)",
           flush=True)
