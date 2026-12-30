@@ -218,11 +218,18 @@ class CardCase(unittest.TestCase):
         return card.Card(self.router.url, self.root / "gap.lock", self.root,
                          **{"poll": 0.05, "quiet": 0, "say": self.said.append, **options})
 
-    def wait(self, true, seconds=15):
-        end = time.monotonic() + seconds
-        while not true():
-            self.assertLess(time.monotonic(), end, f"events: {self.events()}")
+    def wait(self, true, looks=3000):
+        """The limit is a number of looks: a test run that stood still for a time did not use them."""
+        for _ in range(looks):
+            if true():
+                return
             time.sleep(0.02)
+        self.fail(f"it did not come. Events: {self.events()}")
+
+    def code_of(self, child):
+        """The exit code of a child that ends by itself."""
+        self.wait(lambda: child.poll() is not None)
+        return child.returncode
 
     def lock_is_free(self):
         with open(self.root / "gap.lock", "a") as lock:
