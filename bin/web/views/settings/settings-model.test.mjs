@@ -54,6 +54,16 @@ test("the engine sits after the backend, and never stands out", () => {
   assert.deepEqual(rows[1].cells, [{ says: "llama.cpp", odd: false }, { says: "llama.cpp", odd: false }, { says: "arbiter-engine", odd: false }]);
 });
 
+test("each model's copy minimums, which never stand out", () => {
+  const backends = [backend({ park_min_tokens: 1024, park_min_new_tokens: 0 }), backend({ name: "b", park_min_tokens: 1024, park_min_new_tokens: 0 }),
+    backend({ name: "c", model: "b", park_min_tokens: 4096, park_min_new_tokens: 2048 })];
+  const rows = settingsTable(backends, {});
+  const cells = (/** @type {string} */ name) => rows.find((r) => r.name === name)?.cells;
+  assert.deepEqual(cells("Save from"), [{ says: "1,024", odd: false }, { says: "1,024", odd: false }, { says: "4,096", odd: false }]);
+  assert.deepEqual(cells("Save again after"), [{ says: "0", odd: false }, { says: "0", odd: false }, { says: "2,048", odd: false }]);
+  assert.deepEqual(settingsTable([backend()], {}).find((r) => r.name === "Save from")?.cells, [{ says: "–", odd: false }]);
+});
+
 test("a backend's state, and what its button does", () => {
   const at = (/** @type {string} */ place, word = "", mode = "idle") => /** @type {any} */ ({ place, word, mode });
   const row = (over = {}, /** @type {any} */ m = at("on", "On card", "hold")) => { const r = backendRow(backend(over), m); return [r.state, r.mode, r.action]; };
