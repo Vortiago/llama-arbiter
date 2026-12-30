@@ -143,9 +143,10 @@ class Models:
         return [be for pool in self.pools.values() for be in pool.backends]
 
     def status(self):
-        """What /router/json reports: the default model's status, with
-        every model's backends, turns and files in its lists, each row naming
-        its model, and one entry for each model in `models`."""
+        """What /router/json reports: the default model's status and one
+        entry for each model in `models`. With several models, every model's
+        backends, turns and files are in its lists, each row naming its
+        model."""
         parts = dict(zip(self.names, (pool.status() for pool in self.pools.values())))
         if len(parts) == 1:
             return dict(*parts.values(), models=self._entries(parts))
