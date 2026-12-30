@@ -40,11 +40,14 @@ PARTIAL = OwnerPark("partial", fresh=True)
 
 @dataclass(frozen=True)
 class Reservation:
-    """A save of `conv` from the slot of `be`, that Copies.park can write."""
+    """A save of `conv` from the slot of `be`, that Copies.park can write.
+    `hold` is what the slot held when the park was reserved: the copy holds
+    that, whatever the record does while the save runs."""
 
     conv: str
     be: dict
     policy: SweepPark | OwnerPark
+    hold: object
 
 
 def _idle(pool, conv, record, be):
@@ -73,7 +76,7 @@ def reserve(pool, conv, be, policy):
     if record is None or not policy.permits(pool, conv, record, be):
         return None
     record.park_started()
-    return Reservation(conv, be, policy)
+    return Reservation(conv, be, policy, record.hold)
 
 
 def let_go(pool, reservation):

@@ -18,7 +18,7 @@ class Saved:
     """What one save did."""
 
     name: str
-    hold: object = None       # the Hold the copy has, or None: no record
+    hold: object              # what the slot held at the reservation
     written: int = 0
     kept: bool = False
     # A short save means the slot holds somebody else. A failed save says
@@ -85,7 +85,7 @@ class Copies:
         with self.pool.cv:
             self.pool.ledger.claim_save(be)
         try:
-            return self._park_slot(conv, be, remove, timeout)
+            return self._park_slot(conv, be, reservation.hold, remove, timeout)
         finally:
             self._let_go_of_slot(reservation)
 
@@ -97,11 +97,11 @@ class Copies:
             let_go(pool, reservation)
             pool.cv.notify_all()
 
-    def _park_slot(self, conv, be, remove, timeout):
+    def _park_slot(self, conv, be, hold, remove, timeout):
         """The save itself. park owns the claim on the slot."""
         pool = self.pool
         began = time.time()
-        saved = self._write(conv, be, timeout)
+        saved = self._write(conv, be, hold, timeout)
         with pool.cv:
             self._note_saved(conv, be, saved)
             spent = self.kept.trim(keep=conv)
@@ -137,16 +137,14 @@ class Copies:
         return next((name for name in names if name != parked
                      and name not in self.kept.spending), parked or names[0])
 
-    def _write(self, conv, be, timeout):
+    def _write(self, conv, be, hold, timeout):
         """Have the backend write the slot to disk, and look at what it
-        wrote. Returns a Saved."""
+        wrote. `hold` is what the slot held at the reservation. Returns a
+        Saved."""
         pool = self.pool
-        # Which turn this save belongs to. A save can take post_timeout, and
-        # the conversation's next turn can start inside that window.
         with pool.cv:
-            record = pool.conversations.get(conv)
-            saved = Saved(self._new_name(conv, record),
-                          record.hold if record else None)
+            saved = Saved(self._new_name(conv, pool.conversations.get(conv)),
+                          hold)
         try:
             answer = pool.link.save(be, ONE_SLOT, saved.name, timeout) or {}
             # Ask the disk. Without

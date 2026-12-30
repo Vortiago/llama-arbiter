@@ -97,5 +97,45 @@ class TheSaveEndsTheReservation(unittest.TestCase):
         self.assertTrue(self.save(FakeLink(written=1)))
 
 
+
+class TheCopyHoldsWhatWasReserved(unittest.TestCase):
+    """The save writes what the slot held when the park was reserved. The
+    record goes on: the next turn can start while the save runs, and a copy
+    that took that turn's facts would claim a turn it does not hold."""
+
+    def setUp(self):
+        self.pool = make_pool([{"name": "cpu", "url": "http://cpu"}],
+                              watch=False)
+        self.cpu = self.pool.backends[0]
+        self.cpu.update(up=True, n_ctx=150000)
+        self.pool.conversations.add("a", conversation(
+            "cpu", tokens=50_000, turns=3, turn=7, cuts={"k1"}))
+        self.was = self.pool.conversations["a"].hold
+
+    def next_turn(self):
+        self.pool.conversations.took_slot("a", "cpu", tokens=60_000, turn=8)
+
+    def test_a_turn_that_starts_before_the_save_is_not_in_the_copy(self):
+        reservation = self.pool.copies.reserve("a", self.cpu, PARTIAL)
+        self.next_turn()
+        with_link(self.pool, FakeLink(written=1)).copies.park(reservation)
+        self.assertEqual(self.pool.conversations["a"].copy.hold, self.was)
+
+    def test_a_turn_that_starts_during_the_save_is_not_in_the_copy(self):
+        link = FakeLink(written=1)
+        save = link.save
+
+        def slow(*args, **kwargs):
+            with self.pool.cv:
+                self.next_turn()
+            return save(*args, **kwargs)
+
+        link.save = slow
+        reservation = self.pool.copies.reserve("a", self.cpu, PARTIAL)
+        with_link(self.pool, link).copies.park(reservation)
+        self.assertEqual(self.pool.conversations["a"].copy.hold, self.was)
+        self.assertEqual(self.pool.dashboard.files[0]["turn"], 7)
+
+
 if __name__ == "__main__":
     unittest.main()
