@@ -33,7 +33,7 @@ class Builder:
                 self.building.pop(plan.key, None)
                 pool.cv.notify_all()
 
-    def wait_for(self, key, be, slot, alive=None):
+    def wait_for(self, key, be, slot, alive=None, turn=None):
         """Wait for another request to save the opening, then load it.
         Measured: five sessions starting together read 92,000 tokens where
         24,000 would do, and the last finished after seventeen minutes."""
@@ -47,13 +47,13 @@ class Builder:
             name = pool.openings.shelf.files.get(key)
             if not name:
                 return False        # it failed or timed out, so read it here
-        return pool.openings.shelf.load(key, name, be, slot)
+        return pool.openings.shelf.load(key, name, be, slot, turn)
 
     def _load_under(self, base, prompt):
         """Load the system prompt's opening, so only the start is read."""
         shelf = self.pool.openings.shelf
         return shelf.load(base[1], shelf.files.get(base[1]),
-                          prompt.be, prompt.slot)
+                          prompt.be, prompt.slot, prompt.turn)
 
     def _build(self, plan, prompt):
         """Read one opening into the slot, then keep a copy of the slot."""
@@ -83,7 +83,8 @@ class Builder:
                                 "the slot held nothing")
         pool.openings.shelf.keep(
             plan.key, name, written, be, slot,
-            start=(plan.start.anchor, len(text)) if text else None)
+            start=(plan.start.anchor, len(text)) if text else None,
+            turn=prompt.turn)
         timing = read.get("timings") or {}
         pool.events.write("build", key=short_key(plan.key), shelf=kind,
                           backend=be["name"], slot=slot, ok=True,

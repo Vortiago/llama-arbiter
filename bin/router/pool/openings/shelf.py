@@ -36,8 +36,8 @@ class Shelf:
                 best = key
         return best
 
-    def load(self, key, name, be, slot):
-        """Put a saved opening back into a slot."""
+    def load(self, key, name, be, slot, turn=None):
+        """Put a saved opening back into a slot, for turn number `turn`."""
         pool = self.pool
         began = time.time()
         try:
@@ -60,8 +60,7 @@ class Shelf:
                 self.files.move_to_end(key)  # in use, so keep it longest
                 shelf = shelf_of(self.files[key])
             self.loads[key] = self.loads.get(key, 0) + 1
-            pool.dashboard.note_file(RECALL_OPENING, key, be, slot, read,
-                                     pool.dashboard.flow.turn_at(be["name"], slot))
+            pool.dashboard.note_file(RECALL_OPENING, key, be, slot, read, turn)
             loads = self.loads[key]
         self.save()      # a load earns an opening its place
         pool.events.write("load", key=short_key(key), shelf=shelf,
@@ -87,9 +86,10 @@ class Shelf:
         print(f"[router] dropped opening {key[:8]}: the backend refused "
               f"its file", flush=True)
 
-    def keep(self, key, name, size, be, slot, start=None):
-        """Take in an opening that was just saved, and drop what the budget
-        has no room for. `start` says where a deep one ends."""
+    def keep(self, key, name, size, be, slot, start=None, turn=None):
+        """Take in an opening that turn number `turn` just saved, and drop
+        what the budget has no room for. `start` says where a deep one
+        ends."""
         pool = self.pool
         with pool.cv:
             self.files[key] = name
@@ -97,8 +97,7 @@ class Shelf:
             self.sizes[key] = size
             if start:
                 self.starts[key] = start
-            pool.dashboard.note_file(PARK_OPENING, key, be, slot, size,
-                                     pool.dashboard.flow.turn_at(be["name"], slot))
+            pool.dashboard.note_file(PARK_OPENING, key, be, slot, size, turn)
             # `building` has no file to count yet.
             dropped = trim_openings(self.files, self.sizes,
                                     keep=set(pool.openings.builder.building),

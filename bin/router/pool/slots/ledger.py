@@ -15,6 +15,8 @@ class Claims:
     busy: int = 0
     # The conversations whose turn in flight reads here.
     reading: set = field(default_factory=set)
+    # The number of the turn that reads here, or None.
+    turn: int | None = None
     # How many saves read the slot.
     saving: int = 0
 
@@ -41,16 +43,23 @@ class Ledger:
         """True while a save reads this backend's slot."""
         return be["claims"].saving > 0
 
+    @staticmethod
+    def turn_in(be):
+        """The number of the turn that reads in this backend's slot, or
+        None."""
+        return be["claims"].turn
+
     def in_flight(self, conv):
         """True while a turn of this conversation holds a read claim."""
         return any(conv in be["claims"].reading for be in self.pool.backends)
 
     # Read claims.
 
-    def claim_read(self, be, conv=None):
-        """A turn of `conv` reads in this backend's slot. A turn with no
-        conversation is only counted."""
+    def claim_read(self, be, conv=None, turn=None):
+        """Turn number `turn` of `conv` reads in this backend's slot. A turn
+        with no conversation is only counted."""
         be["claims"].busy += 1
+        be["claims"].turn = turn
         if conv:
             be["claims"].reading.add(conv)
 
@@ -58,6 +67,7 @@ class Ledger:
         """The turn on this backend has ended. A turn with no conversation
         is only counted."""
         be["claims"].busy -= 1
+        be["claims"].turn = None
         if conv:
             self._drop_read(conv)
             record = self.pool.conversations.get(conv)

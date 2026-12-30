@@ -132,11 +132,10 @@ class ATurnWithNoConversation(unittest.TestCase):
     def setUp(self):
         self.flow = router.Flow()
 
-    def test_it_has_a_live_row_and_its_place_names_it(self):
+    def test_it_has_a_live_row(self):
         self.flow.note(router.Turn(7), "prefill", "cpu0_0", 1)
         self.assertEqual([(r["conv"], r["turn"]) for r in self.flow.report()["live"]],
                          [(None, 7)])
-        self.assertEqual(self.flow.turn_at("cpu0_0", 1), 7)
 
     def test_two_such_turns_are_two_rows(self):
         self.flow.note(router.Turn(7), "prefill", "cpu0_0", 0)
@@ -169,12 +168,6 @@ class ARowNamesItsTurn(unittest.TestCase):
         self.flow.note(router.Turn(7, "conv-a"), "done")
         self.flow.note(router.Turn(8, "conv-a"), "queued")
         self.assertEqual([row["turn"] for row in self.flow.report()["log"]], [8, 7, 7])
-
-    def test_the_turn_in_a_place(self):
-        self.flow.note(router.Turn(7, "conv-a"), "generate", "gpu0_0", 0)
-        self.flow.note(router.Turn(8, "conv-b"), "prefill", "cpu0_0", 1)
-        self.assertEqual([self.flow.turn_at("gpu0_0", 0), self.flow.turn_at("cpu0_0", 1),
-                          self.flow.turn_at("cpu0_0", 0)], [7, 8, None])
 
 
 class ALiveRowSaysHowItsTurnStarted(unittest.TestCase):

@@ -14,6 +14,7 @@ class Prompt:
     dialect: object                   # the request's protocol
     alive: object = None
     template: dict | None = None      # the request's template options
+    turn: int | None = None           # the number of the turn that reads it
 
 
 @dataclass(frozen=True)

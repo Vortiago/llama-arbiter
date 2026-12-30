@@ -48,14 +48,29 @@ class TheCountOfConversations(unittest.TestCase):
 class ASlotNamesItsTurn(unittest.TestCase):
     """The dashboard joins a slot to its turn by the turn's number."""
 
-    def test_each_slot_names_the_turn_in_it(self):
-        pool = make_pool([{"name": "cpu", "url": "http://cpu"}], watch=False)
-        be = pool.backends[0]
-        be["slots_detail"] = [{"id": 0, "busy": False}, {"id": 1, "busy": True}]
-        pool.dashboard.note_stage(router.Turn(7, "c1"), "prefill", "cpu", 1)
-        row = pool.status()["backends"][0]
-        self.assertEqual([s["turn"] for s in row["slots_detail"]], [None, 7])
-        self.assertNotIn("turn", be["slots_detail"][1], "the poll's own rows changed")
+    def setUp(self):
+        self.pool = make_pool([{"name": "cpu", "url": "http://cpu"}], watch=False)
+        self.be = self.pool.backends[0]
+        self.be.update(up=True, n_ctx=1000,
+                       slots_detail=[{"id": 0, "busy": True}])
+
+    def turns(self):
+        row = self.pool.status()["backends"][0]
+        return [s["turn"] for s in row["slots_detail"]]
+
+    def test_the_slot_names_the_turn_that_holds_it(self):
+        with self.pool.cv:
+            lease = self.pool.slots.take(self.be, "c1", 10, turn=7)
+        self.assertEqual(self.turns(), [7])
+        self.assertNotIn("turn", self.be["slots_detail"][0],
+                         "the poll's own rows changed")
+        lease.release()
+        self.assertEqual(self.turns(), [None])
+
+    def test_a_turn_with_no_conversation_is_named_too(self):
+        with self.pool.cv:
+            self.pool.slots.take(self.be, None, 10, turn=8)
+        self.assertEqual(self.turns(), [8])
 
 
 class RecentFiles(unittest.TestCase):

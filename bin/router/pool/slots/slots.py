@@ -24,7 +24,7 @@ class Slots:
         if not pool.ledger.free(be):
             return None
         be["served"] += 1
-        pool.ledger.claim_read(be, conv)
+        pool.ledger.claim_read(be, conv, turn)
         if conv:
             pool.conversations.took_slot(conv, be["name"], tokens, turn)
         return ReaderLease(pool, be, conv)

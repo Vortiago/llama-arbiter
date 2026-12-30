@@ -33,7 +33,7 @@ class StartCase(PrefixCase):
 
         return Render(fail_on=fail_on)
 
-    def ask(self, conv, case, fail_on=None):
+    def ask(self, conv, case, fail_on=None, turn=None):
         link = self.renders(fail_on)
         self.pool.conversations.add(conv, conversation(None))
         in_flight(self.pool, conv)
@@ -41,7 +41,7 @@ class StartCase(PrefixCase):
         cuts, messages, system, tools = router.prompt_cuts(
             {"messages": self.messages(case)})
         loaded = self.pool.openings.warm_prefix(conv, cuts, messages, system, tools,
-                                       self.cpu, 1, router.OPENAI)
+                                       self.cpu, 1, router.OPENAI, turn=turn)
         return loaded, link
 
     def setUp(self):
@@ -91,12 +91,11 @@ class TheSharedStartOfAMessage(StartCase, unittest.TestCase):
         self.assertEqual(did[0], "park opening")
         self.assertLessEqual(set(did), {"park opening", "recall opening"})
 
-    def test_the_moves_of_an_opening_name_the_turn_in_the_slot(self):
-        """An opening is no conversation's, so the turn that reads or
-        recalls it is the one in its slot."""
+    def test_the_moves_of_an_opening_name_the_turn_that_made_them(self):
+        """An opening is no conversation's. The turn that reads or recalls
+        it names itself."""
         self.ask("one", "case one")
-        self.pool.dashboard.note_stage(router.Turn(9, "two"), "prefill", "cpu", 1)
-        self.ask("two", "case two")
+        self.ask("two", "case two", turn=9)
         self.assertEqual({f["turn"] for f in list(self.pool.dashboard.files)[:2]}, {9})
 
     def test_a_short_shared_start_is_not_worth_a_file(self):

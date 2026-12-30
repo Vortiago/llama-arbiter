@@ -7,6 +7,7 @@ from ...identity import short_key
 from ...kinds import MOVES
 from ...store.files import shelf_of
 from ..machine import Flow
+from ..slots import ONE_SLOT
 
 
 def disk_summary(conversations, openings, opening_bytes, tuning):
@@ -128,7 +129,8 @@ class Dashboard:
                 "stats", "cache", "draining", "down_reason")
         detail = be.get("slots_detail") or []
         return dict({k: be[k] for k in keys},
-                    slots_detail=[dict(s, turn=self.flow.turn_at(be["name"], s["id"]))
+                    slots_detail=[dict(s, turn=self.pool.ledger.turn_in(be)
+                                       if s["id"] == ONE_SLOT else None)
                                   for s in detail],
                     node=be.get("node"),
                     engine=engine(be),

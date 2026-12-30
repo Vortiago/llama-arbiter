@@ -327,12 +327,6 @@ class Flow:
         if row is not None:
             row["started"] = started
 
-    def turn_at(self, backend, slot):
-        """The number of the turn in this slot now, or None. Held under the
-        lock."""
-        return next((row["turn"] for row in self.live.values()
-                     if row["backend"] == backend and row["slot"] == slot), None)
-
     def report(self):
         """What the dashboard animates. Held under the lock."""
         return {"live": list(self.live.values()), "log": list(self.log)}

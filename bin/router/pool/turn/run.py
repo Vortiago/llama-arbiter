@@ -172,7 +172,8 @@ class Runner:
                           and pool.openings.warm_prefix(
                               conv, cuts, messages, system, tools, be, slot,
                               ask.dialect, alive=client.alive,
-                              template=(asked or {}).get("chat_template_kwargs")))
+                              template=(asked or {}).get("chat_template_kwargs"),
+                              turn=turn.number))
                 pool.dashboard.note_start(
                     turn, how_started(warm, recalled, loaded))
                 if one_call:
