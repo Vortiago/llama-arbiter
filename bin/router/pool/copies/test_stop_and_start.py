@@ -46,7 +46,7 @@ class ShutDownCleanly(unittest.TestCase):
         self.assertEqual(self.pool.conversations["b"].copy.name, "b.park")
 
     def test_a_save_gets_no_more_than_what_is_left_of_the_budget(self):
-        """stop-all.sh kills the router after 90 s, the pin map unwritten."""
+        """stop-all.sh kills the router after 90 s, the map of conversations unwritten."""
         self.pool.conversations.add("a", conversation("gpu"))
         given = []
 
@@ -77,8 +77,8 @@ class ShutDownCleanly(unittest.TestCase):
         self.pool.conversations.add("a", conversation("cpu", tokens=4321))
         self.pool.holds.slots["cpu"] = {"k1"}
         with_link(self.pool, self.saver()).copies.parks.park_all()
-        self.pool.copies.kept.save_pins()
-        kept = SANDBOX.store.read_pins()
+        self.pool.copies.kept.save_conversations()
+        kept = SANDBOX.store.read_conversations()
         self.assertEqual(len(kept), 1)
         self.assertEqual(kept[0]["conv"], "a")
         self.assertEqual(kept[0]["file"], "a.park")
@@ -99,7 +99,7 @@ class ShutDownCleanly(unittest.TestCase):
             rows.append({"conv": name, "file": f"{name}.park", "tokens": 9999,
                          "bytes": third + 1, "turns": 1, "last": last,
                          "parked_at": last})
-        SANDBOX.store.write_pins(rows)
+        SANDBOX.store.write_conversations(rows)
 
         fresh = make_pool([{"name": "cpu", "url": "http://cpu"}], watch=False)
         fresh.adopt([f"{n}.park" for n in ("stale", "older", "newest")],
@@ -111,7 +111,7 @@ class ShutDownCleanly(unittest.TestCase):
         self.assertEqual(fresh.conversations["newest"].copy.name, "newest.park")
 
     def test_the_map_stops_vouching_for_what_the_trim_deleted(self):
-        """Left alone, pins.json still named the copies this start had just
+        """Left alone, the map still named the copies this start had just
         removed, until whenever a turn next happened to park. A start that
         kept 19 of 131 left 112 rows pointing at nothing."""
         removed = []
@@ -122,12 +122,12 @@ class ShutDownCleanly(unittest.TestCase):
             rows.append({"conv": name, "file": f"{name}.park", "tokens": 9999,
                          "bytes": third + 1, "turns": 1, "last": last,
                          "parked_at": last})
-        SANDBOX.store.write_pins(rows)
+        SANDBOX.store.write_conversations(rows)
 
         fresh = make_pool([{"name": "cpu", "url": "http://cpu"}], watch=False)
         fresh.adopt([f"{n}.park" for n in ("stale", "older", "newest")],
                     remove=removed.append)
-        kept = {row["conv"] for row in SANDBOX.store.read_pins()}
+        kept = {row["conv"] for row in SANDBOX.store.read_conversations()}
         self.assertEqual(kept, {"older", "newest"})
 
     def test_when_a_conversation_last_ran_survives_the_restart(self):
@@ -139,8 +139,8 @@ class ShutDownCleanly(unittest.TestCase):
         self.pool.conversations.add("a", conversation("cpu", tokens=4321, last=then))
         linked(self.pool, self.saver())
         self.pool.copies.parks.park_all()
-        self.pool.copies.kept.save_pins()
-        self.assertAlmostEqual(SANDBOX.store.read_pins()[0]["last"], then,
+        self.pool.copies.kept.save_conversations()
+        self.assertAlmostEqual(SANDBOX.store.read_conversations()[0]["last"], then,
                                places=3)
 
         fresh = make_pool([{"name": "cpu", "url": "http://cpu"}], watch=False)
@@ -150,22 +150,22 @@ class ShutDownCleanly(unittest.TestCase):
 
     def test_writes_nothing_for_a_conversation_with_no_copy(self):
         self.pool.conversations.add("a", conversation("cpu", parked=None))
-        self.pool.copies.kept.save_pins()
-        self.assertEqual(SANDBOX.store.read_pins(), [])
+        self.pool.copies.kept.save_conversations()
+        self.assertEqual(SANDBOX.store.read_conversations(), [])
 
     def test_reads_nothing_when_there_is_no_pin_file(self):
-        self.assertEqual(router.Store(self.root / "empty").read_pins(), [])
+        self.assertEqual(router.Store(self.root / "empty").read_conversations(), [])
 
-    def test_reads_nothing_from_a_damaged_pin_file(self):
-        """The branch that matters most. adopt() half believes a damaged pin
+    def test_reads_nothing_from_a_damaged_map(self):
+        """The branch that matters most. adopt() half believes a damaged map
         file, and then deletes every copy the file does not name."""
         SANDBOX.store.slots.mkdir(parents=True, exist_ok=True)
-        (SANDBOX.store.slots / "pins.json").write_bytes(b"not json")
-        self.assertEqual(SANDBOX.store.read_pins(), [])
+        (SANDBOX.store.slots / "conversations.json").write_bytes(b"not json")
+        self.assertEqual(SANDBOX.store.read_conversations(), [])
 
 
 class ComeBackAfterRestart(unittest.TestCase):
-    """A copy the pin file vouches for is worth keeping."""
+    """A copy the map of conversations vouches for is worth keeping."""
 
     def test_a_vouched_copy_is_kept(self):
         _, _, parked, spent = router.adopt_files(
@@ -193,7 +193,7 @@ class ComeBackAfterRestart(unittest.TestCase):
         SANDBOX.store = router.Store(root)
         SANDBOX.store.slots.mkdir(parents=True, exist_ok=True)
         self.addCleanup(lambda: setattr(SANDBOX, "store", was))
-        (SANDBOX.store.slots / "pins.json").write_text(json.dumps(
+        (SANDBOX.store.slots / "conversations.json").write_text(json.dumps(
             [{"conv": "a", "file": "a.park", "tokens": 99, "cuts": [[0, "k1"]]}]))
         pool = make_pool([{"name": "cpu", "url": "http://cpu"}],
                            store=SANDBOX.store, watch=False)
@@ -261,7 +261,7 @@ class ComeBackAfterRestart(unittest.TestCase):
         SANDBOX.store = router.Store(root)
         SANDBOX.store.slots.mkdir(parents=True, exist_ok=True)
         self.addCleanup(lambda: setattr(SANDBOX, "store", was))
-        (SANDBOX.store.slots / "pins.json").write_text(json.dumps(
+        (SANDBOX.store.slots / "conversations.json").write_text(json.dumps(
             [{"conv": "a", "file": "a.park", "tokens": 99, "cuts": []}]))
         pool = make_pool([{"name": "cpu", "url": "http://cpu"}],
                            store=SANDBOX.store, watch=False)

@@ -91,8 +91,8 @@ class ABackendBelongsToAModel(TableCase):
 
     def test_a_model_name_the_store_uses_for_a_file_is_refused(self):
         """The folder of a model sits beside the default model's files."""
-        for name in ("default-model", "pins.json", "openings.json",
-                     "base-x.park", "pins.json.new"):
+        for name in ("default-model", "conversations.json", "openings.json",
+                     "base-x.park", "conversations.json.new"):
             with self.subTest(name=name):
                 said = self.read([row("a0", "alpha"), row("b0", name)],
                                  DEFAULT_MODEL="alpha")

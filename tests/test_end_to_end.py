@@ -40,7 +40,7 @@ class SANDBOX:
     whole file, under the temporary directory, and a case wanting its own
     builds another. Without this a case would reach the checkout's own
     run/slots, where a live router keeps parked copies worth hundreds of
-    gigabytes and a stray pins.json tells adopt() to delete every copy it does
+    gigabytes and a stray conversations.json tells adopt() to delete every copy it does
     not name.
     """
 
@@ -514,7 +514,7 @@ class ControlEndpointsNeedTheKey(EndToEnd):
 
 
 class ShutdownRoundTrip(EndToEnd):
-    """park_all, save_pins, and a fresh Pool that picks the copies up."""
+    """park_all, save_conversations, and a fresh Pool that picks the copies up."""
 
     def setUp(self):
         super().setUp()
@@ -533,7 +533,7 @@ class ShutdownRoundTrip(EndToEnd):
         # is, so the next run must throw it away.
         (SANDBOX.store.slots / "orphan.park").write_bytes(b"nobody claims this")
         self.parked = self.first.copies.parks.park_all()
-        self.kept_pins = self.first.copies.kept.save_pins()
+        self.kept_rows = self.first.copies.kept.save_conversations()
 
     def second_pool(self):
         """A fresh Pool over the same stubs, as a restart would build.
@@ -547,9 +547,9 @@ class ShutdownRoundTrip(EndToEnd):
         return pool
 
     def test_the_copies_survive_and_the_pin_map_names_them(self):
-        self.assertEqual((self.parked, self.kept_pins), (1, 1))
+        self.assertEqual((self.parked, self.kept_rows), (1, 1))
         self.assertTrue((SANDBOX.store.slots / "survivor.park").exists())
-        kept = json.loads((SANDBOX.store.slots / "pins.json").read_text())
+        kept = json.loads((SANDBOX.store.slots / "conversations.json").read_text())
         self.assertEqual([row["conv"] for row in kept], ["survivor"])
         self.assertEqual(kept[0]["file"], "survivor.park")
 

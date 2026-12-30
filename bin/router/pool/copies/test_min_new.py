@@ -40,7 +40,7 @@ class ACopyKnowsWhatItHolds(OneBackend):
         self.pool.conversations.add("old", conversation(
             "cpu", tokens=LONG + 500, parked="old.park", copy_tokens=LONG))
         kept = self.pool.copies.kept
-        kept.save_pins()
+        kept.save_conversations()
         self.pool.conversations.forget("old")
         kept.adopt(kept.read_last_run())
         self.assertEqual(self.pool.conversations["old"].hold.tokens, LONG)

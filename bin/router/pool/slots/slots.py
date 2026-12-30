@@ -38,7 +38,7 @@ class Slots:
             pool.ledger.forget(conv)
         if record and record.copy:
             pool.store.drop(record.copy.name)
-            pool.copies.kept.save_pins()
+            pool.copies.kept.save_conversations()
 
     def forget_slots(self, name):
         """This backend restarted or stopped, so its slot holds nothing.

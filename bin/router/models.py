@@ -61,8 +61,9 @@ class Models:
     """One pool for each model, and the default model.
 
     Nothing crosses from one pool to another: each has its own backends,
-    pins, openings, queue and store. So a copy of one model is never offered
-    to a backend of another, and never deleted because another refused it.
+    conversations, openings, queue and store. So a copy of one model is
+    never offered to a backend of another, and never deleted because
+    another refused it.
     One model that the table does not name is keyed by the name "model". Its
     pool's own model is None: its backends may serve any model.
     """
@@ -203,9 +204,9 @@ class Models:
             parked += pool.copies.parks.park_all(timeout=timeout, budget=left)
         return parked
 
-    def save_pins(self):
-        """Write each model's pin map. Returns the pins written."""
-        return sum(pool.copies.kept.save_pins() or 0
+    def save_conversations(self):
+        """Write each model's map of conversations. Returns the rows written."""
+        return sum(pool.copies.kept.save_conversations() or 0
                    for pool in self.pools.values())
 
     def budgets(self):

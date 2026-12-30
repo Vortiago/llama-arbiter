@@ -101,7 +101,7 @@ class Pool:
         if spent:
             # Or the map still vouches for files this start has deleted,
             # until whenever the next turn happens to park.
-            self.copies.kept.save_pins()
+            self.copies.kept.save_conversations()
         if openings or keeping or spent:
             kinds = [shelf_of(name) for name in openings.values()]
             print(f"[router] kept {kinds.count('base')} system prompt(s), "

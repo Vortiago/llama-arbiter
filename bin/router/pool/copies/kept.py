@@ -9,7 +9,7 @@ from ..conversations import Conversation, Hold, ParkedCopy
 class Kept:
     """The copies on disk, against park_budget and park_max_age.
 
-    A save asks for trim and save_pins. The watch asks for drop_aged. At
+    A save asks for trim and save_conversations. The watch asks for drop_aged. At
     startup Pool.adopt calls read_last_run and adopt. The dashboard reads
     report.
 
@@ -106,7 +106,7 @@ class Kept:
         with self.pool.cv:
             spent = self.trim(budget=False)
         if spent:
-            self.save_pins()
+            self.save_conversations()
         self.delete(spent)
 
     def report(self):
@@ -128,7 +128,7 @@ class Kept:
     def read_last_run(self):
         """The copies the last run vouched for: each file, and its row in
         the map that run wrote."""
-        kept = self.pool.store.read_pins()
+        kept = self.pool.store.read_conversations()
         # Both fields: a row without a conv raised KeyError at startup.
         return {row["file"]: row for row in kept
                 if isinstance(row, dict) and row.get("file") and row.get("conv")}
@@ -156,13 +156,13 @@ class Kept:
         # under a 64 GiB budget with one conversation in a slot.
         return self.trim()
 
-    def save_pins(self):
+    def save_conversations(self):
         """Write down whose cache each copy holds, for the next run. Returns
         how many, or None when the map could not be written."""
         with self._map:
-            return self._save_pins()
+            return self._save_conversations()
 
-    def _save_pins(self):
+    def _save_conversations(self):
         pool = self.pool
         with pool.cv:
             # The slot is gone at the next start, so a row is the copy's.
@@ -178,4 +178,4 @@ class Kept:
                      # For adopt, which dates a file the last run vouched for.
                      "parked_at": record.copy.at}
                     for conv, record in pool.conversations.parked()]
-        return len(kept) if pool.store.write_pins(kept) else None
+        return len(kept) if pool.store.write_conversations(kept) else None

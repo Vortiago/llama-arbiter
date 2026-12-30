@@ -13,9 +13,9 @@ class TheSuiteCannotTouchARunningRouter(unittest.TestCase):
 
     STORE is the default store a Pool takes when it is handed none.
     A case that forgets to hand it one writes into the checkout's own
-    run/slots. Two of the files there are instructions. pins.json says which
-    parked copies to keep, and adopt() deletes every copy it does not name.
-    A fixture pins.json is therefore a delete-everything order, against
+    run/slots. Two of the files there are instructions. conversations.json says
+    which parked copies to keep, and adopt() deletes every copy it does not
+    name. A fixture conversations.json is therefore a delete-everything order, against
     copies that cost twenty minutes each to rebuild. Guarded in
     router/testing.py, and here so that removing the guard fails rather than goes
     quiet."""
@@ -36,7 +36,7 @@ class TheSuiteCannotTouchARunningRouter(unittest.TestCase):
                             "STORE points its openings at a live router's files")
 
     def test_the_files_that_are_instructions_land_in_the_sandbox(self):
-        for path in (SANDBOX.store.slots / "pins.json",
+        for path in (SANDBOX.store.slots / "conversations.json",
                      SANDBOX.store.slots / "openings.json"):
             self.assertTrue(str(path).startswith(tempfile.gettempdir()), path)
 

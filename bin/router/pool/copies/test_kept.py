@@ -217,7 +217,7 @@ class ASaveGoesToANewFile(SavesToDisk):
         self.park()
         vouched = []
         self.park(remove=lambda name: vouched.append(
-            (name, [row["file"] for row in self.store.read_pins()])))
+            (name, [row["file"] for row in self.store.read_conversations()])))
         self.assertEqual(vouched,
                          [("a.park", [self.pool.conversations["a"].copy.name])])
 
@@ -292,7 +292,7 @@ class TheMapOnDiskNamesFilesThatExist(SavesToDisk):
 
     def test_the_last_copy_stays_when_the_map_cannot_be_written(self):
         self.park()
-        self.store.write_pins = lambda rows: False      # a full disk
+        self.store.write_conversations = lambda rows: False      # a full disk
         self.assertTrue(self.park())
         self.assertEqual(self.copies(), ["a.park", "a~2.park"])
         self.assertEqual(self.on_the_next_start(), "a.park")
@@ -301,16 +301,16 @@ class TheMapOnDiskNamesFilesThatExist(SavesToDisk):
         """Two saves end together: the first takes its rows, and the second
         writes before it."""
         self.park()
-        real, first, go = self.store.write_pins, threading.Event(), threading.Event()
+        real, first, go = self.store.write_conversations, threading.Event(), threading.Event()
 
-        def write_pins(rows):
+        def write_conversations(rows):
             if not first.is_set():
                 first.set()
                 go.wait(0.5)
             return real(rows)
 
-        self.store.write_pins = write_pins
-        slow = threading.Thread(target=self.pool.copies.kept.save_pins)
+        self.store.write_conversations = write_conversations
+        slow = threading.Thread(target=self.pool.copies.kept.save_conversations)
         slow.start()
         self.assertTrue(first.wait(5.0))
         self.park()

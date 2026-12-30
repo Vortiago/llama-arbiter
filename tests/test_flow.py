@@ -23,7 +23,7 @@ class SANDBOX:
     whole file, under the temporary directory, and a case wanting its own
     builds another. Without this a case would reach the checkout's own
     run/slots, where a live router keeps parked copies worth hundreds of
-    gigabytes and a stray pins.json tells adopt() to delete every copy it does
+    gigabytes and a stray conversations.json tells adopt() to delete every copy it does
     not name.
     """
 

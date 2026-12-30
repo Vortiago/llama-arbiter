@@ -111,7 +111,7 @@ class AfterTheDelete(SpentNames):
 
     def test_the_name_is_free_again_after_the_start(self):
         self.hold("a", 8)
-        self.pool.copies.kept.save_pins()
+        self.pool.copies.kept.save_conversations()
         self.pool = self.fresh()
         self.pool.adopt()
         self.assertNotIn("a", self.pool.conversations)

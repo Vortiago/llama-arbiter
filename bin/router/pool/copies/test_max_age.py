@@ -109,7 +109,7 @@ class WithABudget(AWeekOfAge):
 class AtTheStart(AWeekOfAge):
     def adopt(self, *rows):
         SANDBOX.store.slots.mkdir(parents=True, exist_ok=True)
-        SANDBOX.store.write_pins([dict(row, file=row["conv"] + ".park", bytes=1)
+        SANDBOX.store.write_conversations([dict(row, file=row["conv"] + ".park", bytes=1)
                                   for row in rows])
         removed, pool = [], self.fresh()
         pool.adopt([row["conv"] + ".park" for row in rows], remove=removed.append)
@@ -119,7 +119,7 @@ class AtTheStart(AWeekOfAge):
         _, removed = self.adopt({"conv": "old", "last": NOW - 8 * DAY},
                                 {"conv": "new", "last": NOW - 6 * DAY})
         self.assertEqual(removed, ["old.park"])
-        self.assertEqual([row["conv"] for row in SANDBOX.store.read_pins()],
+        self.assertEqual([row["conv"] for row in SANDBOX.store.read_conversations()],
                          ["new"])
 
     def test_a_row_without_a_last_turn_is_not_aged_by_its_file(self):
@@ -127,8 +127,8 @@ class AtTheStart(AWeekOfAge):
             pool, removed = self.adopt({"conv": "odd"})
             self.assertEqual(removed, [])
             # Nor by what this run writes down for the next one.
-            pool.copies.kept.save_pins()
-            pool, removed = self.adopt(*SANDBOX.store.read_pins())
+            pool.copies.kept.save_conversations()
+            pool, removed = self.adopt(*SANDBOX.store.read_conversations())
         self.assertEqual(removed, [])
 
     def test_the_budget_still_orders_that_row_by_its_file(self):
@@ -170,7 +170,7 @@ class WhileNoTurnRuns(AWeekOfAge):
 
     def drop(self, name):
         self.assertFalse(self.pool.cv._is_owned(), "deleted under the lock")
-        vouched = [row["file"] for row in SANDBOX.store.read_pins()]
+        vouched = [row["file"] for row in SANDBOX.store.read_conversations()]
         self.assertNotIn(name, vouched, "deleted before the map forgot it")
         self.removed.append(name)
 
@@ -185,7 +185,7 @@ class WhileNoTurnRuns(AWeekOfAge):
 
     def test_a_copy_goes_when_its_time_comes(self):
         self.hold("a", 6.9)
-        self.kept.save_pins()
+        self.kept.save_conversations()
         self.poll_once()
         self.assertEqual(self.removed, [])
         self.clock.return_value = NOW + DAY
@@ -210,7 +210,7 @@ class WhileNoTurnRuns(AWeekOfAge):
 
     def test_it_writes_no_map_when_nothing_goes(self):
         """It runs before adopt has read the map of the last run."""
-        with mock.patch.object(SANDBOX.store, "write_pins") as write:
+        with mock.patch.object(SANDBOX.store, "write_conversations") as write:
             self.poll_once()
         write.assert_not_called()
 

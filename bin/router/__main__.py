@@ -42,8 +42,8 @@ def park_everything(models, tuning):
     parked = models.park_all(timeout=tuning.park_all_timeout,
                              budget=max(1.0, tuning.park_all_budget
                                         - (time.time() - began)))
-    kept = models.save_pins()
-    print(f"[router] parked {parked} conversation(s), wrote {kept} pin(s)",
+    kept = models.save_conversations()
+    print(f"[router] parked {parked} conversation(s), kept {kept} copy row(s)",
           flush=True)
 
 

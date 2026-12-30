@@ -109,7 +109,7 @@ class Copies:
         # The map vouches for these files on the next run. Written from the
         # signal handler only, a crash or an OOM kill threw away every copy
         # this run made. A park is rare: 952 in three days.
-        mapped = bool(saved.kept or spent) and self.kept.save_pins() is not None
+        mapped = bool(saved.kept or spent) and self.kept.save_conversations() is not None
         if saved.last and mapped:
             spent.append(saved.last)       # the map names the new copy now
         if saved.unnamed:
@@ -231,7 +231,7 @@ class Copies:
                 return            # parked again since
             self.pool.conversations.copy_dropped(conv)
         remove(name)
-        self.kept.save_pins()
+        self.kept.save_conversations()
         print(f"[router] {short_key(conv)} forgot its copy: the backend "
               f"refused the file", flush=True)
 
@@ -261,5 +261,5 @@ class Copies:
         # Or the map goes on vouching for a file this run has deleted, until
         # whenever a turn next happens to park. Outside the lock, as the
         # delete above is: _park writes the map the same way.
-        self.kept.save_pins()
+        self.kept.save_conversations()
         return True
