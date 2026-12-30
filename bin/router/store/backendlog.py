@@ -59,7 +59,19 @@ FIT_RE = re.compile(r"projected to use ([\d.]+) MiB of (?:device|host) memory "
 
 
 # A backend that dies says why here. It prints no other line the router reads.
-ERROR_RE = re.compile(r"CUDA error|failed to allocate")
+# The part from `serve:` on is arbiter's.
+ERROR_RE = re.compile(r"CUDA error|failed to allocate|"
+                      r"serve: (?:prompt failed|generation failed|"
+                      r"the engine cannot go on)|^error: ")
+
+
+# What arbiter says in its own words. Its context goes back to marks, which
+# are its checkpoints. It reads a prompt in parts, one or two of them at once.
+ARBITER_REREAD_RE = re.compile(r"cache: no mark in the \d+ tokens that are the same")
+ARBITER_MARK_RE = re.compile(r"cache: back to the mark at (\d+) tokens")
+ARBITER_BUILD_RE = re.compile(r"^(arbiter \S+) \(commit (\w+)\)")
+ARBITER_CONFIG_RE = re.compile(r"\bcontext (\d+), .*prompts in parts of (\d+)"
+                               r"(?:, (\d+) at once)?")
 
 
 # Printed once under "vision hparams". The word break matters: the
@@ -92,7 +104,21 @@ def read_config(lines):
         hit = SYSTEM_RE.search(line)
         if hit and "system_info" not in found:
             found["system_info"] = hit.group(1)
+        for key, value in arbiter_config(line).items():
+            found.setdefault(key, value)
     return found
+
+
+def arbiter_config(line):
+    """The settings in one line of arbiter's, under llama.cpp's names."""
+    hit = ARBITER_BUILD_RE.search(line)
+    if hit:
+        return {"build": f"{hit.group(1)} ({hit.group(2)})"}
+    hit = ARBITER_CONFIG_RE.search(line)
+    if not hit:
+        return {}
+    ctx, part, at_once = int(hit.group(1)), int(hit.group(2)), int(hit.group(3) or 1)
+    return {"n_ctx": ctx, "n_batch": part * at_once, "n_ubatch": part}
 
 
 def read_vision(lines):
@@ -125,9 +151,9 @@ def cache_event(line):
         return "fit", (float(found.group(1)), float(found.group(2)))
     if ERROR_RE.search(line):
         return "error", line.strip()[:200]
-    if REREAD_RE.search(line):
+    if REREAD_RE.search(line) or ARBITER_REREAD_RE.search(line):
         return "reread", 0.0
-    found = CHECKPOINT_RE.search(line)
+    found = CHECKPOINT_RE.search(line) or ARBITER_MARK_RE.search(line)
     if found:
         return "checkpoint", float(found.group(1))
     found = MAPPED_RE.search(line)
