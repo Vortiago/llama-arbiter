@@ -35,11 +35,11 @@ export function ringAngle(glyphs, locked) {
   return at;
 }
 
-/** Chevrons lit, and glyphs the ring has turned to. The seventh chevron locks
- * when the model is on the card, whatever the clock says.
- * @param {import("../../lib/card.js").Swap | null} swap */
-export function dial(swap) {
-  if (!swap) return { lit: 7, turned: 7 };
-  const lit = Math.min(6, Math.floor(swap.share * 7));
-  return { lit, turned: lit + 1 };
+/** Chevrons lit, and glyphs of the address locked on the ring. The seventh
+ * chevron locks when the model is on the card, whatever the clock says.
+ * @param {number | null} share how far a swap is, or null for none */
+export function dial(share) {
+  if (share === null) return { lit: 7, locked: 7 };
+  const lit = Math.min(6, Math.floor(share * 7));
+  return { lit, locked: lit + 1 };
 }

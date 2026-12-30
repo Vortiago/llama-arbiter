@@ -6,19 +6,18 @@ import { listen, routerNow } from "../../lib/feed.js";
 import { time } from "../../lib/format.js";
 import { count, span } from "../../lib/units.js";
 import { wirePicks } from "../../lib/picks.js";
-import { requestOf, runsOf } from "./runs-model.js";
+import { turnsOf } from "../../lib/turns.js";
+import { runsOf } from "./runs-model.js";
 
 /** @typedef {import("./runs-model.js").Run} Run */
-/** @typedef {import("../../lib/status.js").Request} Request */
 
 const LABELS = 4, FINE_SECONDS = 240;
 
 /** @param {number} at @param {boolean} fine */
 const clock = (at, fine) => time(at * 1000, { hour: "2-digit", minute: "2-digit", ...(fine && { second: "2-digit" }) });
 
-/** @param {Run} run @param {Request[]} requests */
-function describe(run, requests) {
-  const request = requestOf(run, requests);
+/** @param {Run} run */
+function describe({ request, ...run }) {
   const waited = run.parts.filter((p) => p.stage === "wait").reduce((n, p) => n + p.to - p.from, 0);
   return [run.conv, clock(run.from, true), `waited ${span(waited)}`,
     ...(request?.read == null ? [] : [`read ${count(request.read)}`]),
@@ -40,13 +39,12 @@ export function wireRuns(root, signal) {
   /** @type {import("../../lib/status.js").Said | null} */ let last = null;
   const tellPicked = (/** @type {Element | null} */ button) => {
     const run = button && runs.get(button);
-    picked.textContent = run ? describe(run, last?.turns.recent_requests ?? []) : "";
+    picked.textContent = run ? describe(run) : "";
   };
 
   function draw() {
     if (!last) return;
-    const requests = last.turns.recent_requests ?? [];
-    const { from, to, lanes: rows } = runsOf(last.now.flow ?? { live: [], log: [] }, routerNow());
+    const { from, to, lanes: rows } = runsOf(turnsOf(last), routerNow());
     const at = (/** @type {number} */ when) => (100 * (when - from)) / (to - from);
     none.hidden = Boolean(rows.length);
     axis.hidden = !rows.length;
@@ -61,7 +59,7 @@ export function wireRuns(root, signal) {
       runs.set(button, run);
       button.style.setProperty("--from", `${at(run.from)}%`);
       button.style.setProperty("--long", `${at(run.to) - at(run.from)}%`);
-      button.ariaLabel = describe(run, requests);
+      button.ariaLabel = describe(run);
       reconcileList(button, run.parts, (p) => `${p.stage} ${p.from}`, maker("tpl-flow-part", fillPart), fillPart);
     };
     const fillLane = (/** @type {Element} */ el, /** @type {{ conv: string, runs: Run[] }} */ lane) => {

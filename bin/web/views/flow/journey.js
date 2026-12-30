@@ -4,6 +4,8 @@
  * the reply is one token. A mark of the prompt is as many as make it fit. No DOM.
  */
 
+import { toCard } from "../../lib/kinds.js";
+
 /** @typedef {"load" | "pass" | "read" | "write" | "save"} Kind */
 /** @typedef {{ kind: Kind, n: number, u: number, r: number }} Flight `u` goes 0 to 1, `r` is its own chance */
 /** @typedef {{ each: number, old: number, fresh: number }} Marks */
@@ -32,9 +34,9 @@ const unit = (x) => Math.min(1, Math.max(0, x));
 /** @param {import("./director.js").Scene & { shown: import("./shown.js").Shown }} scene @param {Marks} marks
  * @param {number} at the router's clock @param {number} ahead seconds since the last report @returns {Goal} */
 export function goalOf({ shown, move, joined }, { each, old, fresh }, at, ahead) {
-  const loading = move !== null && move.did !== "parked", saving = move !== null && !loading;
+  const loading = move !== null && toCard(move.did), saving = move !== null && !loading;
   const more = (shown.rate ?? 0) * Math.min(AHEAD_SECONDS, ahead);
-  const warm = shown.started === "warm slot" ? unit((at - shown.since) / WARM_SECONDS) : 1;
+  const warm = shown.started === "slot" ? unit((at - shown.since) / WARM_SECONDS) : 1;
   const read = shown.phase === "read" ? Math.min(shown.toRead, shown.read + more) : shown.toRead;
   return { key: shown.key, joined, old, fresh,
     load: loading ? unit(move.k / 0.5) : 1,

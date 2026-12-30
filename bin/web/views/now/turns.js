@@ -3,19 +3,20 @@
 import { pick, tpl } from "../../lib/templates.js";
 import { reconcileList } from "../../lib/render.js";
 import { listen } from "../../lib/feed.js";
-import { turnsOf } from "../../lib/status.js";
+import { turnsOf } from "../../lib/turns.js";
 import { count, rate, share, span } from "../../lib/units.js";
 
-/** @typedef {import("../../lib/status.js").Turn} Turn */
+/** @typedef {import("../../lib/status.js").Work} Work */
+/** @typedef {{ id: number, conv: string, work: Work }} Running */
 
-/** @param {Element} row @param {Turn} t */
-function fillTurn(row, t) {
+/** @param {Element} row @param {Running} turn */
+function fillTurn(row, { conv, work: t }) {
   const el = /** @type {HTMLElement} */ (row);
   const part = (/** @type {number} */ n) => `${t.total ? (100 * n) / t.total : 0}%`;
   el.style.setProperty("--cached", part(t.cached));
   el.style.setProperty("--read", part(t.read));
   el.style.setProperty("--written", t.limit ? `${(100 * t.written) / t.limit}%` : "0%");
-  pick(row, "conv").textContent = t.conv;
+  pick(row, "conv").textContent = conv;
   pick(row, "total").textContent = count(t.total);
   pick(row, "cached").textContent = `${count(t.cached)} cached`;
   pick(row, "read").textContent = `${count(t.read)} read`;
@@ -29,7 +30,7 @@ function fillTurn(row, t) {
   pick(row, "accept").textContent = t.writing && t.accept ? `${share(t.accept, 100)} drafts accepted` : "";
 }
 
-/** @param {Turn} t */
+/** @param {Running} t */
 function buildTurn(t) {
   const row = /** @type {Element} */ (tpl("tpl-now-turn").firstElementChild);
   fillTurn(row, t);
@@ -38,5 +39,8 @@ function buildTurn(t) {
 
 /** @param {HTMLElement} running @param {AbortSignal} signal */
 export function wireTurns(running, signal) {
-  listen(["now"], ({ now }) => reconcileList(running, turnsOf(now), (t) => t.key, buildTurn, fillTurn), signal);
+  listen(["now"], (said) => {
+    const at = turnsOf(said).flatMap(({ id, conv, work }) => (work ? [{ id, conv, work }] : []));
+    reconcileList(running, at, (t) => String(t.id), buildTurn, fillTurn);
+  }, signal);
 }

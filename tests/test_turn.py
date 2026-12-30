@@ -527,7 +527,8 @@ class ACopyBeatsAnOpening(unittest.TestCase):
         pool.turn(router.Ask("/v1/chat/completions", body, "c1"), FakeClient())
 
         self.assertEqual(pool.link.ops(), ["restore"])
-        self.assertEqual(pool.dashboard.requests[0]["started"], "recalled")
+        self.assertEqual(pool.dashboard.requests[0]["started"], "recall")
+        self.assertEqual(pool.dashboard.files[0]["did"], "recall")
 
     def test_a_turn_with_no_copy_loads_the_opening_it_shares(self):
         pool = one_backend()
@@ -538,7 +539,26 @@ class ACopyBeatsAnOpening(unittest.TestCase):
         pool.turn(router.Ask("/v1/chat/completions", body, "c1"), FakeClient())
 
         self.assertEqual(pool.link.ops(), ["restore"])
-        self.assertEqual(pool.dashboard.requests[0]["started"], "saved prompt")
+        self.assertEqual(pool.dashboard.requests[0]["started"], "opening")
+        self.assertEqual(pool.dashboard.files[0]["did"], "recall opening")
+
+
+class ATurnSaysHowItStartedBeforeItReads(unittest.TestCase):
+    """The flow board reads the start of a live turn from its row."""
+
+    def test_the_live_row_names_the_start_when_the_read_begins(self):
+        pool = reads_first()
+        pool.pins["c1"] = parked_copy()
+        seen, work = [], pool.link.work
+
+        def reading(*a, **kw):
+            seen.append(pool.dashboard.flow.live["c1"]["started"])
+            return work(*a, **kw)
+
+        pool.link.work = reading
+        pool.turn(router.Ask("/v1/chat/completions", prompt(10), "c1"), FakeClient())
+        self.assertEqual(seen, ["recall"])
+        self.assertEqual(pool.dashboard.requests[0]["started"], "recall")
 
 
 class AWaitForAnOpeningWatchesTheClient(unittest.TestCase):
@@ -1501,7 +1521,7 @@ class ATurnWaitsForTheCopyOfItsOwnConversation(unittest.TestCase):
         self.pool.backends[0].update(up=True, n_ctx=150000, slots=2)
         self.pool.pins["c1"] = dict(parked_copy("c1.park"), backend="cpu",
                                     slot=0, turns=2, parked_turn=1,
-                                    tokens=90000)
+                                    turn=7, tokens=90000)
         self.go, self.saving = threading.Event(), threading.Event()
         save = self.pool.link.save
 
@@ -1534,6 +1554,22 @@ class ATurnWaitsForTheCopyOfItsOwnConversation(unittest.TestCase):
         self.assertEqual([call for call in self.pool.link.calls
                           if call[0] == "restore"],
                          [("restore", "cpu", "c1~2.park")])
+
+    def test_the_copy_names_the_turn_it_holds(self):
+        """The save began after turn 7. The next turn's number is in the pin
+        before the save ends."""
+        turn = self.start(FakeClient())
+        for _ in range(500):
+            if self.pool.pins["c1"].get("turn") != 7:
+                break
+            time.sleep(0.01)
+        self.assertNotEqual(self.pool.pins["c1"].get("turn"), 7)
+        self.go.set()
+        turn.join(10.0)
+        self.assertFalse(turn.is_alive())
+        parks = [(f["name"], f["turn"]) for f in self.pool.dashboard.files
+                 if f["did"] == "park"]
+        self.assertEqual(parks, [("c1", 7)])
 
     def test_a_client_that_leaves_ends_the_wait(self):
         client = FakeClient()

@@ -3,12 +3,13 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { setLocale } from "../../lib/format.js";
 import { count } from "../../lib/units.js";
+import { feed } from "../../testing/feed.mjs";
 import { backendRow, rolesOf, settingsTable, threadsOf } from "./settings-model.js";
 
 setLocale("en");
-const backend = (over = {}) => ({ name: "gpu_a", url: "http://127.0.0.1:8080", model: "a", slots: 1, n_ctx: 262144, busy: 0, up: true,
-  served: 0, active: 0, draining: false, down_reason: null, prefill: true, generate: true, node: 0, ...over });
-const config = (over = {}) => ({ build: "13400 (e14727229)", system_info: "n_threads = 36 (n_threads_batch = 36) / 72 | CUDA", n_ctx: 262144, n_batch: 512, n_ubatch: 512, n_slots: 1, ...over });
+const sample = feed();
+const backend = (over = {}) => ({ ...sample.now.backends[0], ...over });
+const config = (over = {}) => ({ ...sample.settings.gpu_a, ...over });
 
 test("the value most backends share is plain, and another one stands out", () => {
   const backends = [backend(), backend({ name: "gpu_b" }), backend({ name: "gpu_c" })];
@@ -40,7 +41,7 @@ test("a backend that never answered has dashes", () => {
 });
 
 test("threads and roles", () => {
-  assert.equal(threadsOf(config()), 36);
+  assert.equal(threadsOf(config()), 8);
   assert.equal(threadsOf({}), null);
   assert.equal(rolesOf(backend()), "prefill, generate");
   assert.equal(rolesOf(backend({ prefill: false })), "generate");
@@ -61,7 +62,7 @@ test("each model's copy minimums, which never stand out", () => {
   const cells = (/** @type {string} */ name) => rows.find((r) => r.name === name)?.cells;
   assert.deepEqual(cells("Save from"), [{ says: "1,024", odd: false }, { says: "1,024", odd: false }, { says: "4,096", odd: false }]);
   assert.deepEqual(cells("Save again after"), [{ says: "0", odd: false }, { says: "0", odd: false }, { says: "2,048", odd: false }]);
-  assert.deepEqual(settingsTable([backend()], {}).find((r) => r.name === "Save from")?.cells, [{ says: "–", odd: false }]);
+  assert.deepEqual(settingsTable([backend({ park_min_tokens: undefined })], {}).find((r) => r.name === "Save from")?.cells, [{ says: "–", odd: false }]);
 });
 
 test("a backend's state, and what its button does", () => {

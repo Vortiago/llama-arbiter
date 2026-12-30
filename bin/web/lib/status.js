@@ -4,11 +4,13 @@
  * are bin/router/web/live.py's. Every function is pure.
  */
 
-/** @typedef {{ id: number, busy: boolean, phase: "idle" | "reading" | "generating",
+/** `turn` is the router's number for the turn in the slot, or null.
+ * @typedef {{ id: number, busy: boolean, phase: "idle" | "reading" | "generating", turn?: number | null,
  *              prompt: number, done: number, cached: number, decoded: number,
  *              whole: number | null, limit?: number | null,
  *              pp_rate: number | null, tg_rate: number | null }} Slot */
-/** @typedef {{ name: string, url: string, model: string | null, slots: number, n_ctx: number | null,
+/** `model` names the model as `models` does.
+ * @typedef {{ name: string, url: string, model: string, slots: number, n_ctx: number | null,
  *              busy: number, up: boolean, served: number, active: number, draining: boolean,
  *              down_reason: string | null, prefill: boolean | string[], generate: boolean | string[],
  *              node: number | null, engine?: string, stats?: { accept?: number }, slots_detail?: Slot[],
@@ -20,17 +22,25 @@
  *              hold_seconds: number, usual_swap: Record<string, number>, running: number,
  *              card_time: number, idle: number, next: string | null, closes_in: number | null,
  *              waiting: Record<string, number>, oldest_wait: Record<string, number> }} Card */
-/** @typedef {{ conv: string, since: number, waited: number, tokens: number, waiting_on: string,
+/** Each part of a turn names `turn`, the router's number for it. The number is
+ * unique while the router runs, and counts from 1 again after a restart.
+ * @typedef {{ conv: string, turn: number, since: number, waited: number, tokens: number, waiting_on: string,
  *              backend: string | null }} Waiter */
-/** @typedef {{ conv: string, stage: string, backend: string | null, slot: number | null }} FlowRow */
+/** `started` is on a live row alone: how its turn started, null until its cache is in its slot.
+ * `conv` is null for a turn that names no conversation.
+ * @typedef {{ conv: string | null, turn: number | null, stage: string, kind?: string | null,
+ *              backend: string | null, slot: number | null, started?: string | null }} FlowRow */
 /** @typedef {FlowRow & { at: number }} FlowEvent */
-/** @typedef {{ backends: Backend[], models?: { name: string, default: boolean }[], card?: Card,
+/** `backends` names the model's backends.
+ * @typedef {{ name: string, default: boolean, backends: string[], up: boolean }} ModelEntry */
+/** @typedef {{ backends: Backend[], models: ModelEntry[], card?: Card,
  *              flow?: { live: FlowRow[], log: FlowEvent[] }, waiting?: number,
  *              waiting_detail?: Waiter[] }} Now */
-/** @typedef {{ conv: string, at: number, started: string, took: number, waited: number,
+/** @typedef {{ conv: string, turn: number | null, at: number, started: string, took: number, waited: number,
  *              read: number | null, reused: number | null, gen_n?: number, tg?: number,
  *              backend: string, serving?: string, slot?: number, model?: string }} Request */
-/** @typedef {{ did: string, name: string, at: number, backend: string, slot: number, bytes: number }} FileMove */
+/** @typedef {{ did: string, name: string, turn: number | null, at: number, backend: string, slot: number,
+ *              bytes: number }} FileMove */
 /** @typedef {{ done: (number | null)[], cur: number | null }} Series */
 /** @typedef {{ load?: Record<string, Series> }} History */
 /** @typedef {{ path: string, total: number, free: number }} Mount */
@@ -42,8 +52,8 @@
 /** @typedef {{ name: string, kind: string, bytes: number, loads?: number, conv?: string,
  *              used?: number | null, parked_at?: number | null }} CacheFile */
 /** @typedef {{ count: number, bytes: number, budget: number }} Budget */
-/** @typedef {{ name?: string, disk?: { copies: Budget, openings: Budget, files: CacheFile[] } }} Kept */
-/** @typedef {Kept & { models?: Kept[] }} Caches */
+/** @typedef {{ name: string, disk?: { copies: Budget, openings: Budget, files: CacheFile[] } }} Kept */
+/** @typedef {{ models: Kept[] }} Caches */
 /** @typedef {{ build?: string, system_info?: string, n_ctx?: number, n_batch?: number,
  *              n_ubatch?: number, n_slots?: number }} Config */
 /** `link` and `clock` are the page's own: whether the stream is open, and a
@@ -53,13 +63,11 @@
 
 /** @typedef {{ name: string, backends: Backend[], ctx: number | null }} Model */
 
-/** The models and their backends. A router with one model lists none: then the
- * backends are its own. Where each model is on the card is lib/card.js's.
+/** The models and their backends. Where each model is on the card is lib/card.js's.
  * @param {Now} now @returns {Model[]} */
 export function modelsOf({ models, backends }) {
-  const names = models?.map((m) => m.name) ?? [backends.find((be) => be.model)?.model ?? "model"];
-  return names.map((name) => {
-    const own = models ? backends.filter((be) => be.model === name) : backends;
+  return models.map(({ name, backends: names }) => {
+    const own = backends.filter((be) => names.includes(be.name));
     return { name, backends: own, ctx: ctxOf(own) };
   });
 }
@@ -71,19 +79,19 @@ export function ctxOf(backends, settings = {}) {
   return Math.max(0, ...backends.map((be) => be.n_ctx || settings[be.name]?.n_ctx || 0)) || null;
 }
 
-/** @typedef {{ key: string, conv: string, model: string | null, writing: boolean, total: number,
- *              cached: number, read: number, left: number, written: number, limit: number | null,
- *              rate: number | null, accept: number | null }} Turn */
+/** What one busy slot does. `turn` is the router's number for the turn in it, or null.
+ * @typedef {{ backend: string, slot: number, turn: number | null, model: string, writing: boolean,
+ *              total: number, cached: number, read: number, left: number, written: number,
+ *              limit: number | null, rate: number | null, accept: number | null }} Work */
 
-/** The turns in a slot. A backend that stopped answering keeps the slots of its
+/** The busy slots. A backend that stopped answering keeps the slots of its
  * last answer, so only one that is up counts.
- * @param {Now} now @returns {Turn[]} */
-export function turnsOf({ backends, flow }) {
+ * @param {Now} now @returns {Work[]} */
+export function workOf({ backends }) {
   return backends.filter((be) => be.up).flatMap((be) =>
     (be.slots_detail ?? []).filter((slot) => slot.busy).map((slot) => {
       const writing = slot.phase === "generating";
-      const row = flow?.live.find((r) => r.backend === be.name && r.slot === slot.id);
-      return { key: `${be.name}:${slot.id}`, conv: row?.conv ?? "", model: be.model, writing,
+      return { backend: be.name, slot: slot.id, turn: slot.turn ?? null, model: be.model, writing,
         total: slot.whole ?? slot.cached + slot.done + slot.prompt,
         cached: slot.cached, read: slot.done, left: slot.prompt,
         written: slot.decoded, limit: slot.limit ?? null,
@@ -92,15 +100,15 @@ export function turnsOf({ backends, flow }) {
     }));
 }
 
-/** @param {Turn[]} turns @returns {number | null} */
-function sumRates(turns) {
-  const known = turns.flatMap((t) => (t.rate == null ? [] : [t.rate]));
+/** @param {Work[]} work @returns {number | null} */
+function sumRates(work) {
+  const known = work.flatMap((w) => (w.rate == null ? [] : [w.rate]));
   return known.length ? known.reduce((a, b) => a + b, 0) : null;
 }
 
-/** @typedef {"swap" | "write" | "read" | "hold" | "drain" | "down" | "idle"} Mode */
+/** @typedef {import("./modes.js").Mode} Mode */
 /** @typedef {{ mode: Mode, word: string, model: string, rate: number | null,
- *              reason: string | null, turns: Turn[] }} State */
+ *              reason: string | null, work: Work[] }} State */
 
 const WORDS = { swap: "Swapping", write: "Writing", read: "Reading", hold: "Held", down: "Down", idle: "Idle" };
 
@@ -108,8 +116,8 @@ const WORDS = { swap: "Swapping", write: "Writing", read: "Reading", hold: "Held
  * backends are away: a benchmark stops and starts them.
  * @param {Now} now @param {import("./card.js").Reading} card @returns {State} */
 export function stateOf(now, card) {
-  const turns = turnsOf(now);
-  const writers = turns.filter((t) => t.writing), readers = turns.filter((t) => !t.writing);
+  const work = workOf(now);
+  const writers = work.filter((w) => w.writing), readers = work.filter((w) => !w.writing);
   const own = card.models.find((m) => m.name === card.model);
   /** @type {Mode} */
   const mode = card.swap ? "swap"
@@ -117,7 +125,7 @@ export function stateOf(now, card) {
     : readers.length ? "read"
     : card.hold ? "hold"
     : own && own.mode !== "down" ? "idle" : "down";
-  return { mode, word: WORDS[mode], model: card.model, turns,
+  return { mode, word: WORDS[mode], model: card.model, work,
     rate: mode === "write" ? sumRates(writers) : mode === "read" ? sumRates(readers) : null,
     reason: mode === "down" ? own?.backends.find((be) => be.down_reason)?.down_reason ?? null : null };
 }
@@ -130,13 +138,9 @@ const WHY = { turn: "previous turn", big: "too large", pinned: "slot busy", pref
 /** The turns with no slot yet, then the models with turns that wait for the card.
  * @param {Now} now @param {import("./card.js").Reading} card @returns {Waiting[]} */
 export function waitingOf({ waiting_detail = [] }, card) {
-  const turns = waiting_detail.map((w) => ({ key: `${w.conv} ${w.since}`, what: w.conv, count: 1,
+  const turns = waiting_detail.map((w) => ({ key: `turn ${w.turn}`, what: w.conv, count: 1,
     waited: w.waited, tokens: w.tokens, why: WHY[w.waiting_on] ?? w.waiting_on }));
   const models = card.models.filter((m) => m.waiting).map((m) => ({ key: m.name, what: m.name,
     count: m.waiting, waited: m.waited, tokens: null, why: m.why ?? "" }));
   return [...turns, ...models];
 }
-
-/** How a turn started. The router and its event log call an opening a saved prompt.
- * @param {string} started */
-export const startName = (started) => (started === "saved prompt" ? "opening" : started);

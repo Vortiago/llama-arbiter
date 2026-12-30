@@ -3,6 +3,7 @@
 import { pick, tpl } from "../../lib/templates.js";
 import { reconcileList } from "../../lib/render.js";
 import { count, gib } from "../../lib/units.js";
+import { moveOf } from "../../lib/kinds.js";
 
 /** @typedef {import("../../lib/shelves.js").Shelf} Shelf */
 /** @typedef {import("../../lib/status.js").CacheFile} CacheFile */
@@ -56,7 +57,7 @@ export function createShelf(root) {
      * @param {string} turn its conversation @param {{ did: string, name: string } | null} move */
     light(turn, move) {
       conv = turn;
-      opening = move?.did === "loaded opening" ? move.name : "";
+      opening = move && moveOf(move.did)?.start === "opening" ? move.name : "";
       heat(copies, move !== null && !opening, (f) => f.conv === conv, shelf?.copies ?? []);
       heat(openings, true, (f) => opening !== "" && f.name.startsWith(opening), shelf?.openings ?? []);
     },

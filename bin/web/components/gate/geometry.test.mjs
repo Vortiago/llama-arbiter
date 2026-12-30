@@ -31,12 +31,12 @@ test("the ring turns the other way for each glyph, under one turn", () => {
 });
 
 test("a swap locks a chevron each seventh of its usual time, the last one when it is done", () => {
-  const lit = (/** @type {number} */ share) => dial({ sofar: 1, usual: 70, share }).lit;
+  const lit = (/** @type {number} */ share) => dial(share).lit;
   assert.deepEqual([0, 0.14, 0.15, 0.5, 0.99, 1].map(lit), [0, 0, 1, 3, 6, 6]);
   assert.equal(dial(null).lit, 7);
 });
 
 test("the ring is on its way to the next glyph while a swap runs", () => {
-  assert.equal(dial({ sofar: 1, usual: 70, share: 0.5 }).turned, 4);
-  assert.equal(dial(null).turned, 7);
+  assert.equal(dial(0.5).locked, 4);
+  assert.equal(dial(null).locked, 7);
 });

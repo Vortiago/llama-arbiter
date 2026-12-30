@@ -4,6 +4,7 @@ import time
 from collections import deque
 from ...backends import by_place, engine
 from ...identity import short_key
+from ...kinds import MOVES
 from ...store.files import shelf_of
 from ..machine import Flow
 
@@ -41,25 +42,37 @@ class Dashboard:
         # The last few requests, with what each one started from.
         self.requests = deque(maxlen=pool.tuning.recent_requests)
 
-    def note_file(self, did, name, be, slot, size=0):
-        """Record one slot file written or read. Held under the lock."""
-        self.files.appendleft({"did": did, "name": name[:8], "at": time.time(),
-                               "backend": be["name"], "slot": slot,
-                               "bytes": size})
+    def note_file(self, did, name, be, slot, size=0, turn=None):
+        """Record one slot file written or read, and the number of the turn
+        it serves. `did` is a word of kinds.MOVES. Held under the lock."""
+        if did not in MOVES:
+            raise ValueError(f"{did!r} is no file move")
+        self.files.appendleft({"did": did, "name": name[:8], "turn": turn,
+                               "at": time.time(), "backend": be["name"],
+                               "slot": slot, "bytes": size})
 
     def note_stage(self, conv, stage, backend=None, slot=None, kind=None,
-                   stays=None):
+                   stays=None, turn=None):
         """Move a turn along its stages, for the flow dashboard. `stays` says
-        the turn answers where it is read and never moves to a generator."""
+        the turn answers where it is read and never moves to a generator.
+        `turn` is the turn's number. The pin keeps it, so a copy made after
+        the turn names the turn it holds."""
         pool = self.pool
         with pool.cv:
-            self.flow.note(conv, stage, backend, slot, kind)
+            self.flow.note(conv, stage, backend, slot, kind, turn)
             record = pool.pins.get(conv) if conv else None
             if record is not None and stays is not None:
                 record["stays"] = stays
+            if record is not None and turn is not None:
+                record["turn"] = turn
+
+    def note_start(self, conv, started, turn=None):
+        """Say how a live turn started, once its cache is in its slot."""
+        with self.pool.cv:
+            self.flow.note_start(conv, started, turn)
 
     def note_request(self, conv, be, path, took, waited, started, tokens,
-                     read_prompt_n=None, read_cache_n=None,
+                     turn=None, read_prompt_n=None, read_cache_n=None,
                      images=0, image_tokens_=0, **extra):
         """Record one finished request for the dashboard. `tokens` has the
         reply room taken off. The two read counts come from the reply's
@@ -71,7 +84,8 @@ class Dashboard:
         and `reused`, the event keeps the reply's own `read_prompt_n` and
         `read_cache_n` (see turn.run)."""
         with self.pool.cv:
-            row = {"conv": short_key(conv), "backend": be["name"], "path": path,
+            row = {"conv": short_key(conv), "turn": turn,
+                   "backend": be["name"], "path": path,
                    "took": round(took, 1), "waited": round(waited, 1),
                    "started": started, "tokens": tokens,
                    "read": read_prompt_n, "reused": read_cache_n,
@@ -120,9 +134,11 @@ class Dashboard:
         """One backend, as the dashboard lists it. Held under the lock."""
         busy = self.pool.ledger.busy(be)
         keys = ("name", "url", "model", "slots", "n_ctx", "up", "served",
-                "stats", "slots_detail", "cache", "draining", "down_reason")
+                "stats", "cache", "draining", "down_reason")
         detail = be.get("slots_detail") or []
         return dict({k: be[k] for k in keys},
+                    slots_detail=[dict(s, turn=self.flow.turn_at(be["name"], s["id"]))
+                                  for s in detail],
                     # The raw setting, not a yes/no: a list names the paths
                     # this backend may serve, and "generates anything" hid it.
                     prefill=be.get("prefill", True),

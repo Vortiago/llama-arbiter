@@ -21,8 +21,12 @@ export function span(seconds) {
  * @param {Maybe} seconds */
 export const secs = (seconds) => (seconds == null ? NONE : `${Math.round(seconds)} s`);
 
+/** How far a swap is, as a figure and what follows it.
+ * @param {number} sofar @param {number | null} usual seconds @returns {[string, string]} */
+export const progressParts = (sofar, usual) => [String(Math.round(sofar)), usual ? `of ${secs(usual)}` : "s"];
+
 /** @param {number} sofar @param {number | null} usual seconds */
-export const progress = (sofar, usual) => (usual ? `${Math.round(sofar)} of ${secs(usual)}` : secs(sofar));
+export const progress = (sofar, usual) => progressParts(sofar, usual).join(" ");
 
 /** Tokens a second. @param {Maybe} perSecond */
 export function rate(perSecond) {

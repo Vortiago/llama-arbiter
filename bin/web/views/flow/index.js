@@ -20,10 +20,12 @@ export default {
       loadParts(import.meta.url, "./flow.html", "./style.css", signal)]);
     const root = /** @type {HTMLElement} */ (tpl("tpl-flow").firstElementChild);
     const host = pick(root, "stages");
-    /** @type {Map<string, { stage: ReturnType<typeof createStage>, life: AbortController }>} */ const stages = new Map();
+    /** @type {Map<string, { place: import("./shown.js").Place, stage: ReturnType<typeof createStage>, life: AbortController }>} */
+    const stages = new Map();
 
     listen(["link", "now", "turns", "caches"], (said) => {
-      const places = placesOf(said.now, cardOf(said.now, routerNow()), [...stages.keys()]);
+      const kept = [...stages.values()].map((s) => s.place);
+      const places = placesOf(said.now, cardOf(said.now, routerNow()), kept);
       for (const [key, { life }] of stages) {
         if (places.some((p) => p.key === key)) continue;
         life.abort();
@@ -32,7 +34,7 @@ export default {
       for (const place of places) {
         if (stages.has(place.key)) continue;
         const life = new AbortController();
-        stages.set(place.key, { life, stage: createStage(place, AbortSignal.any([signal, life.signal])) });
+        stages.set(place.key, { place, life, stage: createStage(place, AbortSignal.any([signal, life.signal])) });
       }
       const all = places.flatMap((p) => stages.get(p.key)?.stage ?? []);
       reconcileList(host, all, (s) => places[all.indexOf(s)].key, (s) => s.el);

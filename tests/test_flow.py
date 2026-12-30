@@ -100,8 +100,91 @@ class ATurnWalksItsStages(unittest.TestCase):
         self.flow.note("conv-a", "prefill", "cpu0_0", 1)
         self.assertIsNone(self.flow.report()["live"][0]["kind"])
 
-    def test_no_conversation_no_row(self):
+    def test_no_conversation_and_no_number_no_row(self):
         self.flow.note("", "queued")
+        self.assertEqual(self.flow.report(), {"live": [], "log": []})
+
+
+class ATurnWithNoConversation(unittest.TestCase):
+    """The router ran it, so it has a row. Its number is its key."""
+
+    def setUp(self):
+        self.flow = router.Flow()
+
+    def test_it_has_a_live_row_and_its_place_names_it(self):
+        self.flow.note(None, "prefill", "cpu0_0", 1, turn=7)
+        self.assertEqual([(r["conv"], r["turn"]) for r in self.flow.report()["live"]],
+                         [(None, 7)])
+        self.assertEqual(self.flow.turn_at("cpu0_0", 1), 7)
+
+    def test_two_such_turns_are_two_rows(self):
+        self.flow.note(None, "prefill", "cpu0_0", 0, turn=7)
+        self.flow.note(None, "prefill", "cpu0_0", 1, turn=8)
+        self.flow.note(None, "done", turn=7)
+        self.assertEqual([r["turn"] for r in self.flow.report()["live"]], [8])
+        self.assertEqual(self.flow.report()["log"][0]["turn"], 7)
+
+    def test_its_start_is_noted(self):
+        self.flow.note(None, "prefill", "cpu0_0", 1, turn=7)
+        self.flow.note_start(None, "cold", turn=7)
+        self.assertEqual(self.flow.report()["live"][0]["started"], "cold")
+
+
+class ARowNamesItsTurn(unittest.TestCase):
+    """The dashboard joins a turn's parts by its number, not by time."""
+
+    def setUp(self):
+        self.flow = router.Flow()
+
+    def test_the_stages_noted_inside_the_pool_keep_the_number(self):
+        self.flow.note("conv-a", "queued", turn=7)
+        self.flow.note("conv-a", "prefill", "cpu0_0", 1)
+        self.flow.note("conv-a", "generate-queue")
+        self.flow.note("conv-a", "generate", "gpu0_0", 0)
+        self.flow.note("conv-a", "done")
+        report = self.flow.report()
+        self.assertEqual([row["turn"] for row in report["log"]], [7] * 5)
+
+    def test_a_live_row_names_its_turn(self):
+        self.flow.note("conv-a", "prefill", "cpu0_0", 1, turn=7)
+        self.assertEqual(self.flow.report()["live"][0]["turn"], 7)
+
+    def test_the_next_turn_of_a_conversation_has_its_own_number(self):
+        self.flow.note("conv-a", "queued", turn=7)
+        self.flow.note("conv-a", "done")
+        self.flow.note("conv-a", "queued", turn=8)
+        self.assertEqual([row["turn"] for row in self.flow.report()["log"]], [8, 7, 7])
+
+    def test_the_turn_in_a_place(self):
+        self.flow.note("conv-a", "generate", "gpu0_0", 0, turn=7)
+        self.flow.note("conv-b", "prefill", "cpu0_0", 1, turn=8)
+        self.assertEqual([self.flow.turn_at("gpu0_0", 0), self.flow.turn_at("cpu0_0", 1),
+                          self.flow.turn_at("cpu0_0", 0)], [7, 8, None])
+
+
+class ALiveRowSaysHowItsTurnStarted(unittest.TestCase):
+    """The router knows the start before the read, so the board need not guess it."""
+
+    def setUp(self):
+        self.flow = router.Flow()
+
+    def test_the_start_stays_on_the_live_row_until_the_turn_ends(self):
+        self.flow.note("conv-a", "prefill", "cpu0_0", 1, turn=7)
+        self.assertIsNone(self.flow.report()["live"][0]["started"])
+        self.flow.note_start("conv-a", "recall")
+        self.flow.note("conv-a", "generate", "gpu0_0", 0)
+        self.assertEqual(self.flow.report()["live"][0]["started"], "recall")
+        self.assertTrue(all("started" not in row for row in self.flow.report()["log"]))
+
+    def test_the_next_turn_starts_with_no_start(self):
+        self.flow.note("conv-a", "prefill", "cpu0_0", 1, turn=7)
+        self.flow.note_start("conv-a", "recall")
+        self.flow.note("conv-a", "done")
+        self.flow.note("conv-a", "queued", turn=8)
+        self.assertIsNone(self.flow.report()["live"][0]["started"])
+
+    def test_a_conversation_with_no_live_row_is_not_noted(self):
+        self.flow.note_start("conv-a", "cold")
         self.assertEqual(self.flow.report(), {"live": [], "log": []})
 
 

@@ -194,6 +194,10 @@ class ASaveGoesToANewFile(SavesToDisk):
     2 GiB took 6.3 s, and 1.2 s into a new file. A failed save also left no
     copy at all."""
 
+    def test_the_feed_names_it_a_park(self):
+        self.assertTrue(self.park())
+        self.assertEqual(self.pool.dashboard.files[0]["did"], "park")
+
     def test_no_save_writes_over_a_copy(self):
         for _ in range(4):
             self.assertTrue(self.park())

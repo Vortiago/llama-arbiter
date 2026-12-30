@@ -27,6 +27,20 @@ class WhoIsWaiting(unittest.TestCase):
         self.assertEqual(self.pool.status()["waiting"], 0)
         self.assertEqual(self.pool.status()["waiting_detail"], [])
 
+    def test_a_ticket_is_the_turns_number_for_the_whole_router(self):
+        """The dashboard joins the parts of a turn by this number. Two
+        models are two pools, so a count of each pool's own would repeat."""
+        other = make_pool([{"name": "b", "url": "http://b", "pref": 0}], watch=False)
+        first = self.pool.waiting.begin("abc", 500)
+        second = other.waiting.begin("abc", 500)
+        third = self.pool.waiting.begin("abc", 500)
+        self.assertLess(first, second)
+        self.assertLess(second, third)
+
+    def test_a_waiter_names_its_turn(self):
+        ticket = self.pool.waiting.begin("abcdefghij", 500)
+        self.assertEqual(self.pool.status()["waiting_detail"][0]["turn"], ticket)
+
     def test_a_new_conversation_wants_a_reader(self):
         self.pool.waiting.begin("abcdefghij", 500)
         row = self.pool.status()["waiting_detail"][0]

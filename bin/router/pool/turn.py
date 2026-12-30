@@ -36,6 +36,7 @@ from dataclasses import dataclass
 from functools import cached_property
 
 from ..identity import conversation_id, once_key, prompt_key, short_key
+from ..kinds import how_started
 from ..protocol.systemone import SYSTEMONE_UP, answers, systemone_largest
 from ..protocol.body import (fields_of, hoist_system, prompt_cuts, read_only,
                              tool_errors, wants_stream, with_template_effort)
@@ -61,19 +62,6 @@ def capture(directory, conv, body, keep):
             spent.unlink(missing_ok=True)
     except OSError as err:
         print(f"[router] could not write the capture: {err}", flush=True)
-
-
-def how_started(warm, recalled, loaded):
-    """Name what a request extended instead of reading. `warm`: its own
-    cache was in a slot. `recalled`: its own copy came back from disk.
-    `loaded`: a saved opening was put in the slot."""
-    if recalled:
-        return "recalled"
-    if loaded:
-        return "saved prompt"
-    if warm:
-        return "warm slot"
-    return "cold"
 
 
 def timing_fields(read, reply):
@@ -303,7 +291,7 @@ class Turn:
             # running. settle() stops a keep-alive `open` may already have
             # started: it runs before the claim is taken.
             if mine:
-                pool.dashboard.note_stage(conv, "done")
+                pool.dashboard.note_stage(conv, "done", turn=ticket)
             pool.waiting.finish_turn(conv, ticket)
             client.settle()
             raise
@@ -317,7 +305,7 @@ class Turn:
             # Only if this turn held it: Flow is keyed by conversation,
             # so otherwise this deletes the running turn's row.
             if mine:
-                pool.dashboard.note_stage(conv, "done")
+                pool.dashboard.note_stage(conv, "done", turn=ticket)
             pool.waiting.finish_turn(conv, ticket)
             client.settle()
             return client.fail(503, "no backend can serve this request"
@@ -345,7 +333,8 @@ class Turn:
                 pool.slots.note_slot(conv, slot)
             if serving is be:
                 # Nothing was carried. hand_off already noted a carried turn.
-                pool.dashboard.note_stage(conv, "generate", be["name"], slot, work)
+                pool.dashboard.note_stage(conv, "generate", be["name"], slot, work,
+                                         turn=ticket)
             # Counted where the reply will be generated: a read landing there
             # while it runs is what makes the first tokens late.
             readers = pool.readers.on_node(serving.get("node"))
@@ -357,7 +346,7 @@ class Turn:
             # A typed turn answers where it is read: hand_off is not asked to
             # move it, so nothing waits for a generator on its behalf.
             pool.dashboard.note_stage(conv, "prefill", be["name"], slot, work,
-                            stays=bool(ask.plan) or one_call)
+                            stays=bool(ask.plan) or one_call, turn=ticket)
             if not pool.copies.parks.wait_for_copy(conv, client.alive):
                 raise Gone("while its copy was written")
             pool.copies.parks.ensure_parked(be, conv)
@@ -373,6 +362,8 @@ class Turn:
                           conv, cuts, messages, system, tools, be, slot,
                           ask.dialect, alive=client.alive,
                           template=(asked or {}).get("chat_template_kwargs")))
+            pool.dashboard.note_start(conv, how_started(warm, recalled, loaded),
+                                      ticket)
             if one_call:
                 fields, body = dict(fields, id_slot=slot), None
             elif asked is not None:
@@ -440,7 +431,7 @@ class Turn:
                 timing = read_timings({"timings": reply.timings,
                                        "usage": reply.usage})
             started = how_started(warm, recalled, loaded)
-            pool.dashboard.note_stage(conv, "done")
+            pool.dashboard.note_stage(conv, "done", turn=ticket)
             if not parking:
                 pool.waiting.finish_turn(conv, ticket)
             # One decomposed record of what this turn took. `backend` above is
@@ -467,7 +458,7 @@ class Turn:
             read = {"read_prompt_n": timing.get("prompt_n"),
                     "read_cache_n": timing.get("cache_n")}
             pool.dashboard.note_request(conv, be, ask.path, took, waited, started,
-                              prompt_tokens, images=images,
+                              prompt_tokens, turn=ticket, images=images,
                               image_tokens_=image_charge, **read, **record)
             if reply.usage is not None:
                 pool.events.write("usage", backend=settled["name"], conv=short,

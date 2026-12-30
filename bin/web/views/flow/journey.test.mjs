@@ -50,12 +50,12 @@ test("a save takes the marks that are on the screen", () => {
   assert.equal(j.sent.save, 400);
 });
 
-const shown = (over = {}) => /** @type {any} */ ({ key: "a", phase: "read", started: "recalled", since: 0, cached: 1000, read: 40, toRead: 100, written: 0, rate: 20, saved: null, ...over });
+const shown = (over = {}) => /** @type {any} */ ({ key: "a", phase: "read", started: "recall", since: 0, cached: 1000, read: 40, toRead: 100, written: 0, rate: 20, saved: null, ...over });
 const scene = (/** @type {any} */ s, /** @type {any} */ move = null) => ({ shown: s, move, joined: false });
 const marks = { each: 10, old: 100, fresh: 10 };
 
 test("while the file loads nothing is read: it fills the prompt first, then goes into the gate", () => {
-  const at = (/** @type {number} */ k) => goalOf(scene(shown(), { did: "recalled", k }), marks, 5, 0);
+  const at = (/** @type {number} */ k) => goalOf(scene(shown(), { did: "recall", k }), marks, 5, 0);
   assert.deepEqual([at(0.25).load, at(0.25).pass, at(0.25).read], [0.5, 0, 0]);
   assert.deepEqual([at(0.6).load, at(0.6).pass], [1, 0]);
   assert.deepEqual([at(1).load, at(1).pass], [1, 1]);
@@ -71,7 +71,7 @@ test("between two reports the marks go on at the reported rate, and never past t
 });
 
 test("a cache in the slot goes straight into the gate when the turn begins", () => {
-  const warm = shown({ started: "warm slot", since: 100 });
+  const warm = shown({ started: "slot", since: 100 });
   assert.deepEqual([goalOf(scene(warm), marks, 100.5, 0).load, goalOf(scene(warm), marks, 100.5, 0).pass], [1, 0.5]);
   assert.equal(goalOf(scene(warm), marks, 150, 0).pass, 1);
 });
@@ -79,5 +79,5 @@ test("a cache in the slot goes straight into the gate when the turn begins", () 
 test("a reply that was saved is not on the screen", () => {
   assert.equal(goalOf(scene(shown({ phase: "done", saved: 9 })), marks, 5, 0).saved, 1);
   assert.equal(goalOf(scene(shown({ phase: "done" })), marks, 5, 0).saved, 0);
-  assert.ok(goalOf(scene(shown({ phase: "done", saved: 9 }), { did: "parked", k: 0.33 }), marks, 5, 0).saved < 1);
+  assert.ok(goalOf(scene(shown({ phase: "done", saved: 9 }), { did: "park", k: 0.33 }), marks, 5, 0).saved < 1);
 });

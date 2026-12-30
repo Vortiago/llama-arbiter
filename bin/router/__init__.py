@@ -49,8 +49,8 @@ from .pool.machine import (GPU_CMD, Flow, History, Machine,
                            parse_cpulist, read_nodes, resident_bytes)
 from .pool.dashboard import disk_summary
 from .pool.pool import Pool
-from .pool.turn import (Ask, Turn, Wait, capture, how_started, name_conversation,
-                        timing_fields)
+from .kinds import how_started
+from .pool.turn import (Ask, Turn, Wait, capture, name_conversation, timing_fields)
 from .protocol.body import (IGNORED_KEYS, SYSTEM_ROLES, closes,
                             common_prefix, content_size,
                             deepest_shared, fields_of, hoist_system,

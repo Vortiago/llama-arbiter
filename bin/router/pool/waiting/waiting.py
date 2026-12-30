@@ -1,8 +1,13 @@
 """Who waits, and for what."""
 
+import itertools
 import time
 from ...backends import prefills
 from ...identity import short_key
+
+# Each turn's number: its wait ticket. One count for the whole router, so two
+# models never give one number. A restart counts from 1 again.
+NUMBERS = itertools.count(1)
 
 
 class Waiting:
@@ -21,19 +26,19 @@ class Waiting:
         # two backends ninety seconds apart.
         self.turns = {}
         self.waiters = {}         # ticket -> the waiting request
-        self.last_ticket = 0
 
     def begin(self, conv, tokens, images=0, image_tokens_=0):
-        """Count a request as waiting until end. Returns its ticket."""
+        """Count a request as waiting until end. Returns its ticket, which
+        is the turn's number."""
         with self.pool.cv:
-            self.last_ticket += 1
-            self.waiters[self.last_ticket] = {
+            ticket = next(NUMBERS)
+            self.waiters[ticket] = {
                 "conv": conv, "tokens": tokens,
                 "images": images, "image_tokens": image_tokens_,
                 "reason": None,        # note_reason sets it during the wait
                 "asks": None,          # Readers.acquire sets it: see _passes
                 "since": time.time()}
-            return self.last_ticket
+            return ticket
 
     def end(self, ticket):
         """Stop counting a request as waiting. Returns why it waited, for the
@@ -60,23 +65,22 @@ class Waiting:
         Returns True when the turn holds it. False means the client left and
         nothing is held. No deadline: a re-read costs more than any wait."""
         pool = self.pool
-        if not conv:
-            return True
         began = None
         with pool.cv:
-            while conv in self.turns and self.turns[conv] != ticket:
+            while self.turns.get(conv, ticket) != ticket:
                 if alive is not None and not alive():
                     return False
                 began = began or time.time()
                 # Snapshot before the wait: this is a wait for the turn ahead.
                 self.note_reason(ticket)
                 pool.cv.wait(1.0)
-            self.turns[conv] = ticket
+            if conv:
+                self.turns[conv] = ticket
             # Noted here, not in begin: a waiting turn must not move the
             # row of the turn ahead, which is keyed by conversation too.
             # `kind` rides along, or a queue of typed questions shows as
             # a queue of unlabelled rows until each one starts reading.
-            pool.dashboard.flow.note(conv, "queued", kind=kind)
+            pool.dashboard.flow.note(conv, "queued", kind=kind, turn=ticket)
         if began is not None:
             print(f"[router] {short_key(conv)} waited "
                   f"{time.time() - began:.0f}s for the turn ahead of it",
@@ -124,7 +128,8 @@ class Waiting:
             waiting_on = self._reason(ticket, w)
             record = self.pool.pins.get(w["conv"]) if w["conv"] else None
             pinned = record["backend"] if record else None
-            rows.append({"conv": short_key(w["conv"]), "since": w["since"],
+            rows.append({"conv": short_key(w["conv"]), "turn": ticket,
+                         "since": w["since"],
                          "waited": round(now - w["since"], 1),
                          "tokens": w["tokens"], "waiting_on": waiting_on,
                          "images": w.get("images", 0),

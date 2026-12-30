@@ -16,6 +16,15 @@ _Avoid_: session, chat, thread
 One prompt the client sends, and the reply it gets, inside a conversation.
 _Avoid_: exchange, round, request as a name for the whole turn
 
+**Turn number**:
+The number the router gives a turn when it takes the request. It counts up
+from 1 and is unique while the router runs. A restart counts from 1 again.
+Each part of the feed that belongs to the turn names it as `turn`: its slot,
+its flow rows, its request row, its waiter and its file moves. A turn that one
+slot reads and another writes keeps one number. The dashboard joins the parts
+of a turn by it, in one place.
+_Avoid_: turn id, request id, ticket as a name outside the wait queue
+
 **Ask**:
 What one client sent for one turn, as the router reads it: the path, the
 body, and the conversation a header named, when it did.
@@ -148,7 +157,7 @@ What a park leaves on disk. Short form: **copy**.
 _Avoid_: conversation cache, live cache, state file, snapshot
 
 **Recall**:
-To put a parked copy back into a slot.
+To put a parked copy or an opening back into a slot.
 _Avoid_: load, restore, rehydrate
 
 **Opening**:

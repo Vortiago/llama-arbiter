@@ -7,10 +7,9 @@
 /** @typedef {{ name: string, copies: CacheFile[], openings: CacheFile[],
  *              copyBudget: Budget, openingBudget: Budget }} Shelf */
 
-/** @param {Caches} caches @param {string} only the name when the router has one model
- * @returns {Shelf[]} */
-export function shelvesOf(caches, only) {
-  return (caches.models ?? [caches]).flatMap(({ name = only, disk }) => {
+/** @param {Caches} caches @returns {Shelf[]} */
+export function shelvesOf(caches) {
+  return caches.models.flatMap(({ name, disk }) => {
     if (!disk) return [];
     const copies = disk.files.filter((f) => f.kind === "copy");
     const openings = disk.files.filter((f) => f.kind !== "copy");

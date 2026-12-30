@@ -18,6 +18,7 @@ reads only what was appended.
 
 import bisect, json, re, statistics, threading, time
 from pathlib import Path
+from ..kinds import start_of
 
 # range -> (bucket seconds, buckets)
 RANGES = {"hour": (60, 60), "day": (1800, 48), "week": (10800, 56), "month": (86400, 30)}
@@ -146,7 +147,7 @@ class ModelStats:
                 add(self._of(row.get("model"), self.requests), (
                     row["ts"], row.get("read_prompt_n") or 0, row.get("read_cache_n") or 0,
                     row.get("gen_n") or 0, row.get("tg"), row.get("pre_ms"),
-                    row.get("client") or "other", row.get("started") or "other"))
+                    row.get("client") or "other", start_of(row.get("started")) or "other"))
 
     def _of(self, model, rows):
         """The list a row of `model` goes in. A model no longer served is

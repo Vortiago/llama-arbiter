@@ -68,7 +68,7 @@ class ATurnOnOneBackendIsOneCall(OneBackend):
     def test_the_next_turn_starts_from_the_slot(self):
         self.ask("c1", "hello")
         self.ask("c1", "hello, and go on")
-        self.assertEqual(self.finished(2)["started"], "warm slot")
+        self.assertEqual(self.finished(2)["started"], "slot")
         self.assertGreater(self.gpu.chats[-1]["cached"], 0)
 
     def test_the_record_says_what_the_one_call_read(self):

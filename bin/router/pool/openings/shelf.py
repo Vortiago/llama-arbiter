@@ -3,6 +3,7 @@
 import time
 from collections import OrderedDict
 from ...identity import short_key
+from ...kinds import PARK_OPENING, RECALL_OPENING
 from ...protocol.body import start_key
 from ...store.files import opening_key, shelf_of, trim_openings
 from ...transport import Rejected
@@ -59,14 +60,15 @@ class Shelf:
                 self.files.move_to_end(key)  # in use, so keep it longest
                 shelf = shelf_of(self.files[key])
             self.loads[key] = self.loads.get(key, 0) + 1
-            pool.dashboard.note_file("loaded opening", key, be, slot, read)
+            pool.dashboard.note_file(RECALL_OPENING, key, be, slot, read,
+                                     pool.dashboard.flow.turn_at(be["name"], slot))
             loads = self.loads[key]
         self.save()      # a load earns an opening its place
         pool.events.write("load", key=short_key(key), shelf=shelf,
                           backend=be["name"], slot=slot, ok=True,
                           bytes=read, secs=round(time.time() - began, 2),
                           loads=loads)
-        print(f"[router] loaded opening {key[:8]} onto {be['name']} "
+        print(f"[router] recalled opening {key[:8]} onto {be['name']} "
               f"slot {slot}", flush=True)
         return True
 
@@ -95,7 +97,8 @@ class Shelf:
             self.sizes[key] = size
             if start:
                 self.starts[key] = start
-            pool.dashboard.note_file("kept opening", key, be, slot, size)
+            pool.dashboard.note_file(PARK_OPENING, key, be, slot, size,
+                                     pool.dashboard.flow.turn_at(be["name"], slot))
             # `building` has no file to count yet.
             dropped = trim_openings(self.files, self.sizes,
                                     keep=set(pool.openings.builder.building),
