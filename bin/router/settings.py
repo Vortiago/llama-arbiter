@@ -100,6 +100,10 @@ class Tuning:
     # 300 tokens and sessions at 57,000 and up, so anything from 512 to 4096
     # does the same thing. 0 turns the floor off and copies everything.
     park_min_tokens: int = 1024
+    # A conversation that has a copy on disk and fewer new tokens than this
+    # beyond it keeps that copy. It is not written again before another
+    # conversation takes the slot, or at a stop. 0 always writes it again.
+    park_min_new_tokens: int = 0
     # Disk for the saved openings, in bytes. One block is 0.6 to 3.7 GB. Least
     # recently used goes first. Size it to the disk the blocks are on.
     block_budget: int = 64 * 1024 ** 3
@@ -158,6 +162,7 @@ class Tuning:
             park_budget=int(float(env.get("PARK_BUDGET_GB") or 256) * 1024 ** 3),
             park_max_age=float(env.get("PARK_MAX_AGE_DAYS") or 7) * 86400,
             park_min_tokens=int(env.get("PARK_MIN_TOKENS") or 1024),
+            park_min_new_tokens=int(env.get("PARK_MIN_NEW_TOKENS") or 0),
             block_budget=int(float(env.get("BLOCK_BUDGET_GB") or 64) * 1024 ** 3),
             handoff=handoff_on(env),
             effort_map=parse_effort_map(env.get("EFFORT_MAP")),
@@ -172,6 +177,7 @@ MODEL_SETTINGS = {
     "park_max_age_days": ("park_max_age", lambda days: float(days) * 86400),
     "block_budget_gb": ("block_budget", lambda gb: int(float(gb) * 1024 ** 3)),
     "park_min_tokens": ("park_min_tokens", int),
+    "park_min_new_tokens": ("park_min_new_tokens", int),
     "prefix_min_chars": ("prefix_min_chars", int),
     "system_min_chars": ("system_min_chars", int),
     "park_floor_mib": ("park_floor", lambda mib: int(float(mib) * 1024 ** 2)),
