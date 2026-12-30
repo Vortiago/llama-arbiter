@@ -23,7 +23,7 @@ import { workOf } from "./status.js";
  *             work: Work | null, request: Request | null, files: FileMove[], saved: number | null }} Turn */
 
 /** @type {Record<string, Stage>} */
-const STAGES = { queued: "waiting", prefill: "prefill", "generate-queue": "waiting", generate: "generate" };
+const STAGES = { queued: "waiting", prefill: "prefill", generate: "generate" };
 
 /** @param {Place[]} places @param {{ backend: string | null, slot: number | null }} row */
 function addPlace(places, { backend, slot }) {
@@ -49,7 +49,7 @@ export function turnsOf({ now, turns = {} }) {
     /** @type {Place[]} */ const places = [];
     for (const e of events) addPlace(places, e);
     if (row) addPlace(places, row);
-    if (request) addPlace(places, { backend: request.serving ?? null, slot: request.slot ?? null });
+    if (request) addPlace(places, { backend: request.backend ?? null, slot: request.slot ?? null });
     return { id, conv: row?.conv ?? request?.conv ?? events[0]?.conv ?? "",
       kind: row?.kind ?? events.find((e) => e.kind)?.kind ?? null,
       stage: row ? STAGES[row.stage] ?? "waiting" : "done",

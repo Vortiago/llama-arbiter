@@ -402,7 +402,6 @@ class Turn:
             # One decomposed record of what this turn took.
             record = timing_fields(timing, reply.timings)
             record.update(
-                serving=be["name"],
                 slot=slot,
                 node=be.get("node"),
                 build=pool.watch.read_settings(be).get("build"),

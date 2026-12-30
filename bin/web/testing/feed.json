@@ -70,19 +70,19 @@
       {"conv": "x/1", "turn": 1, "backend": "gpu_a", "path": "/v1/chat/completions", "took": 9.0,
        "waited": 2.0, "started": "slot", "tokens": 130, "read": 100, "reused": 100, "images": 0,
        "image_tokens": 0, "at": 50.0, "ctx": 1000,
-       "pre_ms": 333.0, "gen_ms": 1090.0, "gen_n": 30, "tg": 27.5, "serving": "gpu_a", "slot": 0, "model": "a"},
+       "pre_ms": 333.0, "gen_ms": 1090.0, "gen_n": 30, "tg": 27.5, "slot": 0, "model": "a"},
       {"conv": "r/3", "turn": null, "backend": "gpu_b", "path": "/v1/chat/completions", "took": 9.0,
        "waited": 2.0, "started": "recall", "tokens": 130, "read": 100, "reused": 100, "images": 0,
        "image_tokens": 0, "at": 30.0, "ctx": 1000,
-       "pre_ms": 333.0, "gen_ms": 1090.0, "gen_n": 30, "tg": 27.5, "serving": "gpu_b", "slot": 0, "model": "b"},
+       "pre_ms": 333.0, "gen_ms": 1090.0, "gen_n": 30, "tg": 27.5, "slot": 0, "model": "b"},
       {"conv": "o/4", "turn": null, "backend": "gpu_b", "path": "/v1/chat/completions", "took": 9.0,
        "waited": 2.0, "started": "opening", "tokens": 130, "read": 100, "reused": 100, "images": 0,
        "image_tokens": 0, "at": 20.0, "ctx": 1000,
-       "pre_ms": 333.0, "gen_ms": 1090.0, "gen_n": 30, "tg": 27.5, "serving": "gpu_b", "slot": 0, "model": "b"},
+       "pre_ms": 333.0, "gen_ms": 1090.0, "gen_n": 30, "tg": 27.5, "slot": 0, "model": "b"},
       {"conv": "c/5", "turn": null, "backend": "gpu_b", "path": "/v1/chat/completions", "took": 9.0,
        "waited": 2.0, "started": "cold", "tokens": 130, "read": 100, "reused": 100, "images": 0,
        "image_tokens": 0, "at": 10.0, "ctx": 1000,
-       "pre_ms": 333.0, "gen_ms": 1090.0, "gen_n": 30, "tg": 27.5, "serving": "gpu_b", "slot": 0, "model": "b"}
+       "pre_ms": 333.0, "gen_ms": 1090.0, "gen_n": 30, "tg": 27.5, "slot": 0, "model": "b"}
     ],
     "recent_files": [
       {"did": "recall", "name": "y", "turn": 2, "at": 61.0, "backend": "gpu_a", "slot": 1, "bytes": 5,

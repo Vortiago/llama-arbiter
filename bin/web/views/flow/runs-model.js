@@ -8,7 +8,7 @@
  *             request: Request | null }} Run */
 
 /** @type {Record<string, Part["stage"]>} */
-const STAGES = { queued: "wait", prefill: "read", "generate-queue": "wait", generate: "write" };
+const STAGES = { queued: "wait", prefill: "read", generate: "write" };
 const LONGEST = 40 * 60, SHORTEST = 60, LANES = 8;       // seconds, seconds, conversations
 
 /** A turn that runs goes on until `at`. @param {Turn} turn @param {number} at @returns {Run[]} */

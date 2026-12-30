@@ -1,6 +1,6 @@
 """Tests for the flow recorder behind the flow dashboard.
 
-A turn walks queued -> prefill -> generate-queue -> generate -> done. The
+A turn walks queued -> prefill -> generate -> done. The
 recorder keeps one live row per conversation and a newest-first log, so an
 animation can replay transitions that happened between two payload pushes.
 """
@@ -90,8 +90,7 @@ class ATurnWalksItsStages(unittest.TestCase):
         """Only the route knows a turn is a typed question. The stages noted
         from inside the pool must not drop the word."""
         self.flow.note("conv-a", "prefill", "cpu0_0", 1, "typed")
-        self.flow.note("conv-a", "generate-queue")
-        self.flow.note("conv-a", "generate", "gpu0_0", 0)
+        self.flow.note("conv-a", "generate", "cpu0_0", 1)
         self.assertEqual(self.flow.report()["live"][0]["kind"], "typed")
         self.flow.note("conv-a", "done")
         self.assertEqual(self.flow.report()["log"][0]["kind"], "typed")
@@ -139,11 +138,10 @@ class ARowNamesItsTurn(unittest.TestCase):
     def test_the_stages_noted_inside_the_pool_keep_the_number(self):
         self.flow.note("conv-a", "queued", turn=7)
         self.flow.note("conv-a", "prefill", "cpu0_0", 1)
-        self.flow.note("conv-a", "generate-queue")
-        self.flow.note("conv-a", "generate", "gpu0_0", 0)
+        self.flow.note("conv-a", "generate", "cpu0_0", 1)
         self.flow.note("conv-a", "done")
         report = self.flow.report()
-        self.assertEqual([row["turn"] for row in report["log"]], [7] * 5)
+        self.assertEqual([row["turn"] for row in report["log"]], [7] * 4)
 
     def test_a_live_row_names_its_turn(self):
         self.flow.note("conv-a", "prefill", "cpu0_0", 1, turn=7)
@@ -172,7 +170,7 @@ class ALiveRowSaysHowItsTurnStarted(unittest.TestCase):
         self.flow.note("conv-a", "prefill", "cpu0_0", 1, turn=7)
         self.assertIsNone(self.flow.report()["live"][0]["started"])
         self.flow.note_start("conv-a", "recall")
-        self.flow.note("conv-a", "generate", "gpu0_0", 0)
+        self.flow.note("conv-a", "generate", "cpu0_0", 1)
         self.assertEqual(self.flow.report()["live"][0]["started"], "recall")
         self.assertTrue(all("started" not in row for row in self.flow.report()["log"]))
 

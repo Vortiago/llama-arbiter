@@ -37,7 +37,7 @@
  *              waiting_detail?: Waiter[] }} Now */
 /** @typedef {{ conv: string, turn: number | null, at: number, started: string, took: number, waited: number,
  *              read: number | null, reused: number | null, gen_n?: number, tg?: number,
- *              backend: string, serving?: string, slot?: number, model?: string }} Request */
+ *              backend: string, slot?: number, model?: string }} Request */
 /** @typedef {{ did: string, name: string, turn: number | null, at: number, backend: string, slot: number,
  *              bytes: number }} FileMove */
 /** @typedef {{ done: (number | null)[], cur: number | null }} Series */

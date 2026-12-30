@@ -744,7 +744,6 @@ class TheReplyTimingsReachTheTurnRecord(EndToEnd):
                 for line in path.read_text().splitlines()]
         request = [r for r in rows if r["event"] == "request"][-1]
         self.assertEqual(request["gen_n"], 1)        # the stub wrote one token
-        self.assertEqual(request["serving"], "cpu")
         self.assertEqual(request["backend"], "cpu")
         self.assertIsNotNone(request["ctx"])
 
@@ -794,7 +793,7 @@ class TheStreamedReplyTimingsReachTheTurnRecord(EndToEnd):
         self.assertEqual(request["gen_n"], 1)        # the upstream's predicted_n
         self.assertEqual(request["gen_ms"], 100.0)
         self.assertEqual(request["fingerprint"], "fp-fake")
-        self.assertEqual(request["backend"], request["serving"])
+        self.assertEqual(request["backend"], "cpu")
 
 
 class ASubagentIsACaller_Too(EndToEnd):

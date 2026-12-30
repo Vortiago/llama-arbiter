@@ -47,7 +47,7 @@ class ATurnStaysOnTheBackendThatReadsIt(unittest.TestCase):
 
         self.assertEqual(self.pool.link.ops(), [])
         row = self.pool.dashboard.requests[0]
-        self.assertEqual((row["backend"], row["serving"]), ("b", "b"))
+        self.assertEqual(row["backend"], "b")
 
     def test_a_typed_turn_reads_and_answers_on_one_backend(self):
         raw = json.dumps({"state": "x" * 40, "questions": {
@@ -59,7 +59,7 @@ class ATurnStaysOnTheBackendThatReadsIt(unittest.TestCase):
 
         self.assertEqual({call[1] for call in self.pool.link.calls}, {"b"})
         self.assertNotIn("restore", self.pool.link.ops())
-        self.assertEqual(self.pool.dashboard.requests[0]["serving"], "b")
+        self.assertEqual(self.pool.dashboard.requests[0]["backend"], "b")
 
 if __name__ == "__main__":
     unittest.main()

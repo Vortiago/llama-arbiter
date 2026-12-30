@@ -991,7 +991,7 @@ class ARequestEventCarriesTheNumbers(unittest.TestCase):
         self.assertEqual(row["backend"], "cpu")
         self.assertEqual(row["slot"], 0)
         self.assertEqual(row["node"], 1)
-        self.assertNotIn("serving_node", row)
+        self.assertNotIn("serving", row)
         self.assertEqual(row["fingerprint"], "fp-1")
         # It never waited: the one slot was free when acquire asked, so no
         # reason is recorded.
