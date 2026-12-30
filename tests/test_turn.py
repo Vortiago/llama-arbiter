@@ -473,6 +473,44 @@ class ATurnParsesItsBodyOnce(unittest.TestCase):
         self.assertEqual(calls, [])
 
 
+class EachModelSaysWhichOpeningsAreWorthAFile(unittest.TestCase):
+    """The table sets the shortest opening of one model. The turn cuts the
+    prompt by the numbers of the model it runs on."""
+
+    def cuts(self, body, **said):
+        """The cuts one request gets on each of two models. `said` is what
+        the table sets for beta."""
+        root = Path(tempfile.mkdtemp(prefix="router-cuts-"))
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        table = [{"name": name, "url": f"http://{name}", "pref": 0,
+                  "model": model} for name, model in (("a0", "alpha"),
+                                                      ("b0", "beta"))]
+        models = router.build_models(table, {"beta": said}, "alpha",
+                                     tuning=SANDBOX.tuning, run=root,
+                                     events=SANDBOX.events, watch=False)
+        found = {}
+        for model, pool in models.pools.items():
+            pool.link = TurnLink()
+            pool.backends[0].update(up=True, n_ctx=150000)
+            sent = json.dumps({"model": model, **json.loads(body)}).encode()
+            with mock.patch.object(pool.openings, "warm_prefix",
+                                   return_value=False) as warm:
+                models.turn(router.Ask("/v1/chat/completions", sent),
+                            FakeClient())
+            found[model] = [index for index, _ in warm.call_args.args[1]]
+        return found
+
+    def test_a_system_prompt_under_the_minimum_of_its_model_gets_no_cut(self):
+        body = with_system("r" * 3000)
+        self.assertEqual(self.cuts(body, system_min_chars=4000),
+                         {"alpha": [0], "beta": []})
+
+    def test_a_deeper_cut_has_a_minimum_of_its_own(self):
+        body = with_system("short", said="x" * 9000)
+        self.assertEqual(self.cuts(body, prefix_min_chars=16000),
+                         {"alpha": [1], "beta": []})
+
+
 class ACopyBeatsAnOpening(unittest.TestCase):
     """A conversation's own copy holds its whole prompt; an opening holds
     only the start of it. Loading an opening over a recalled cache would

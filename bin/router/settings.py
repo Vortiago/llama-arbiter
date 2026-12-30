@@ -172,6 +172,8 @@ MODEL_SETTINGS = {
     "park_max_age_days": ("park_max_age", lambda days: float(days) * 86400),
     "block_budget_gb": ("block_budget", lambda gb: int(float(gb) * 1024 ** 3)),
     "park_min_tokens": ("park_min_tokens", int),
+    "prefix_min_chars": ("prefix_min_chars", int),
+    "system_min_chars": ("system_min_chars", int),
     "park_floor_mib": ("park_floor", lambda mib: int(float(mib) * 1024 ** 2)),
 }
 

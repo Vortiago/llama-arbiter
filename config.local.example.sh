@@ -193,8 +193,11 @@
 # where some rows name a model and others do not, and checks each model's
 # rows as a table of their own. The object form carries settings for each
 # model: effort_map, park_budget_gb, park_max_age_days, block_budget_gb,
-# park_min_tokens and park_floor_mib. A model without one takes the global
-# value.
+# park_min_tokens, park_floor_mib, system_min_chars and prefix_min_chars. A
+# model without one takes the global value. The last two are the characters
+# an opening needs before it is saved: one that ends with the system prompt
+# (2000), and a deeper one (8000). Raise both for a model that reads fast: it
+# gains little from a short opening, and each one is a write to the disk.
 #
 #   {"models": {"beta": {"effort_map": "medium=high", "park_budget_gb": 64}},
 #    "backends": [
