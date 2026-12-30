@@ -37,20 +37,6 @@ class ACopyKnowsWhatItHolds(OneBackend):
         record["tokens"] = LONG + 500
         self.assertEqual(record["parked_tokens"], LONG)
 
-    def test_a_load_counts_only_what_the_copy_holds(self):
-        """The cache is gone from the slot: what came after the copy is read
-        again."""
-        record = pin("cpu", slot=None, tokens=LONG + 500, parked="old.park")
-        record["parked_tokens"] = LONG
-        self.assertEqual(
-            self.pool.readers.left_to_read(record, self.cpu, LONG + 900), 900)
-
-    def test_a_cache_still_in_its_slot_counts_all_it_holds(self):
-        record = pin("cpu", slot=0, tokens=LONG + 500, parked="old.park")
-        record["parked_tokens"] = LONG
-        self.assertEqual(
-            self.pool.readers.left_to_read(record, self.cpu, LONG + 900), 400)
-
     def test_the_next_run_counts_what_the_copy_holds(self):
         record = pin("cpu", slot=0, tokens=LONG + 500, parked="old.park")
         record["parked_tokens"] = LONG

@@ -323,11 +323,11 @@ class Turn:
         one_call = (asked is not None and not ask.plan
                     and pool.generate_queue.stays(be, ask.path))
         recalled = loaded = warm = False
-        recall_s = handoff_s = readers = None
+        recall_s = handoff_s = None
 
         def begun():
             """The prompt is read, and the reply begins."""
-            nonlocal answered, readers
+            nonlocal answered
             answered = True
             if one_call:
                 pool.slots.note_slot(conv, slot)
@@ -335,9 +335,6 @@ class Turn:
                 # Nothing was carried. hand_off already noted a carried turn.
                 pool.dashboard.note_stage(conv, "generate", be["name"], slot, work,
                                          turn=ticket)
-            # Counted where the reply will be generated: a read landing there
-            # while it runs is what makes the first tokens late.
-            readers = pool.readers.on_node(serving.get("node"))
 
         # Held from here. Every way out runs the same ending: claim_turn
         # has no deadline, so a claim left behind stops the conversation.
@@ -450,7 +447,6 @@ class Turn:
                 fingerprint=reply.fingerprint,
                 recall_s=round(recall_s, 2) if recall_s is not None else None,
                 handoff_s=round(handoff_s, 2) if handoff_s is not None else None,
-                readers_on_node=readers,
                 waited_on=waited_on,
                 reasoning_effort=effort,
                 asked_effort=asked_effort,

@@ -162,12 +162,6 @@ def linked(pool, link):
     return link
 
 
-def reads_at(be, rate):
-    """Give a backend a lifetime prompt rate, as its /metrics would."""
-    be["counters"] = {"prompt_tokens_total": rate * 100.0,
-                      "prompt_seconds_total": 100.0}
-
-
 class Said:
     """An event log that keeps what it was told, for a case to read."""
 

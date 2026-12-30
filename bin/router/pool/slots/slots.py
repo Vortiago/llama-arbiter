@@ -35,8 +35,6 @@ class Slots:
                 # Named here because several readers index them directly.
                 record = pool.pins[conv] = {"parked": None, "bytes": 0,
                                             "parking": False}
-            # Before the record moves: what it holds says how much is new.
-            record["to_read"] = pool.readers.left_to_read(record, be, tokens)
             record.update(
                 backend=be["name"],
                 # A slot id only means something on its own backend.

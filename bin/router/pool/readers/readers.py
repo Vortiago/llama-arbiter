@@ -1,9 +1,6 @@
 """Which backend reads a prompt."""
 
-import math
-from ...backend.poll import read_rate
 from ...backends import generates, prefills
-from ...identity import copy_tokens, short_key
 
 
 class Readers:
@@ -47,7 +44,6 @@ class Readers:
         before each wait, while the queue still says it (see
         Waiting.note_reason)."""
         pool = self.pool
-        kept = set()               # free backends held back for generating
         while True:
             with pool.cv:
                 choices = self._choices(conv, path)
@@ -56,10 +52,9 @@ class Readers:
                     waiter["asks"] = {"path": path}
                 got = self._take_one([b for b in choices
                                       if not self._passes(b, ticket)],
-                                     conv, tokens, path, kept)
+                                     conv, tokens)
                 if got:
-                    lines = self._said_kept(conv, kept, got)
-                    break
+                    return got
                 # Nothing that could serve this is up, or draining to come
                 # back after a restart. Waiting cannot help.
                 if not any(b["up"] or b.get("draining") for b in choices):
@@ -68,11 +63,6 @@ class Readers:
                     return None
                 pool.waiting.note_reason(ticket)
                 pool.cv.wait(1.0)
-        # Printed with the lock let go: the condition is the one every turn's
-        # claim, acquire and release waits on.
-        for line in lines:
-            print(line, flush=True)
-        return got
 
     def _choices(self, conv, path):
         """The backends this turn may be read on. Held under the lock."""
@@ -92,51 +82,25 @@ class Readers:
             conv, tokens, path = w["conv"], w["tokens"], w["asks"]["path"]
             if (self.pool.ledger.usable(be, tokens)
                     and any(b is be for b in self._choices(conv, path))
-                    and not self._owed(be, conv, tokens, path)):
+                    and not self._owed(be, conv)):
                 return True
         return False
 
-    def _take_one(self, choices, conv, tokens, path, kept):
-        """Take a slot on the best of these backends that has one, or None.
+    def _take_one(self, choices, conv, tokens):
+        """Take a slot on the first of these backends that has one, or None.
         The backend with the conversation's slot comes first: its cache is
-        there, so it needs no recall. Those owed to a turn that generates
-        there go into `kept`. Held under the lock."""
-        slots = self.pool.slots
+        there, so it needs no recall. Then the one with the fewest turns, in
+        table order. One owed to another turn is passed over. Held under the
+        lock."""
         record = self.pool.pins.get(conv) if conv else None
-        free = [b for b in choices if self.pool.ledger.usable(b, tokens)]
-        owed = {b["name"] for b in free if self._owed(b, conv, tokens, path)}
-        kept |= owed
+        free = [b for b in choices if self.pool.ledger.usable(b, tokens)
+                and not self._owed(b, conv)]
         for be in sorted(free, key=lambda b: (not self.holds_here(record, b),
-                                              self._rank(b))):
-            got = None if be["name"] in owed else slots.take(be, conv, tokens)
+                                              self.pool.ledger.busy(b))):
+            got = self.pool.slots.take(be, conv, tokens)
             if got:
                 return got
         return None
-
-    def _rank(self, be):
-        """Order backends for a prompt that must be read somewhere. A socket
-        already reading comes last: two reads on one socket roughly halve
-        each other. A generating slot competes for nothing a read needs."""
-        def reads(backend):
-            return sum(1 for slot in (backend.get("slots_detail") or [])
-                       if slot.get("phase") == "reading")
-
-        node = be.get("node")
-        on_node = sum(reads(other) for other in self.pool.backends
-                      if other.get("node") == node)
-        # Within a node a quiet instance beats a second slot on a busy one:
-        # llama.cpp lets the first reading slot take the whole batch. Then
-        # the faster reader, as measured. One not measured yet goes first,
-        # or it never is. Between equals the better generator, so the turn
-        # needs no move.
-        rate = self._read_rate(be)
-        return (on_node, reads(be), -(math.inf if rate is None else rate),
-                be["pref"], self.pool.ledger.busy(be))
-
-    @staticmethod
-    def _read_rate(be):
-        """Prompt tokens a second over the backend's life, or None."""
-        return read_rate(be.get("counters") or {})
 
     @staticmethod
     def _reads_for(be, conv, path=None):
@@ -144,43 +108,17 @@ class Readers:
         pin, so no slot to carry: it is read only where it may generate."""
         return prefills(be, path) and (bool(conv) or generates(be, path))
 
-    def _owed(self, be, conv, tokens, path=None):
-        """True when reading this turn here would keep another turn from
-        generating here. Held under the lock.
-
-        A read cannot be stopped once it starts, and while it runs the
-        backend generates for nobody. So a backend that turns move to takes
-        a read only when the read should end before the first of them needs
-        it: no turn waits to generate here, no turn whose cache is in a slot
-        here waits to come back, and the read ends before every read in
-        flight whose turn moves here, at the rates each reader has shown. A
-        read onto the conversation's own cache in a slot here is held only
-        for a turn in the generate queue, which a read must never pass: read
-        anywhere else, it costs a copy out and a carry back."""
-        pool = self.pool
-        if not generates(be, path):
-            return False
-        if pool.generate_queue.waits_for(be):
-            return True
-        record = pool.pins.get(conv) if conv else None
-        if self.holds_here(record, be):
-            return False
-        if self._awaited(be, conv):
-            return True
-        # Only what is measured holds a read back. A guess either way could
-        # hold it for as long as the other read runs, and one read measures.
-        rate = self._read_rate(be)
-        if not rate:
-            return False
-        soonest = self._next_to_move(be, conv, path)
-        return (soonest is not None
-                and self.left_to_read(record, be, tokens) / rate > soonest)
+    def _owed(self, be, conv):
+        """True when another turn whose cache is in a slot on `be` waits to
+        come back, and this turn's cache is not there. Taken, the slot would
+        cost that turn a park and a recall. Held under the lock."""
+        record = self.pool.pins.get(conv) if conv else None
+        return not self.holds_here(record, be) and self._awaited(be, conv)
 
     def _awaited(self, be, conv):
         """True when another turn whose cache is in a slot here waits to come
         back. One that cannot fit on `be` is read elsewhere, so it holds
-        nothing here. Left in, it kept the generator idle for a turn that
-        would never run on it. Held under the lock."""
+        nothing here. Held under the lock."""
         pool = self.pool
         for w in pool.waiting.waiters.values():
             other = pool.pins.get(w["conv"]) if w["conv"] != conv else None
@@ -190,76 +128,8 @@ class Readers:
                 return True
         return False
 
-    def _next_to_move(self, be, conv, path):
-        """Seconds until the first read in flight elsewhere ends whose turn
-        moves here, at the rate its reader has shown, or None. Held under the
-        lock."""
-        pool = self.pool
-        ends = []
-        for reader, name, slot in pool.ledger.turns_in_flight():
-            other = pool.pins.get(name)
-            if (name == conv or other is None or other.get("stays")
-                    or reader is be
-                    or not self._read_rate(reader)
-                    or all(peer is not be for peer in
-                           pool.generate_queue.generators(0, reader, path))):
-                continue
-            left = self._read_left(reader, slot, other)
-            if left is not None:          # else it generates where it was read
-                ends.append(left / self._read_rate(reader))
-        return min(ends, default=None)
-
     @staticmethod
     def holds_here(record, be):
         """True when this conversation's cache is in a slot on `be`."""
         return (bool(record) and record.get("backend") == be["name"]
                 and record.get("slot") is not None)
-
-    def left_to_read(self, record, be, tokens):
-        """About how many tokens a turn of this size reads on `be`: what came
-        after its cache, when its cache is here or on disk, else all of it."""
-        if record and self.holds_here(record, be):
-            return max(0, tokens - (record.get("tokens") or 0))
-        if record and record.get("parked"):
-            return max(0, tokens - copy_tokens(record))
-        return tokens
-
-    @staticmethod
-    def _read_left(reader, slot_id, record):
-        """What a turn in flight on `reader` still has to read, or None when
-        it is generating there. The slot's own count once a poll shows it
-        reading, the turn's estimate before that."""
-        slot = next((s for s in reader.get("slots_detail") or []
-                     if s.get("id") == slot_id), None)
-        phase = slot.get("phase") if slot else None
-        if phase == "generating":
-            return None
-        if phase == "reading":
-            return slot.get("prompt") or 0
-        return record.get("to_read", record.get("tokens") or 0)
-
-    def _said_kept(self, conv, kept, got):
-        """Note which free backends this turn was kept off, once it has a
-        reader. Returns the lines to print once the lock is let go, so a
-        print cannot stall a turn on the condition every turn waits on."""
-        reader = got.backend["name"]
-        kept.discard(reader)
-        said = []
-        for name in sorted(kept):
-            self.pool.events.write("keep",
-                                   conv=short_key(conv) if conv else None,
-                                   backend=name, reader=reader)
-            said.append(
-                f"[router] {short_key(conv) if conv else 'a turn'} reads on "
-                f"{reader}: {name} is kept free to generate")
-        return said
-
-    def on_node(self, node):
-        """Slots reading a prompt on this node now, for the request record:
-        a read is what makes a generator crawl, and it is already too late
-        once the reply is out."""
-        pool = self.pool
-        with pool.cv:
-            return sum(1 for be in pool.backends if be.get("node") == node
-                       for slot in (be.get("slots_detail") or [])
-                       if slot.get("phase") == "reading")

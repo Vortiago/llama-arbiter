@@ -1119,7 +1119,6 @@ class ARequestEventCarriesTheNumbers(unittest.TestCase):
         # It never waited: the one slot was free when acquire asked, so no
         # reason is recorded.
         self.assertIsNone(row.get("waited_on"))
-        self.assertEqual(row["readers_on_node"], 0)
         self.assertEqual(row["recall_s"], 0.0)
 
     def test_an_anthropic_read_is_counted_from_its_usage(self):
@@ -1460,45 +1459,6 @@ class ACpuGeneratesOnlyTypedTurns(unittest.TestCase):
         self.assertEqual(pool.generate_queue.waits["gpu"], 0,
                          "the wait outlived the handoff")
         self.assertEqual(pool.ledger.busy(cpu), 0, "the cpu was left holding a slot")
-
-    def test_a_first_loop_wait_is_counted_and_keeps_its_generator_free(self):
-        """With no generator up at all, the cpu parks the read it took and
-        gives the slot back, then waits for one to appear. That wait is
-        counted against the generator it is headed for, so a read is kept off
-        it: the wait shields its future generator, and the dashboard says
-        so."""
-        pool, gpu, cpu = self.duo()
-        pool.pins["c1"] = parked_copy()
-        pool.pins["c1"].update(backend="cpu", slot=0)
-        pool.ledger.claim_read(cpu, 0)
-        gpu["up"] = False                    # no generator up at all
-        done = []
-
-        def wait():
-            try:
-                lease = ReaderLease(pool, cpu, "c1")
-                pool.generate_queue.hand_off("c1", lease, 10, path="/v1/chat/completions",
-                              alive=lambda: not done)
-            except router.Gone:
-                pass
-
-        hand = threading.Thread(target=wait, daemon=True)
-        hand.start()
-        for _ in range(200):
-            if pool.status()["waiting_to_generate"] == 1:
-                break
-            time.sleep(0.01)
-        self.assertEqual(pool.status()["waiting_to_generate"], 1,
-                         "the wait was never counted")
-        with pool.cv:
-            owed = pool.readers._owed(gpu, "new", 10, "/v1/chat/completions")
-        self.assertTrue(owed, "a read would land on the generator it waits for")
-        done.append(True)
-        with pool.cv:
-            pool.cv.notify_all()
-        hand.join(10)
-        self.assertEqual(pool.generate_queue.waits["gpu"], 0,
-                         "the count outlived the wait")
 
     def test_a_typed_turn_answers_where_it_was_read(self):
         pool, gpu, cpu = self.duo(draining=True)
