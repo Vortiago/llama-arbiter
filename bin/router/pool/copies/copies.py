@@ -121,8 +121,7 @@ class Copies:
             spent.append(saved.last)       # the map names the new copy now
         if saved.unnamed:
             spent.append(saved.name)
-        for gone in spent:
-            remove(gone)
+        self.kept.delete(spent, remove)
         if saved.kept and settle:
             pool.store.settle(saved.name)
         pool.events.write("park", conv=short_key(conv), backend=be["name"],
@@ -134,15 +133,16 @@ class Copies:
                   f"slot {slot}", flush=True)
         return saved.kept
 
-    @staticmethod
-    def _new_name(conv, record):
+    def _new_name(self, conv, record):
         """The one of a conversation's two file names that its copy does not
-        have. ext4 writes a file down before close returns when the file was
-        truncated and written again, so a save over the last copy waited for
-        the disk. file_safe makes no "~", so no key can be the second name."""
-        name = conv + ".park"
-        taken = record and record.get("parked") == name
-        return conv + "~2.park" if taken else name
+        have, and that is not waiting to be deleted. ext4 writes a file down
+        before close returns when the file was truncated and written again,
+        so a save over the last copy waited for the disk. file_safe makes no
+        "~", so no key can be the second name. Held under the lock."""
+        names = (conv + ".park", conv + "~2.park")
+        parked = record.get("parked") if record else None
+        return next((name for name in names if name != parked
+                     and name not in self.kept.spending), parked or names[0])
 
     def _write(self, conv, be, slot, timeout):
         """Have the backend write the slot to disk, and look at what it

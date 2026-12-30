@@ -102,8 +102,7 @@ class Pool:
             # left rather than what this one is keeping: the line read
             # "131 conversation(s)" on a start that kept 19.
             keeping = sum(1 for p in self.pins.values() if p.get("parked"))
-        for name in spent:
-            remove(name)
+        self.copies.kept.delete(spent, remove)
         self.openings.shelf.save()      # trimmed, so write it
         if spent:
             # Or the map still vouches for files this start has deleted,

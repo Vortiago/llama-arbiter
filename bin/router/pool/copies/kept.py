@@ -12,12 +12,17 @@ class Kept:
     startup Pool.adopt calls read_last_run and adopt. The dashboard reads
     report.
 
-    The pool's lock guards the pins: see Pool. `_map` puts the writes of the
-    map in the order of the rows they hold."""
+    The pool's lock guards the pins and `spending`: see Pool. `_map` puts
+    the writes of the map in the order of the rows they hold.
+
+    `spending` holds the file names that no pin names now but that are not
+    deleted yet. A save does not write to one of them: delete would take
+    the new copy."""
 
     def __init__(self, pool):
         self.pool = pool
         self._map = threading.Lock()     # taken before the pool's lock
+        self.spending = set()
 
     def _sweep_order(self, keep=None):
         """The pinned copies in the order park_budget spends them: used most
@@ -81,7 +86,19 @@ class Kept:
                 record = self.pool.pins[name]
                 spent.append(record["parked"])
                 record["parked"] = None
+        self.spending.update(spent)
         return spent
+
+    def delete(self, names, remove=None):
+        """Delete files from `spending`, and free their names. Not under
+        the lock."""
+        remove = remove or self.pool.store.drop
+        for name in names:
+            try:
+                remove(name)
+            finally:
+                with self.pool.cv:
+                    self.spending.discard(name)
 
     def drop_aged(self):
         """Delete the copies past park_max_age, for a model that saves none.
@@ -91,8 +108,7 @@ class Kept:
             spent = self.trim(budget=False)
         if spent:
             self.save_pins()
-        for name in spent:
-            self.pool.store.drop(name)
+        self.delete(spent)
 
     def report(self):
         """A row for each copy, for the dashboard. Held under the lock."""
@@ -121,7 +137,8 @@ class Kept:
     def adopt(self, rows):
         """Pin the copies the last run left, then drop what trim drops.
         `rows` is each file and its row from read_last_run.
-        Returns the file names to delete. Held under the lock."""
+        Returns the file names to delete, through delete. Held under the
+        lock."""
         pool = self.pool
         for name, row in rows.items():
             pool.pins[row["conv"]] = {
