@@ -58,6 +58,14 @@ def copy_is_current(record):
     return bool(record.get("parked")) and record.get("parked_turn") == record.get("turns")
 
 
+def copy_tokens(record):
+    """The tokens the copy on disk holds. The conversation can hold more: a
+    sweep keeps a copy a few tokens behind. A record from before this was
+    kept says only what the conversation holds."""
+    held = record.get("parked_tokens")
+    return (record.get("tokens") or 0) if held is None else held
+
+
 def last_used(record):
     """When this conversation last ran. park_budget keeps the copies used
     most recently, so what goes is what nobody has come back to.

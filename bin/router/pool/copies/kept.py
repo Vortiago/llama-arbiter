@@ -2,7 +2,7 @@
 not run out for, and the list the next run reads."""
 
 import threading
-from ...identity import aged_out, last_used, short_key
+from ...identity import aged_out, copy_tokens, last_used, short_key
 
 
 class Kept:
@@ -125,6 +125,7 @@ class Kept:
                 # Not a live name, so recall restores the copy first.
                 "backend": "(before the restart)",
                 "slot": None, "tokens": row.get("tokens", 0),
+                "parked_tokens": row.get("tokens", 0),
                 # When it last ran, not now: the sweep drops what has
                 # gone longest without a turn, and `now` for every copy
                 # hides exactly that. None when the row does not say: the
@@ -151,7 +152,8 @@ class Kept:
         pool = self.pool
         with pool.cv:
             kept = [{"conv": conv, "file": record["parked"],
-                     "tokens": record.get("tokens", 0),
+                     # The slot is gone at the next start.
+                     "tokens": copy_tokens(record),
                      "bytes": record.get("bytes", 0),
                      "turns": record.get("turns", 1),
                      # What the budget sweep orders by, so it has to outlive
