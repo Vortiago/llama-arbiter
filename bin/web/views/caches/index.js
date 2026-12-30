@@ -9,6 +9,7 @@ import { count, gib, share } from "../../lib/units.js";
 import { getStats } from "../../lib/stats.js";
 import { shelvesOf } from "../../lib/shelves.js";
 import { wirePicks } from "../../lib/picks.js";
+import { STARTS } from "../../lib/kinds.js";
 import { disksOf, startsOf } from "./caches-model.js";
 
 /** @typedef {import("../../lib/shelves.js").Shelf} Shelf */
@@ -75,7 +76,7 @@ function drawStarts(root, starts) {
   pick(root, "noStarts").hidden = Boolean(turns);
   renderRegion(pick(root, "starts"), () => together(starts.map(([how, times]) => {
     const row = buildMeter(how, `${count(times)}, ${share(times, turns)}`, (100 * times) / starts[0][1]);
-    if (how === "cold") row.style.setProperty("--fill", "var(--prompt)");
+    if (STARTS[how]?.readsAll) row.style.setProperty("--fill", "var(--prompt)");
     return row;
   })));
 }

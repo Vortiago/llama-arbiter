@@ -3,15 +3,19 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { stepsOf, wordOf } from "./steps.js";
 
-const shown = (over = {}) => /** @type {any} */ ({ phase: "read", waited: 2, started: "recalled", cached: 1000, read: 40, toRead: 100, written: 0, limit: 50, rate: 126, saved: null, ...over });
+const shown = (over = {}) => /** @type {any} */ ({ phase: "read", waited: 2, started: "recall", cached: 1000, read: 40, toRead: 100, written: 0, limit: 50, rate: 126, saved: null, ...over });
 const move = (/** @type {string} */ did, k = 0.5) => /** @type {any} */ ({ did, k });
 const states = (/** @type {any} */ s) => stepsOf(s).map((x) => x.state).join(" ");
 
 test("one step is on, those before it are done", () => {
   assert.equal(states({ shown: shown(), move: null, swap: null, waiting: [] }), "done done now next next");
   assert.equal(states({ shown: shown({ phase: "write", read: 100 }), move: null, swap: null, waiting: [] }), "done done done now next");
-  assert.equal(states({ shown: shown(), move: move("recalled"), swap: null, waiting: [] }), "done now next next next");
-  assert.equal(states({ shown: shown({ phase: "done" }), move: move("parked"), swap: null, waiting: [] }), "done done done done now");
+  assert.equal(states({ shown: shown(), move: move("recall"), swap: null, waiting: [] }), "done now next next next");
+  assert.equal(states({ shown: shown({ phase: "done" }), move: move("park"), swap: null, waiting: [] }), "done done done done now");
+});
+
+test("the steps are named in the glossary words", () => {
+  assert.deepEqual(stepsOf({ shown: shown(), move: null, swap: null, waiting: [] }).map((s) => s.name), ["Wait", "Cache", "Read", "Write", "Park"]);
 });
 
 test("a finished turn has no copy until the router saved one", () => {
@@ -21,7 +25,7 @@ test("a finished turn has no copy until the router saved one", () => {
 
 test("each step has its number, and a step to come has a dash", () => {
   const [wait, cache, read, write, save] = stepsOf({ shown: shown(), move: null, swap: null, waiting: [] });
-  assert.deepEqual([wait.value, cache.value, cache.note, read.value, read.note, read.share], ["2 s", "1,000", "recalled", "40", "126 tok/s", 0.4]);
+  assert.deepEqual([wait.value, cache.value, cache.note, read.value, read.note, read.share], ["2 s", "1,000", "recall", "40", "126 tok/s", 0.4]);
   assert.deepEqual([write.value, write.note, save.value], ["–", "", "–"]);
 });
 
@@ -45,6 +49,7 @@ test("a gate says what its own turn does, not what another one does", () => {
 });
 
 test("the word is the move while one plays", () => {
-  assert.equal(wordOf("Reading", shown(), move("recalled")), "Recalling");
-  assert.equal(wordOf("Reading", shown({ phase: "done" }), move("parked")), "Saving");
+  assert.equal(wordOf("Reading", shown(), move("recall")), "Recalling");
+  assert.equal(wordOf("Reading", shown(), move("recall opening")), "Recalling");
+  assert.equal(wordOf("Reading", shown({ phase: "done" }), move("park")), "Parking");
 });

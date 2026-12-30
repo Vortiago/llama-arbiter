@@ -1,7 +1,7 @@
 // @ts-check
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ctxOf, modelsOf, startName, stateOf as stateWith, turnsOf, waitingOf as waitingWith } from "./status.js";
+import { ctxOf, modelsOf, stateOf as stateWith, turnsOf, waitingOf as waitingWith } from "./status.js";
 import { cardOf } from "./card.js";
 import { feed } from "../testing/feed.mjs";
 
@@ -100,10 +100,6 @@ test("one model the table does not name, and no card", () => {
     backends: [backend({ model: null }), backend({ name: "cpu", model: null, up: false })] });
   assert.deepEqual(modelsOf(n).map((m) => [m.name, m.backends.length, "on" in m]), [["model", 2, false]]);
   assert.equal(stateOf(n).mode, "idle");
-});
-
-test("a turn that began from an opening says so, whatever the router calls it", () => {
-  assert.deepEqual(["saved prompt", "recalled", "cold"].map(startName), ["opening", "recalled", "cold"]);
 });
 
 test("a model off the card keeps the context its backends last ran with", () => {

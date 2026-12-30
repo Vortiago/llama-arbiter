@@ -4,7 +4,8 @@
  * not a backend: so one instance that reads and writes is one gate, and a
  * router with separate readers needs no other rule. No DOM.
  */
-import { startName, turnsOf } from "../../lib/status.js";
+import { moveOf, startOf } from "../../lib/kinds.js";
+import { turnsOf } from "../../lib/status.js";
 
 /** @typedef {import("../../lib/status.js").Said} Said */
 /** @typedef {import("../../lib/status.js").Now} Now */
@@ -14,9 +15,6 @@ import { startName, turnsOf } from "../../lib/status.js";
  * @typedef {{ key: string, conv: string, phase: "read" | "write" | "done", since: number,
  *             waited: number | null, started: string, cached: number, read: number, toRead: number,
  *             written: number, limit: number | null, rate: number | null, saved: number | null }} Shown */
-
-/** @type {Record<string, string>} what a loaded file makes of the start, in the router's words */
-const STARTS = { recalled: "recalled", "loaded opening": "opening" };
 
 /** @param {string} key @returns {Place} */
 function placeOf(key) {
@@ -56,9 +54,9 @@ export function liveOf(said, place) {
   const turn = turnsOf(said.now).find((t) => t.key === `${place.backend}:${place.slot}`);
   if (!turn) return null;
   const began = beganOf(said, turn.conv);
-  const loaded = filesOf(said, place).find((f) => f.did in STARTS && f.at >= began.since);
+  const loaded = filesOf(said, place).find((f) => moveOf(f.did)?.toCard && f.at >= began.since);
   return { ...began, conv: turn.conv, phase: turn.writing ? "write" : "read",
-    started: loaded ? STARTS[loaded.did] : turn.cached ? "warm slot" : "cold",
+    started: startOf(loaded, turn.cached),
     cached: turn.cached, read: turn.read, toRead: turn.read + turn.left,
     written: turn.written, limit: turn.limit, rate: turn.rate, saved: null };
 }
@@ -67,12 +65,12 @@ export function liveOf(said, place) {
  * its conversation: the router makes it when another turn needs the slot.
  * @param {Said} said @param {Place} place @returns {Shown[]} */
 export function finishedOf(said, place) {
-  const copies = filesOf(said, place).filter((f) => f.did === "parked");
+  const copies = filesOf(said, place).filter((f) => moveOf(f.did)?.toCard === false);
   return (said.turns.recent_requests ?? [])
     .filter((r) => (r.serving ?? r.backend) === place.backend && (r.slot ?? 0) === place.slot)
     .map((r) => {
       const { key, since } = beganOf(said, r.conv, r.at);
-      return { key, since, conv: r.conv, phase: "done", waited: r.waited, started: startName(r.started),
+      return { key, since, conv: r.conv, phase: "done", waited: r.waited, started: r.started,
         cached: r.reused ?? 0, read: r.read ?? 0, toRead: r.read ?? 0,
         written: r.gen_n ?? 0, limit: null, rate: r.tg ?? null,
         saved: copies.find((f) => f.at >= r.at && r.conv.startsWith(f.name))?.bytes ?? null };

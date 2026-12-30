@@ -11,7 +11,6 @@ test("a disk is listed once, with the paths of the first model on it", () => {
 test("how the turns of all models started, the most common first", () => {
   const model = (/** @type {Record<string, number> | undefined} */ starts) => ({ totals: { starts } });
   const stats = (/** @type {any[]} */ ...models) => /** @type {any} */ ({ models });
-  assert.deepEqual(startsOf(stats(model({ cold: 1, recalled: 3 }), model({ cold: 1, recalled: 3 }))), [["recalled", 6], ["cold", 2]]);
-  assert.deepEqual(startsOf(stats(model({ "saved prompt": 2 }))), [["opening", 2]]);
+  assert.deepEqual(startsOf(stats(model({ cold: 1, recall: 3 }), model({ cold: 1, recall: 3 }))), [["recall", 6], ["cold", 2]]);
   assert.deepEqual(startsOf(stats(model(undefined))), []);
 });

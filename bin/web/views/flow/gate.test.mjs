@@ -6,7 +6,7 @@ import { slotGate } from "./gate.js";
 const card = (over = {}) => /** @type {import("../../components/gate/gate.js").GateView} */ ({ mode: "idle", model: "a",
   figure: "0", unit: "tok/s", arc: 0, turn: 0, rain: 0, swap: null, ...over });
 const shown = (over = {}) => /** @type {any} */ ({ phase: "read", read: 40, toRead: 100, written: 0, limit: 50, ...over });
-const move = (k = 0.5) => /** @type {any} */ ({ did: "recalled", name: "c1", k });
+const move = (k = 0.5) => /** @type {any} */ ({ did: "recall", name: "c1", k });
 const scene = (over = {}) => ({ shown: null, move: null, ...over });
 const modeOf = (/** @type {any} */ c, /** @type {any} */ s) => slotGate(card(c), scene(s), "b", 0).mode;
 

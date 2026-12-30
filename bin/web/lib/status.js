@@ -136,7 +136,3 @@ export function waitingOf({ waiting_detail = [] }, card) {
     count: m.waiting, waited: m.waited, tokens: null, why: m.why ?? "" }));
   return [...turns, ...models];
 }
-
-/** How a turn started. The router and its event log call an opening a saved prompt.
- * @param {string} started */
-export const startName = (started) => (started === "saved prompt" ? "opening" : started);
