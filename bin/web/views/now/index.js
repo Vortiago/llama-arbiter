@@ -4,7 +4,7 @@ import { loadParts } from "../../lib/load.js";
 import { mount, pick, tpl } from "../../lib/templates.js";
 import { listen, routerNow } from "../../lib/feed.js";
 import { createGate, loadGate } from "../../components/gate/gate.js";
-import { gateView } from "../../components/gate/view.js";
+import { cardGate, readCard } from "../../lib/card-gate.js";
 import { createWaitingList } from "../../components/waiting-list/waiting-list.js";
 import { wireFinished } from "./finished.js";
 import { wireMachine } from "./machine.js";
@@ -29,11 +29,11 @@ export default {
     wireModels(pick(page, "models"), signal);
 
     listen(["link", "now", "clock"], ({ now, link }) => {
-      const view = gateView(now, link, routerNow());
-      word.textContent = view.state.word;
-      reason.textContent = view.state.reason;
-      reason.hidden = !view.state.reason;
-      gate.update(view);
+      const read = readCard(now, link, routerNow()), { state } = read;
+      word.textContent = state.word;
+      reason.textContent = state.reason;
+      reason.hidden = !state.reason;
+      gate.update(cardGate(read));
     }, signal);
     mount(container, page);
   },

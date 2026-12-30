@@ -6,20 +6,20 @@ import { shelvesOf } from "../../lib/shelves.js";
 import { waitingOf } from "../../lib/status.js";
 import { count, progress } from "../../lib/units.js";
 import { createGate } from "../../components/gate/gate.js";
-import { gateView } from "../../components/gate/view.js";
 import { createDirector } from "./director.js";
 import { createJourney, goalOf, marksOf } from "./journey.js";
 import { createPainter } from "./paint.js";
 import { createShelf } from "./shelf.js";
 import { stepsOf, wordOf } from "./steps.js";
 import { routerNow } from "../../lib/feed.js";
+import { cardGate, readCard } from "../../lib/card-gate.js";
+import { slotGate } from "./gate.js";
 
 /** @typedef {import("../../lib/status.js").Said} Said */
 /** @typedef {import("./steps.js").Step} Step */
 /** @typedef {import("./director.js").Scene} Scene */
 
 const FRAME_MS = 30, WORDS_MS = 100;
-const GLYPHS_A_STEP = 27.7;        // degrees: the ring turns three glyphs for each step
 
 /** @param {Element} el @param {string} text */
 function say(el, text) { if (el.textContent !== text) el.textContent = text; }
@@ -42,14 +42,6 @@ function buildStep(step) {
   return li;
 }
 
-/** How far the step is that the turn is in. @param {Scene} scene @param {number} otherwise */
-function shareOf({ shown, move }, otherwise) {
-  if (move) return move.k;
-  if (shown?.phase === "read") return shown.toRead ? shown.read / shown.toRead : 1;
-  if (shown?.phase === "write") return shown.limit ? shown.written / shown.limit : 0;
-  return otherwise;
-}
-
 /** @param {{ backend: string, slot: number, model: string }} place @param {AbortSignal} signal */
 export function createStage(place, signal) {
   const el = /** @type {HTMLElement} */ (tpl("tpl-flow-stage").firstElementChild);
@@ -64,27 +56,24 @@ export function createStage(place, signal) {
   /** @type {Said | null} */ let said = null;
   let heard = 0, frame = 0, last = 0, told = 0;
 
-  /** @returns {Scene & { view: import("../../components/gate/view.js").View }} */
+  /** @returns {Scene & { read: import("../../lib/card-gate.js").CardRead }} */
   function look() {
-    const now = /** @type {Said} */ (said), at = routerNow(), view = gateView(now.now, now.link, at), scene = direct(now, at);
-    return view.swap || !now.link ? { shown: null, move: null, joined: false, view } : { ...scene, view };
+    const now = /** @type {Said} */ (said), at = routerNow(), read = readCard(now.now, now.link, at), scene = direct(now, at);
+    return read.card.swap || !now.link ? { shown: null, move: null, joined: false, read } : { ...scene, read };
   }
 
   /** @param {ReturnType<typeof look>} scene @param {number} each */
   function tell(scene, each) {
-    const { shown, move, view } = scene, { swap, state } = view;
-    const rows = stepsOf({ shown, move, swap, waiting: waitingOf(/** @type {Said} */ (said).now, view.card) });
-    const doing = shown && shown.phase !== "done" ? shown.phase : null;
-    const mode = move ? "move" : doing ?? (state.mode === "read" || state.mode === "write" ? "idle" : state.mode);
-    el.dataset.mode = mode;
-    say(word, wordOf(state.word, shown, move));
+    const { shown, move, read } = scene, card = cardGate(read), { swap } = card;
+    const rows = stepsOf({ shown, move, swap, waiting: waitingOf(/** @type {Said} */ (said).now, read.card) });
+    const view = slotGate(card, scene, place.model, rows.findIndex((s) => s.state === "now"));
+    el.dataset.mode = view.mode;
+    say(word, wordOf(read.state.word, shown, move));
     reconcileList(steps, rows, (s) => s.name, buildStep, fillStep);
-    const at = rows.findIndex((s) => s.state === "now");
-    gate.update({ state: { ...state, mode, model: place.model }, swap, turn: Math.max(0, at) * GLYPHS_A_STEP,
-      arcShare: shareOf(scene, view.arcShare) });
+    gate.update(view);
     say(model, place.model);
     say(conv, swap ? progress(swap.sofar, swap.usual) : shown?.conv ?? "");
-    say(scale, each && doing === "read" ? `1 mark = ${count(each)} ${each === 1 ? "token" : "tokens"}` : "");
+    say(scale, each && view.mode === "read" ? `1 mark = ${count(each)} ${each === 1 ? "token" : "tokens"}` : "");
     shelf.light(shown?.conv ?? "", move);
   }
 
