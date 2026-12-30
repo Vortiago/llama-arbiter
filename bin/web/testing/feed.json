@@ -1,0 +1,134 @@
+{
+  "now": {
+    "slots_hold": [],
+    "flow": {
+      "live": [],
+      "log": [
+        {"conv": "x/1", "stage": "queued", "kind": null, "backend": null, "slot": null, "at": 40.0},
+        {"conv": "x/1", "stage": "prefill", "kind": null, "backend": "gpu_a", "slot": 0, "at": 41.0},
+        {"conv": "x/1", "stage": "done", "kind": null, "backend": "gpu_a", "slot": 0, "at": 50.0}
+      ]
+    },
+    "rates_since": null,
+    "waiting": 0,
+    "waiting_to_generate": 0,
+    "waiting_detail": [],
+    "pinned_conversations": 1,
+    "saved_prompts": 1,
+    "card": {
+      "models": ["a", "b"],
+      "loaded": "a",
+      "swap_to": null,
+      "held": null,
+      "swap_since": null,
+      "hold_since": null,
+      "hold_until": null,
+      "hold_seconds": 1800.0,
+      "running": 0,
+      "card_time": 900.0,
+      "idle": 60.0,
+      "next": null,
+      "usual_swap": {"b": 68.0},
+      "closes_in": null,
+      "waiting": {"a": 0, "b": 0},
+      "oldest_wait": {"a": 0, "b": 0}
+    },
+    "backends": [
+      {
+        "name": "gpu_a", "url": "http://127.0.0.1:1", "model": "a", "slots": 1, "n_ctx": 1000,
+        "up": true, "served": 1,
+        "stats": {"pp_rate": 300.0, "tg_rate": 27.0, "accept": 54.1},
+        "slots_detail": [
+          {"id": 0, "busy": false, "phase": "idle", "prompt": 0, "done": 0, "cached": 0, "decoded": 0,
+           "limit": null, "whole": null, "pp_rate": null, "tg_rate": null}
+        ],
+        "cache": {"prompts": 1, "used_mib": 10.0, "limit_mib": 100.0},
+        "draining": false, "down_reason": null, "prefill": true, "generate": true, "node": 0,
+        "engine": "llama.cpp", "park_min_tokens": 1024, "park_min_new_tokens": 0, "busy": 0, "active": 0
+      },
+      {
+        "name": "gpu_b", "url": "http://127.0.0.1:2", "model": "b", "slots": 1, "n_ctx": 0,
+        "up": false, "served": 0, "stats": {}, "slots_detail": [], "cache": {},
+        "draining": false, "down_reason": null, "prefill": true, "generate": true, "node": 0,
+        "engine": "llama.cpp", "park_min_tokens": 1024, "park_min_new_tokens": 0, "busy": 0, "active": 0
+      }
+    ],
+    "models": [
+      {"name": "a", "default": true, "backends": ["gpu_a"], "up": true},
+      {"name": "b", "default": false, "backends": ["gpu_b"], "up": false}
+    ]
+  },
+  "turns": {
+    "recent_requests": [
+      {"conv": "x/1", "backend": "gpu_a", "path": "/v1/chat/completions", "took": 9.0, "waited": 2.0,
+       "started": "warm slot", "tokens": 130, "read": 100, "reused": 100, "at": 50.0, "ctx": 1000,
+       "pre_ms": 333.0, "gen_ms": 1090.0, "gen_n": 30, "tg": 27.5, "serving": "gpu_a", "slot": 0, "model": "a"}
+    ],
+    "recent_files": [
+      {"did": "parked", "name": "x", "at": 50.0, "backend": "gpu_a", "slot": 0, "bytes": 5, "model": "a"}
+    ],
+    "cache_choices": [
+      {"cuts": 1, "stored": 100, "shared": null, "copied": null, "held": 100, "conv": "x/1", "model": "a"}
+    ]
+  },
+  "machine": {
+    "nodes": [
+      {"id": 0, "cpus": 8, "cpu": 0.1, "total": 1000, "free": 500, "cache": 100, "resident_bytes": 50,
+       "backends": ["gpu_a"]}
+    ],
+    "gpu": {"util": 0.0, "vram_used": 10, "vram_total": 100},
+    "disks": [{"path": "/slots", "read": 0, "write": 0}],
+    "mounts": {
+      "a": [{"path": "/slots", "total": 100, "free": 40}],
+      "b": [{"path": "/slots/b", "total": 100, "free": 40}]
+    }
+  },
+  "history": {
+    "step": 10.0,
+    "keep": 60,
+    "since": 0.0,
+    "backends": {
+      "gpu_a": {"done": [{"read": 0.0, "gen": 1.0, "stalled": 0.0, "secs": 10.0}],
+                "cur": {"read": 0.0, "gen": 0.0, "stalled": 0.0, "secs": 0.0}}
+    },
+    "load": {"node0.cpu": {"done": [0.1], "cur": 0.1}}
+  },
+  "caches": {
+    "models": [
+      {
+        "name": "a",
+        "disk": {
+          "copies": {"count": 1, "bytes": 5, "budget": 100},
+          "openings": {"count": 1, "bytes": 3, "budget": 50},
+          "bases": {"count": 1},
+          "deeps": {"count": 0},
+          "files": [
+            {"name": "x.park", "kind": "copy", "conv": "x/1", "bytes": 5, "backend": "gpu_a", "slot": 0,
+             "parked_at": 50.0, "used": 50.0, "doomed": false},
+            {"name": "base-1", "file": "base-1.bin", "kind": "system prompt", "bytes": 3, "loads": 2}
+          ]
+        },
+        "openings": {
+          "bases": [{"name": "base-1", "file": "base-1.bin", "kind": "system prompt", "bytes": 3, "loads": 2}],
+          "deeps": []
+        }
+      },
+      {
+        "name": "b",
+        "disk": {
+          "copies": {"count": 0, "bytes": 0, "budget": 100},
+          "openings": {"count": 0, "bytes": 0, "budget": 50},
+          "bases": {"count": 0},
+          "deeps": {"count": 0},
+          "files": []
+        },
+        "openings": {"bases": [], "deeps": []}
+      }
+    ]
+  },
+  "settings": {
+    "gpu_a": {"build": "1 (abc)", "system_info": "n_threads = 8 (n_threads_batch = 8) / 8", "n_ctx": 1000,
+              "n_batch": 512, "n_ubatch": 512, "n_slots": 1},
+    "gpu_b": {"build": "1 (abc)", "n_ctx": 1000, "n_batch": 512, "n_ubatch": 512, "n_slots": 1}
+  }
+}
