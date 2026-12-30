@@ -72,7 +72,7 @@ class FakeClient:
 
     fails = None                       # what relay raises, if anything
 
-    def relay(self, link, be, fields, body=None, prefilled=None, begun=None):
+    def relay(self, link, be, fields, body=None, begun=None):
         self.relayed.append(be["name"])
         self.link = link
         self.did.append("relay")
@@ -80,7 +80,6 @@ class FakeClient:
             raise self.fails
         # the body the backend was asked with
         self.sent = json.dumps(fields).encode() if body is None else body
-        self.prefilled = prefilled     # what the read pass wrote
         if begun:
             begun()
         return self.reply
@@ -1019,13 +1018,6 @@ class ARequestEventCarriesTheNumbers(unittest.TestCase):
             "input_tokens": 12, "cache_read_input_tokens": 4,
             "output_tokens": 9})
         self.assertEqual((row["read_prompt_n"], row["read_cache_n"]), (12, 4))
-
-    def test_the_reply_is_told_of_no_read_before_it(self):
-        """The call reads the prompt itself, so its own usage says what it
-        wrote."""
-        client = FakeClient()
-        one_backend().turn(router.Ask("/v1/messages", prompt(10), "c1"), client)
-        self.assertIsNone(client.prefilled)
 
     def test_what_the_client_said_about_itself_is_kept(self):
         row = self.turn(client_facts={"client_timeout": 600, "client_retry": 1,

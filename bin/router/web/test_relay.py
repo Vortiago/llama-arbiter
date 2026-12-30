@@ -93,7 +93,7 @@ class AnOpenedStream(unittest.TestCase):
     def test_an_anthropic_stream_loses_its_message_start(self):
         sink, begun = Buffer(streaming=True), []
         reply = relay(sink, Canned(*ANTHROPIC_STREAM), dialect=router.ANTHROPIC,
-                      name="gpu", prefilled=40, begun=lambda: begun.append(1))
+                      name="gpu", begun=lambda: begun.append(1))
         self.assertNotIn(b"message_start", sink.body)
         self.assertNotIn(b"timings", sink.body)
         self.assertEqual((sink.heads, sink.ended, begun), ([], True, [1]))
@@ -101,8 +101,7 @@ class AnOpenedStream(unittest.TestCase):
         self.assertEqual(reply.facts["tool_calls"], 1)
         self.assertEqual(reply.facts["stop_reason"], "tool_use")
         self.assertEqual((reply.usage["cache_read_input_tokens"],
-                          reply.usage["cache_creation_input_tokens"],
-                          reply.usage["output_tokens"]), (60, 40, 9))
+                          reply.usage["output_tokens"]), (100, 9))
 
     def test_an_openai_stream_loses_the_usage_the_router_asked_for(self):
         content = chunk({"choices": [{"delta": {"content": "hi"}}],
@@ -160,16 +159,16 @@ class AnOpenedStream(unittest.TestCase):
 class AReplyWithItsOwnHead(unittest.TestCase):
     """No stream was opened, so the backend's status and headers go first."""
 
-    def test_a_whole_json_reply_is_rewritten_and_counted(self):
+    def test_a_whole_json_reply_is_read_and_counted(self):
         body = json.dumps({"usage": {"prompt_tokens": 110,
                                      "prompt_tokens_details": {"cached_tokens": 100}},
                            "system_fingerprint": "b1"}).encode()
         sink, begun = Buffer(), []
         reply = relay(sink, Canned(body, headers={"Content-Type": "application/json"}),
-                      dialect=router.OPENAI, name="gpu", prefilled=40,
+                      dialect=router.OPENAI, name="gpu",
                       begun=lambda: begun.append(1), whole=True)
         said = json.loads(sink.body)
-        self.assertEqual(said["usage"]["prompt_tokens_details"]["cached_tokens"], 60)
+        self.assertEqual(said["usage"]["prompt_tokens_details"]["cached_tokens"], 100)
         self.assertEqual((sink.heads, begun), ([(200, len(sink.body))], [1]))
         self.assertEqual((reply.usage, reply.fingerprint), (said["usage"], "b1"))
 
