@@ -5,7 +5,7 @@
  * once. The page plays them one after the other: the reply is saved, then the
  * next turn's file is loaded, then that turn goes on. No DOM.
  */
-import { moveOf } from "../../lib/kinds.js";
+import { moveOf, toCard } from "../../lib/kinds.js";
 import { filesOf, finishedOf, liveOf } from "./shown.js";
 
 /** @typedef {import("./shown.js").Shown} Shown */
@@ -16,8 +16,6 @@ import { filesOf, finishedOf, liveOf } from "./shown.js";
 export const MOVE_SECONDS = 3.5;
 /** A move from longer ago than this is not played: the tab was hidden, or no turn came. */
 const STALE_SECONDS = 20;
-/** @param {string} did */
-const toCard = (did) => Boolean(moveOf(did)?.toCard);
 
 /** @param {import("./shown.js").Place} place
  * @returns {(said: import("../../lib/status.js").Said, at: number) => Scene} */

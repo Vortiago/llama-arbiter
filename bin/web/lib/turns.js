@@ -4,7 +4,7 @@
  * its flow rows, its request row and its file moves, and this joins them by
  * that number. It is the only join of those parts. Pure.
  */
-import { moveOf, startOf } from "./kinds.js";
+import { startOf, toCard } from "./kinds.js";
 import { workOf } from "./status.js";
 
 /** @typedef {import("./status.js").Said} Said */
@@ -55,9 +55,9 @@ export function turnsOf({ now, turns = {} }) {
       kind: row?.kind ?? events.find((e) => e.kind)?.kind ?? null,
       stage: row ? STAGES[row.stage] ?? "waiting" : "done",
       since, waited: request?.waited ?? (since != null && queued != null ? since - queued : null),
-      started: request?.started ?? (slot && startOf(own.find((f) => moveOf(f.did)?.toCard), slot.cached)),
+      started: request?.started ?? (slot && startOf(own.find((f) => toCard(f.did)), slot.cached)),
       places, steps: events.map(({ stage, at }) => ({ stage, at })), work: slot, request, files: own,
-      saved: own.find((f) => moveOf(f.did)?.toCard === false)?.bytes ?? null };
+      saved: own.find((f) => f.did === "park")?.bytes ?? null };
   });
 }
 

@@ -57,7 +57,7 @@ export function createShelf(root) {
      * @param {string} turn its conversation @param {{ did: string, name: string } | null} move */
     light(turn, move) {
       conv = turn;
-      opening = move && moveOf(move.did)?.opening ? move.name : "";
+      opening = move && moveOf(move.did)?.start === "opening" ? move.name : "";
       heat(copies, move !== null && !opening, (f) => f.conv === conv, shelf?.copies ?? []);
       heat(openings, true, (f) => opening !== "" && f.name.startsWith(opening), shelf?.openings ?? []);
     },
