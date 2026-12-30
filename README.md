@@ -14,7 +14,8 @@ This router gives a cache to every conversation, not only to the ones that fit:
 
 - It copies each cache to disk before anything can displace it.
 - It restores that cache when the conversation comes back.
-- It sends each turn to the slot that already holds its cache.
+- It sends each turn to the slot that already holds its cache, when that
+  slot is free. Else any free backend recalls the copy.
 - It saves the system prompt that every new session starts from.
 
 On the machine these defaults came from, 4 slots serve 47 conversations. The
@@ -483,8 +484,12 @@ lists what those tests found.
 
 ## How it behaves
 
-- A conversation has one pin, one slot and one copy on disk. One turn runs at a
-  time, and the next turn waits, because two turns move the same three things.
+- A conversation has one record, one slot and one copy on disk. One turn runs
+  at a time, and the next turn waits, because two turns move the same three
+  things.
+- A turn waits for a free slot, never for one backend. The conversation's
+  slot comes first when it is free. Else the best free backend recalls the
+  parked copy: the backends of one model share one folder of copies.
 - A save goes to a new file. The last copy is deleted after the save succeeds.
   A save that fails leaves the last copy as it was.
 - The write of a saved copy to the disk waits until no copy is being loaded.

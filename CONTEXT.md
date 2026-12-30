@@ -94,9 +94,10 @@ because a slot reading a long prompt stops every other slot beside it.
 _Avoid_: worker, lane, seat
 
 **Conversation's slot**:
-The backend and slot that hold a conversation's cache, or none. The router
-sends the next turn to the conversation's slot. It holds no claim: the ledger
-does.
+The backend and slot that hold a conversation's cache, or none. The next
+turn takes the conversation's slot when it is free. Else it takes the best
+free backend and recalls the parked copy there. A turn never waits for one
+backend. The conversation's slot holds no claim: the ledger does.
 _Avoid_: pin, assignment, binding, lease, affinity, home
 
 **Claim**:
