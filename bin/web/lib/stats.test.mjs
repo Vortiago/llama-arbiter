@@ -3,9 +3,16 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { getStats } from "./stats.js";
 
-test("a model that the router has no name for is called model", async () => {
-  const models = [{ name: null }, { name: "a" }];
-  globalThis.fetch = /** @type {any} */ (async () => ({ ok: true, json: async () => ({ models }) }));
-  const stats = await getStats("week", new AbortController().signal);
-  assert.deepEqual(stats.models.map((m) => m.name), ["model", "a"]);
+const answer = (/** @type {boolean} */ ok, /** @type {any} */ body) => {
+  globalThis.fetch = /** @type {any} */ (async () => ({ ok, status: 404, json: async () => body }));
+};
+
+test("the router's stats come as the router sent them", async () => {
+  answer(true, { models: [{ name: "model" }] });
+  assert.deepEqual((await getStats("week", new AbortController().signal)).models, [{ name: "model" }]);
+});
+
+test("a refusal throws the router's message", async () => {
+  answer(false, { error: { message: "the event log is off" } });
+  await assert.rejects(getStats("week", new AbortController().signal), /the event log is off/);
 });

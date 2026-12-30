@@ -9,16 +9,12 @@ const opening = (/** @type {string} */ name, loads = 0, bytes = GIB) => ({ name,
 const disk = (/** @type {any[]} */ files) => ({ files, copies: { count: 2, bytes: 3 * GIB, budget: 144 * GIB }, openings: { count: 1, bytes: GIB, budget: 16 * GIB } });
 
 test("copies from the oldest use, openings from the largest", () => {
-  const [shelf] = shelvesOf({ models: [{ name: "a", disk: disk([opening("o1", 2), opening("o2", 0, 3 * GIB), copy("new", 20), copy("old", 10)]) }] }, "a");
+  const [shelf] = shelvesOf({ models: [{ name: "a", disk: disk([opening("o1", 2), opening("o2", 0, 3 * GIB), copy("new", 20), copy("old", 10)]) }] });
   assert.equal(shelf.name, "a");
   assert.deepEqual(shelf.copies.map((f) => f.conv), ["old", "new"]);
   assert.deepEqual(shelf.openings.map((f) => [f.name, f.loads]), [["o2", 0], ["o1", 2]]);
 });
 
-test("a router with one model has one shelf, named by the page", () => {
-  assert.deepEqual(shelvesOf({ disk: disk([]) }, "solo").map((s) => s.name), ["solo"]);
-});
-
 test("a model the router has no disk for has no shelf", () => {
-  assert.deepEqual(shelvesOf({ models: [{ name: "a" }] }, "a"), []);
+  assert.deepEqual(shelvesOf({ models: [{ name: "a" }] }), []);
 });

@@ -100,11 +100,12 @@ test("the reading has only what it derives from the card", () => {
 });
 
 test("a router with one model and no card: the model is on, and down while no backend answers", () => {
-  const solo = now({ models: undefined, card: undefined, backends: [backend({ model: "solo" })] });
+  const one = [{ name: "solo", default: true, backends: ["gpu_a"], up: true }];
+  const solo = now({ models: one, card: undefined, backends: [backend({ model: "solo" })] });
   const reading = cardOf(solo, 0);
   assert.deepEqual([reading.has, reading.model, reading.swap, reading.hold], [false, "solo", null, null]);
   assert.deepEqual(reading.models.map((m) => [m.name, m.place, m.word, m.why]), [["solo", "on", "On", null]]);
-  const down = cardOf(now({ models: undefined, card: undefined, backends: [backend({ model: "solo", up: false })] }), 0);
+  const down = cardOf(now({ models: one, card: undefined, backends: [backend({ model: "solo", up: false })] }), 0);
   assert.deepEqual(down.models.map((m) => [m.place, m.word, m.mode]), [["on", "Down", "down"]]);
 });
 

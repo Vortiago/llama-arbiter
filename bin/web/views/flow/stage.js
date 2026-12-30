@@ -129,7 +129,7 @@ export function createStage(place, signal) {
       said = next;
       heard = performance.now();
       const name = place.model;
-      shelf.update(shelvesOf(next.caches, name).find((s) => s.name === name));
+      shelf.update(shelvesOf(next.caches).find((s) => s.name === name));
       start();
     },
     /** What changes with the clock alone: a swap, and a move that plays. */

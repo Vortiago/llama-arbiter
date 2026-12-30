@@ -24,7 +24,9 @@
  *              backend: string | null }} Waiter */
 /** @typedef {{ conv: string, stage: string, backend: string | null, slot: number | null }} FlowRow */
 /** @typedef {FlowRow & { at: number }} FlowEvent */
-/** @typedef {{ backends: Backend[], models?: { name: string, default: boolean }[], card?: Card,
+/** `backends` names the model's backends.
+ * @typedef {{ name: string, default: boolean, backends: string[], up: boolean }} ModelEntry */
+/** @typedef {{ backends: Backend[], models: ModelEntry[], card?: Card,
  *              flow?: { live: FlowRow[], log: FlowEvent[] }, waiting?: number,
  *              waiting_detail?: Waiter[] }} Now */
 /** @typedef {{ conv: string, at: number, started: string, took: number, waited: number,
@@ -42,8 +44,8 @@
 /** @typedef {{ name: string, kind: string, bytes: number, loads?: number, conv?: string,
  *              used?: number | null, parked_at?: number | null }} CacheFile */
 /** @typedef {{ count: number, bytes: number, budget: number }} Budget */
-/** @typedef {{ name?: string, disk?: { copies: Budget, openings: Budget, files: CacheFile[] } }} Kept */
-/** @typedef {Kept & { models?: Kept[] }} Caches */
+/** @typedef {{ name: string, disk?: { copies: Budget, openings: Budget, files: CacheFile[] } }} Kept */
+/** @typedef {{ models: Kept[] }} Caches */
 /** @typedef {{ build?: string, system_info?: string, n_ctx?: number, n_batch?: number,
  *              n_ubatch?: number, n_slots?: number }} Config */
 /** `link` and `clock` are the page's own: whether the stream is open, and a
@@ -53,13 +55,11 @@
 
 /** @typedef {{ name: string, backends: Backend[], ctx: number | null }} Model */
 
-/** The models and their backends. A router with one model lists none: then the
- * backends are its own. Where each model is on the card is lib/card.js's.
+/** The models and their backends. Where each model is on the card is lib/card.js's.
  * @param {Now} now @returns {Model[]} */
 export function modelsOf({ models, backends }) {
-  const names = models?.map((m) => m.name) ?? [backends.find((be) => be.model)?.model ?? "model"];
-  return names.map((name) => {
-    const own = models ? backends.filter((be) => be.model === name) : backends;
+  return models.map(({ name, backends: names }) => {
+    const own = backends.filter((be) => names.includes(be.name));
     return { name, backends: own, ctx: ctxOf(own) };
   });
 }
