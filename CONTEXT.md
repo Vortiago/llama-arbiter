@@ -8,9 +8,12 @@ thing, the one here is the one to write.
 ## The work
 
 **Conversation**:
-One client's continuing run of turns with the model. It has one pin, one slot
-and one parked copy. One turn runs at a time.
-_Avoid_: session, chat, thread
+One client's continuing run of turns with the model. The router keeps one
+record of it: the conversation's slot, its hold, its parked copy and when it
+last ran. One turn runs at a time. The running turn's own facts are on the
+turn, not here.
+_Avoid_: session, chat, thread, pin (it reads as keeping work on one device,
+which the router does not do)
 
 **Turn**:
 One prompt the client sends, and the reply it gets, inside a conversation.
@@ -68,7 +71,7 @@ names it, and its files keep the store's own directories.
 _Avoid_: fallback, primary
 
 **Pool**:
-The backends of one model, and what the router keeps for them: the pins, the
+The backends of one model, and what the router keeps for them: the conversations, the
 openings, the generate queue and the store. A turn, a copy or an opening
 never moves from one pool to another. One model is one pool.
 _Avoid_: cluster, fleet, group
@@ -86,11 +89,11 @@ One place inside a backend that can hold a prompt. Each backend runs one,
 because a slot reading a long prompt stops every other slot beside it.
 _Avoid_: worker, lane, seat
 
-**Pin**:
-The record that ties a conversation to the backend and slot holding its cache.
-The router sends the next turn where the pin says. It holds no claim: the
-ledger does.
-_Avoid_: assignment, binding, lease, affinity
+**Conversation's slot**:
+The backend and slot that hold a conversation's cache, or none. The router
+sends the next turn to the conversation's slot. It holds no claim: the ledger
+does.
+_Avoid_: pin, assignment, binding, lease, affinity, home
 
 **Claim**:
 What holds a slot while work uses it: a turn that reads or generates in it,
@@ -102,14 +105,14 @@ _Avoid_: lock, reservation, booking
 The one record of every claim on the slots of a backend. Every answer to
 "which slot is free" reads it. It also says which turn reads in which slot,
 and so which conversation has a turn in flight. Short form: **ledger**.
-_Avoid_: busy count, slot accounts, `inflight` or `using` on the pin
+_Avoid_: busy count, slot accounts, `inflight` or `using` on the conversation
 
 **Reader lease**:
 A turn's claim on the slot its prompt was read in. The take that claims the
 slot makes it. The handoff may lend it, give it back or move it to a
 generator. From the claim of a generator slot until the restore lands, the
 lease holds that claim too. The turn releases it at its end, and every
-claim it holds goes back once. It is not the pin. Short form: **lease**.
+claim it holds goes back once. It is not the conversation's slot. Short form: **lease**.
 _Avoid_: reader_released, holds_reader, `Slots.release`
 
 ## The card
@@ -148,12 +151,13 @@ kinds:
 - An owner park: a turn parks its own conversation (partial, carry). The
   turn owns the record, so the idle and worth rules do not apply.
 
-It holds the pin still until the park ends, whatever the park does. Short
+It holds the conversation still until the park ends, whatever the park does. Short
 form: **reservation**.
 _Avoid_: setting `parking` by hand, one flag per caller
 
 **Parked copy**:
-What a park leaves on disk. Short form: **copy**.
+What a park leaves on disk: the file, its size, when it was written, and its
+hold. Short form: **copy**.
 _Avoid_: conversation cache, live cache, state file, snapshot
 
 **Recall**:
@@ -171,7 +175,9 @@ opening there.
 _Avoid_: split, boundary, checkpoint
 
 **Hold**:
-What a slot has in it now, named by the cuts it covers. Not a card hold.
+What a cache holds: its tokens, its turn count, the cuts it covers, and the
+number of the turn it comes from. A slot has a hold, and so has a parked copy.
+A copy is current when its turn count is the slot's. Not a card hold.
 _Avoid_: contents, state
 
 **Want**:
