@@ -371,11 +371,10 @@ The default model owns the files in `RUN/slots`, and the file
 `RUN/slots/default-model` names it. A backend of another model refuses a
 copy, and the router deletes each copy a backend refuses. So:
 
-- The first start that names two models over copies with no mark stops. No
-  file says which model made them. If the default model made them, write its
-  name into `RUN/slots/default-model` and start again. Otherwise set
-  `DEFAULT_MODEL` to the model that made them, or move the copies away.
-- The first start that names one model, or finds no copies, writes the mark.
+- The first start that names a model writes the mark. The copies with no
+  mark that are there become the default model's. If another model made
+  them, move them away first: a backend of the default model refuses them,
+  and each refusal deletes one.
 - A later start with another `DEFAULT_MODEL` stops and says how to go on: set
   the old default back, or move the files away.
 - A router with one unnamed model writes no mark.

@@ -88,10 +88,6 @@ class Store:
         except FileNotFoundError:
             return None
 
-    def holds_copies(self):
-        """True when a copy or an opening is in the slot directory."""
-        return any(self.slots.glob("*.park"))
-
     def size(self, name):
         """Bytes in one slot file, or 0 when it is gone."""
         try:

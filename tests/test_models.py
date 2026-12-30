@@ -345,10 +345,9 @@ class TheDefaultModelOwnsTheOldFiles(unittest.TestCase):
 
 
 class TwoModelsOverOldCopies(unittest.TestCase):
-    """Copies a router that named no model left carry no model. With two
-    models named, the router cannot tell whose they are, and a default
-    that did not make them refuses each one, which deletes it. So the
-    first such start stops until the operator says whose they are."""
+    """Copies a router that named no model left carry no model. They are
+    the default model's, with one model named or with two: the first start
+    that names models marks them, and deletes nothing."""
 
     TABLE = [row("a0", "alpha"), row("b0", "beta")]
 
@@ -361,16 +360,13 @@ class TwoModelsOverOldCopies(unittest.TestCase):
         (root / "slots").mkdir(parents=True)
         (root / "slots" / "old.park").write_bytes(b"x")
 
-    def test_the_first_start_stops_and_keeps_the_copies(self):
+    def test_the_first_start_marks_the_old_copies_as_the_defaults(self):
         root = Room.make(self)
         self.old_copy(root)
-        with self.assertRaises(SystemExit) as said:
-            self.start(root, default="beta")
-        message = str(said.exception)
-        self.assertIn(str(root / "slots" / "default-model"), message)
-        self.assertIn("beta", message)
+        self.assertEqual(self.start(root, default="beta").default, "beta")
+        self.assertEqual(
+            (root / "slots" / "default-model").read_text().strip(), "beta")
         self.assertTrue((root / "slots" / "old.park").exists())
-        self.assertFalse((root / "slots" / "default-model").exists())
 
     def test_a_mark_the_operator_wrote_lets_it_start(self):
         root = Room.make(self)
