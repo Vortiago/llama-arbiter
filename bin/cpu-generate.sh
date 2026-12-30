@@ -24,10 +24,10 @@ mapfile -t TOOLS_ARGS  < <(tools_args)
 SLOTS=${SLOTS:-2}
 mapfile -t KV_ARGS < <(kv_args "$SLOTS")
 
-# Two strict generators without a CPUSET would both pin to the first cores.
+# Two strict backends without a CPUSET would both pin to the first cores.
 STRICT=${STRICT:-0}
 if [[ $STRICT == 1 && -z ${CPUSET:-} ]]; then
-  die "STRICT=1 needs CPUSET: without it every strict generator pins to cpus 0-31"
+  die "STRICT=1 needs CPUSET: without it every strict backend pins to cpus 0-31"
 fi
 mapfile -t PIN_ARGS < <(batch_pin_args "${CPUSET:-0-31}" "$STRICT")
 

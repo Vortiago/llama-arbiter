@@ -81,7 +81,7 @@ class SettlingAFile(unittest.TestCase):
                          self.inode(self.store.blocks / "base-k.park"))
 
     def test_the_caller_does_not_wait_for_the_disk(self):
-        """A hand-off and an opening build settle inside a turn. The write
+        """A park and an opening build settle inside a turn. The write
         down takes seconds for a gigabyte."""
         (self.store.slots / "c.park").write_bytes(b"x" * 4096)
         self.hold.clear()

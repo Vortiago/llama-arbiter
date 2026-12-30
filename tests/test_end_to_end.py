@@ -410,8 +410,7 @@ class DrainUnderLoad(EndToEnd):
     """A drain waits for work already running, then copies the caches out."""
 
     def test_a_drain_waits_parks_and_sends_new_work_to_the_other_backend(self):
-        # Peers, so neither carries a turn to the other. Neither has read
-        # yet, so a prompt with no cache anywhere is read on the first in the
+        # Neither has read yet, so a prompt with no cache anywhere is read on the first in the
         # table, cpu2. That is the backend with work on it to drain.
         pool = self.pool([self.stub("cpu2"), self.stub("cpu")])
         url = self.serve(pool)

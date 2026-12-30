@@ -64,8 +64,7 @@ class OneTurnAtATime(unittest.TestCase):
 
     Two turns of it at once each moved the same three. The second took a
     reader, cleared the slot the first was reading in, and wrote its own
-    state over the first one's copy under the same name. The first then
-    carried that copy to the gpu and read its whole prompt again."""
+    state over the first one's copy under the same name."""
 
     def setUp(self):
         self.pool = make_pool(
@@ -155,9 +154,8 @@ class ReadingIsAllowedToTakeAsLongAsTheRequest(unittest.TestCase):
     """The read pass is part of a request, not a step with its own budget.
 
     A read on this machine runs for 30 to 40 minutes. Giving it less than the
-    request is allowed means it times out as a matter of course, and the
-    handoff quietly degrades to generating where the prompt was read, on
-    exactly the long conversations it exists for."""
+    request is allowed means it times out as a matter of course, on exactly
+    the long conversations the router exists for."""
 
     def test_a_read_may_run_as_long_as_the_whole_request(self):
         self.assertGreaterEqual(SANDBOX.tuning.read_timeout, SANDBOX.tuning.forward_timeout)

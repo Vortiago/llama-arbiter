@@ -102,10 +102,9 @@ class ParkBeforeAdmitting(SlotDirCase):
     def test_copies_again_a_slot_that_has_run_past_its_copy(self):
         """A copy from an earlier turn is a prefix, not the slot.
 
-        Asking only whether a copy existed froze it at the first park: on a
-        pool where every backend reads, the shipped default where no turn
-        moves to a generator, nothing else writes one, so turn 10
-        recalled turn 1 and read the nine turns between from cold."""
+        Asking only whether a copy existed froze it at the first park. A
+        turn never leaves its backend, so nothing else writes one, and turn
+        10 recalled turn 1 and read the nine turns between from cold."""
         self.pool.pins["old"] = pin("cpu", slot=0, last=1.0, turns=4,
                                     parked="old.park", parked_turn=1)
         post = linked(self.pool, self.saver())

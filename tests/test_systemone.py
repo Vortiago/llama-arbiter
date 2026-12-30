@@ -297,10 +297,10 @@ class ItStaysWhereItRead(EndToEnd):
         self.assertEqual((self.cpu.probes, self.cpu.chats), ([], []),
                          "the turn went to the other backend")
 
-    def test_nothing_is_carried(self):
+    def test_nothing_is_restored(self):
         self.ask()
         self.assertEqual((self.gpu.restores, self.cpu.restores), ([], []),
-                         "the slot was carried over")
+                         "a slot was restored")
 
 
 class Refusals(TypedCall):
