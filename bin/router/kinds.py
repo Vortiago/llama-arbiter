@@ -12,8 +12,7 @@ STARTS = (SLOT, RECALL, OPENING, COLD)
 PARK = "park"
 PARK_OPENING = "park opening"
 RECALL_OPENING = "recall opening"
-HANDOFF = "handoff"
-MOVES = (PARK, RECALL, PARK_OPENING, RECALL_OPENING, HANDOFF)
+MOVES = (PARK, RECALL, PARK_OPENING, RECALL_OPENING)
 
 # The event logs of an older router name the starts in its own words.
 OLD_STARTS = {"warm slot": SLOT, "recalled": RECALL, "saved prompt": OPENING}

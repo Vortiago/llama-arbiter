@@ -317,8 +317,7 @@ MERGED_LISTS = ("backends", "slots_hold", "cache_choices", "waiting_detail",
 NEWEST_FIRST = ("recent_files", "recent_requests")
 
 # The status counts that add up over the models.
-MERGED_COUNTS = ("waiting", "waiting_to_generate", "pinned_conversations",
-                 "saved_prompts")
+MERGED_COUNTS = ("waiting", "pinned_conversations", "saved_prompts")
 
 
 def asked_model(ask):

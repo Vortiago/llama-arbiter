@@ -50,16 +50,6 @@ class ParkAfterGenerating(unittest.TestCase):
         self.assertFalse(self.park(self.gpu, "a", post))
         self.assertEqual(post.calls, [])
 
-    def test_the_copy_comes_back_on_the_next_turn(self):
-        """park then acquire then recall is the whole round trip."""
-        self.pool.pins["a"] = pin("gpu", slot=0)
-        self.park(self.gpu, "a", self.saver())
-        be = self.pool.readers.acquire("a", 1000).backend
-        self.assertEqual(be["name"], "cpu")
-        post = linked(self.pool, FakeLink())
-        self.assertTrue(self.pool.copies.recall("a", be, 1))
-        self.assertEqual(post.ops()[0], "restore")
-
     def test_a_copy_already_on_the_worker_is_not_started_again(self):
         """park_later marks the conversation before the request thread leaves.
 

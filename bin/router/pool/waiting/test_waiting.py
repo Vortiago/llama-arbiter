@@ -4,7 +4,6 @@ import time
 import unittest
 
 import router
-from router.pool.slots import ReaderLease
 from router.testing import SANDBOX, make_pool, pin
 
 
@@ -13,7 +12,7 @@ class WhoIsWaiting(unittest.TestCase):
 
     def setUp(self):
         self.pool = make_pool(
-            [{"name": "gpu", "url": "http://gpu", "pref": 0, "prefill": False, "generate": True},
+            [{"name": "gpu", "url": "http://gpu", "pref": 0},
              {"name": "cpu", "url": "http://cpu", "pref": 1}], watch=False)
         for be in self.pool.backends:
             be["up"] = True
@@ -54,47 +53,6 @@ class WhoIsWaiting(unittest.TestCase):
         row = self.pool.status()["waiting_detail"][0]
         self.assertEqual(row["waiting_on"], "prefill")
         self.assertNotIn("backend", row)
-
-    def test_turns_queued_for_the_gpu_are_counted(self):
-        """They hold no backend while they wait, so nothing else counts them.
-
-        A reader is handed back before the wait, which is the point, and the
-        cost is that a turn waiting to generate is invisible: it is in no
-        slot and in no queue."""
-        self.assertEqual(self.pool.status()["waiting_to_generate"], 0)
-        gpu = self.pool.backends[0]
-        self.pool.ledger.claim_read(gpu, 0)
-        gpu.update(slots=1,
-                   slots_detail=[{"id": 0, "busy": True, "phase": "generating"}])
-        seen = []
-        started = threading.Event()
-
-        def queue_for_it():
-            with self.pool.cv:
-                place = self.pool.generate_queue._join(
-                    500, self.pool.backends[1])
-            started.set()
-            try:
-                self.pool.generate_queue.wait_to_generate(
-                    place, ReaderLease(self.pool, self.pool.backends[1], None),
-                    lambda: not len(seen))
-            finally:
-                with self.pool.cv:
-                    self.pool.generate_queue._leave(place)
-
-        hand = threading.Thread(target=queue_for_it, daemon=True)
-        hand.start()
-        started.wait(5)
-        for _ in range(200):
-            if self.pool.status()["waiting_to_generate"] == 1:
-                break
-            time.sleep(0.01)
-        self.assertEqual(self.pool.status()["waiting_to_generate"], 1)
-
-        seen.append("the client left")     # ends the wait
-        hand.join(5)
-        self.assertEqual(self.pool.status()["waiting_to_generate"], 0,
-                         "the count outlived the wait")
 
     def test_too_big_for_any_reader(self):
         self.pool.waiting.begin("abc", 5000)

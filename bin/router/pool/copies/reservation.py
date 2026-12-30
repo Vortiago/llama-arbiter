@@ -28,12 +28,12 @@ class OwnerPark:
 
     name: str
     fresh: bool         # refuse a copy that is already of this turn
-    hold: bool          # False: the turn's lease holds the slot all through
-    settle: bool        # False: a restore reads the copy at once
+    hold = True         # set `parking`, and refuse one already set
+    settle = True       # the copy leaves the page cache
     queued = False
 
     def permits(self, pool, conv, record, be):
-        if self.hold and record.get("parking"):
+        if record.get("parking"):
             return False
         return not (self.fresh and copy_is_current(record))
 
@@ -44,9 +44,7 @@ SWEEP = SweepPark("sweep", fresh=True, queued=False, keeps_close=True)
 LATER = SweepPark("later", fresh=False, queued=True, keeps_close=False)
 # What a read the client gave up on got through (park_partial). It can run
 # after the turn released its slot, so it holds the record.
-PARTIAL = OwnerPark("partial", fresh=True, hold=True, settle=True)
-# The read a handoff carries to a generator.
-CARRY = OwnerPark("carry", fresh=False, hold=False, settle=False)
+PARTIAL = OwnerPark("partial", fresh=True)
 
 
 @dataclass(frozen=True)

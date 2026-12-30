@@ -12,11 +12,11 @@ alone (tools/gen-bench.py), and the four checks here.
         cold reads of the first 3500 and 12000 tokens of
         tools/bench-text/long-read.md, n_predict 1, order alternated by round.
     python3 tools/path-bench.py route
-        through the router: three /v1/systemone calls at once, a chat that must
-        be read on a reader while gpu0_0 is busy, and one /v1/messages call.
+        through the router: three /v1/systemone calls at once, a chat that
+        starts while a long chat runs, and one /v1/messages call.
     python3 tools/path-bench.py requests --build '11472 (0084821ea)' --since '2026-12-02 14:09'
-        the router's request events of one build: read rate per reader, chat
-        generate rate per server and reader load, /v1/systemone seconds.
+        the router's request events of one build: read rate and chat generate
+        rate per backend, /v1/systemone seconds.
 
 contend and read talk to backends directly, so they hold run/exp/bench.lock
 and drain the backends they use in the router for the whole run, then resume
@@ -66,7 +66,7 @@ def summarize_requests(rows):
             out["read"][r["backend"]].append(n * 1000 / ms)
         chat = r["path"] != "/v1/systemone"
         if chat and (r.get("gen_n") or 0) >= 64 and r.get("gen_ms"):
-            out["generate"][(r.get("serving"), r.get("readers_on_node"))].append(r["gen_n"] * 1000 / r["gen_ms"])
+            out["generate"][r["backend"]].append(r["gen_n"] * 1000 / r["gen_ms"])
         if chat and r.get("accept") is not None:
             out["acceptance"].append(r["accept"])
         if not chat and r.get("took") is not None:
@@ -112,7 +112,7 @@ def router_state(router):
 
 def quiet(router):
     d = router_state(router)
-    return not (len(d["flow"].get("live", [])) + d["waiting"] + d["waiting_to_generate"])
+    return not (len(d["flow"].get("live", [])) + d["waiting"])
 
 
 class Held:
@@ -232,7 +232,7 @@ def cmd_route(a):
     print("== three /v1/systemone calls at once")
     ts = [threading.Thread(target=run, args=(f"systemone-{i}", "/v1/systemone", systemone(i))) for i in range(3)]
     [t.start() for t in ts]; [t.join() for t in ts]
-    print("== a long chat, then a 3k-token chat that should be read on a reader")
+    print("== a long chat, then a 3k-token chat while it runs")
     long_chat = threading.Thread(target=run, args=("chat-long", "/v1/chat/completions", {
         "messages": [{"role": "user", "content": f"[{tag}] Write a 900-word essay on lighthouses."}],
         "max_tokens": 1500, "temperature": 0}))
@@ -259,7 +259,7 @@ def cmd_requests(a):
     print("read tok/s, reads of 1000+ new tokens, by reader:")
     for k in sorted(s["read"]):
         print(f"  {k:8s} {quantiles(s['read'][k])}")
-    print("chat generate tok/s, 64+ tokens out, by (server, readers on its node):")
+    print("chat generate tok/s, 64+ tokens out, by backend:")
     for k in sorted(s["generate"], key=str):
         print(f"  {str(k):22s} {quantiles(s['generate'][k])}")
     print("chat acceptance %:", quantiles(s["acceptance"]))

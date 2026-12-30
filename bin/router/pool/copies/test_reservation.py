@@ -2,7 +2,7 @@
 the reservation whatever happens."""
 import unittest
 
-from router.pool.copies import CARRY, LATER, PARTIAL, SWEEP
+from router.pool.copies import LATER, PARTIAL, SWEEP
 from router.pool.copies.reservation import OwnerPark, SweepPark
 from router.testing import FakeLink, in_flight, make_pool, pin, with_link
 
@@ -31,12 +31,6 @@ class Rules(unittest.TestCase):
         for policy in (SWEEP, PARTIAL, LATER):
             self.assertIsNone(self.reserve(policy), policy.name)
 
-    def test_a_carry_neither_holds_nor_waits_for_the_hold(self):
-        self.assertTrue(self.reserve(CARRY, 0))
-        self.assertFalse(self.pool.copies.parking("a"))
-        self.reserve(LATER)
-        self.assertTrue(self.reserve(CARRY, 0))
-
     def test_a_copy_of_this_turn_is_not_written_again(self):
         self.pool.pins["a"].update(parked="a.park", parked_turn=1)
         for policy in (SWEEP, PARTIAL):
@@ -44,21 +38,19 @@ class Rules(unittest.TestCase):
         self.assertTrue(self.reserve(LATER))
 
     def test_two_kinds_of_park(self):
-        self.assertEqual([type(p) for p in (SWEEP, LATER, PARTIAL, CARRY)],
-                         [SweepPark, SweepPark, OwnerPark, OwnerPark])
+        self.assertEqual([type(p) for p in (SWEEP, LATER, PARTIAL)],
+                         [SweepPark, SweepPark, OwnerPark])
 
     def test_a_short_cache_is_not_stored(self):
         self.pool.pins["a"]["tokens"] = 10
         for policy in (SWEEP, LATER):
             self.assertIsNone(self.reserve(policy), policy.name)
-        self.assertTrue(self.reserve(CARRY, 0))
         self.assertTrue(self.reserve(PARTIAL, 0))
 
     def test_a_record_in_use_is_parked_only_by_its_turn(self):
         in_flight(self.pool, "a", 0)
         for policy in (SWEEP, LATER):
             self.assertIsNone(self.reserve(policy), policy.name)
-        self.assertTrue(self.reserve(CARRY, 0))
         self.assertTrue(self.reserve(PARTIAL, 0))
 
     def test_a_record_on_another_backend_is_not_swept_here(self):

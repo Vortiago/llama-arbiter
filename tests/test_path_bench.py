@@ -20,7 +20,7 @@ BUILD = "11472 (0084821ea)"
 
 def event(**over):
     base = {"event": "request", "ts": 100.0, "build": BUILD, "path": "/v1/chat/completions",
-            "backend": "gpu0_0", "serving": "gpu0_0", "took": 10.0}
+            "backend": "gpu0_0", "took": 10.0}
     base.update(over)
     return base
 
@@ -57,12 +57,12 @@ class RequestSummary(unittest.TestCase):
         out = path_bench.summarize_requests(rows)
         self.assertEqual(out["read"]["cpu1_0"], [40.0])
 
-    def test_generate_rate_by_server_and_reader_load(self):
-        rows = [event(gen_n=300, gen_ms=10_000.0, readers_on_node=1),
-                event(gen_n=63, gen_ms=1_000.0, readers_on_node=0),
+    def test_generate_rate_by_backend(self):
+        rows = [event(gen_n=300, gen_ms=10_000.0),
+                event(gen_n=63, gen_ms=1_000.0),
                 event(path="/v1/systemone", gen_n=300, gen_ms=1_000.0)]
         out = path_bench.summarize_requests(rows)
-        self.assertEqual(out["generate"], {("gpu0_0", 1): [30.0]})
+        self.assertEqual(out["generate"], {"gpu0_0": [30.0]})
 
     def test_systemone_seconds_by_reader(self):
         rows = [event(path="/v1/systemone", backend="cpu0_0", took=40.0)]

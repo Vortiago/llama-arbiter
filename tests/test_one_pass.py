@@ -1,8 +1,7 @@
-"""One call reads and answers when the turn has nowhere else to generate.
+"""One call reads and answers a chat turn.
 
-The router reads a prompt in a pass of its own so that it can choose the
-generator afterwards. A model with one backend has nothing to choose, and the
-second call renders and tokenizes the whole prompt again.
+A turn never leaves the backend that reads it, so it needs no pass of its
+own: a second call would render and tokenize the whole prompt again.
 """
 import http.client
 import json
@@ -176,17 +175,17 @@ class AClientThatLeavesDuringTheOneCall(OneBackend):
         self.leave_mid_read(stream=False)
 
 
-class ATurnWithSomewhereElseToGoIsReadFirst(_EndToEnd):
-    """The better generator may be down now and up when the read ends, so a
-    turn that could move there still reads in a pass of its own."""
+class ATurnOnTwoBackendsIsOneCall(_EndToEnd):
+    """The first backend is down, so the second takes the turn, and reads
+    and answers it in one call."""
 
-    def test_a_generator_that_is_down_still_counts(self):
+    def test_the_backend_that_takes_it_answers_it(self):
         pool = self.pool([self.stub("gpu", 0), self.stub("cpu", 1)])
         url = self.serve(pool)
         self.gpu.down = True
         self.assertTrue(wait_for(lambda: not self.backend(pool, "gpu")["up"]))
         self.turn(url, "c1")
-        self.assertEqual([c["probe"] for c in self.cpu.chats], [True, False])
+        self.assertEqual([c["probe"] for c in self.cpu.chats], [False])
 
 
 if __name__ == "__main__":

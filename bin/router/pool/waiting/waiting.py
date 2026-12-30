@@ -2,7 +2,6 @@
 
 import itertools
 import time
-from ...backends import prefills
 from ...identity import short_key
 
 # Each turn's number: its wait ticket. One count for the whole router, so two
@@ -36,7 +35,7 @@ class Waiting:
                 "conv": conv, "tokens": tokens,
                 "images": images, "image_tokens": image_tokens_,
                 "reason": None,        # note_reason sets it during the wait
-                "asks": None,          # Readers.acquire sets it: see _passes
+                "asks": False,         # Readers.acquire sets it: see _passes
                 "since": time.time()}
             return ticket
 
@@ -104,7 +103,7 @@ class Waiting:
         if w is None:
             return None
         takers = [be for be in pool.backends
-                  if be["up"] and not be.get("draining") and prefills(be)]
+                  if be["up"] and not be.get("draining")]
         largest = max([be["n_ctx"] for be in takers], default=0)
         held = self.turns.get(w["conv"]) if w["conv"] else None
         if held is not None and held != ticket:

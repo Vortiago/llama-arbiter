@@ -15,7 +15,10 @@ export const MOVES = {
 };
 
 /** The file moves the router sends that the Flow view does not play. */
-export const NOT_PLAYED = ["park opening", "handoff"];
+export const NOT_PLAYED = ["park opening"];
+
+/** Moves an older router sent, which a row from it can still name. They are not played. */
+export const OLD_MOVES = ["handoff"];
 
 /** How a turn started. */
 export const STARTS = ["slot", "recall", "opening", "cold"];

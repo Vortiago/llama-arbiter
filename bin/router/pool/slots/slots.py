@@ -16,8 +16,8 @@ class Slots:
 
     def take(self, be, conv, tokens=0):
         """Claim a backend and a slot on it. Answers the ReaderLease, or
-        None when every slot here is held: one another turn was handed, or one
-        a copy is being read out of. Both are claimed under one hold of the
+        None when every slot here is held: by another turn, or by a copy
+        being read out of it. Both are claimed under one hold of the
         lock, because asked as two questions a copy could start on the last
         free slot between them, and the turn was refused where a busy box
         should queue."""
@@ -54,10 +54,9 @@ class Slots:
         """Keep max_pins records, least recently used first to go. Never a
         record a save is reading or a turn is still on: evicting one drops its
         copy from the map and its claim from the ledger, and its slot can
-        be handed out mid-read. A turn waiting for a generator holds no slot
-        and no read claim, but keeps its turn until it finishes; its parked
-        copy is the reply it will carry, so evicting the record would delete
-        it and fail the carry. Held under the lock."""
+        be handed out mid-read. Nor a record whose conversation holds its
+        turn: a turn waiting for a slot keeps its claim on the record. Held
+        under the lock."""
         pool = self.pool
         while len(pool.pins) > pool.tuning.max_pins:
             victim = next((name for name, p in pool.pins.items()
@@ -72,7 +71,7 @@ class Slots:
 
     def forget(self, conv):
         """Drop what the router holds for a conversation it keeps nothing of:
-        its record, and the copy that carried it."""
+        its record, and its copy."""
         pool = self.pool
         with pool.cv:
             record = pool.pins.pop(conv, None)
@@ -95,7 +94,6 @@ class Slots:
         for be in pool.backends:
             if be["name"] == name:
                 pool.ledger.restarted(be)
-                be["refused_at"] = None
         for conv, record in pool.pins.items():
             if (record.get("backend") == name
                     and not pool.ledger.in_flight(conv)
@@ -131,14 +129,6 @@ class Slots:
         record = self.pool.pins.get(conv)
         return bool(record) and (bool(record.get("parked"))
                                  or record["slot"] is not None)
-
-    def pin_slot(self, conv):
-        """The slot this conversation's cache is in now, or None. Held under
-        the lock: hand_off moves it between a read and the reply."""
-        pool = self.pool
-        with pool.cv:
-            record = pool.pins.get(conv) if conv else None
-            return record.get("slot") if record else None
 
     def note_slot(self, conv, slot):
         """Record which slot served this conversation, for the save."""

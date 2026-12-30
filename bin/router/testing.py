@@ -63,7 +63,7 @@ def pin(backend_name, slot=0, tokens=SANDBOX.tuning.reply_tokens + 8192,
 
 def in_flight(pool, conv, slot=None):
     """Put a turn of `conv` in flight on its pin's backend, holding `slot`,
-    with no count against the slots: a turn lent while it waits."""
+    with no count against the slots, so a test can still take one."""
     record = pool.pins[conv]
     be = next(b for b in pool.backends if b["name"] == record["backend"])
     pool.ledger.claim_read(be, slot, conv)

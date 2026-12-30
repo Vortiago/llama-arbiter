@@ -43,7 +43,7 @@ class Kept:
         copy just written, which _sweep_order front-loads), any record with
         `parking` set, which is the copy being written now and must not have
         its file pulled out from under it, and the copy of a conversation
-        whose turn is open: a turn waiting for a generator is only in its
+        whose turn is open: a turn waiting for a slot is only in its
         copy. A copy that goes for its age takes no room in the budget.
         `budget` False asks for the age alone. Held under the lock."""
         pool = self.pool

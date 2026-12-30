@@ -10,7 +10,6 @@ from ..backend.link import Link
 from .turn import Turn
 from .copies import Copies
 from .dashboard import Dashboard
-from .handoff import GenerateQueue
 from .openings import Openings
 from .readers import Readers
 from .slots import Claims, Holds, Ledger, Slots
@@ -58,16 +57,11 @@ class Pool:
                               stats={}, slots_detail=[], slot_prev={}, misses=0,
                               cache={}, draining=False, down_reason=None,
                               # Read and written by the Ledger alone.
-                              claims=Claims(),
-                              # When it last refused a restore that a peer
-                              # then took, or None. See
-                              # GenerateQueue._refused_lately.
-                              refused_at=None)
+                              claims=Claims())
                          for b in backends]
         self.pins = OrderedDict()     # conversation -> its record, oldest use first
         self.openings = Openings(self)
         self.copies = Copies(self)
-        self.generate_queue = GenerateQueue(self)
         self.slots = Slots(self)
         self.ledger = Ledger(self)
         self.holds = Holds(self)

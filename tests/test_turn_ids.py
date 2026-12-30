@@ -69,31 +69,9 @@ class AFileMoveNamesTheTurnItServes(unittest.TestCase):
         self.assertEqual([(f["name"], f["turn"]) for f in parks], [("c1", number)])
 
 
-class AHandoffKeepsOneNumber(unittest.TestCase):
-    """One slot reads the turn and another writes it. It is one turn."""
-
-    def test_the_reader_the_generator_and_the_move_name_one_number(self):
-        pool = make_pool([
-            {"name": "cpu", "url": "http://cpu", "pref": 0, "generate": False},
-            {"name": "gpu", "url": "http://gpu", "pref": 1, "prefill": False}])
-        for be in pool.backends:
-            be.update(up=True, n_ctx=150000)
-        client = FakeClient()
-        pool.turn(ask("c1"), client)
-        self.assertEqual(client.relayed, ["gpu"])
-        status = pool.status()
-        log = status["flow"]["log"]
-        self.assertEqual({(r["stage"], r["backend"]) for r in log} >= {("prefill", "cpu"), ("generate", "gpu")}, True)
-        handoff = [f for f in status["recent_files"] if f["did"] == "handoff"]
-        self.assertEqual(len(handoff), 1)
-        number = status["recent_requests"][0]["turn"]
-        self.assertEqual({r["turn"] for r in log} | {handoff[0]["turn"]}, {number})
-
-
 class ATurnWithNoConversationIsATurn(unittest.TestCase):
     """The router runs it, so it is a turn. /v1/responses with no session
-    header names no conversation. A backend that reads and generates needs
-    no once key for it."""
+    header names no conversation."""
 
     BODY = json.dumps({"input": "say hi"}).encode()
 

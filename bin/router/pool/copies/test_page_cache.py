@@ -3,10 +3,8 @@ import pathlib
 import shutil
 import tempfile
 import unittest
-from dataclasses import replace
 
 import router
-from router.pool.slots import ReaderLease
 from router.pool.openings.plan import Plan, Prompt, Start
 from router.testing import FakeLink, make_pool, pin
 from router.pool.copies import PARTIAL
@@ -84,21 +82,9 @@ class ASlotFileLeavesThePageCache(unittest.TestCase):
                          ["deep-" + "d" * 16 + ".park"])
         self.assertEqual(self.store.settled[0][1][-1], "save")
 
-    def test_a_hand_off_settles_its_copy_once_the_target_has_read_it(self):
-        """Settled after the save, the restore right behind it would read the
-        whole copy back from the disk."""
-        self.pool.tuning = replace(self.pool.tuning, handoff=True)
-        self.cpu.update(prefill=True, generate=False)
-        self.gpu.update(prefill=False, generate=True)
-        self.pool.pins["c"] = pin("cpu", slot=0)
-        self.pool.ledger.claim_read(self.cpu, 0, "c")
-        lease = ReaderLease(self.pool, self.cpu, "c")
-        self.assertIs(self.pool.generate_queue.hand_off("c", lease, 1000), self.gpu)
-        self.assertEqual(self.store.settled, [("c.park", ["save", "restore"])])
-
     def test_every_restore_holds_the_write_downs_back(self):
-        """A recall, an opening and a hand-off each read the disk that the
-        write down of the last save would use."""
+        """A recall and an opening each read the disk that the write down of
+        the last save would use."""
         held = []
         restore = self.post.restore
 
@@ -111,15 +97,7 @@ class ASlotFileLeavesThePageCache(unittest.TestCase):
         self.assertTrue(self.pool.copies.recall("c", self.cpu, 1))
         self.assertTrue(self.pool.openings.shelf.load("k" * 16, "base-k.park",
                                                       self.cpu, 0))
-        self.pool.tuning = replace(self.pool.tuning, handoff=True)
-        self.cpu.update(prefill=True, generate=False)
-        self.gpu.update(prefill=False, generate=True)
-        self.pool.pins["d"] = pin("cpu", slot=0)
-        self.pool.ledger.claim_read(self.cpu, 0, "d")
-        lease = ReaderLease(self.pool, self.cpu, "d")
-        self.assertIs(self.pool.generate_queue.hand_off("d", lease, 1000),
-                      self.gpu)
-        self.assertEqual(held, [1, 1, 1])
+        self.assertEqual(held, [1, 1])
         self.assertEqual(self.store.loads, 0)
 
     def test_a_failed_save_settles_nothing(self):

@@ -47,12 +47,11 @@ class Recall(unittest.TestCase):
         self.assertEqual(post.calls, [])
 
     def test_a_stale_slot_claim_restores_into_the_requested_slot(self):
-        """pick_slot hands a conversation a different slot when its own was
-        given to a carried turn, but leaves the old slot claim on the record.
-        recall read that claim as `already here` and refused, so the
-        conversation read cold until the carry's restore landed. The requested
-        slot, not the claim, decides."""
-        self.pool.ledger.claim_generate(self.gpu, 0)   # a carry holds its slot
+        """pick_slot hands a conversation a different slot when a save reads
+        its own, but leaves the old slot claim on the record. recall read that
+        claim as `already here` and refused, so the conversation read cold.
+        The requested slot, not the claim, decides."""
+        self.pool.ledger.claim_save(self.gpu, 0)       # a save reads its slot
         post = linked(self.pool, FakeLink())
         self.assertTrue(self.pool.copies.recall("conv1", self.gpu, 1))
         self.assertEqual(post.ops(), ["restore"])

@@ -212,10 +212,9 @@ class Copies:
                 return False
             # Already here, and still in the slot asked for. The record's slot
             # alone is not enough: pick_slot refuses its own slot while a
-            # carried turn was handed it and hands out a different one, so
-            # the record keeps a stale claim. Comparing that claim against the
-            # requested slot lets the restore land instead of reading cold for
-            # the length of the other carry.
+            # save reads it and hands out a different one, so the record
+            # keeps a stale claim. Comparing that claim against the requested
+            # slot lets the restore land instead of reading cold.
             if (record["backend"] == be["name"]
                     and record["slot"] is not None
                     and record["slot"] == slot):

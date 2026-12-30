@@ -17,7 +17,6 @@
     },
     "rates_since": null,
     "waiting": 0,
-    "waiting_to_generate": 0,
     "waiting_detail": [],
     "pinned_conversations": 1,
     "saved_prompts": 1,
@@ -93,8 +92,6 @@
       {"did": "recall opening", "name": "o", "turn": null, "at": 30.0, "backend": "gpu_b", "slot": 0, "bytes": 5,
        "model": "b"},
       {"did": "park opening", "name": "o", "turn": null, "at": 20.0, "backend": "gpu_b", "slot": 0, "bytes": 5,
-       "model": "b"},
-      {"did": "handoff", "name": "o", "turn": null, "at": 10.0, "backend": "gpu_b", "slot": 0, "bytes": 5,
        "model": "b"}
     ],
     "cache_choices": [

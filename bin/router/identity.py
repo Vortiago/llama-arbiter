@@ -1,6 +1,6 @@
 """What names a conversation, and what its files are called."""
 
-import hashlib, re, time, uuid
+import hashlib, re, time
 from .protocol.body import text_of
 
 def conversation_id(fields):
@@ -44,12 +44,6 @@ def conversation_id(fields):
 
 # Opening file-name prefixes. A conversation key must not start with one.
 SHELF_MARKS = ("base-", "deep-")
-
-
-def once_key():
-    """A key for one turn that names no conversation, so its read can be
-    carried to a generator. Nothing is kept under it after the reply."""
-    return f"once-{uuid.uuid4().hex}"
 
 
 def copy_is_current(record):
@@ -108,10 +102,9 @@ def aged_out(record, tuning):
 def worth_keeping(record, tuning):
     """Whether a copy of this conversation earns a place on disk.
 
-    Only about storing one. A copy written to carry a turn to another
-    instance is transport, and travels whatever it holds; so is the one that
-    salvages a read the client gave up on, where the alternative is reading
-    an hour of prompt again from nothing.
+    Only about storing one. The copy that salvages a read the client gave up
+    on is kept whatever it holds: the alternative is reading an hour of
+    prompt again from nothing.
 
     One past park_max_age earns none. Its cache can still be in a slot, and
     copied from there it would only be deleted and copied again."""

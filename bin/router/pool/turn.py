@@ -35,7 +35,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import cached_property
 
-from ..identity import conversation_id, once_key, prompt_key, short_key
+from ..identity import conversation_id, prompt_key, short_key
 from ..kinds import how_started
 from ..protocol.systemone import SYSTEMONE_UP, answers, systemone_largest
 from ..protocol.body import (fields_of, hoist_system, prompt_cuts, read_only,
@@ -43,7 +43,7 @@ from ..protocol.body import (fields_of, hoist_system, prompt_cuts, read_only,
 from ..protocol.dialect import dialect_of
 from ..protocol.reply import Reply
 from ..sizing import request_cost
-from ..transport import Gone, Overloaded
+from ..transport import Gone
 
 
 def capture(directory, conv, body, keep):
@@ -235,7 +235,7 @@ class Turn:
             sized.body, sized.fields, pool.watch.vision(), pool.tuning)
         # `tokens` carries reply_tokens of room the client never sent.
         prompt_tokens = max(0, tokens - pool.tuning.reply_tokens)
-        largest = pool.readers.largest(ask.path)
+        largest = pool.readers.largest()
         if largest and tokens > largest:
             return client.fail(413, f"needs about {tokens} tokens. "
                                     f"The largest backend holds {largest}.")
@@ -248,13 +248,8 @@ class Turn:
         up_path = SYSTEMONE_UP if ask.plan else ask.path
         # What came in, not what the router rebuilt from it: a capture of the
         # router's own body is the one thing it cannot be read back for.
-        # Before a once key: captures are kept per key, so one key a turn
-        # would never be trimmed.
         capture(pool.capture_dir, conv, ask.sent or ask.body,
                 pool.tuning.capture_keep)
-        once = not conv and pool.readers.needs_carry_key(ask.path)
-        if once:
-            conv, conv_source = once_key(), "once"
         short = short_key(conv) if conv else None
         # Some templates refuse a late system message.
         fields = hoist_system(ask.fields)
@@ -281,8 +276,8 @@ class Turn:
         waited_on = None
         try:
             mine = pool.waiting.claim_turn(conv, ticket, client.alive, work)
-            got = pool.readers.acquire(conv, tokens, client.alive, ask.path,
-                               ticket) if mine else None
+            got = (pool.readers.acquire(conv, tokens, client.alive, ticket)
+                   if mine else None)
         except BaseException:
             # The same ending as the branch below, for a way out nobody
             # planned. finish_turn matches on the ticket, so it is a no-op
@@ -313,17 +308,17 @@ class Turn:
                                else "the client left while waiting for a backend")
         lease = got
         be, slot = lease.backend, lease.slot
-        serving = be
-        answered = False                       # a generator began the reply
+        answered = False                       # the reply began
         left = False                           # the client gave up
         timing = {}                            # what it says of the read
         reply = Reply()                        # what the reply says of itself
-        # With nowhere else to generate, the call that generates reads too: a
-        # second call would render and tokenize the whole prompt again.
-        one_call = (asked is not None and not ask.plan
-                    and pool.generate_queue.stays(be, ask.path))
+        # A typed turn reads in a pass of its own and asks its questions
+        # against the slot after it. Any other turn reads and answers in one
+        # call: a second call would render and tokenize the whole prompt
+        # again.
+        one_call = asked is not None and not ask.plan
         recalled = loaded = warm = False
-        recall_s = handoff_s = None
+        recall_s = None
 
         def begun():
             """The prompt is read, and the reply begins."""
@@ -331,19 +326,15 @@ class Turn:
             answered = True
             if one_call:
                 pool.slots.note_slot(conv, slot)
-            if serving is be:
-                # Nothing was carried. hand_off already noted a carried turn.
-                pool.dashboard.note_stage(conv, "generate", be["name"], slot, work,
-                                         turn=ticket)
+            pool.dashboard.note_stage(conv, "generate", be["name"], slot, work,
+                                      turn=ticket)
 
         # Held from here. Every way out runs the same ending: claim_turn
         # has no deadline, so a claim left behind stops the conversation.
         try:
             warm = bool(conv) and pool.slots.holds_slot(conv)
-            # A typed turn answers where it is read: hand_off is not asked to
-            # move it, so nothing waits for a generator on its behalf.
             pool.dashboard.note_stage(conv, "prefill", be["name"], slot, work,
-                            stays=bool(ask.plan) or one_call, turn=ticket)
+                                      turn=ticket)
             if not pool.copies.parks.wait_for_copy(conv, client.alive):
                 raise Gone("while its copy was written")
             pool.copies.parks.ensure_parked(be, conv)
@@ -369,56 +360,37 @@ class Turn:
                                         client.alive, pool.tuning.read_timeout)
                 timing = read_timings(answer)
                 pool.slots.note_slot(conv, slot)
-                started_handoff = time.time()
-                serving = pool.generate_queue.hand_off(
-                    conv, lease, tokens, alive=client.alive,
-                    migrate=not ask.plan, path=ask.path)
-                handoff_s = time.time() - started_handoff
-                if serving is None:
-                    raise Gone("after its prompt was parked")
             if not one_call:
                 begun()
             if ask.plan:
                 client.settle()
-                self.say_answers(ask.plan, serving,
-                                 slot if serving is be else None,
-                                 client, start, timing)
+                self.say_answers(ask.plan, be, slot, client, start, timing)
             else:
-                reply = client.relay(pool.link, serving, fields, body,
+                reply = client.relay(pool.link, be, fields, body,
                                      timing.get("prompt_n"),
                                      begun if one_call else None)
         except Gone as gone:
             # Nobody to answer. What the read got through is parked below.
             print(f"[router] {short} left {gone}, {time.time() - start:.0f}s "
-                  f"into {(serving or be)['name']} ({client.went})", flush=True)
+                  f"into {be['name']} ({client.went})", flush=True)
             left = True
-        except Overloaded as err:
-            client.settle()                    # before the stream's last word
-            client.fail(529, str(err))
         except Exception as err:
             client.settle()                    # before the stream's last word
             client.fail(502, f"{be['name']}: {err}")
         finally:
             client.settle()
-            serving = lease.backend            # None: the handoff gave it back
             parking = False
             try:
-                if serving is not None:
-                    pool.holds.note(conv, serving, cuts)
+                pool.holds.note(conv, be, cuts)
                 # Before the release: ensure_parked skips a record in flight,
                 # so no other turn starts a save of this one.
-                if once:
-                    pool.slots.forget(conv)
                 lease.release()
                 # After the release: these write the copy that is not behind.
-                # None: hand_off parked the read and gave the slot back, so
-                # what is in it now may be another turn's. A read that ended
-                # is whole in its slot.
-                if left and not answered and serving is not None:
+                # A read that ended is whole in its slot.
+                if left and not answered:
                     pool.copies.parks.park_partial(conv, be, slot)
-                if serving is not None:
-                    parking = pool.copies.worker.park_later(serving, conv, ticket,
-                                                     path=ask.path)
+                parking = pool.copies.worker.park_later(be, conv, ticket,
+                                                        path=ask.path)
             except Exception as err:
                 # claim_turn has no deadline, so the lines below must run.
                 print(f"[router] {short} could not be put away: {err}",
@@ -431,22 +403,15 @@ class Turn:
             pool.dashboard.note_stage(conv, "done", turn=ticket)
             if not parking:
                 pool.waiting.finish_turn(conv, ticket)
-            # One decomposed record of what this turn took. `backend` above is
-            # the reader and `serving` the generator. Each carries its own
-            # build and node: `build`/`node` describe the reader, so a carried
-            # turn is not filed under the reader with the generator's build.
-            settled = serving or be
+            # One decomposed record of what this turn took.
             record = timing_fields(timing, reply.timings)
             record.update(
-                serving=settled["name"],
-                slot=(slot if serving is be else pool.slots.pin_slot(conv)),
+                serving=be["name"],
+                slot=slot,
                 node=be.get("node"),
                 build=pool.watch.read_settings(be).get("build"),
-                serving_node=settled.get("node"),
-                serving_build=pool.watch.read_settings(settled).get("build"),
                 fingerprint=reply.fingerprint,
                 recall_s=round(recall_s, 2) if recall_s is not None else None,
-                handoff_s=round(handoff_s, 2) if handoff_s is not None else None,
                 waited_on=waited_on,
                 reasoning_effort=effort,
                 asked_effort=asked_effort,
@@ -457,7 +422,7 @@ class Turn:
                               prompt_tokens, turn=ticket, images=images,
                               image_tokens_=image_charge, **read, **record)
             if reply.usage is not None:
-                pool.events.write("usage", backend=settled["name"], conv=short,
+                pool.events.write("usage", backend=be["name"], conv=short,
                                   path=ask.path,
                                   **ask.dialect.usage_event(reply.usage))
             pool.events.write("request", conv=short, source=conv_source,
@@ -470,12 +435,6 @@ class Turn:
                               tool_errors=errors, **client.facts,
                               **(reply.facts or {}))
             # Only POST reaches a turn: the handler refuses every other method
-            # on an inference path. The reader may not be the generator: a cpu
-            # reads a chat prompt and the gpu says the words. Naming both keeps
-            # an operator from reading the reader's name as where it answered.
-            if answered:
-                print(f"[router] POST {ask.path} read on {be['name']}, "
-                      f"generates on {settled['name']} {took:.1f}s", flush=True)
-            else:
-                print(f"[router] POST {ask.path} read on {be['name']}, "
-                      f"no reply {took:.1f}s", flush=True)
+            # on an inference path.
+            print(f"[router] POST {ask.path} on {be['name']}"
+                  f"{'' if answered else ', no reply'} {took:.1f}s", flush=True)

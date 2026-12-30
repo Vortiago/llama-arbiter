@@ -53,9 +53,9 @@ class ATurnStaysOnTheBackendThatReadsIt(unittest.TestCase):
         raw = json.dumps({"state": "x" * 40, "questions": {
             "one": {"type": "noul", "instructions": "one word"}}}).encode()
         plan = router.systemone_plan(raw)
-        body = router.systemone_body(plan, plan["questions"][0])
-        self.pool.turn(router.Ask(router.SYSTEMONE, body, "c1", plan, body),
-                       FakeClient())
+        body = json.dumps(router.systemone_body(plan, plan["questions"][0]))
+        self.pool.turn(router.Ask(router.SYSTEMONE, body.encode(), "c1", plan,
+                                  raw), FakeClient())
 
         self.assertEqual({call[1] for call in self.pool.link.calls}, {"b"})
         self.assertNotIn("restore", self.pool.link.ops())

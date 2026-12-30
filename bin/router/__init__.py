@@ -24,11 +24,10 @@ The modules, in the order a turn meets them:
     protocol.body   its cuts, its system prompt, its shape
     pool.pool       the backends, the pins, and the parts below
     pool.waiting    who waits, and one turn of a conversation at a time
-    pool.readers    which backend reads the prompt
+    pool.readers    which backend takes the turn
     pool.slots      the slot it takes, and what each slot holds
     pool.copies     the park, the recall, and which copies are kept
     pool.openings   the opening a new conversation starts from
-    pool.handoff    the generate queue, and the move to a generator
     pool.dashboard  what all of it reports
     pool.watch      the poll that says which backend is up, and what the polls
                     add up to
@@ -78,7 +77,7 @@ from .store.backendlog import CacheWatch, cache_event, read_config, read_vision
 from .store.events import EventLog
 from .store.files import (Store, adopt_files, opening_key, shelf_of,
                           trim_openings)
-from .transport import Gone, Overloaded, Rejected, http_post, http_post_watched, said, said_in
+from .transport import Gone, Rejected, http_post, http_post_watched, said, said_in
 from .web.config import CONFIG_FILES, client_config, default_provider, host_only
 from .web.handler import (DROP_HEADERS, INFERENCE, PASSED, Handler, own_names,
                           passed_paths)
@@ -92,7 +91,7 @@ __all__ = ["ANTHROPIC", "AnthropicSplice", "Ask", "CONFIG_FILES",
     "CacheWatch", "DEFAULT_BACKENDS", "DROP_HEADERS", "EventLog", "Flow",
     "GPU_CMD", "Gone", "HEADER_B64", "Handler", "History", "IGNORED_KEYS",
     "INFERENCE", "MIME", "Machine", "OaiUsageSplice", "OPENAI", "PASSED", "Reply",
-    "Overloaded", "Pool", "PortSettings", "RATE_FLOOR", "Refused", "Rejected", "SHELF_MARKS", "SYSTEMONE",
+    "Pool", "PortSettings", "RATE_FLOOR", "Refused", "Rejected", "SHELF_MARKS", "SYSTEMONE",
     "SYSTEMONE_LETTERS", "SYSTEMONE_RUBRIC", "SYSTEMONE_UP", "SYSTEM_ROLES",
     "Server", "Stamped", "Store", "Tuning", "Turn", "VISION", "WEB",
     "accepted_positions", "adopt_files", "answers", "by_place", "engine",

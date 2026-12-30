@@ -98,7 +98,7 @@ def client_config(kind, host, model, n_ctx, provider=None):
                 "CLAUDE_BYTE_STREAM_IDLE_TIMEOUT_MS": str(BYTE_WATCHDOG_MAX_MS),
                 # Pings reset the event watchdog only for a while: at its
                 # default, a pings-only stream ends at about 750 s, where
-                # clients waiting for a generator left. The byte watchdog
+                # clients waiting in the queue left. The byte watchdog
                 # still ends a dead connection.
                 "CLAUDE_ENABLE_STREAM_WATCHDOG": "0",
                 "API_FORCE_IDLE_TIMEOUT": "0",

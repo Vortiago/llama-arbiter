@@ -52,17 +52,14 @@ class Dashboard:
                                "slot": slot, "bytes": size})
 
     def note_stage(self, conv, stage, backend=None, slot=None, kind=None,
-                   stays=None, turn=None):
-        """Move a turn along its stages, for the flow dashboard. `stays` says
-        the turn answers where it is read and never moves to a generator.
-        `turn` is the turn's number. The pin keeps it, so a copy made after
-        the turn names the turn it holds."""
+                   turn=None):
+        """Move a turn along its stages, for the flow dashboard. `turn` is
+        the turn's number. The pin keeps it, so a copy made after the turn
+        names the turn it holds."""
         pool = self.pool
         with pool.cv:
             self.flow.note(conv, stage, backend, slot, kind, turn)
             record = pool.pins.get(conv) if conv else None
-            if record is not None and stays is not None:
-                record["stays"] = stays
             if record is not None and turn is not None:
                 record["turn"] = turn
 
@@ -120,7 +117,6 @@ class Dashboard:
                                       for c in reversed(choices)],
                     "machine": pool.watch.machine.report(pool.backends),
                     "waiting": len(pool.waiting.waiters),
-                    "waiting_to_generate": pool.generate_queue.waiting(),
                     "waiting_detail": pool.waiting.report(now),
                     "pinned_conversations": len(pool.pins),
                     "saved_prompts": len(pool.openings.shelf.files),

@@ -395,10 +395,10 @@ class TheTurnReportReadsTheLogBack(unittest.TestCase):
         rows = [
             {"ts": 1700000000.0, "event": "request", "build": "b1",
              "backend": "cpu", "took": 10.0, "waited": 1.0, "pre_ms": 5.0,
-             "tg": 20.0, "accept": 50.0, "recall_s": 2.0, "handoff_s": 3.0},
+             "tg": 20.0, "accept": 50.0, "recall_s": 2.0},
             {"ts": 1700000100.0, "event": "request", "build": "b1",
              "backend": "cpu", "took": 30.0, "waited": 3.0, "pre_ms": 15.0,
-             "tg": 40.0, "accept": 70.0, "recall_s": 4.0, "handoff_s": 5.0},
+             "tg": 40.0, "accept": 70.0, "recall_s": 4.0},
             {"ts": 1700000200.0, "event": "request", "build": "b2",
              "backend": "gpu", "took": 20.0, "first_token_s": 0.5},
             {"ts": 1700000300.0, "event": "park", "ok": False,
@@ -427,17 +427,16 @@ class TheTurnReportReadsTheLogBack(unittest.TestCase):
         return subprocess.run([sys.executable, str(tool), "--dir", where],
                               capture_output=True, text=True, check=True).stdout
 
-    def test_a_carried_turn_is_filed_under_its_generator(self):
-        """`backend`/`build` describe the reader and `serving`/`serving_build`
-        the generator, so a carried turn must not be filed under the reader
-        with the generator's build."""
+    def test_a_turn_is_filed_under_the_backend_that_took_it(self):
+        """An older row also names a backend it was carried to. The backend
+        that took the turn files it."""
         out = self.run_tool([
             json.dumps({"ts": 1700000000.0, "event": "request",
-                        "backend": "cpu", "build": "reader-1",
+                        "backend": "cpu", "build": "b1",
                         "serving": "gpu", "serving_build": "gen-9",
                         "took": 10.0, "waited": 1.0})])
-        self.assertIn("build gen-9  gpu", out)
-        self.assertNotIn("build reader-1", out)
+        self.assertIn("build b1  cpu", out)
+        self.assertNotIn("gen-9", out)
 
     def test_a_non_dict_line_is_skipped(self):
         """A line that parses to a list or a scalar is not an event."""
