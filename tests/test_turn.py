@@ -1521,7 +1521,7 @@ class ATurnWaitsForTheCopyOfItsOwnConversation(unittest.TestCase):
         self.pool.backends[0].update(up=True, n_ctx=150000, slots=2)
         self.pool.pins["c1"] = dict(parked_copy("c1.park"), backend="cpu",
                                     slot=0, turns=2, parked_turn=1,
-                                    tokens=90000)
+                                    turn=7, tokens=90000)
         self.go, self.saving = threading.Event(), threading.Event()
         save = self.pool.link.save
 
@@ -1554,6 +1554,22 @@ class ATurnWaitsForTheCopyOfItsOwnConversation(unittest.TestCase):
         self.assertEqual([call for call in self.pool.link.calls
                           if call[0] == "restore"],
                          [("restore", "cpu", "c1~2.park")])
+
+    def test_the_copy_names_the_turn_it_holds(self):
+        """The save began after turn 7. The next turn's number is in the pin
+        before the save ends."""
+        turn = self.start(FakeClient())
+        for _ in range(500):
+            if self.pool.pins["c1"].get("turn") != 7:
+                break
+            time.sleep(0.01)
+        self.assertNotEqual(self.pool.pins["c1"].get("turn"), 7)
+        self.go.set()
+        turn.join(10.0)
+        self.assertFalse(turn.is_alive())
+        parks = [(f["name"], f["turn"]) for f in self.pool.dashboard.files
+                 if f["did"] == "park"]
+        self.assertEqual(parks, [("c1", 7)])
 
     def test_a_client_that_leaves_ends_the_wait(self):
         client = FakeClient()

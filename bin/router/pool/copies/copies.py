@@ -17,7 +17,8 @@ class Saved:
     """What one save did."""
 
     name: str
-    turn: int | None          # the turn the save belongs to
+    turn: int | None          # how many turns the pin had at the save
+    number: int | None = None  # the number of the turn the copy holds
     written: int = 0
     kept: bool = False
     # A short save means the slot holds somebody else. A failed save says
@@ -155,6 +156,7 @@ class Copies:
             record = pool.pins.get(conv)
             saved = Saved(self._new_name(conv, record),
                           record.get("turns") if record else None,
+                          number=record.get("turn") if record else None,
                           tokens=(record.get("tokens") or 0) if record else 0)
             if record and record.get("holds") is not None:
                 saved.holds = set(record["holds"])
@@ -190,7 +192,7 @@ class Copies:
             record["parked_tokens"] = saved.tokens
             record["parked_holds"] = saved.holds
             self.pool.dashboard.note_file(PARK, conv, be, slot, saved.written,
-                                          record.get("turn"))
+                                          saved.number)
             return
         # The copy from an earlier turn stays: it is in the other file, and it
         # is still a prefix. The slot goes only if no later turn started while
