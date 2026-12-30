@@ -19,6 +19,7 @@ import urllib.error
 import urllib.request
 
 import router
+from router.card import Card
 import test_end_to_end
 from test_end_to_end import EndToEnd, wait_for
 
@@ -395,7 +396,8 @@ class TwoModelsOverOldCopies(unittest.TestCase):
 
 class SelectingAModel(unittest.TestCase):
     """The request's `model` field picks the pool. A name no pool serves goes
-    to the default, because clients send names of their own."""
+    to the model on the card, else to the default, because clients send
+    names of their own."""
 
     def models(self):
         root = Room.make(self)
@@ -416,6 +418,16 @@ class SelectingAModel(unittest.TestCase):
             with self.subTest(body=body):
                 self.assertEqual(models.select_for(
                     router.Ask("/tokenize", body)).model, "alpha")
+
+    def test_any_other_name_selects_the_model_on_the_card(self):
+        models = self.models()
+        models.card = Card(models.names, "beta", lambda old, new: None)
+        for body in (b'{"model": "a-client-name"}', b"{}", b"not json"):
+            with self.subTest(body=body):
+                self.assertEqual(models.select_for(
+                    router.Ask("/tokenize", body)).model, "beta")
+        self.assertEqual(models.select_for(
+            router.Ask("/tokenize", b'{"model": "alpha"}')).model, "alpha")
 
     def test_a_typed_question_selects_by_its_plan(self):
         models = self.models()

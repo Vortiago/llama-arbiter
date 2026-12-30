@@ -97,10 +97,16 @@ class Models:
 
     def select(self, asked):
         """The pool of the model a request asked for. A name no pool serves
-        goes to the default model: clients send names of their own, and
-        must keep working. A served model whose backends are all down is
-        still its own pool, so the request gets that pool's answer."""
-        return self.pools.get(asked) or self.default_pool
+        goes to the model on the card, else to the default model: clients
+        send names of their own, and must keep working. A served model whose
+        backends are all down is still its own pool, so the request gets
+        that pool's answer."""
+        return self.pools.get(asked) or self.pools[self.unnamed_goes_to()]
+
+    def unnamed_goes_to(self):
+        """The model a request goes to when it names no served model: the
+        one on the card, else the default."""
+        return self.card.loaded if self.card else self.default
 
     def select_for(self, ask):
         """The pool a request selects. With one model nothing is parsed: a

@@ -71,8 +71,9 @@ name for it.
 _Avoid_: engine, checkpoint, weights as a name for the model
 
 **Default model**:
-The model a request goes to when it asks for no model the router serves.
-Clients send names of their own, so most requests go here. `DEFAULT_MODEL`
+The model the router serves first, and the one a request goes to when it
+asks for no model the router serves and no model is on the card. A request
+like that goes to the model on the card when there is one. `DEFAULT_MODEL`
 names it, and its files keep the store's own directories.
 _Avoid_: fallback, primary
 
