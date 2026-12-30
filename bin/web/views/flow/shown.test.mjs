@@ -21,6 +21,11 @@ test("a turn that writes has read its whole prompt", () => {
   assert.deepEqual([t?.phase, t?.read, t?.toRead, t?.written, t?.limit, t?.rate], ["write", 100, 100, 7, 50, 27]);
 });
 
+test("a turn that names no conversation is shown in its slot", () => {
+  const t = liveOf(said({ slots: [reads], live: on(/** @type {any} */ (null), 9), log: [row("prefill", 12, /** @type {any} */ (null), 9)] }), place);
+  assert.deepEqual([t?.key, t?.conv, t?.phase], ["9", "", "read"]);
+});
+
 test("a turn in its slot that the router has not said the start of is cold", () => {
   const t = liveOf(said({ slots: [reads], live: on("x/1", 1, null), log: [row("prefill", 12)] }), place);
   assert.equal(t?.started, "cold");

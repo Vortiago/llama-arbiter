@@ -68,6 +68,13 @@ test("a busy slot that names no turn is no turn", () => {
   assert.deepEqual(turnsOf(said).map((t) => t.id), [2, 1]);
 });
 
+test("a turn that names no conversation is a turn, by its number", () => {
+  const said = feed();
+  for (const r of [...said.now.flow.live, ...said.now.flow.log]) if (r.turn === 2) r.conv = null;
+  const t = byId(said).get(2);
+  assert.deepEqual([t?.conv, t?.stage, t?.work?.read], ["", "prefill", 40]);
+});
+
 test("a turn whose steps the log has let go keeps the slot its request names", () => {
   const said = feed();
   said.now.flow.log = said.now.flow.log.filter((/** @type {any} */ r) => r.turn !== 1);
