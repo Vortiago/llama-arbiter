@@ -7,6 +7,7 @@ import tempfile
 import threading
 
 import router
+from router.pool.conversations import Conversation, Hold, ParkedCopy
 from router.pool.copies.reservation import OwnerPark
 
 # A park that refuses nothing but a copy already running, for a test that
@@ -64,6 +65,32 @@ def pin(backend_name, slot=0, tokens=SANDBOX.tuning.reply_tokens + 8192,
             "moved": moved, "parked": parked,
             "turns": turns,
             "parked_turn": turns if parked and parked_turn is None else parked_turn}
+
+
+def conversation(slot=None, *, tokens=SANDBOX.tuning.reply_tokens + 8192,
+                 turns=1, last=0.0, cuts=None, opening=None, turn=None,
+                 parked=None, copy_bytes=0, copy_at=None, copy_turns=None,
+                 copy_tokens=None, copy_cuts=None, copy_opening=None,
+                 parking=False):
+    """A Conversation record. `slot` names the backend whose slot holds its
+    cache. `parked` names the file of its copy, and the copy_ fields say what
+    the copy holds. A copy holds the conversation's turns and tokens unless
+    a test says otherwise, so `parked=` alone is a current copy.
+
+    `tokens` clears park_min_tokens by default, or no test about parking
+    would park anything. A test about the floor names its own number."""
+    hold = Hold(tokens=tokens, turns=turns,
+                cuts=None if cuts is None else frozenset(cuts),
+                turn=turn, opening=opening)
+    copy = None
+    if parked:
+        copy = ParkedCopy(parked, copy_bytes, copy_at, Hold(
+            tokens=tokens if copy_tokens is None else copy_tokens,
+            turns=turns if copy_turns is None else copy_turns,
+            cuts=None if copy_cuts is None else frozenset(copy_cuts),
+            turn=turn, opening=copy_opening))
+    return Conversation(slot=slot, hold=hold, copy=copy, last=last,
+                        parking=parking)
 
 
 def in_flight(pool, conv, slot=None):
