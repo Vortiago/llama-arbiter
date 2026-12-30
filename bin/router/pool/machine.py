@@ -296,11 +296,12 @@ class Machine:
 class Flow:
     """Every turn in flight and the stages it walks, for the flow dashboard.
     Each request's own thread notes its transitions. The log outlives the
-    live row, so the animation can replay a stage it never saw. Held under
-    Pool.cv."""
+    live row, so the animation can replay a stage it never saw. A live row
+    is keyed by its conversation, or by its number for a turn with none.
+    Held under Pool.cv."""
 
     def __init__(self, flow_log=150):
-        self.live = {}                        # conv -> current stage and where
+        self.live = {}                        # key -> current stage and where
         self.log = deque(maxlen=flow_log)     # newest first, for the animation
 
     def note(self, conv, stage, backend=None, slot=None, kind=None, turn=None):
@@ -310,10 +311,11 @@ class Flow:
         class does not read it. `turn` is the turn's number. The turn keeps
         both once one stage says them, so a stage noted from inside the pool
         does not drop them. The live row keeps its start (note_start)."""
-        if not conv:
+        key = conv or turn
+        if key is None:
             return
         now = time.time()
-        row = self.live.get(conv)
+        row = self.live.get(key)
         kind = kind or (row or {}).get("kind")
         turn = turn or (row or {}).get("turn")
         if stage == "done":
@@ -321,23 +323,23 @@ class Flow:
                 return
             self.log.appendleft(dict(row, stage="done", at=now,
                                      since=None, changed=None))
-            del self.live[conv]
+            del self.live[key]
             return
         if (row and row["stage"] == stage and row["kind"] == kind
                 and row["backend"] == backend and row["slot"] == slot
                 and row["turn"] == turn):
             return
-        entry = {"conv": short_key(conv), "turn": turn, "stage": stage,
+        entry = {"conv": short_key(conv) if conv else None, "turn": turn, "stage": stage,
                  "kind": kind, "backend": backend, "slot": slot}
         same = row is not None and row["turn"] == turn
-        self.live[conv] = dict(entry, changed=now, since=row["since"] if same else now,
+        self.live[key] = dict(entry, changed=now, since=row["since"] if same else now,
                                started=row["started"] if same else None)
         self.log.appendleft(dict(entry, at=now))
 
-    def note_start(self, conv, started):
-        """Say how the live turn of `conv` started (kinds.how_started). Held
-        under the lock."""
-        row = self.live.get(conv)
+    def note_start(self, conv, started, turn=None):
+        """Say how the live turn of `conv`, or turn number `turn`, started
+        (kinds.how_started). Held under the lock."""
+        row = self.live.get(conv or turn)
         if row is not None:
             row["started"] = started
 

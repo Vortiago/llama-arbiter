@@ -100,9 +100,34 @@ class ATurnWalksItsStages(unittest.TestCase):
         self.flow.note("conv-a", "prefill", "cpu0_0", 1)
         self.assertIsNone(self.flow.report()["live"][0]["kind"])
 
-    def test_no_conversation_no_row(self):
+    def test_no_conversation_and_no_number_no_row(self):
         self.flow.note("", "queued")
         self.assertEqual(self.flow.report(), {"live": [], "log": []})
+
+
+class ATurnWithNoConversation(unittest.TestCase):
+    """The router ran it, so it has a row. Its number is its key."""
+
+    def setUp(self):
+        self.flow = router.Flow()
+
+    def test_it_has_a_live_row_and_its_place_names_it(self):
+        self.flow.note(None, "prefill", "cpu0_0", 1, turn=7)
+        self.assertEqual([(r["conv"], r["turn"]) for r in self.flow.report()["live"]],
+                         [(None, 7)])
+        self.assertEqual(self.flow.turn_at("cpu0_0", 1), 7)
+
+    def test_two_such_turns_are_two_rows(self):
+        self.flow.note(None, "prefill", "cpu0_0", 0, turn=7)
+        self.flow.note(None, "prefill", "cpu0_0", 1, turn=8)
+        self.flow.note(None, "done", turn=7)
+        self.assertEqual([r["turn"] for r in self.flow.report()["live"]], [8])
+        self.assertEqual(self.flow.report()["log"][0]["turn"], 7)
+
+    def test_its_start_is_noted(self):
+        self.flow.note(None, "prefill", "cpu0_0", 1, turn=7)
+        self.flow.note_start(None, "cold", turn=7)
+        self.assertEqual(self.flow.report()["live"][0]["started"], "cold")
 
 
 class ARowNamesItsTurn(unittest.TestCase):

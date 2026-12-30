@@ -362,7 +362,8 @@ class Turn:
                           conv, cuts, messages, system, tools, be, slot,
                           ask.dialect, alive=client.alive,
                           template=(asked or {}).get("chat_template_kwargs")))
-            pool.dashboard.note_start(conv, how_started(warm, recalled, loaded))
+            pool.dashboard.note_start(conv, how_started(warm, recalled, loaded),
+                                      ticket)
             if one_call:
                 fields, body = dict(fields, id_slot=slot), None
             elif asked is not None:

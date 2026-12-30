@@ -65,18 +65,17 @@ class Waiting:
         Returns True when the turn holds it. False means the client left and
         nothing is held. No deadline: a re-read costs more than any wait."""
         pool = self.pool
-        if not conv:
-            return True
         began = None
         with pool.cv:
-            while conv in self.turns and self.turns[conv] != ticket:
+            while self.turns.get(conv, ticket) != ticket:
                 if alive is not None and not alive():
                     return False
                 began = began or time.time()
                 # Snapshot before the wait: this is a wait for the turn ahead.
                 self.note_reason(ticket)
                 pool.cv.wait(1.0)
-            self.turns[conv] = ticket
+            if conv:
+                self.turns[conv] = ticket
             # Noted here, not in begin: a waiting turn must not move the
             # row of the turn ahead, which is keyed by conversation too.
             # `kind` rides along, or a queue of typed questions shows as
