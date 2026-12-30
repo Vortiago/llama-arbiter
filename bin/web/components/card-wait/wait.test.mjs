@@ -2,18 +2,20 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { cardOf } from "../../lib/card.js";
+import { feed } from "../../testing/feed.mjs";
 import { waitOf } from "./wait.js";
 
-const now = (over = {}) => /** @type {any} */ ({ backends: [], models: [{ name: "a" }, { name: "b" }, { name: "c" }],
-  card: { models: ["a", "b", "c"], loaded: "a", swap_to: null, swap_since: null, held: null, hold_since: null,
-    hold_until: null, hold_seconds: 1800, usual_swap: { b: 68 }, waiting: {}, oldest_wait: {}, ...over } });
+const sample = feed().now;
+const now = (over = {}) => /** @type {any} */ ({ ...sample,
+  models: [...sample.models, { name: "c", default: false, backends: [], up: false }],
+  card: { ...sample.card, models: ["a", "b", "c"], ...over } });
 const wait = (/** @type {any} */ n, /** @type {string} */ model, /** @type {number} */ since, /** @type {number} */ at) =>
   waitOf(cardOf(n, at), model, since, at);
 
 test("a model on the card, or a router without card turns, waits for nothing", () => {
   assert.equal(wait(now(), "a", 0, 200), null);
   assert.equal(wait(now({ held: "a" }), "a", 0, 200), null);
-  assert.equal(wait(/** @type {any} */ ({ backends: [] }), "a", 0, 200), null);
+  assert.equal(wait({ ...sample, card: undefined }, "a", 0, 200), null);
 });
 
 test("another model has the card", () => {
