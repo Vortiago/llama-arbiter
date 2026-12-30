@@ -1273,7 +1273,7 @@ class AConversationIsNamedOnce(unittest.TestCase):
 
     def test_the_guess_is_made_once(self):
         from unittest import mock
-        import router.pool.turn as turn
+        import router.pool.turn.ask as turn
         body = json.dumps({"messages": [{"role": "system", "content": "s" * 100},
                                         {"role": "user", "content": "hi"}]}).encode()
         ask = router.Ask("/v1/chat/completions", body)

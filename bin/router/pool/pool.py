@@ -6,7 +6,7 @@ from ..settings import Tuning
 from ..store.events import EventLog
 from ..store.files import adopt_files, shelf_of
 from ..backend.link import Link
-from .turn import Turn
+from .turn import Runner
 from .conversations import Conversations
 from .copies import Copies
 from .dashboard import Dashboard
@@ -75,8 +75,8 @@ class Pool:
             self.watch.first_poll.set()
 
     def turn(self, ask, client):
-        """Run one turn of one conversation. See pool/turn.py."""
-        return Turn(self).run(ask, client)
+        """Run one turn of one conversation. See pool/turn/run.py."""
+        return Runner(self).run(ask, client)
 
     def adopt(self, names=None, remove=None):
         """Take over what the last run left in the slot directory."""

@@ -30,179 +30,23 @@ whole turn run with no socket.
 """
 
 import time
-from contextlib import contextmanager
-from dataclasses import dataclass
-from functools import cached_property
 
-from ..identity import conversation_id, prompt_key, short_key
-from ..kinds import how_started
-from ..protocol.systemone import SYSTEMONE_UP, answers, systemone_largest
-from ..protocol.body import (fields_of, hoist_system, prompt_cuts, read_only,
-                             tool_errors, wants_stream, with_template_effort)
-from ..protocol.dialect import dialect_of
-from ..protocol.reply import Reply
-from ..sizing import request_cost
-from ..transport import Gone
-from .slots import ONE_SLOT
-
-
-def capture(directory, conv, body, keep):
-    """Write one request body down, for comparing two turns offline. Kept
-    per conversation, so a busy client cannot crowd out a quiet one."""
-    if directory is None:
-        return
-    try:
-        directory.mkdir(parents=True, exist_ok=True)
-        tag = short_key(conv).replace("/", "_")
-        name = f"{time.time_ns()}-{tag}.json"
-        (directory / name).write_bytes(body)
-        kept = sorted(directory.glob(f"*-{tag}.json"))
-        # max: a negative bound counts from the end and would keep fewer.
-        for spent in kept[:max(0, len(kept) - keep)]:
-            spent.unlink(missing_ok=True)
-    except OSError as err:
-        print(f"[router] could not write the capture: {err}", flush=True)
+from ...identity import short_key
+from ...kinds import how_started
+from ...protocol.systemone import SYSTEMONE_UP, answers, systemone_largest
+from ...protocol.body import (hoist_system, prompt_cuts, read_only,
+                              tool_errors, wants_stream, with_template_effort)
+from ...protocol.reply import Reply
+from ...sizing import request_cost
+from ...transport import Gone
+from ..slots import ONE_SLOT
+from .ask import Ask
+from .capture import capture
+from .model_fields import model_fields
+from .timings import read_timings, timing_fields
 
 
-def timing_fields(read, reply):
-    """What a turn's two timing objects say, decomposed for the request
-    event. `read` is the read pass's, `reply` the streamed answer's. `ctx` is
-    the slot after generation: cached, read and written, or None when neither
-    object carried a number. Either may be missing, or not an object at all
-    if an upstream sent something else, so a non-dict is dropped."""
-    read = read if isinstance(read, dict) else {}
-    reply = reply if isinstance(reply, dict) else {}
-    cache_n, prompt_n = read.get("cache_n"), read.get("prompt_n")
-    predicted, drafted = reply.get("predicted_n"), reply.get("draft_n")
-    accepted = reply.get("draft_n_accepted")
-    parts = [v for v in (cache_n, prompt_n, predicted) if v is not None]
-    # A server with the step timings (exp/gentrace) splits a generate step
-    # into parts. Keep the count and each part's mean; a total is the two
-    # multiplied.
-    steps = {k: v for k, v in reply.items()
-             if k == "gen_steps" or (k.startswith("gen_") and k.endswith("_per_step_ms"))}
-    return steps | {
-        "ctx": sum(parts) if parts else None,
-        "pre_ms": read.get("prompt_ms"),
-        "gen_ms": reply.get("predicted_ms"),
-        "gen_n": predicted,
-        "tg": reply.get("predicted_per_second"),
-        "draft_n": drafted,
-        "accept": (round(100.0 * accepted / drafted, 1)
-                   if drafted and accepted is not None else None),
-        # True when the server cut the thinking at the session's budget.
-        "budget_hit": reply.get("reasoning_budget_hit"),
-    }
-
-
-def read_timings(answer):
-    """What the read pass's reply says it read, as a `timings` object. The
-    anthropic reply has none, and its usage holds the same two counts:
-    input_tokens is what the pass prefilled, cache_read_input_tokens what
-    it found in the slot. A malformed reply gives an empty object."""
-    answer = answer if isinstance(answer, dict) else {}
-    timing = answer.get("timings")
-    if isinstance(timing, dict):
-        return timing
-    usage = answer.get("usage")
-    if not isinstance(usage, dict):
-        return {}
-    return {"prompt_n": usage.get("input_tokens"),
-            "cache_n": usage.get("cache_read_input_tokens")}
-
-
-def model_fields(served, asked):
-    """The request event's model fields: the model that served, and the one
-    asked for when it was another. A router that names no model writes
-    neither, as it did before it knew of models."""
-    if served is None:
-        return {}
-    return {"model": served, "asked_model": asked if asked != served else None}
-
-
-def name_conversation(ask):
-    """Which conversation this turn belongs to, and how the router knew it.
-
-    The conversation the client named beats a guess from the prompt, and
-    covers /v1/messages, where the system prompt is a separate field. Read it
-    as Ask.naming, which decides once per request: a request that waits for
-    the card is named for the card's queue and again for its pool.
-    """
-    if ask.conv:
-        return ask.conv, "header"
-    named = prompt_key(ask.fields)
-    if named:
-        return named, "cache_key"
-    named = conversation_id(ask.fields)
-    return named, ("hash" if named else "none")
-
-
-class Wait:
-    """What one request waited for before a backend took it: its place in
-    a queue, and model swaps. Seconds."""
-
-    def __init__(self):
-        self.queue = 0.0
-        self.swap = 0.0
-
-    def add(self, queue, swap=0.0):
-        self.queue += queue
-        self.swap += swap
-
-    @contextmanager
-    def timed(self, swap_clock):
-        """Add the time spent inside. What swap_clock(), the seconds spent
-        swapping so far, grew by meanwhile is swap; the rest is queue."""
-        began, swapped = time.monotonic(), swap_clock()
-        try:
-            yield
-        finally:
-            waited = time.monotonic() - began
-            swap = min(waited, swap_clock() - swapped)
-            self.add(waited - swap, swap)
-
-    def fields(self):
-        """Milliseconds, as the request event and the reply headers give them."""
-        queue, swap = round(1000 * self.queue), round(1000 * self.swap)
-        return {"queue_ms": queue, "swap_ms": swap, "wait_ms": queue + swap}
-
-
-@dataclass(frozen=True)
-class Ask:
-    """What one client sent for one turn, as the router reads it.
-
-    `conv` is the conversation a header named, which beats any guess from the
-    prompt. The rest of what a turn needs it reads out of the body.
-    """
-
-    path: str
-    body: bytes
-    conv: str | None = None
-    # What a typed question asks for, or None for an ordinary turn. The
-    # handler plans it: a body it cannot plan is a 400 the public port owes
-    # the client.
-    plan: dict | None = None
-    # What the client posted, when `body` is not it. A typed question's body
-    # is rebuilt from the plan, and what came in is not: a capture of the
-    # rebuilt one says nothing about the client. None means `body` is it.
-    sent: bytes | None = None
-
-    @cached_property
-    def fields(self):
-        """The body as json, or None when it is not json. Parsed at the first
-        look and never again: a body is megabytes. Every step of the turn
-        reads this one, so nothing may change it."""
-        return fields_of(self.body)
-
-    naming = cached_property(name_conversation)
-
-    @cached_property
-    def dialect(self):
-        """The chat protocol the client speaks, chosen once from the path."""
-        return dialect_of(self.path)
-
-
-class Turn:
+class Runner:
     """One prompt the client sends, and the reply it gets."""
 
     def __init__(self, pool):

@@ -18,7 +18,7 @@ The modules, in the order a turn meets them:
     web.relay       a backend's reply, passed on to the client
     web.pages       the dashboard and the control endpoints
     web.config      the client configs the dashboard offers
-    pool.turn       the steps one turn follows, and the seam back to the client
+    pool.turn       what a turn asks, its wait, and its steps to the reply
     sizing          what the request costs in tokens
     identity        what names this conversation
     protocol.body   its cuts, its system prompt, its shape
@@ -49,7 +49,10 @@ from .pool.machine import (GPU_CMD, Flow, History, Machine,
 from .pool.dashboard import disk_summary
 from .pool.pool import Pool
 from .kinds import how_started
-from .pool.turn import (Ask, Turn, Wait, capture, name_conversation, timing_fields)
+from .pool.turn import Ask, Wait
+from .pool.turn.ask import name_conversation
+from .pool.turn.capture import capture
+from .pool.turn.timings import timing_fields
 from .protocol.body import (IGNORED_KEYS, SYSTEM_ROLES, closes,
                             common_prefix, content_size,
                             deepest_shared, fields_of, hoist_system,
@@ -85,7 +88,7 @@ from .web.pages import MIME, WEB, on_the_page
 from .web.port import PortSettings
 from .web.server import Server, Stamped
 from .models import Models, asked_model, build_models, store_for
-from .pool.turn import model_fields
+from .pool.turn.model_fields import model_fields
 
 __all__ = ["ANTHROPIC", "AnthropicSplice", "Ask", "CONFIG_FILES",
     "CacheWatch", "DEFAULT_BACKENDS", "DROP_HEADERS", "EventLog", "Flow",
@@ -93,7 +96,7 @@ __all__ = ["ANTHROPIC", "AnthropicSplice", "Ask", "CONFIG_FILES",
     "INFERENCE", "MIME", "Machine", "OaiUsageSplice", "OPENAI", "PASSED", "Reply",
     "Pool", "PortSettings", "RATE_FLOOR", "Refused", "Rejected", "SHELF_MARKS", "SYSTEMONE",
     "SYSTEMONE_LETTERS", "SYSTEMONE_RUBRIC", "SYSTEMONE_UP", "SYSTEM_ROLES",
-    "Server", "Stamped", "Store", "Tuning", "Turn", "VISION", "WEB",
+    "Server", "Stamped", "Store", "Tuning", "VISION", "WEB",
     "accepted_positions", "adopt_files", "answers", "by_place", "engine",
     "cache_event", "capture", "client_config", "client_facts", "client_kind", "closes",
     "common_prefix", "content_size", "conversation_id",
