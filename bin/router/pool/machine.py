@@ -303,17 +303,19 @@ class Flow:
         self.live = {}                        # conv -> current stage and where
         self.log = deque(maxlen=flow_log)     # newest first, for the animation
 
-    def note(self, conv, stage, backend=None, slot=None, kind=None):
+    def note(self, conv, stage, backend=None, slot=None, kind=None, turn=None):
         """Move a turn to its next stage. Held under the lock.
 
         `kind` is a word for the work, or None for an ordinary turn. This
-        class does not read it. The turn keeps the word once one stage says
-        it, so a stage noted from inside the pool does not drop it."""
+        class does not read it. `turn` is the turn's number. The turn keeps
+        both once one stage says them, so a stage noted from inside the pool
+        does not drop them."""
         if not conv:
             return
         now = time.time()
         row = self.live.get(conv)
         kind = kind or (row or {}).get("kind")
+        turn = turn or (row or {}).get("turn")
         if stage == "done":
             if row is None:
                 return
@@ -322,13 +324,20 @@ class Flow:
             del self.live[conv]
             return
         if (row and row["stage"] == stage and row["kind"] == kind
-                and row["backend"] == backend and row["slot"] == slot):
+                and row["backend"] == backend and row["slot"] == slot
+                and row["turn"] == turn):
             return
-        entry = {"conv": short_key(conv), "stage": stage, "kind": kind,
-                 "backend": backend, "slot": slot}
-        self.live[conv] = dict(entry, since=row["since"] if row else now,
-                               changed=now)
+        entry = {"conv": short_key(conv), "turn": turn, "stage": stage,
+                 "kind": kind, "backend": backend, "slot": slot}
+        self.live[conv] = dict(entry, changed=now,
+                               since=row["since"] if row and row["turn"] == turn else now)
         self.log.appendleft(dict(entry, at=now))
+
+    def turn_at(self, backend, slot):
+        """The number of the turn in this slot now, or None. Held under the
+        lock."""
+        return next((row["turn"] for row in self.live.values()
+                     if row["backend"] == backend and row["slot"] == slot), None)
 
     def report(self):
         """What the dashboard animates. Held under the lock."""
