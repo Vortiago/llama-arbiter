@@ -14,6 +14,9 @@ export const MOVES = {
   park: { step: 4, word: "Parking", start: null },
 };
 
+/** The file moves the router sends that the Flow view does not play. */
+export const NOT_PLAYED = ["park opening", "handoff"];
+
 /** How a turn started. */
 export const STARTS = ["slot", "recall", "opening", "cold"];
 

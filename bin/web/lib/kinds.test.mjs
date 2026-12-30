@@ -1,13 +1,14 @@
 // @ts-check
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { MOVES, STARTS, moveOf, startOf } from "./kinds.js";
+import { MOVES, NOT_PLAYED, STARTS, moveOf, startOf } from "./kinds.js";
 import { feed } from "../testing/feed.mjs";
 
-test("the feed sample names its start and its move by a row of the table", () => {
+test("the feed sample has each start of the table, and each move the table plays or does not play", () => {
   const { turns } = feed();
-  assert.ok(STARTS.includes(turns.recent_requests[0].started));
-  assert.ok(moveOf(turns.recent_files[0].did));
+  assert.deepEqual(new Set(turns.recent_requests.map((/** @type {any} */ r) => r.started)), new Set(STARTS));
+  assert.deepEqual(new Set(turns.recent_files.map((/** @type {any} */ f) => f.did)),
+    new Set([...Object.keys(MOVES), ...NOT_PLAYED]));
 });
 
 test("a move to the card names a start of the table", () => {

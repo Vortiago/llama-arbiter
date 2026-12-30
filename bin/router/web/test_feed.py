@@ -102,10 +102,11 @@ class Sample(unittest.TestCase):
         self.assertTrue(all("turn" in r for r in rows))
         self.assertEqual(len({r["turn"] for r in rows if r["turn"] is not None}), 2)
 
-    def test_the_sample_names_starts_and_moves_in_the_routers_words(self):
+    def test_the_sample_has_each_start_and_each_move_of_the_router(self):
+        """So the dashboard's tests see every word the router sends."""
         turns = json.loads(SAMPLE.read_text())["turns"]
-        self.assertLessEqual({r["started"] for r in turns["recent_requests"]}, set(kinds.STARTS))
-        self.assertLessEqual({f["did"] for f in turns["recent_files"]}, set(kinds.MOVES))
+        self.assertEqual({r["started"] for r in turns["recent_requests"]}, set(kinds.STARTS))
+        self.assertEqual({f["did"] for f in turns["recent_files"]}, set(kinds.MOVES))
 
     def test_a_field_on_one_side_only_is_a_difference(self):
         self.assertEqual(differences({"a": 1, "b": {"c": 1}}, {"a": 2, "b": {"d": 1}}),

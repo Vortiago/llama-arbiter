@@ -4,6 +4,7 @@ import time
 from collections import deque
 from ...backends import by_place, engine
 from ...identity import short_key
+from ...kinds import MOVES
 from ...store.files import shelf_of
 from ..machine import Flow
 
@@ -43,7 +44,9 @@ class Dashboard:
 
     def note_file(self, did, name, be, slot, size=0, turn=None):
         """Record one slot file written or read, and the number of the turn
-        it serves. Held under the lock."""
+        it serves. `did` is a word of kinds.MOVES. Held under the lock."""
+        if did not in MOVES:
+            raise ValueError(f"{did!r} is no file move")
         self.files.appendleft({"did": did, "name": name[:8], "turn": turn,
                                "at": time.time(), "backend": be["name"],
                                "slot": slot, "bytes": size})
