@@ -45,18 +45,62 @@ def row(name, model):
 
 
 class Sample(unittest.TestCase):
-    def sent(self):
-        """The parts of a router with the sample's models, backends and card."""
+    def models(self):
+        """A router with the sample's models, backends and card."""
         root = Path(tempfile.mkdtemp(prefix="router-feed-"))
         self.addCleanup(shutil.rmtree, root, ignore_errors=True)
         models = router.build_models([row("gpu_a", "a"), row("gpu_b", "b")], {}, "a",
                                      tuning=router.Tuning(), run=root, watch=False)
         models.card = Card(list(models.pools), "a", lambda old, new: None)
+        return models
+
+    def sent(self):
+        return parts_of(self.models().status())
+
+    def sent_with_turns(self, sample):
+        """The parts once one turn has ended and the next reads, noted as the
+        pool notes them. An offline router has no rows of its own."""
+        models = self.models()
+        pool = models.pools["a"]
+        be = pool.backends[0]
+        be["slots_detail"] = [{k: v for k, v in s.items() if k != "turn"}
+                              for s in sample["now"]["backends"][0]["slots_detail"]]
+        ended, reads = pool.waiting.begin("x/1", 130), pool.waiting.begin("y/2", 130)
+        pool.waiting.end(ended)
+        pool.waiting.end(reads)
+        note = pool.dashboard
+        note.note_stage("x/1", "queued", turn=ended)
+        note.note_stage("x/1", "prefill", "gpu_a", 0, turn=ended)
+        asked = sample["turns"]["recent_requests"][0]
+        own = ("conv", "turn", "backend", "path", "took", "waited", "started", "tokens",
+               "read", "reused", "at", "model", "images", "image_tokens")
+        note.note_request("x/1", be, asked["path"], asked["took"], asked["waited"],
+                          asked["started"], asked["tokens"], turn=ended,
+                          read_prompt_n=asked["read"], read_cache_n=asked["reused"],
+                          **{k: v for k, v in asked.items() if k not in own})
+        note.note_stage("x/1", "done", turn=ended)
+        note.note_file("park", "x/1", be, 0, 5, ended)
+        note.note_stage("y/2", "queued", turn=reads)
+        note.note_stage("y/2", "prefill", "gpu_a", 1, turn=reads)
+        note.note_file("recall", "y/2", be, 1, 5, reads)
         return parts_of(models.status())
 
     def test_the_sample_has_the_shape_the_router_sends(self):
         sample = json.loads(SAMPLE.read_text())
         self.assertEqual(differences(self.sent(), sample), [])
+
+    def test_the_rows_of_a_turn_have_the_shape_of_the_samples(self):
+        sample = json.loads(SAMPLE.read_text())
+        self.assertEqual(differences(self.sent_with_turns(sample), sample), [])
+
+    def test_each_row_of_a_turn_names_it(self):
+        """The dashboard joins a turn's rows by its number."""
+        sent = self.sent_with_turns(json.loads(SAMPLE.read_text()))
+        now, turns = sent["now"], sent["turns"]
+        rows = (now["flow"]["live"] + now["flow"]["log"] + now["backends"][0]["slots_detail"]
+                + turns["recent_requests"] + turns["recent_files"])
+        self.assertTrue(all("turn" in r for r in rows))
+        self.assertEqual(len({r["turn"] for r in rows if r["turn"] is not None}), 2)
 
     def test_the_sample_names_starts_and_moves_in_the_routers_words(self):
         turns = json.loads(SAMPLE.read_text())["turns"]

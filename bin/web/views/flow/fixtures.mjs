@@ -9,7 +9,7 @@ export const card = (over = {}) => ({ ...sample.now.card, ...over });
 export const row = (/** @type {string} */ stage, /** @type {number} */ at, conv = "x/1") =>
   ({ ...sample.now.flow.log[0], conv, stage, at, backend: stage === "queued" ? null : "gpu_a", slot: stage === "queued" ? null : 0 });
 export const file = (/** @type {string} */ did, /** @type {number} */ at, over = {}) =>
-  ({ ...sample.turns.recent_files[0], did, at, ...over });
+  ({ ...sample.turns.recent_files.find((/** @type {any} */ f) => f.slot === 0), did, at, ...over });
 export const reads = slot({ busy: true, phase: "reading", cached: 100, done: 40, prompt: 60, whole: 200, pp_rate: 20 });
 export const writes = slot({ busy: true, phase: "generating", cached: 100, done: 100, whole: 200, decoded: 7, limit: 50, tg_rate: 27 });
 

@@ -2,11 +2,17 @@
   "now": {
     "slots_hold": [],
     "flow": {
-      "live": [],
+      "live": [
+        {"conv": "y/2", "turn": 2, "stage": "prefill", "kind": null, "backend": "gpu_a", "slot": 1,
+         "since": 60.0, "changed": 61.0}
+      ],
       "log": [
-        {"conv": "x/1", "stage": "queued", "kind": null, "backend": null, "slot": null, "at": 40.0},
-        {"conv": "x/1", "stage": "prefill", "kind": null, "backend": "gpu_a", "slot": 0, "at": 41.0},
-        {"conv": "x/1", "stage": "done", "kind": null, "backend": "gpu_a", "slot": 0, "at": 50.0}
+        {"conv": "y/2", "turn": 2, "stage": "prefill", "kind": null, "backend": "gpu_a", "slot": 1, "at": 61.0},
+        {"conv": "y/2", "turn": 2, "stage": "queued", "kind": null, "backend": null, "slot": null, "at": 60.0},
+        {"conv": "x/1", "turn": 1, "stage": "done", "kind": null, "backend": "gpu_a", "slot": 0, "at": 50.0,
+         "since": null, "changed": null},
+        {"conv": "x/1", "turn": 1, "stage": "prefill", "kind": null, "backend": "gpu_a", "slot": 0, "at": 41.0},
+        {"conv": "x/1", "turn": 1, "stage": "queued", "kind": null, "backend": null, "slot": null, "at": 40.0}
       ]
     },
     "rates_since": null,
@@ -35,12 +41,14 @@
     },
     "backends": [
       {
-        "name": "gpu_a", "url": "http://127.0.0.1:1", "model": "a", "slots": 1, "n_ctx": 1000,
-        "up": true, "served": 1,
+        "name": "gpu_a", "url": "http://127.0.0.1:1", "model": "a", "slots": 2, "n_ctx": 1000,
+        "up": true, "served": 2,
         "stats": {"pp_rate": 300.0, "tg_rate": 27.0, "accept": 54.1},
         "slots_detail": [
           {"id": 0, "busy": false, "phase": "idle", "prompt": 0, "done": 0, "cached": 0, "decoded": 0,
-           "limit": null, "whole": null, "pp_rate": null, "tg_rate": null}
+           "limit": null, "whole": null, "pp_rate": null, "tg_rate": null, "turn": null},
+          {"id": 1, "busy": true, "phase": "reading", "prompt": 60, "done": 40, "cached": 100, "decoded": 0,
+           "limit": null, "whole": 200, "pp_rate": 20.0, "tg_rate": null, "turn": 2}
         ],
         "cache": {"prompts": 1, "used_mib": 10.0, "limit_mib": 100.0},
         "draining": false, "down_reason": null, "prefill": true, "generate": true, "node": 0,
@@ -60,12 +68,16 @@
   },
   "turns": {
     "recent_requests": [
-      {"conv": "x/1", "backend": "gpu_a", "path": "/v1/chat/completions", "took": 9.0, "waited": 2.0,
-       "started": "slot", "tokens": 130, "read": 100, "reused": 100, "at": 50.0, "ctx": 1000,
+      {"conv": "x/1", "turn": 1, "backend": "gpu_a", "path": "/v1/chat/completions", "took": 9.0,
+       "waited": 2.0, "started": "slot", "tokens": 130, "read": 100, "reused": 100, "images": 0,
+       "image_tokens": 0, "at": 50.0, "ctx": 1000,
        "pre_ms": 333.0, "gen_ms": 1090.0, "gen_n": 30, "tg": 27.5, "serving": "gpu_a", "slot": 0, "model": "a"}
     ],
     "recent_files": [
-      {"did": "park", "name": "x", "at": 50.0, "backend": "gpu_a", "slot": 0, "bytes": 5, "model": "a"}
+      {"did": "recall", "name": "y", "turn": 2, "at": 61.0, "backend": "gpu_a", "slot": 1, "bytes": 5,
+       "model": "a"},
+      {"did": "park", "name": "x", "turn": 1, "at": 55.0, "backend": "gpu_a", "slot": 0, "bytes": 5,
+       "model": "a"}
     ],
     "cache_choices": [
       {"cuts": 1, "stored": 100, "shared": null, "copied": null, "held": 100, "conv": "x/1", "model": "a"}
