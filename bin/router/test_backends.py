@@ -40,6 +40,20 @@ class TheBackendTableIsCheckedAtStartup(unittest.TestCase):
         code, said = self.loading([self.row("solo")])
         self.assertEqual(code, 0, said)
 
+    def test_a_row_needs_no_role(self):
+        """Every backend reads and answers its own turns."""
+        code, said = self.loading([{"name": "solo", "url": "http://solo",
+                                    "node": 0}])
+        self.assertEqual(code, 0, said)
+
+    def test_the_old_role_keys_are_ignored(self):
+        """A table written for turns that moved still loads."""
+        code, said = self.loading([
+            {"name": "a", "url": "http://a", "node": 0, "pref": 1,
+             "prefill": False, "generate": [router.SYSTEMONE]},
+            {"name": "b", "url": "http://b", "node": 0, "reads": False}])
+        self.assertEqual(code, 0, said)
+
     def test_an_instance_that_can_do_neither_is_refused(self):
         code, said = self.loading([self.row("solo", prefill=False,
                                             generate=False)])
