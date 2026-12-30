@@ -24,8 +24,8 @@
  *              waiting: Record<string, number>, oldest_wait: Record<string, number> }} Card */
 /** Each part of a turn names `turn`, the router's number for it. The number is
  * unique while the router runs, and counts from 1 again after a restart.
- * @typedef {{ conv: string, turn: number, since: number, waited: number, tokens: number, waiting_on: string,
- *              backend: string | null }} Waiter */
+ * @typedef {{ conv: string, turn: number, since: number, waited: number, tokens: number,
+ *              waiting_on: string }} Waiter */
 /** `started` is on a live row alone: how its turn started, null until its cache is in its slot.
  * `conv` is null for a turn that names no conversation.
  * @typedef {{ conv: string | null, turn: number | null, stage: string, kind?: string | null,
@@ -133,7 +133,7 @@ export function stateOf(now, card) {
 /** @typedef {{ key: string, what: string, count: number, waited: number, tokens: number | null, why: string }} Waiting */
 
 /** @type {Record<string, string>} */
-const WHY = { turn: "previous turn", big: "too large", pinned: "slot busy", prefill: "slot busy" };
+const WHY = { turn: "previous turn", big: "too large", prefill: "slot busy" };
 
 /** The turns with no slot yet, then the models with turns that wait for the card.
  * @param {Now} now @param {import("./card.js").Reading} card @returns {Waiting[]} */

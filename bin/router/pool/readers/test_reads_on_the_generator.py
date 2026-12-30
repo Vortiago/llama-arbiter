@@ -2,7 +2,6 @@
 import threading
 import time
 import unittest
-from dataclasses import replace
 
 from router.testing import Said, make_pool, pin, reads_at
 
@@ -102,15 +101,13 @@ class AReadOnTheGeneratorEndsBeforeItIsNeeded(unittest.TestCase):
         slot. A read here, warm or not, would take the slot ahead of it."""
         self.pool.pins["a"] = pin("gpu", slot=0)
         self.pool.generate_queue.waits["gpu"] = 1
-        self.pool.tuning = replace(self.pool.tuning, pin_patience=0.0)
         self.assertNotEqual(self.reader("a", 100000), "gpu")
 
-    def test_a_pin_to_the_gpu_without_its_cache_there_is_held_too(self):
-        """A stale copy or a lost slot makes a pinned turn read from
-        nothing, as long a read as any."""
+    def test_a_record_on_the_gpu_without_its_cache_there_is_held_too(self):
+        """A stale copy or a lost slot makes the turn read from nothing, as
+        long a read as any."""
         self.pool.pins["a"] = pin("gpu", slot=None)
         self.reading_on(self.cpu, "x", 500)
-        self.pool.tuning = replace(self.pool.tuning, pin_patience=0.0)
         self.assertEqual(self.reader("a", 100000), "cpu2")
 
     def test_a_turn_generating_where_it_was_read_wants_nothing(self):

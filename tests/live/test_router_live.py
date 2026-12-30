@@ -126,10 +126,8 @@ class LiveRouter(LiveCase):
         # slot and log paths the same way from the same root.
         SANDBOX.store = router.Store(self.root)
         SANDBOX.store.slots.mkdir(parents=True, exist_ok=True)
-        # pin_patience is worth 20 seconds in production.
         SANDBOX.tuning = replace(SANDBOX.tuning, handoff=self.HANDOFF,
-                                poll=0.2,
-                                pin_patience=1.0, park_all_timeout=30.0)
+                                poll=0.2, park_all_timeout=30.0)
         # "A real state is at least this big". The figure in the router is for
         # the production model's fixed recurrent state; the test model's
         # states are smaller. An empty save is still under a kilobyte, so this

@@ -1,6 +1,6 @@
 """Which backend reads a prompt."""
 
-import math, time
+import math
 from ...backend.poll import read_rate
 from ...backends import generates, prefills
 from ...identity import copy_tokens, short_key
@@ -35,28 +35,25 @@ class Readers:
         return not any(self._reads_for(be, None, path) for be in self.pool.backends)
 
     def acquire(self, conv, tokens, alive=None, path=None, ticket=None):
-        """Take a slot on the backend holding this conversation. Answers
-        the turn's ReaderLease, or None.
+        """Take a slot for this turn. Answers the turn's ReaderLease, or None.
 
         A busy box is a queue, not a refusal, so the wait has no deadline. It
         ends when a slot frees, when no backend can serve the request, or when
-        `alive` says the client left. A pin holds for pin_patience: it is
-        worth a short wait, not an idle backend.
+        `alive` says the client left. A turn waits for a free slot, never for
+        one backend: every backend recalls from the same copies.
 
         `ticket` is this request's wait ticket: a request does not pass an
         older one (see _passes), and the reason it waited is snapshotted
-        before each wait, while the queue and the pin still say it (see
+        before each wait, while the queue still says it (see
         Waiting.note_reason)."""
         pool = self.pool
-        patience = time.time() + pool.tuning.pin_patience
-        spill = False              # set once the pin is given up on
         kept = set()               # free backends held back for generating
         while True:
             with pool.cv:
-                target, spill, choices = self._choices(conv, tokens, path, spill)
+                choices = self._choices(conv, path)
                 waiter = pool.waiting.waiters.get(ticket)
                 if waiter:
-                    waiter["asks"] = (path, spill)
+                    waiter["asks"] = {"path": path}
                 got = self._take_one([b for b in choices
                                       if not self._passes(b, ticket)],
                                      conv, tokens, path, kept)
@@ -65,13 +62,10 @@ class Readers:
                     break
                 # Nothing that could serve this is up, or draining to come
                 # back after a restart. Waiting cannot help.
-                if not target and not any(b["up"] or b.get("draining")
-                                          for b in choices):
+                if not any(b["up"] or b.get("draining") for b in choices):
                     return None
                 if alive is not None and not alive():
                     return None
-                if target and time.time() > patience:
-                    spill = True
                 pool.waiting.note_reason(ticket)
                 pool.cv.wait(1.0)
         # Printed with the lock let go: the condition is the one every turn's
@@ -80,21 +74,14 @@ class Readers:
             print(line, flush=True)
         return got
 
-    def _choices(self, conv, tokens, path, spill):
-        """The backends this turn may be read on now: the one that holds its
-        cache, or all that read for it once `spill` says that pin is given up.
-        Returns (that one or None, spill, the backends). Held under the lock."""
-        target = None
-        if not spill:
-            target, spill = self._pinned_to(conv, tokens, path)
-        return target, spill, [target] if target else [
-            b for b in self.pool.backends if self._reads_for(b, conv, path)]
+    def _choices(self, conv, path):
+        """The backends this turn may be read on. Held under the lock."""
+        return [b for b in self.pool.backends if self._reads_for(b, conv, path)]
 
     def _passes(self, be, ticket):
         """True when an older request waits that could take a slot on `be`
         now: first come, first served. One that could not, because it is too
-        big, pinned elsewhere or held off by _owed, holds nobody back. Held
-        under the lock."""
+        big or held off by _owed, holds nobody back. Held under the lock."""
         if ticket is None:
             return False
         for older, w in self.pool.waiting.waiters.items():
@@ -102,40 +89,25 @@ class Readers:
                 return False              # they are in order of arrival
             if not w["asks"]:
                 continue                  # it waits for its own earlier turn
-            conv, tokens, (path, spill) = w["conv"], w["tokens"], w["asks"]
+            conv, tokens, path = w["conv"], w["tokens"], w["asks"]["path"]
             if (self.pool.ledger.usable(be, tokens)
-                    and any(b is be for b in
-                            self._choices(conv, tokens, path, spill)[2])
+                    and any(b is be for b in self._choices(conv, path))
                     and not self._owed(be, conv, tokens, path)):
                 return True
         return False
 
-    def _pinned_to(self, conv, tokens, path):
-        """The backend that holds this conversation, or None, and True when
-        its pin is to be given up: the backend is gone, down, too small, or
-        may not read this path. A fifth of turns re-read everything, so a pin
-        to one that only generates is no use. Read under the lock: another
-        thread may evict the pin."""
-        pool = self.pool
-        record = pool.pins.get(conv)
-        if not record:
-            return None, False
-        target = next((b for b in pool.backends
-                       if b["name"] == record["backend"]), None)
-        if (target is None or not target["up"] or tokens > target["n_ctx"]
-                or not prefills(target, path)):
-            return None, True
-        return target, False
-
     def _take_one(self, choices, conv, tokens, path, kept):
         """Take a slot on the best of these backends that has one, or None.
-        Those owed to a turn that generates there go into `kept`. Held under
-        the lock."""
+        The backend with the conversation's slot comes first: its cache is
+        there, so it needs no recall. Those owed to a turn that generates
+        there go into `kept`. Held under the lock."""
         slots = self.pool.slots
+        record = self.pool.pins.get(conv) if conv else None
         free = [b for b in choices if self.pool.ledger.usable(b, tokens)]
         owed = {b["name"] for b in free if self._owed(b, conv, tokens, path)}
         kept |= owed
-        for be in sorted(free, key=self._rank):
+        for be in sorted(free, key=lambda b: (not self.holds_here(record, b),
+                                              self._rank(b))):
             got = None if be["name"] in owed else slots.take(be, conv, tokens)
             if got:
                 return got
@@ -206,7 +178,7 @@ class Readers:
 
     def _awaited(self, be, conv):
         """True when another turn whose cache is in a slot here waits to come
-        back. One that cannot fit on `be` must spill elsewhere, so it holds
+        back. One that cannot fit on `be` is read elsewhere, so it holds
         nothing here. Left in, it kept the generator idle for a turn that
         would never run on it. Held under the lock."""
         pool = self.pool

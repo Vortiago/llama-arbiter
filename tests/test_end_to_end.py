@@ -158,14 +158,13 @@ class EndToEnd(unittest.TestCase):
         SANDBOX.store = router.Store(self.root)
         # The stub answers at once, so polling fast is free. Every loop has to
         # come round quickly, because that is also how the cleanup stops it.
-        # A pin worth 20 seconds in production is worth a fraction of one
-        # here. handoff is on whatever the shipped default is, because these
-        # tests are about the move.
+        # handoff is on whatever the shipped default is, because these tests
+        # are about the move.
         # The prompts here are a few hundred bytes, so park_min_tokens would
         # refuse every copy and these cases would watch nothing happen. They
         # are about the machinery; TheFloorOnShortPrompts is about the floor.
         SANDBOX.tuning = replace(SANDBOX.tuning, poll=0.05,
-                                pin_patience=0.3, park_all_timeout=5.0,
+                                park_all_timeout=5.0,
                                 handoff=True, park_min_tokens=0)
 
         self.stubs = []

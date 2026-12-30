@@ -47,18 +47,20 @@ class WhoIsWaiting(unittest.TestCase):
         self.assertEqual((row["conv"], row["tokens"], row["waiting_on"]), ("abcdefgh", 500, "prefill"))
         self.assertGreaterEqual(row["waited"], 0)
 
-    def test_a_pinned_conversation_wants_its_backend(self):
+    def test_a_conversation_with_a_record_wants_any_reader(self):
+        """It waits for a free slot, not for the backend it last ran on."""
         self.pool.pins["abc"] = pin("cpu")
         self.pool.waiting.begin("abc", 500)
         row = self.pool.status()["waiting_detail"][0]
-        self.assertEqual((row["waiting_on"], row["backend"]), ("pinned", "cpu"))
+        self.assertEqual(row["waiting_on"], "prefill")
+        self.assertNotIn("backend", row)
 
     def test_turns_queued_for_the_gpu_are_counted(self):
         """They hold no backend while they wait, so nothing else counts them.
 
         A reader is handed back before the wait, which is the point, and the
         cost is that a turn waiting to generate is invisible: it is in no
-        slot, in no queue, and pinned to nothing."""
+        slot and in no queue."""
         self.assertEqual(self.pool.status()["waiting_to_generate"], 0)
         gpu = self.pool.backends[0]
         self.pool.ledger.claim_read(gpu, 0)
@@ -93,17 +95,6 @@ class WhoIsWaiting(unittest.TestCase):
         hand.join(5)
         self.assertEqual(self.pool.status()["waiting_to_generate"], 0,
                          "the count outlived the wait")
-
-    def test_a_pin_on_a_backend_that_does_not_read_is_not_waited_for(self):
-        """Every turn ends on the gpu, so every conversation is pinned there.
-
-        acquire gives up a pin like that at once and takes the first reader
-        free, so naming the gpu here reads as the gpu holding the box up while
-        it sits idle. What this waits for is a reader."""
-        self.pool.pins["abc"] = pin("gpu")
-        self.pool.waiting.begin("abc", 500)
-        row = self.pool.status()["waiting_detail"][0]
-        self.assertEqual((row["waiting_on"], row["backend"]), ("prefill", None))
 
     def test_too_big_for_any_reader(self):
         self.pool.waiting.begin("abc", 5000)

@@ -45,9 +45,6 @@ class Tuning:
 
     # -- pins and slots
     max_pins: int = 512               # conversations to remember
-    pin_patience: float = 20.0        # seconds a conversation waits for the
-                                      # backend that holds its cache before
-                                      # taking a free one
     poll: float = 2.0                 # seconds between backend checks
     rate_window: float = 10.0         # seconds a per-slot rate is measured over
     stall_rate: float = 0.5           # tokens/s. Under this a generating slot

@@ -1,5 +1,4 @@
 """The record the Pool keeps of each conversation."""
-import threading
 import unittest
 from dataclasses import replace
 
@@ -35,71 +34,6 @@ class Bookkeeping(unittest.TestCase):
 
     def test_noting_a_slot_for_an_unknown_conversation_is_harmless(self):
         self.pool.slots.note_slot("never-seen", 1)     # must not raise
-
-
-class PinIsAbsolute(unittest.TestCase):
-    """A conversation waits for the backend holding its cache.
-
-    Reading a long prompt again costs far more than any wait, and the router
-    has no way to move a cache that is no longer in a slot. So the pin holds
-    until the backend can never serve the request, or the deadline passes."""
-
-    def setUp(self):
-        self.pool = make_pool(
-            [{"name": "gpu", "url": "http://gpu", "pref": 0},
-             {"name": "cpu", "url": "http://cpu", "pref": 1}], watch=False)
-        self.gpu, self.cpu = self.pool.backends
-        self.gpu.update(up=True, slots=1, n_ctx=150000)
-        self.pool.ledger.claim_read(self.gpu, 0)                  # occupied
-        self.cpu.update(up=True, slots=3, n_ctx=150000)           # wide open
-        self.pool.pins["conv1"] = pin("gpu", slot=0, tokens=5000)
-
-    def take(self):
-        got = {}
-        thread = threading.Thread(
-            target=lambda: got.update(be=self.pool.readers.acquire("conv1", 5000).backend))
-        thread.daemon = True
-        thread.start()
-        return got, thread
-
-    def free_the_pin(self):
-        with self.pool.cv:
-            self.pool.ledger.release(self.gpu)
-            self.pool.cv.notify_all()
-
-    def test_waits_for_its_own_backend_while_another_is_free(self):
-        got, thread = self.take()
-        thread.join(2.5)
-        self.assertEqual(got, {}, "spilled to the other backend instead of waiting")
-        self.free_the_pin()
-        thread.join(3)
-        self.assertEqual(got["be"]["name"], "gpu")
-
-    def test_gives_up_on_the_pin_and_takes_a_free_backend(self):
-        """A pin is worth a short wait, not an idle machine. After that the
-        request goes wherever there is room."""
-        original = SANDBOX.tuning
-        # The pool took its tuning when it was built, so hand it the new one
-        # as well. That is the dependency being explicit rather than global.
-        SANDBOX.tuning = self.pool.tuning = replace(original, pin_patience=1.0)
-        try:
-            got, thread = self.take()
-            thread.join(5)
-            self.assertEqual(got["be"]["name"], "cpu")
-        finally:
-            SANDBOX.tuning = self.pool.tuning = original
-
-    def test_spills_when_the_pinned_backend_is_down(self):
-        self.gpu["up"] = False
-        got, thread = self.take()
-        thread.join(3)
-        self.assertEqual(got["be"]["name"], "cpu")
-
-    def test_spills_when_the_request_cannot_fit_the_pinned_backend(self):
-        self.gpu["n_ctx"] = 1000                 # smaller than the request
-        got, thread = self.take()
-        thread.join(3)
-        self.assertEqual(got["be"]["name"], "cpu")
 
 
 class ThePinRecordSurvivesTheNextTurn(unittest.TestCase):

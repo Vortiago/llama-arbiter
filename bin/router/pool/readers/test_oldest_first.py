@@ -80,13 +80,16 @@ class TheOldestRequestGoesFirst(unittest.TestCase):
         self.free(self.a)
         self.assertEqual(self.one_look("small"), (self.a, 0))
 
-    def test_an_older_request_pinned_elsewhere_holds_nobody_back(self):
+    def test_an_older_request_that_last_ran_elsewhere_still_goes_first(self):
+        """It waits for any free slot, not for the backend it last ran on."""
         self.b.update(up=True, slots=1, n_ctx=1000)
         self.pool.ledger.claim_read(self.b, 0)
         self.pool.pins["older"] = pin("b")
-        self.wait_for_slot("older")
+        _, hand, got = self.wait_for_slot("older")
         self.free(self.a)
-        self.assertEqual(self.one_look("younger"), (self.a, 0))
+        self.assertIsNone(self.one_look("younger"))
+        hand.join(5)
+        self.assertEqual(got, [(self.a, 0)])
 
     def test_a_request_behind_its_own_earlier_turn_holds_nobody_back(self):
         """It has a ticket, but it waits for its conversation, not a slot."""

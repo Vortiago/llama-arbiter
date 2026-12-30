@@ -53,8 +53,7 @@ class Waiting:
         """Snapshot why a waiter is about to wait, onto the waiter. Held under
         the lock: `_reason` has to run while the waiter is still in the
         queue and before Slots.take re-points the record at the backend that
-        takes it. Classified any later, every served request reads `pinned`
-        and `turn`/`big` are unreachable."""
+        takes it. Classified any later, `turn` and `big` are unreachable."""
         waiter = self.waiters.get(ticket) if ticket is not None else None
         if waiter is not None:
             waiter["reason"] = self._reason(ticket, waiter)
@@ -99,41 +98,31 @@ class Waiting:
                 pool.cv.notify_all()
 
     def _reason(self, ticket, w):
-        """Why one waiter is waiting: `turn`, `pinned`, `big` or `prefill`, or
-        None when there is no such waiter. Held under the lock."""
+        """Why one waiter is waiting: `turn`, `big` or `prefill`, or None
+        when there is no such waiter. Held under the lock."""
         pool = self.pool
         if w is None:
             return None
         takers = [be for be in pool.backends
                   if be["up"] and not be.get("draining") and prefills(be)]
         largest = max([be["n_ctx"] for be in takers], default=0)
-        record = pool.pins.get(w["conv"]) if w["conv"] else None
-        pinned = record["backend"] if record else None
         held = self.turns.get(w["conv"]) if w["conv"] else None
         if held is not None and held != ticket:
             return "turn"
-        if pinned and any(be["name"] == pinned and be["up"]
-                          and prefills(be) for be in pool.backends):
-            return "pinned"
         if w["tokens"] > largest:
             return "big"
         return "prefill"
 
     def report(self, now):
-        """Each waiter, and what it waits for. Held under the lock. A pin is
-        named only when acquire would wait for it: a pin to a generator is
-        dropped at once."""
+        """Each waiter, and what it waits for. Held under the lock."""
         rows = []
         for ticket, w in self.waiters.items():
-            waiting_on = self._reason(ticket, w)
-            record = self.pool.pins.get(w["conv"]) if w["conv"] else None
-            pinned = record["backend"] if record else None
             rows.append({"conv": short_key(w["conv"]), "turn": ticket,
                          "since": w["since"],
                          "waited": round(now - w["since"], 1),
-                         "tokens": w["tokens"], "waiting_on": waiting_on,
+                         "tokens": w["tokens"],
+                         "waiting_on": self._reason(ticket, w),
                          "images": w.get("images", 0),
-                         "image_tokens": w.get("image_tokens", 0),
-                         "backend": pinned if waiting_on == "pinned" else None})
+                         "image_tokens": w.get("image_tokens", 0)})
         rows.sort(key=lambda r: r["since"])
         return rows

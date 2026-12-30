@@ -1117,8 +1117,7 @@ class ARequestEventCarriesTheNumbers(unittest.TestCase):
         self.assertEqual(row["serving_node"], 1)      # the generator's node
         self.assertEqual(row["fingerprint"], "fp-1")
         # It never waited: the one slot was free when acquire asked, so no
-        # reason is recorded. Classified after the take, every served request
-        # with a conversation read "pinned".
+        # reason is recorded.
         self.assertIsNone(row.get("waited_on"))
         self.assertEqual(row["readers_on_node"], 0)
         self.assertEqual(row["recall_s"], 0.0)
@@ -1184,8 +1183,8 @@ class ATurnRecallsItsCopyWhereASlotIsFree(unittest.TestCase):
     ran on."""
 
     def test_the_copy_is_recalled_on_the_free_backend(self):
-        pool = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0},
-                          {"name": "cpu2", "url": "http://cpu2", "pref": 1}])
+        pool = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 1},
+                          {"name": "cpu2", "url": "http://cpu2", "pref": 0}])
         cpu, cpu2 = pool.backends
         cpu.update(up=True, n_ctx=150000, slots=1,
                    slots_detail=[{"id": 0, "busy": True}])
@@ -1226,10 +1225,8 @@ class ATurnRecallsItsCopyWhereASlotIsFree(unittest.TestCase):
 class TheWaitReasonIsSnapshotted(unittest.TestCase):
     """A turn that had no slot says why, and one served at once says nothing.
 
-    The reason is taken while the turn is still in the queue. `Slots.take` points
-    the record at the backend that just took the request, so classified after
-    acquire every served conversation reads `pinned` and `turn`/`big` are
-    unreachable."""
+    The reason is taken while the turn is still in the queue. Classified after
+    acquire, `turn` and `big` are unreachable."""
 
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix="router-wait-")
@@ -1253,14 +1250,14 @@ class TheWaitReasonIsSnapshotted(unittest.TestCase):
 
         self.assertNotIn("waited_on", self.row())
 
-    def test_a_turn_that_waits_for_its_pin_records_pinned(self):
+    def test_a_turn_that_waits_for_a_slot_records_prefill(self):
         pool = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0}],
                          events=self.log)
         be = pool.backends[0]
         be.update(up=True, n_ctx=150000, slots=1,
                   slots_detail=[{"id": 0, "busy": True}])
         pool.ledger.claim_read(be, 0)
-        pool.pins["c1"] = parked_copy()          # c1 is pinned to cpu
+        pool.pins["c1"] = parked_copy()
         client = FakeClient()
 
         turn = threading.Thread(
@@ -1271,14 +1268,14 @@ class TheWaitReasonIsSnapshotted(unittest.TestCase):
         self.addCleanup(turn.join, 10)
         self.assertTrue(client.asked.wait(10), "the turn never waited")
 
-        with pool.cv:                            # the pinned slot frees
+        with pool.cv:                            # the slot frees
             pool.ledger.release(be)
             be["slots_detail"] = [{"id": 0, "busy": False}]
             pool.cv.notify_all()
         turn.join(10)
 
         self.assertEqual(client.relayed, ["cpu"])
-        self.assertEqual(self.row()["waited_on"], "pinned")
+        self.assertEqual(self.row()["waited_on"], "prefill")
 
     def test_a_turn_behind_another_of_its_conversation_records_turn(self):
         pool = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0}],
@@ -1305,7 +1302,7 @@ class TheWaitReasonIsSnapshotted(unittest.TestCase):
         self.assertEqual(self.row()["waited_on"], "turn")
 
     def test_a_carried_turns_reason_is_the_wait_before_the_handoff(self):
-        """It waits for its pin on the reader, then hand_off carries it to
+        """It waits for a slot on the reader, then hand_off carries it to
         the generator. The reason reported is the wait before the carry."""
         pool = make_pool([
             {"name": "gpu", "url": "http://gpu", "pref": 0, "prefill": False},
@@ -1316,7 +1313,7 @@ class TheWaitReasonIsSnapshotted(unittest.TestCase):
         cpu.update(up=True, n_ctx=150000, slots=1,
                    slots_detail=[{"id": 0, "busy": True}])
         pool.ledger.claim_read(cpu, 0)
-        pool.pins["c1"] = parked_copy()          # c1 is pinned to cpu
+        pool.pins["c1"] = parked_copy()
         client = FakeClient()
 
         turn = threading.Thread(
@@ -1336,7 +1333,7 @@ class TheWaitReasonIsSnapshotted(unittest.TestCase):
         row = self.row()
         self.assertEqual(row["backend"], "cpu")  # the reader
         self.assertEqual(row["serving"], "gpu")  # the generator it moved to
-        self.assertEqual(row["waited_on"], "pinned")
+        self.assertEqual(row["waited_on"], "prefill")
 
 
 class AReplyCarriesItsGenerateSteps(unittest.TestCase):
