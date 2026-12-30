@@ -4,7 +4,6 @@ import { loadParts } from "../../lib/load.js";
 import { mount, pick, tpl } from "../../lib/templates.js";
 import { renderRegion } from "../../lib/render.js";
 import { listen } from "../../lib/feed.js";
-import { modelsOf } from "../../lib/status.js";
 import { time } from "../../lib/format.js";
 import { count, gib, share } from "../../lib/units.js";
 import { getStats } from "../../lib/stats.js";
@@ -102,8 +101,8 @@ export default {
       if (file) picked.textContent = describe(file);
     }, signal);
 
-    listen(["caches", "now"], ({ caches, now }) => {
-      const shelves = shelvesOf(caches, modelsOf(now)[0].name);
+    listen(["caches"], ({ caches }) => {
+      const shelves = shelvesOf(caches);
       const all = (/** @type {"copies" | "openings"} */ key) => shelves.reduce((n, s) => n + s[key].length, 0);
       pick(root, "title").textContent = `${count(all("copies"))} copies, ${count(all("openings"))} openings`;
       if (shelves[0]) {

@@ -4,7 +4,7 @@ import argparse, os, signal, socket, subprocess, sys, threading, time
 from pathlib import Path
 from .backends import card_loaded, models_in, read_table, run_dir
 from .card import Card
-from .models import Models, build_models
+from .models import Models, build_models, name_of
 from .settings import Tuning
 from .store.events import EventLog
 from .store.stats import ModelStats
@@ -101,7 +101,7 @@ if __name__ == "__main__":
     MODELS.adopt()
     stats = None
     if POOL.events.on:
-        stats = ModelStats(POOL.events, list(MODELS.pools), MODELS.default)
+        stats = ModelStats(POOL.events, MODELS.names, name_of(MODELS.default))
         stats.read_in_background()
     MODELS.card = card_for(MODELS, os.environ, POOL.events, stats)
 

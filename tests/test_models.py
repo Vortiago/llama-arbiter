@@ -460,6 +460,34 @@ class SelectingAModel(unittest.TestCase):
                              key)
 
 
+class OneModelInTheStatus(unittest.TestCase):
+    """One model has a `models` list too, so a reader has one shape to read."""
+
+    def build(self, table, default):
+        return router.build_models(table, {}, default, tuning=router.Tuning(),
+                                   run=Room.make(self), watch=False)
+
+    def entry(self, models):
+        return [{k: m[k] for k in ("name", "default", "backends", "up")}
+                for m in models.status()["models"]]
+
+    def test_one_named_model_is_listed(self):
+        models = self.build([row("a0", "alpha")], "alpha")
+        self.assertEqual(self.entry(models), [{"name": "alpha", "default": True,
+                                               "backends": ["a0"], "up": False}])
+
+    def test_one_unnamed_model_is_listed_by_the_name_model(self):
+        models = self.build([row("solo")], None)
+        self.assertEqual(self.entry(models), [{"name": "model", "default": True,
+                                               "backends": ["solo"], "up": False}])
+        self.assertEqual(models.names, ["model"])
+
+    def test_the_entry_carries_the_files(self):
+        status = self.build([row("solo")], None).status()
+        self.assertEqual(status["models"][0]["disk"], status["disk"])
+        self.assertEqual(status["models"][0]["openings"], status["openings"])
+
+
 class Recorder:
     """An event log that keeps what it is given, for a test to read."""
 

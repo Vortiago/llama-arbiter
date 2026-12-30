@@ -54,12 +54,10 @@ class Parts(unittest.TestCase):
         parts_of(said)
         self.assertEqual(said, status())
 
-    def test_one_model_with_no_models_list(self):
-        said = status()
-        del said["models"]
-        parts = parts_of(said)
-        self.assertNotIn("models", parts["now"])
-        self.assertEqual(parts["machine"]["mounts"][""][0]["free"], 40)
+    def test_the_models_files_are_not_in_now(self):
+        parts = parts_of(status())
+        self.assertNotIn("disk", parts["now"])
+        self.assertNotIn("openings", parts["now"])
 
 
 class Stream(unittest.TestCase):

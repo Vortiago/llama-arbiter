@@ -25,16 +25,13 @@ def _files_of(row):
 def parts_of(status):
     """The status as {part: its fields}. A field no part names is in `now`, so
     a new one reaches the dashboard."""
-    models = status.get("models")
+    models = status["models"]
     backends = status.get("backends") or []
     now = _without(status, *TURNS, *FILES, "machine", "history", "models", "backends")
     now["backends"] = [_without(be, "config") for be in backends]
-    caches = _files_of(status)
-    mounts = {"": (status.get("disk") or {}).get("mounts") or []}
-    if models is not None:
-        now["models"] = [_without(m, *FILES) for m in models]
-        caches = {"models": [dict(_files_of(m), name=m["name"]) for m in models]}
-        mounts = {m["name"]: (m.get("disk") or {}).get("mounts") or [] for m in models}
+    now["models"] = [_without(m, *FILES) for m in models]
+    caches = {"models": [dict(_files_of(m), name=m["name"]) for m in models]}
+    mounts = {m["name"]: (m.get("disk") or {}).get("mounts") or [] for m in models}
     return {"now": now,
             "turns": {k: status[k] for k in TURNS if k in status},
             "machine": dict(status.get("machine") or {}, mounts=mounts),
