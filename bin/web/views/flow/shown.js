@@ -5,7 +5,7 @@
  * and a router with separate readers needs no other rule. No DOM.
  */
 import { workOf } from "../../lib/status.js";
-import { turnsOf } from "../../lib/turns.js";
+import { endedOf, turnsOf } from "../../lib/turns.js";
 
 /** @typedef {import("../../lib/status.js").Said} Said */
 /** @typedef {import("../../lib/status.js").Now} Now */
@@ -51,10 +51,8 @@ export function liveOf(said, place) {
 /** The turns that ended in this slot, newest first: the slot they were written in.
  * @param {Said} said @param {Place} place @returns {Shown[]} */
 export function finishedOf(said, place) {
-  return turnsOf(said).flatMap(({ id, conv, stage, since, waited, places, request: r, saved }) =>
-    (stage === "done" && r && places.length && same(places[places.length - 1], place) ? [{ at: r.at,
-      shown: /** @type {Shown} */ ({ key: String(id), since: since ?? 0, conv, phase: "done", waited, started: r.started,
-        cached: r.reused ?? 0, read: r.read ?? 0, toRead: r.read ?? 0,
-        written: r.gen_n ?? 0, limit: null, rate: r.tg ?? null, saved }) }] : []))
-    .sort((a, b) => b.at - a.at).map((t) => t.shown);
+  return endedOf(said).filter((t) => t.places.length && same(t.places[t.places.length - 1], place))
+    .map(({ id, conv, since, waited, request: r, saved }) => ({ key: String(id), since: since ?? 0, conv,
+      phase: /** @type {const} */ ("done"), waited, started: r.started, cached: r.reused ?? 0, read: r.read ?? 0,
+      toRead: r.read ?? 0, written: r.gen_n ?? 0, limit: null, rate: r.tg ?? null, saved }));
 }

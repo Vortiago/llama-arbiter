@@ -1,7 +1,7 @@
 // @ts-check
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { turnsOf } from "./turns.js";
+import { endedOf, turnsOf } from "./turns.js";
 import { feed } from "../testing/feed.mjs";
 
 const byId = (/** @type {any} */ said) => new Map(turnsOf(said).map((t) => [t.id, t]));
@@ -72,4 +72,11 @@ test("a turn whose steps the log has let go keeps the slot its request names", (
   const said = feed();
   said.now.flow.log = said.now.flow.log.filter((/** @type {any} */ r) => r.turn !== 1);
   assert.deepEqual(byId(said).get(1)?.places, [{ backend: "gpu_a", slot: 0 }]);
+});
+
+test("the turns that ended, the last to end first", () => {
+  const said = feed();
+  const [request] = said.turns.recent_requests;
+  said.turns.recent_requests.unshift({ ...request, turn: 0, at: 70 });
+  assert.deepEqual(endedOf(said).map((t) => t.id), [0, 1]);
 });

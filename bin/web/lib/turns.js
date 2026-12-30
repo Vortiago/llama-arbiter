@@ -60,3 +60,9 @@ export function turnsOf({ now, turns = {} }) {
       saved: own.find((f) => moveOf(f.did)?.toCard === false)?.bytes ?? null };
   });
 }
+
+/** The turns that ended, the last to end first. A turn's request row is written when it ends.
+ * @param {{ now: Said["now"], turns?: Said["turns"] }} said @returns {(Turn & { request: Request })[]} */
+export const endedOf = (said) => turnsOf(said)
+  .flatMap((t) => (t.request ? [{ ...t, request: t.request }] : []))
+  .sort((a, b) => b.request.at - a.request.at);
