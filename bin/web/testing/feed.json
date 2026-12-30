@@ -18,7 +18,7 @@
     "rates_since": null,
     "waiting": 0,
     "waiting_detail": [],
-    "pinned_conversations": 1,
+    "conversations": 1,
     "saved_prompts": 1,
     "card": {
       "models": ["a", "b"],
@@ -130,7 +130,7 @@
           "bases": {"count": 1},
           "deeps": {"count": 0},
           "files": [
-            {"name": "x.park", "kind": "copy", "conv": "x/1", "bytes": 5, "backend": "gpu_a", "slot": 0,
+            {"name": "x.park", "kind": "copy", "conv": "x/1", "bytes": 5, "backend": "gpu_a",
              "parked_at": 50.0, "used": 50.0, "doomed": false},
             {"name": "base-1", "file": "base-1.bin", "kind": "system prompt", "bytes": 3, "loads": 2}
           ]

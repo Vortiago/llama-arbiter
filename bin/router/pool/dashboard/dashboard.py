@@ -114,7 +114,7 @@ class Dashboard:
                     "machine": pool.watch.machine.report(pool.backends),
                     "waiting": len(pool.waiting.waiters),
                     "waiting_detail": pool.waiting.report(now),
-                    "pinned_conversations": len(pool.conversations),
+                    "conversations": len(pool.conversations),
                     "saved_prompts": len(pool.openings.shelf.files),
                     "recent_files": list(self.files),
                     "recent_requests": list(self.requests),

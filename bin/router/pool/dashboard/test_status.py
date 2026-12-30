@@ -26,6 +26,25 @@ class DiskSummary(unittest.TestCase):
         self.assertEqual(got["deeps"], {"count": 1})
 
 
+class TheCountOfConversations(unittest.TestCase):
+    def test_it_counts_the_records_the_pool_keeps(self):
+        pool = make_pool([{"name": "cpu", "url": "http://cpu"}], watch=False)
+        pool.conversations.add("a", conversation("cpu"))
+        pool.conversations.add("b", conversation(None, parked="b.park"))
+        status = pool.status()
+        self.assertEqual(status["conversations"], 2)
+        self.assertNotIn("pinned_conversations", status)
+
+    def test_the_models_add_up(self):
+        models = router.build_models(
+            [{"name": "a0", "url": "http://a0", "node": 0, "model": "a"},
+             {"name": "b0", "url": "http://b0", "node": 0, "model": "b"}],
+            {}, "a", tuning=SANDBOX.tuning, run=SANDBOX.store.run, watch=False)
+        for name, pool in models.pools.items():
+            pool.conversations.add(name, conversation(None, parked=name + ".park"))
+        self.assertEqual(models.status()["conversations"], 2)
+
+
 class ASlotNamesItsTurn(unittest.TestCase):
     """The dashboard joins a slot to its turn by the turn's number."""
 
