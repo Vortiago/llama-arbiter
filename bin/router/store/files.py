@@ -230,6 +230,10 @@ class Store:
         other file."""
         return self.run / f"{name}.log"
 
+    def pid(self, name):
+        """The file the launch writes a backend's pid into."""
+        return self.run / f"{name}.pid"
+
     def disks(self):
         """Free space on the disks the slot files land on. One row for each
         disk. Slots and blocks are often on the same one."""

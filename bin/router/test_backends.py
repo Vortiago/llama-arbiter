@@ -31,22 +31,23 @@ class TheBackendTableIsCheckedAtStartup(unittest.TestCase):
             return 1, str(stop)
         return 0, ""
 
-    def test_a_row_needs_no_role(self):
-        """Every backend reads and answers its own turns."""
-        code, said = self.loading([{"name": "solo", "url": "http://solo",
-                                    "node": 0}])
+    def test_a_row_is_a_name_and_a_url(self):
+        """Every backend reads and answers its own turns. The launch
+        script knows the NUMA nodes it runs on."""
+        code, said = self.loading([{"name": "solo", "url": "http://solo"}])
         self.assertEqual(code, 0, said)
 
-    def test_the_old_role_keys_are_ignored(self):
-        """A table written for turns that moved still loads."""
+    def test_the_old_keys_are_ignored(self):
+        """A table written for turns that moved, or with a node, still
+        loads."""
         code, said = self.loading([
             {"name": "a", "url": "http://a", "node": 0, "pref": 1,
              "prefill": False, "generate": [router.SYSTEMONE]},
-            {"name": "b", "url": "http://b", "node": 0, "reads": False}])
+            {"name": "b", "url": "http://b", "node": 1, "reads": False}])
         self.assertEqual(code, 0, said)
 
     def test_a_row_without_a_url_is_refused(self):
-        code, said = self.loading([{"name": "solo", "node": 0}])
+        code, said = self.loading([{"name": "solo"}])
         self.assertNotEqual(code, 0)
         self.assertIn("has no url", said)
 

@@ -28,7 +28,7 @@ export function settingsTable(backends, settings) {
     ["Ubatch", true, (be) => count(of(be).n_ubatch)],
     ["Threads", true, (be) => count(threadsOf(of(be)))],
     ["Slots", true, (be) => count(be.slots)],
-    ["Node", false, (be) => count(be.node)],
+    ["Nodes", false, (be) => be.nodes?.join(", ") ?? count(null)],
     ["Build", true, (be) => of(be).build?.split(" ")[0] ?? count(null)],
     ["Save from", false, (be) => count(be.park_min_tokens)],
     ["Save again after", false, (be) => count(be.park_min_new_tokens)],

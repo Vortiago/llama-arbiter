@@ -6,10 +6,9 @@ from urllib.parse import urlsplit
 from .store.files import DEFAULT_MARK, STORE_SUFFIXES, store_for
 
 # Every backend reads and answers its own turns. Keys of an older table,
-# as `pref`, `prefill` and `generate`, are ignored.
+# as `pref`, `prefill`, `generate` and `node`, are ignored.
 DEFAULT_BACKENDS = [
-    {"name": "solo", "url": "http://127.0.0.1:8080", "node": 0,
-     "launch": "qwen-mtp.sh"},
+    {"name": "solo", "url": "http://127.0.0.1:8080", "launch": "qwen-mtp.sh"},
 ]
 
 
@@ -212,7 +211,7 @@ def by_model(table, default):
 def check_rows(table, whence):
     """Refuse a row that misses a field the router needs."""
     for be in table:
-        short = {"name", "url", "node"} - set(be)
+        short = {"name", "url"} - set(be)
         if short:
             raise SystemExit(f"[router] backend {be.get('name', be)} in "
                              f"{whence} has no {', '.join(sorted(short))}")

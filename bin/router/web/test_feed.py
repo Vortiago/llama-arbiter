@@ -40,8 +40,7 @@ def differences(sent, sample, path="feed"):
 
 
 def row(name, model):
-    return {"name": name, "url": f"http://{name}", "node": 0,
-            "model": model}
+    return {"name": name, "url": f"http://{name}", "model": model}
 
 
 class Sample(unittest.TestCase):

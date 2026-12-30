@@ -132,7 +132,7 @@ class Dashboard:
                     slots_detail=[dict(s, turn=self.pool.ledger.turn_in(be)
                                        if s["id"] == ONE_SLOT else None)
                                   for s in detail],
-                    node=be.get("node"),
+                    nodes=be.get("nodes"),
                     engine=engine(be),
                     # The model's, so the settings page shows them per row.
                     park_min_tokens=self.pool.tuning.park_min_tokens,

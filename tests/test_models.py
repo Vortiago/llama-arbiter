@@ -26,7 +26,7 @@ from test_end_to_end import EndToEnd, wait_for
 
 def row(name, model=None):
     """One row of a backend table, serving `model` when it names one."""
-    said = {"name": name, "url": f"http://{name}", "node": 0}
+    said = {"name": name, "url": f"http://{name}"}
     if model is not None:
         said["model"] = model
     return said
@@ -115,7 +115,7 @@ class ABackendBelongsToAModel(TableCase):
 
     def test_a_bad_row_names_its_model(self):
         """The table checks run on each model's rows."""
-        bad = {"name": "b0", "model": "beta", "node": 0}
+        bad = {"name": "b0", "model": "beta"}
         said = self.read([row("a0", "alpha"), bad], DEFAULT_MODEL="alpha")
         self.assertIn("for model beta", said)
         self.assertIn("has no url", said)

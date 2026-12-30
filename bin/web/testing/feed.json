@@ -50,13 +50,13 @@
            "limit": null, "whole": 200, "pp_rate": 20.0, "tg_rate": null, "turn": 2}
         ],
         "cache": {"rereads": 0, "checkpoints": 1, "mapped_mib": 10.0, "lazy_mib": 0.0, "last_error": null},
-        "draining": false, "down_reason": null, "node": 0,
+        "draining": false, "down_reason": null, "nodes": [0],
         "engine": "llama.cpp", "park_min_tokens": 1024, "park_min_new_tokens": 0, "busy": 0, "active": 0
       },
       {
         "name": "gpu_b", "url": "http://127.0.0.1:2", "model": "b", "slots": 1, "n_ctx": 0,
         "up": false, "served": 0, "stats": {}, "slots_detail": [], "cache": {},
-        "draining": false, "down_reason": null, "node": 0,
+        "draining": false, "down_reason": null, "nodes": [0],
         "engine": "llama.cpp", "park_min_tokens": 1024, "park_min_new_tokens": 0, "busy": 0, "active": 0
       }
     ],

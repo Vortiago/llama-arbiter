@@ -244,12 +244,14 @@ class Machine:
 
     def gauges(self, backends=None):
         """The series the history keeps: one number per key, or None.
-        `short` is page cache a node is missing for the backends that live on
-        it: `resident_bytes` less what FilePages already holds. It needs the
-        backends, so a caller without them gets None there."""
+        `short` is page cache a node is missing for the backends whose
+        weights it holds: `resident_bytes` less what FilePages already holds.
+        The weights are on the first node a backend runs on: prime puts them
+        there. It needs the backends, so a caller without them gets None
+        there."""
         need = {}
         for be in backends or ():
-            node = be.get("node")
+            node = (be.get("nodes") or [None])[0]
             need[node] = max(need.get(node, 0), resident_bytes(be))
         out = {}
         for node in self.nodes:
@@ -274,7 +276,7 @@ class Machine:
         backend on the node needs: they map the same files."""
         nodes = []
         for node in self.nodes:
-            here = [be for be in backends if be.get("node") == node["id"]]
+            here = [be for be in backends if node["id"] in (be.get("nodes") or ())]
             mem = self.mem.get(node["id"]) or {}
             nodes.append({"id": node["id"], "cpus": len(node["cpus"]),
                           "cpu": self.cpu.get(node["id"]),

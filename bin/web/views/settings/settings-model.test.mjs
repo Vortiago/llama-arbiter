@@ -75,3 +75,8 @@ test("a backend's state, and what its button does", () => {
   assert.deepEqual(row({ up: false }, at("on", "Down", "down")), ["Down", "down", "drain"]);
   assert.deepEqual(row({ up: false, draining: true }), ["Drained", "drain", "resume"]);
 });
+
+test("the nodes are the ones the backend's process runs on, and none is not known", () => {
+  const rows = settingsTable([backend({ nodes: [0, 1] }), backend({ name: "b", nodes: null })], {});
+  assert.deepEqual(rows.find((r) => r.name === "Nodes")?.cells.map((c) => c.says), ["0, 1", count(null)]);
+});

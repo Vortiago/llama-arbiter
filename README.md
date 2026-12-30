@@ -255,8 +255,7 @@ needs no further configuration.
 For more than one instance, set one table. `ROUTER_BACKENDS` in
 `config.local.sh` names a JSON file with a row for each instance:
 
-- `name`, `url` and `node` name the instance, the address of its server and
-  the socket it runs on.
+- `name` and `url` name the instance and the address of its server.
 - `launch` tells `start-all.sh` and `bin/restart-backend.sh` how to start the
   instance: its script, then `VAR=value` words. A row with no `launch` runs
   on another machine. The port is the url's, so a launch does not set
@@ -275,9 +274,14 @@ free slot holds its conversation. Else it goes to the backend with the fewest
 busy turns, and on a tie to the first one in the table. There the router
 recalls the parked copy of the conversation, if it has one.
 
-The router ignores the keys of an older table: `pref`, `prefill`, `generate`
-and `reads`. It refuses a row without `name`, `url` or `node` at startup,
+The router ignores the keys of an older table: `pref`, `prefill`, `generate`,
+`reads` and `node`. It refuses a row without `name` or `url` at startup,
 rather than at the turn that first needs it.
+
+`NODE` in a launch binds the backend to its NUMA nodes. When the backend
+comes up, the router reads the nodes from the cpus its process may run on
+(`RUN/<name>.pid`). The settings page shows them. A backend that runs on
+another machine has none.
 
 At startup the router prints which table it loaded, and where it read it from.
 

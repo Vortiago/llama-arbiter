@@ -81,7 +81,7 @@ class BeforeTheHold(CliCase):
             path.unlink()
         (self.root / "bin").rmdir()
         (self.root / "bin").symlink_to(ROOT / "bin")
-        table = [{"name": name, "url": "http://127.0.0.1:1", "node": 0,
+        table = [{"name": name, "url": "http://127.0.0.1:1",
                   "launch": "qwen-mtp.sh"} for name in ("a", "b")]
         (self.root / "table.json").write_text(json.dumps(table))
         (self.root / "config.local.sh").write_text(f"export ROUTER_BACKENDS={self.root}/table.json\n")

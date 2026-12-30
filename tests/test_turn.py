@@ -1000,7 +1000,6 @@ class ARequestEventCarriesTheNumbers(unittest.TestCase):
              event="request", **reply):
         """The last `event` row of one turn whose relay returned this Reply."""
         pool = one_backend(events=self.log)
-        pool.backends[0]["node"] = 1
         client = FakeClient()
         client.facts = client_facts or {}
         client.reply = router.Reply(**reply)
@@ -1040,7 +1039,7 @@ class ARequestEventCarriesTheNumbers(unittest.TestCase):
                         fingerprint="fp-1")
         self.assertEqual(row["backend"], "cpu")
         self.assertEqual(row["slot"], 0)
-        self.assertEqual(row["node"], 1)
+        self.assertNotIn("node", row)
         self.assertNotIn("serving", row)
         self.assertEqual(row["fingerprint"], "fp-1")
         # It never waited: the one slot was free when acquire asked, so no

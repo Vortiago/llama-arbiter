@@ -110,7 +110,7 @@ class MachineLoad(unittest.TestCase):
             self.assertEqual(gauges["node0.cache"], 141527128 * 1024)
             self.assertIsNone(gauges["gpu.util"])
             self.assertFalse(machine.gpu_ok)
-            cpu0 = {"name": "cpu0", "node": 0, "cache": {"mapped_mib": 182142.0, "lazy_mib": 51880.0}}
+            cpu0 = {"name": "cpu0", "nodes": [0], "cache": {"mapped_mib": 182142.0, "lazy_mib": 51880.0}}
             report = machine.report([cpu0])
             self.assertEqual(report["nodes"][0]["resident_bytes"], 130262 * 1024 ** 2)
             self.assertEqual(report["nodes"][0]["backends"], ["cpu0"])
@@ -127,7 +127,7 @@ class MachineLoad(unittest.TestCase):
                                          "path": Path("/nonexistent")}],
                                  gpu_cmd=("/nonexistent/nvidia-smi",))
         machine.mem = {0: {"cache": 3 * 1024 * 1024}}
-        be = {"name": "cpu0", "node": 0,
+        be = {"name": "cpu0", "nodes": [0],
               "cache": {"mapped_mib": 10.0, "lazy_mib": 2.0}}   # 8 MiB
         self.assertEqual(machine.gauges([be])["node0.short"], 5 * 1024 * 1024)
         machine.mem = {0: {}}
@@ -135,6 +135,20 @@ class MachineLoad(unittest.TestCase):
                           "nothing known about the node's file pages")
         self.assertIsNone(machine.gauges([])["node0.short"],
                           "no backend on the node means no shortfall to show")
+
+    def test_a_backend_on_two_nodes_needs_its_weights_on_the_first(self):
+        """prime puts the weights on the first node of NODE. The backend
+        runs on both."""
+        nodes = [{"id": i, "cpus": {i}, "path": Path("/nonexistent")} for i in (0, 1)]
+        machine = router.Machine(nodes=nodes, gpu_cmd=("/nonexistent/nvidia-smi",))
+        machine.mem = {0: {"cache": 0}, 1: {"cache": 0}}
+        be = {"name": "both", "nodes": [0, 1],
+              "cache": {"mapped_mib": 10.0, "lazy_mib": 2.0}}
+        gauges = machine.gauges([be])
+        self.assertEqual(gauges["node0.short"], 8 * 1024 * 1024)
+        self.assertIsNone(gauges["node1.short"])
+        report = machine.report([be])
+        self.assertEqual([n["backends"] for n in report["nodes"]], [["both"], ["both"]])
 
     def test_load_shares_the_history_buckets(self):
         h = router.History(keep=5, step=10.0)
@@ -150,7 +164,7 @@ class MachineLoad(unittest.TestCase):
         self.assertNotIn("gpu.util", {k for k, v in load.items() if v["done"]})
 
     def test_status_reports_the_machine(self):
-        pool = make_pool([{"name": "cpu", "url": "http://cpu", "node": 0}],
+        pool = make_pool([{"name": "cpu", "url": "http://cpu"}],
                            watch=False)
         machine = pool.status()["machine"]
         self.assertIn("nodes", machine)

@@ -82,16 +82,17 @@
 # (PYTHONPATH=bin) prints the rows the scripts start. With no table: one
 # instance on :8080, launched with qwen-mtp.sh.
 #
-#   [{"name": "gpu0_0", "url": "http://127.0.0.1:8080", "node": 0,
+#   [{"name": "gpu0_0", "url": "http://127.0.0.1:8080",
 #     "launch": "qwen-mtp.sh"},
-#    {"name": "cpu1_0", "url": "http://127.0.0.1:8081", "node": 1,
+#    {"name": "cpu1_0", "url": "http://127.0.0.1:8081",
 #     "launch": "qwen-mtp-cpu.sh SLOTS=1 NODE=1"}]
 #
 # Every backend reads and answers its own turns. A turn never moves to
 # another backend. A turn goes to the backend whose free slot holds its
 # conversation. Else it goes to the backend with the fewest busy turns, and
 # on a tie to the first one in the table. The router ignores the keys of an
-# older table: "pref", "prefill" and "generate".
+# older table: "pref", "prefill", "generate" and "node". NODE in a launch
+# says where the backend runs, and the router reads it from the process.
 #
 # The launch lines below show the words. One socket and no GPU: two
 # one-slot backends over every core, and a two-slot backend that floats
@@ -166,9 +167,9 @@
 #
 #   {"models": {"beta": {"effort_map": "medium=high", "park_budget_gb": 64}},
 #    "backends": [
-#     {"name": "a0", "url": "http://127.0.0.1:8080", "node": 0,
+#     {"name": "a0", "url": "http://127.0.0.1:8080",
 #      "model": "alpha", "launch": "qwen-mtp.sh"},
-#     {"name": "b0", "url": "http://127.0.0.1:8084", "node": 0,
+#     {"name": "b0", "url": "http://127.0.0.1:8084",
 #      "model": "beta", "launch": "cpu-generate.sh MODEL=/srv/models/beta-Q8_0.gguf ..."}]}
 #
 # The default model keeps RUN/slots and BLOCK_DIR. Every other model keeps

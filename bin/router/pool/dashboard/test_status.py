@@ -37,8 +37,8 @@ class TheCountOfConversations(unittest.TestCase):
 
     def test_the_models_add_up(self):
         models = router.build_models(
-            [{"name": "a0", "url": "http://a0", "node": 0, "model": "a"},
-             {"name": "b0", "url": "http://b0", "node": 0, "model": "b"}],
+            [{"name": "a0", "url": "http://a0", "model": "a"},
+             {"name": "b0", "url": "http://b0", "model": "b"}],
             {}, "a", tuning=SANDBOX.tuning, run=SANDBOX.store.run, watch=False)
         for name, pool in models.pools.items():
             pool.conversations.add(name, conversation(None, parked=name + ".park"))
@@ -100,7 +100,7 @@ class RecentRequests(unittest.TestCase):
         so a reader can open the log and match a row to it."""
         pool = make_pool([{"name": "cpu", "url": "http://cpu"}], watch=False)
         pool.dashboard.note_request("c1", pool.backends[0], "/v1/chat/completions",
-                          5.0, 1.0, "cold", 100, slot=2, node=1,
+                          5.0, 1.0, "cold", 100, slot=2,
                           build="b1", ctx=500, pre_ms=3.0, gen_ms=4.0, gen_n=7,
                           tg=1750.0, draft_n=10, accept=60.0, recall_s=0.5,
                           waited_on="prefill", fingerprint="fp")

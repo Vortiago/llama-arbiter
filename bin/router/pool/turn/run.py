@@ -223,7 +223,6 @@ class Runner:
                 record = timing_fields(timing, reply.timings)
                 record.update(
                     slot=slot,
-                    node=be.get("node"),
                     build=pool.watch.read_settings(be).get("build"),
                     fingerprint=reply.fingerprint,
                     recall_s=round(recall_s, 2) if recall_s is not None else None,

@@ -155,8 +155,8 @@ class LiveRouter(LiveCase):
         self.http.append((server, thread))
         return f"http://127.0.0.1:{server.server_address[1]}"
 
-    def spec(self, server, node=0):
-        return {"name": server.name, "url": server.url, "node": node}
+    def spec(self, server):
+        return {"name": server.name, "url": server.url}
 
     def backend(self, pool, name):
         return next(b for b in pool.backends if b["name"] == name)
@@ -234,7 +234,7 @@ class SavedOpeningsAreLoaded(LiveRouter):
     def setUp(self):
         super().setUp()
         self.be = self.start("cpu1_0", slots=2)
-        self.pool_ = self.pool([self.spec(self.be, node=0)])
+        self.pool_ = self.pool([self.spec(self.be)])
         self.url = self.serve(self.pool_)
         self.head = self.opening("shared")
 
@@ -293,8 +293,8 @@ class ParkedCachesComeBack(LiveRouter):
         self.one = self.start("cpu1_0", slots=1)
         self.two = self.start("cpu1_1", slots=1)
         self.pool_ = self.pool(
-            [self.spec(self.one, node=1),
-             self.spec(self.two, node=1)])
+            [self.spec(self.one),
+             self.spec(self.two)])
         self.url = self.serve(self.pool_)
         self.head = self.opening("parked")
 
@@ -370,7 +370,7 @@ class ASecondConversationCostsTheFirstItsCache(LiveRouter):
         """One instance, two conversations. `extra` is the llama.cpp flag
         under test, passed here rather than taken from bin/common.sh."""
         be = self.start("cpu1_0", slots=2, unified=True, extra=list(extra))
-        pool = self.pool([self.spec(be, node=0)])
+        pool = self.pool([self.spec(be)])
         url = self.serve(pool)
         head = self.opening("neighbour")
         first = self.turn(url, "mine", head + [{"role": "user", "content": "One."}])
@@ -405,8 +405,8 @@ class DrainUnderLoad(LiveRouter):
         self.one = self.start("cpu1_0", slots=1)
         self.two = self.start("cpu1_1", slots=1)
         self.pool_ = self.pool(
-            [self.spec(self.one, node=1),
-             self.spec(self.two, node=1)])
+            [self.spec(self.one),
+             self.spec(self.two)])
         self.url = self.serve(self.pool_)
         self.head = self.opening("drain")
 
