@@ -144,7 +144,7 @@ class StopBackend(unittest.TestCase):
 
     @needs_tmpfs
     def test_stopping_drops_the_ram_copies_its_start_recorded(self):
-        # stop-all.sh reads no config, and a box without card turns never
+        # stop-all.sh reads no config, and a box with one model never
         # swaps: the record in RUN is what frees the RAM there.
         ram = Path(tempfile.mkdtemp(prefix="ram-copies-", dir="/dev/shm"))
         self.addCleanup(subprocess.run, ["rm", "-rf", str(ram)])
