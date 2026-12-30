@@ -18,7 +18,7 @@ test("a turn that ended: its request, its wait, its slot and its copy", () => {
   assert.deepEqual(t?.steps.map((s) => s.stage), ["queued", "prefill", "done"]);
 });
 
-test("a turn that reads: its slot's numbers, its wait, and the file that started it", () => {
+test("a turn that reads: its slot's numbers, its wait, and how it started", () => {
   const t = byId(feed()).get(2);
   assert.deepEqual([t?.work?.read, t?.work?.left, t?.waited, t?.started, t?.since, t?.request, t?.saved],
     [40, 60, 1, "recall", 61, null, null]);
@@ -54,12 +54,12 @@ test("a turn that waits has no slot yet", () => {
   assert.deepEqual([t?.stage, t?.since, t?.waited, t?.work, t?.places], ["waiting", null, null, null, []]);
 });
 
-test("with no file put in its slot, a turn started from its own cache, else from nothing", () => {
+test("a live turn's start is its row's, and a file in its slot does not change it", () => {
   const said = feed();
-  said.turns.recent_files = said.turns.recent_files.slice(1);
-  assert.equal(byId(said).get(2)?.started, "slot");
-  said.now.backends[0].slots_detail[1].cached = 0;
-  assert.equal(byId(said).get(2)?.started, "cold");
+  said.now.flow.live[0].started = "opening";
+  assert.equal(byId(said).get(2)?.started, "opening");
+  said.now.flow.live[0].started = null;
+  assert.equal(byId(said).get(2)?.started, null);
 });
 
 test("a busy slot that names no turn is no turn", () => {

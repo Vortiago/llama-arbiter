@@ -66,6 +66,11 @@ class Dashboard:
             if record is not None and turn is not None:
                 record["turn"] = turn
 
+    def note_start(self, conv, started):
+        """Say how a live turn started, once its cache is in its slot."""
+        with self.pool.cv:
+            self.flow.note_start(conv, started)
+
     def note_request(self, conv, be, path, took, waited, started, tokens,
                      turn=None, read_prompt_n=None, read_cache_n=None,
                      images=0, image_tokens_=0, **extra):

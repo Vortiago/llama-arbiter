@@ -137,6 +137,32 @@ class ARowNamesItsTurn(unittest.TestCase):
                           self.flow.turn_at("cpu0_0", 0)], [7, 8, None])
 
 
+class ALiveRowSaysHowItsTurnStarted(unittest.TestCase):
+    """The router knows the start before the read, so the board need not guess it."""
+
+    def setUp(self):
+        self.flow = router.Flow()
+
+    def test_the_start_stays_on_the_live_row_until_the_turn_ends(self):
+        self.flow.note("conv-a", "prefill", "cpu0_0", 1, turn=7)
+        self.assertIsNone(self.flow.report()["live"][0]["started"])
+        self.flow.note_start("conv-a", "recall")
+        self.flow.note("conv-a", "generate", "gpu0_0", 0)
+        self.assertEqual(self.flow.report()["live"][0]["started"], "recall")
+        self.assertTrue(all("started" not in row for row in self.flow.report()["log"]))
+
+    def test_the_next_turn_starts_with_no_start(self):
+        self.flow.note("conv-a", "prefill", "cpu0_0", 1, turn=7)
+        self.flow.note_start("conv-a", "recall")
+        self.flow.note("conv-a", "done")
+        self.flow.note("conv-a", "queued", turn=8)
+        self.assertIsNone(self.flow.report()["live"][0]["started"])
+
+    def test_a_conversation_with_no_live_row_is_not_noted(self):
+        self.flow.note_start("conv-a", "cold")
+        self.assertEqual(self.flow.report(), {"live": [], "log": []})
+
+
 class TwoTurnsOfOneConversation(unittest.TestCase):
     def test_the_next_turn_replaces_the_last_and_keeps_both_in_the_log(self):
         flow = router.Flow()

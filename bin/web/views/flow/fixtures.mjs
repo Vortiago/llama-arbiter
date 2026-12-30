@@ -30,5 +30,6 @@ export const said = ({ slots = [slot()], live = [], log = [], files = [], reques
     now: { ...base, backends: [backend({ slots_detail: named }), base.backends[1]], card: card(), flow: { live, log }, ...now },
     turns: { ...turns, recent_requests: requests, recent_files: files } };
 };
-export const on = (conv = "x/1", turn = numberOf(conv)) => [{ conv, turn, stage: "prefill", kind: null, backend: "gpu_a", slot: 0 }];
+export const on = (conv = "x/1", turn = numberOf(conv), started = "slot") =>
+  [{ conv, turn, stage: "prefill", kind: null, backend: "gpu_a", slot: 0, started }];
 export const request = (over = {}) => ({ ...sample.turns.recent_requests[0], ...over });

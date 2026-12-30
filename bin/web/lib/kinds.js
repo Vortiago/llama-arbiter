@@ -25,8 +25,3 @@ export const moveOf = (did) => (Object.hasOwn(MOVES, did) ? MOVES[did] : undefin
 
 /** The move puts a file into the slot. @param {string} did */
 export const toCard = (did) => Boolean(moveOf(did)?.start);
-
-/** What a turn in a slot started from: the file a move put there, else its own cache.
- * @param {{ did: string } | undefined} loaded @param {number} cached */
-export const startOf = (loaded, cached) =>
-  (loaded && moveOf(loaded.did)?.start) || (cached ? "slot" : "cold");

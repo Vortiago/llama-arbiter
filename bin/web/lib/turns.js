@@ -4,7 +4,6 @@
  * its flow rows, its request row and its file moves, and this joins them by
  * that number. It is the only join of those parts. Pure.
  */
-import { startOf, toCard } from "./kinds.js";
 import { workOf } from "./status.js";
 
 /** @typedef {import("./status.js").Said} Said */
@@ -16,7 +15,7 @@ import { workOf } from "./status.js";
 /** @typedef {{ backend: string, slot: number }} Place */
 /** @typedef {{ stage: string, at: number }} Step */
 /** `since`: when it got its first slot. `waited`: how long before that. `started`:
- * what it extended instead of reading, or null while it has no slot. `places`: the
+ * what it extended instead of reading, or null until its cache is in its slot. `places`: the
  * slots it ran in, in order. `steps`: its flow log, oldest first. `work`: its busy
  * slot now. `files`: its file moves, newest first. `saved`: the bytes of its copy.
  * @typedef {{ id: number, conv: string, kind: string | null, stage: Stage, since: number | null,
@@ -55,7 +54,7 @@ export function turnsOf({ now, turns = {} }) {
       kind: row?.kind ?? events.find((e) => e.kind)?.kind ?? null,
       stage: row ? STAGES[row.stage] ?? "waiting" : "done",
       since, waited: request?.waited ?? (since != null && queued != null ? since - queued : null),
-      started: request?.started ?? (slot && startOf(own.find((f) => toCard(f.did)), slot.cached)),
+      started: request?.started ?? row?.started ?? null,
       places, steps: events.map(({ stage, at }) => ({ stage, at })), work: slot, request, files: own,
       saved: own.find((f) => f.did === "park")?.bytes ?? null };
   });

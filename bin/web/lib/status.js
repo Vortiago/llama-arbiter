@@ -26,8 +26,9 @@
  * unique while the router runs, and counts from 1 again after a restart.
  * @typedef {{ conv: string, turn: number, since: number, waited: number, tokens: number, waiting_on: string,
  *              backend: string | null }} Waiter */
-/** @typedef {{ conv: string, turn: number | null, stage: string, kind?: string | null,
- *              backend: string | null, slot: number | null }} FlowRow */
+/** `started` is on a live row alone: how its turn started, null until its cache is in its slot.
+ * @typedef {{ conv: string, turn: number | null, stage: string, kind?: string | null,
+ *              backend: string | null, slot: number | null, started?: string | null }} FlowRow */
 /** @typedef {FlowRow & { at: number }} FlowEvent */
 /** `backends` names the model's backends.
  * @typedef {{ name: string, default: boolean, backends: string[], up: boolean }} ModelEntry */

@@ -309,7 +309,7 @@ class Flow:
         `kind` is a word for the work, or None for an ordinary turn. This
         class does not read it. `turn` is the turn's number. The turn keeps
         both once one stage says them, so a stage noted from inside the pool
-        does not drop them."""
+        does not drop them. The live row keeps its start (note_start)."""
         if not conv:
             return
         now = time.time()
@@ -329,9 +329,17 @@ class Flow:
             return
         entry = {"conv": short_key(conv), "turn": turn, "stage": stage,
                  "kind": kind, "backend": backend, "slot": slot}
-        self.live[conv] = dict(entry, changed=now,
-                               since=row["since"] if row and row["turn"] == turn else now)
+        same = row is not None and row["turn"] == turn
+        self.live[conv] = dict(entry, changed=now, since=row["since"] if same else now,
+                               started=row["started"] if same else None)
         self.log.appendleft(dict(entry, at=now))
+
+    def note_start(self, conv, started):
+        """Say how the live turn of `conv` started (kinds.how_started). Held
+        under the lock."""
+        row = self.live.get(conv)
+        if row is not None:
+            row["started"] = started
 
     def turn_at(self, backend, slot):
         """The number of the turn in this slot now, or None. Held under the

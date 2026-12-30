@@ -83,6 +83,7 @@ class Sample(unittest.TestCase):
         note.note_stage("y/2", "queued", turn=reads)
         note.note_stage("y/2", "prefill", "gpu_a", 1, turn=reads)
         note.note_file("recall", "y/2", be, 1, 5, reads)
+        note.note_start("y/2", "recall")
         return parts_of(models.status())
 
     def test_the_sample_has_the_shape_the_router_sends(self):

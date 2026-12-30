@@ -4,7 +4,7 @@
     "flow": {
       "live": [
         {"conv": "y/2", "turn": 2, "stage": "prefill", "kind": null, "backend": "gpu_a", "slot": 1,
-         "since": 60.0, "changed": 61.0}
+         "since": 60.0, "changed": 61.0, "started": "recall"}
       ],
       "log": [
         {"conv": "y/2", "turn": 2, "stage": "prefill", "kind": null, "backend": "gpu_a", "slot": 1, "at": 61.0},

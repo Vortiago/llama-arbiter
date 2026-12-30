@@ -543,6 +543,24 @@ class ACopyBeatsAnOpening(unittest.TestCase):
         self.assertEqual(pool.dashboard.files[0]["did"], "recall opening")
 
 
+class ATurnSaysHowItStartedBeforeItReads(unittest.TestCase):
+    """The flow board reads the start of a live turn from its row."""
+
+    def test_the_live_row_names_the_start_when_the_read_begins(self):
+        pool = reads_first()
+        pool.pins["c1"] = parked_copy()
+        seen, work = [], pool.link.work
+
+        def reading(*a, **kw):
+            seen.append(pool.dashboard.flow.live["c1"]["started"])
+            return work(*a, **kw)
+
+        pool.link.work = reading
+        pool.turn(router.Ask("/v1/chat/completions", prompt(10), "c1"), FakeClient())
+        self.assertEqual(seen, ["recall"])
+        self.assertEqual(pool.dashboard.requests[0]["started"], "recall")
+
+
 class AWaitForAnOpeningWatchesTheClient(unittest.TestCase):
     """One turn reads a shared opening and the rest wait for it. That wait
     holds a prefill slot for up to build_patience, half an hour, so a client

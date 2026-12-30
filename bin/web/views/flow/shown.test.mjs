@@ -21,12 +21,9 @@ test("a turn that writes has read its whole prompt", () => {
   assert.deepEqual([t?.phase, t?.read, t?.toRead, t?.written, t?.limit, t?.rate], ["write", 100, 100, 7, 50, 27]);
 });
 
-test("the file that this turn loaded says how it started, and another turn's file does not", () => {
-  const start = (/** @type {any[]} */ files, over = {}) => liveOf(said({ slots: [{ ...reads, ...over }], live: on(), log: [row("prefill", 12)], files }), place)?.started;
-  assert.equal(start([file("recall", 13)]), "recall");
-  assert.equal(start([file("recall opening", 13)]), "opening");
-  assert.equal(start([file("recall", 13, { turn: 5 })]), "slot");
-  assert.equal(start([], { cached: 0 }), "cold");
+test("a turn in its slot that the router has not said the start of is cold", () => {
+  const t = liveOf(said({ slots: [reads], live: on("x/1", 1, null), log: [row("prefill", 12)] }), place);
+  assert.equal(t?.started, "cold");
 });
 
 test("a turn keeps its key when it finishes, and the next turn of the conversation has another", () => {
