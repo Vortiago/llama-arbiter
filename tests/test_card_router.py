@@ -242,27 +242,8 @@ class CardInFrontOfTwoModels(TwoModels):
         self.assertEqual(err.exception.code, 405)
 
 
-class WithoutACard(TwoModels):
-    """CARD_TURNS off: both models serve at once, as before."""
-
-    def setUp(self):
-        super().setUp()
-        self.models.card = None
-
-    def test_v1_models_has_no_load_state(self):
-        for m in self.get("/v1/models")["data"]:
-            self.assertNotIn("status", m)
-
-    def test_each_model_answers_without_a_swap(self):
-        self.assertEqual(self.ask("beta"), 200)
-        self.assertEqual(self.swaps, [])
-
-    def test_the_status_has_no_card(self):
-        self.assertNotIn("card", self.get("/router/json"))
-
-
 class CardWiring(TwoModels):
-    """__main__.card_for: CARD_TURNS builds the Card, and its swap parks the
+    """__main__.card_for: two models build the Card, and its swap parks the
     old model's caches, runs SWAP_CMD OLD NEW and records the loaded model."""
 
     def setUp(self):
@@ -272,11 +253,12 @@ class CardWiring(TwoModels):
         self.cmd = self.root / "swap.sh"
         self.cmd.write_text(f'#!/bin/sh\necho "$1 $2" >> {self.calls}\n')
         self.cmd.chmod(0o755)
-        self.env = {"CARD_TURNS": "1", "SWAP_CMD": str(self.cmd), "RUN": str(self.root)}
+        self.env = {"SWAP_CMD": str(self.cmd), "RUN": str(self.root)}
 
-    def card(self, stats=None, **env):
+    def card(self, stats=None, models=None, **env):
         import router.__main__ as main
-        return main.card_for(self.models, dict(self.env, **env), Recorder(), stats)
+        return main.card_for(models or self.models, dict(self.env, **env),
+                             Recorder(), stats)
 
     def test_the_usual_swaps_come_from_the_stats(self):
         class Stats:
@@ -288,8 +270,9 @@ class CardWiring(TwoModels):
     def test_without_stats_there_are_no_usual_swaps(self):
         self.assertEqual(self.card().status()["usual_swap"], {})
 
-    def test_without_card_turns_there_is_no_card(self):
-        self.assertIsNone(self.card(CARD_TURNS="0"))
+    def test_one_model_has_no_card(self):
+        one = router.Models.of(self.models.pools["alpha"])
+        self.assertIsNone(self.card(models=one))
 
     def test_the_default_model_is_loaded_first(self):
         self.assertEqual(self.card().loaded, "alpha")

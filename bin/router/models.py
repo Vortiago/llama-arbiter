@@ -72,8 +72,7 @@ class Models:
         """`pools` maps each model's name to its pool, the default first."""
         self.pools = dict(pools)
         self.default = default
-        # The Card when the models take turns on one card (CARD_TURNS=1),
-        # else None: every model's backends serve at once.
+        # The Card the models take turns on. None with one model.
         self.card = None
 
     @classmethod

@@ -48,7 +48,7 @@ def park_everything(models, tuning):
 
 
 def card_for(models, env, events, stats=None):
-    """The Card when CARD_TURNS=1, else None.
+    """The Card when the router serves two models or more, else None.
 
     The models take turns on one card. The router starts with the model
     named in RUN/card-loaded, which start-all.sh starts too, or else the
@@ -57,7 +57,7 @@ def card_for(models, env, events, stats=None):
     model's), and waits until the new model's pool sees them up. The usual
     swap times come from `stats` (store/stats.py), at the start and after
     each swap."""
-    if env.get("CARD_TURNS") != "1":
+    if len(models.pools) < 2:
         return None
     state = run_dir(env) / "card-loaded"
     loaded = card_loaded(run_dir(env), list(models.pools), models.default)

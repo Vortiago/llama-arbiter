@@ -36,7 +36,8 @@ the server. This command builds the other one:
 
     cmake --build <llama.cpp>/build --target llama-perplexity -j
 
-The check needs a router with `CARD_TURNS=1`. It does this for each model:
+The check needs a router whose models take turns on the card. It does this
+for each model:
 
 1. It waits until no request runs. Then it holds the card and stops the live server.
 2. It scores a fixed text with both builds. The live build also runs with

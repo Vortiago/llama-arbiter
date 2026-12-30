@@ -1,8 +1,8 @@
 """Models that take turns on one card.
 
-With CARD_TURNS=1 only one model's backends run at a time: the card holds
-one model. Each model keeps its own pool (router/models.py). A request for
-the loaded model goes on. A request for another model waits:
+Only one model's backends run at a time: the card holds one model. Each
+model keeps its own pool (router/models.py). A request for the loaded model
+goes on. A request for another model waits:
 
 - The swap runs when the loaded model has no request running: at once once
   its card time is over, and during its card time after `idle` seconds with

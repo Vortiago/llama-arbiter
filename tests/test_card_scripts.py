@@ -88,17 +88,20 @@ class Rows(unittest.TestCase):
         _, out, _ = run_lib("stop_backends beta", self.run_dir)
         self.assertEqual(out, ["stop b0", "stop b1"])
 
-    def test_with_card_turns_only_the_card_models_rows_are_on_the_card(self):
+    def test_only_the_card_models_rows_are_on_the_card(self):
         script = ('card_model() { echo beta; }; '
                   'for a in alpha beta; do row_on_card CTX=1 ALIAS=$a; echo $?; done')
-        _, out, _ = run_lib(script, self.run_dir, CARD_TURNS="1")
-        self.assertEqual(out, ["1", "0"])
         _, out, _ = run_lib(script, self.run_dir)
-        self.assertEqual(out, ["0", "0"])
+        self.assertEqual(out, ["1", "0"])
+
+    def test_the_row_of_one_unnamed_model_is_on_the_card(self):
+        _, out, _ = run_lib('card_model() { echo; }; row_on_card CTX=1; echo $?',
+                            self.run_dir)
+        self.assertEqual(out, ["0"])
 
     def test_no_card_model_is_status_2(self):
         _, out, _ = run_lib('card_model() { return 1; }; row_on_card ALIAS=beta; echo $?',
-                            self.run_dir, CARD_TURNS="1")
+                            self.run_dir)
         self.assertEqual(out, ["2"])
 
 
@@ -311,11 +314,11 @@ class StartAll(unittest.TestCase):
 
     def test_a_card_model_that_fails_starts_no_backend(self):
         # An empty model starts every row: every model on the one card.
-        out = self.start_all("card_model() { return 1; }\n", code=1, CARD_TURNS="1")
+        out = self.start_all("card_model() { return 1; }\n", code=1)
         self.assertNotIn("started", out)
 
     def test_start_all_drops_ram_copies_a_crash_left_before_it_starts(self):
-        out = self.start_all(CARD_TURNS="1")
+        out = self.start_all()
         self.assertLess(out.index("dropped ram"), out.index("started alpha"))
 
 
@@ -350,15 +353,15 @@ class RestartAll(unittest.TestCase):
                 if line.startswith(("start ", "restart "))]
 
     def test_a_card_model_that_fails_starts_no_backend(self):
-        self.assertEqual(self.restart_all("return 1", code=1, CARD_TURNS="1"), [])
+        self.assertEqual(self.restart_all("return 1", code=1), [])
 
-    def test_card_turns_start_no_backend_of_a_swapped_out_model(self):
+    def test_no_backend_of_a_swapped_out_model_starts(self):
         # beta is off the card: starting its rows put both models on it.
-        self.assertEqual(self.restart_all(CARD_TURNS="1"),
+        self.assertEqual(self.restart_all(),
                          ["restart a0", "restart router"])
 
-    def test_without_card_turns_a_stopped_backend_starts(self):
-        self.assertEqual(self.restart_all(),
+    def test_a_stopped_backend_of_the_card_model_starts(self):
+        self.assertEqual(self.restart_all("echo beta"),
                          ["restart a0", "start b0", "start b1", "restart router"])
 
 
@@ -520,12 +523,11 @@ class RestartBackend(unittest.TestCase):
             f'RUN={root}/run\n'
             f'backend_row() {{ echo "a0 1 {script} ALIAS=alpha"; }}\n'
             'die() { echo "$*" >&2; exit 1; }\n')
-        if "CARD_LOADED" in env:
-            (root / "run" / "card-loaded").write_text(env.pop("CARD_LOADED") + "\n")
-            table = root / "backends.json"
-            table.write_text(json.dumps([row("a0", 1, "alpha", script), row("b0", 2, "beta", script)]))
-            env.update(CARD_TURNS="1", ROUTER_BACKENDS=str(table),
-                       DEFAULT_MODEL="alpha", PYTHONPATH=str(BIN))
+        (root / "run" / "card-loaded").write_text(env.pop("CARD_LOADED", "alpha") + "\n")
+        table = root / "backends.json"
+        table.write_text(json.dumps([row("a0", 1, "alpha", script), row("b0", 2, "beta", script)]))
+        env.update(ROUTER_BACKENDS=str(table), DEFAULT_MODEL="alpha",
+                   PYTHONPATH=str(BIN))
         done = subprocess.run(["bash", str(root / "bin" / "restart-backend.sh"), "a0"],
                               env=root_env(root, **env),
                               capture_output=True, text=True, timeout=60)
@@ -562,9 +564,9 @@ class RestartBackend(unittest.TestCase):
         self.assertEqual(said, ["drain/a0", "resume/a0"])
 
     def test_a_row_off_the_card_is_left_to_the_next_swap(self):
-        """With CARD_TURNS=1 a row of a model the card does not hold is
-        swapped out. Started, it put two models on the card: CUDA out of
-        memory, and a false "its turns get a 503" (18 Dec 2026)."""
+        """A row of a model the card does not hold is swapped out. Started,
+        it put two models on the card: CUDA out of memory, and a false "its
+        turns get a 503" (18 Dec 2026)."""
         code, said = self.restart("lives.sh", HEALTH="0", CARD_LOADED="beta")
         self.assertEqual(code, 0)
         self.assertEqual(said, [])

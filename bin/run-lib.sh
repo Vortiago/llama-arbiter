@@ -240,18 +240,17 @@ drop_ram_copies() {
   return 0
 }
 
-# card_model: with CARD_TURNS=1, the model whose backends start: the one the
-# router loaded last (RUN/card-loaded), else the default. The router's own
-# rule (card_loaded in bin/router/backends.py) answers.
+# card_model: the model whose backends start: the one the router loaded last
+# (RUN/card-loaded), else the default. Empty for one model the table does not
+# name. The router's own rule (card_loaded in bin/router/backends.py) answers.
 card_model() {
   RUN=$RUN PYTHONPATH="$ROOT/bin${PYTHONPATH:+:$PYTHONPATH}" python3 -m router.rows card-model
 }
 
-# row_on_card <VAR=value ...>: may the row's backend run? With CARD_TURNS=1
-# only the rows of card_model may: a row of another model puts two models on
-# the card. bin/swap-model.sh starts those. Status 2: no card model.
+# row_on_card <VAR=value ...>: may the row's backend run? Only the rows of
+# card_model may: a row of another model puts two models on the card.
+# bin/swap-model.sh starts those. Status 2: no card model.
 row_on_card() {
-  [[ ${CARD_TURNS:-0} == 1 ]] || return 0
   local card
   card=$(card_model) || return 2
   [[ $(row_model "$@") == "$card" ]]

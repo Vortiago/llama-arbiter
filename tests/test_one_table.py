@@ -100,8 +100,8 @@ class TheLaunchScriptsReadTheRoutersTable(TableCase):
 
 
 class TheCardModel(TableCase):
-    """With CARD_TURNS=1 only one model's backends start: the one the router
-    loaded last, else the default."""
+    """Only one model's backends start: the one the router loaded last, else
+    the default."""
 
     TABLE = [row("a0", 8080, "alpha"), row("b0", 8081, "beta")]
 

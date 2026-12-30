@@ -352,13 +352,14 @@ with one model needs none of this, and behaves as before.
 - A launch value wins over the same name in `config.local.sh`. The start
   and restart scripts print each one that wins over a different value in
   the config.
-- `DEFAULT_MODEL` names the model that a request goes to when its `model`
-  field names no model the router serves. Clients send names of their own,
-  so most requests go there.
+- `DEFAULT_MODEL` names the model the router serves first. A request whose
+  `model` field names no model the router serves goes to the model on the
+  card. Clients send names of their own, so most requests go there.
 - A request for a model whose backends are all down gets the same answer as
   today. The router never sends it to another model.
 - `/v1/models` lists every model. `/tokenize`, `/apply-template` and
-  `/v1/messages/count_tokens` go to a backend of the model the body names.
+  `/v1/messages/count_tokens` go to a backend of the model the body names,
+  and by the same rule as a chat when it names none.
 - `config.local.example.sh` shows a table for two models, and the settings
   that each model may set for itself.
 
@@ -388,18 +389,17 @@ Two models at once cost memory. These rules hold on any machine:
   weights.
 - When both sets do not fit in RAM, the kernel's page cache decides which
   weights stay. The model that is used less loses its pages first, and its
-  next turn reads them from disk again. Without `CARD_TURNS=1` (below),
-  nothing in the router starts or stops
-  a model on demand.
+  next turn reads them from disk again. The models take turns on the card
+  (below), so only the model on the card has backends that run.
 - Each model spends its own disk budgets, so the disk must hold the sum.
 - Backends of two models on one socket can slow each other. The router does
   not count the work of another model.
 
 ## Two models on one card
 
-When the card holds one model at a time, set `CARD_TURNS=1`. The models then
-take turns on the card. Everything in "Two models" still holds: one table,
-one pool per model, the default model's files in `RUN/slots`.
+When the table names two models or more, the models take turns on the card.
+The card holds one model at a time. Everything in "Two models" still holds:
+one table, one pool per model, the default model's files in `RUN/slots`.
 
 - The file `RUN/card-loaded` names the model on the card. Without it, or
   when no row serves the model it names, the model is `DEFAULT_MODEL`.
