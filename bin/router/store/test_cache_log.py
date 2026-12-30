@@ -43,6 +43,21 @@ class CacheEvents(unittest.TestCase):
                 "size limit: 8192 MiB")
         self.assertEqual(router.cache_event(line), ("limit", 8192.0))
 
+    def test_reads_what_arbiter_says(self):
+        """Its context goes back to marks, which are its checkpoints."""
+        at = "2026-01-02T03:04:05Z "
+        for line, event in (
+                ("cache: back to the mark at 4096 tokens, 5000 are the same", ("checkpoint", 4096.0)),
+                ("cache: no mark in the 5000 tokens that are the same: all is read again", ("reread", 0.0)),
+                ("serve: 3 prompt 900 tok (reused 0 from Cold, read 900) in 1.20 s", None)):
+            self.assertEqual(router.cache_event(at + line + "\n"), event)
+        for line in ("serve: prompt failed: the GPU device is lost",
+                     "serve: generation failed: the GPU device is lost",
+                     "serve: the engine cannot go on, the server stops: the GPU device is lost"):
+            self.assertEqual(router.cache_event(at + line + "\n"), ("error", at + line))
+        self.assertEqual(router.cache_event("error: --ctx 900: this model takes 2 to 800\n"),
+                         ("error", "error: --ctx 900: this model takes 2 to 800"))
+
     def test_ignores_an_unrelated_line(self):
         self.assertIsNone(router.cache_event("5.01.002.003 I srv  log_server_r: done"))
 

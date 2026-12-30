@@ -98,6 +98,16 @@ class WhatEachBackendWasStartedWith(unittest.TestCase):
         self.assertEqual(seen["build"], "11465 (971a0d3d1)")
         self.assertEqual(seen["system_info"], "n_threads = 18 / 72")
 
+    def test_it_reads_what_arbiter_says(self):
+        """arbiter reads a prompt in parts, one or two of them at once."""
+        for at_once, batch in ((", 2 at once", 1024), ("", 512)):
+            seen = router.read_config([
+                "arbiter 1.0.0-rc1 (commit c1a898a)",
+                "2026-01-02T03:04:05Z vulkan: context 9000, 2 guesses per round, "
+                f"prompts in parts of 512{at_once}; planned 700 MiB, buffers 600 MiB"])
+            self.assertEqual(seen, {"build": "arbiter 1.0.0-rc1 (c1a898a)",
+                                    "n_ctx": 9000, "n_batch": batch, "n_ubatch": 512})
+
     def test_it_reads_again_when_the_log_is_a_new_file(self):
         """restart-backend.sh moves the log aside; the backend makes its own.
 
