@@ -25,6 +25,7 @@ class Saved:
     last: str | None = None   # the copy this one took the place of
     unnamed: bool = False     # no pin names the file it wrote
     tokens: int = 0           # the tokens of the conversation it holds
+    holds: set | None = None  # the cuts of that prompt
 
 
 class Copies:
@@ -36,8 +37,8 @@ class Copies:
     park it.
 
     A copy is part of a conversation's pin, so this reads and writes the
-    pins: `parked`, `bytes`, `parked_at`, `parked_turn` and `parked_tokens`
-    are its own
+    pins: `parked`, `bytes`, `parked_at`, `parked_turn`, `parked_tokens`
+    and `parked_holds` are its own
     fields, a reservation holds a record still with `parking`, and it moves
     `backend` and `slot` after a recall or a lost slot. A save claims the
     slot it reads in the Ledger.
@@ -154,6 +155,8 @@ class Copies:
             saved = Saved(self._new_name(conv, record),
                           record.get("turns") if record else None,
                           tokens=(record.get("tokens") or 0) if record else 0)
+            if record and record.get("holds") is not None:
+                saved.holds = set(record["holds"])
         try:
             answer = pool.link.save(be, slot, saved.name, timeout) or {}
             # Ask the disk. Without
@@ -184,6 +187,7 @@ class Copies:
             record["parked_at"] = time.time()
             record["parked_turn"] = saved.turn       # for copy_is_current
             record["parked_tokens"] = saved.tokens
+            record["parked_holds"] = saved.holds
             self.pool.dashboard.note_file("parked", conv, be, slot, saved.written)
             return
         # The copy from an earlier turn stays: it is in the other file, and it

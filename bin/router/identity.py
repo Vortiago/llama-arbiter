@@ -66,6 +66,21 @@ def copy_tokens(record):
     return (record.get("tokens") or 0) if held is None else held
 
 
+def copy_will_do(record, tuning):
+    """True when the copy on disk is fewer than park_min_new_tokens behind
+    its conversation, so a sweep keeps it. A prompt that went back is always
+    written again: one shorter than the copy, or one without a cut the copy
+    holds. So is a copy that does not say which cuts it holds."""
+    least = tuning.park_min_new_tokens
+    held = record.get("parked_holds")
+    if least <= 0 or not record.get("parked") or held is None:
+        return False
+    if record.get("parked_tokens") is None:
+        return False
+    new = (record.get("tokens") or 0) - record["parked_tokens"]
+    return 0 <= new < least and held <= set(record.get("holds") or ())
+
+
 def last_used(record):
     """When this conversation last ran. park_budget keeps the copies used
     most recently, so what goes is what nobody has come back to.
