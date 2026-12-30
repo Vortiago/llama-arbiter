@@ -10,7 +10,8 @@ thing, the one here is the one to write.
 **Conversation**:
 One client's continuing run of turns with the model. The router keeps one
 record of it: the conversation's slot, its hold, its parked copy and when it
-last ran. One turn runs at a time. The running turn's own facts are on the
+last ran. The record lives while a slot or a copy holds the conversation's
+cache. One turn runs at a time. The running turn's own facts are on the
 turn, not here.
 _Avoid_: session, chat, thread, pin (it reads as keeping work on one device,
 which the router does not do)
@@ -138,8 +139,10 @@ kinds:
 - An owner park: a turn parks its own conversation (partial). The
   turn owns the record, so the idle and worth rules do not apply.
 
-It holds the conversation still until the park ends, whatever the park does. Short
-form: **reservation**.
+It holds the conversation still until the park ends, whatever the park does.
+It takes the hold of the slot when it is made, and the copy gets that hold,
+whatever the next turn does while the save runs. Short form:
+**reservation**.
 _Avoid_: setting `parking` by hand, one flag per caller
 
 **Parked copy**:
@@ -162,8 +165,8 @@ opening there.
 _Avoid_: split, boundary, checkpoint
 
 **Hold**:
-What a cache holds: its tokens, its turn count, the cuts it covers, and the
-number of the turn it comes from. A slot has a hold, and so has a parked copy.
+What a cache holds: its tokens, its turn count, the cuts it covers, the
+opening it starts with, and the number of the turn it comes from. A slot has a hold, and so has a parked copy.
 A copy is current when its turn count is the slot's. Not a card hold.
 _Avoid_: contents, state
 

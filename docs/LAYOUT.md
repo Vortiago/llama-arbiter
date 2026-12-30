@@ -23,7 +23,7 @@ survival, not throughput:
 | more concurrent conversations than slots | LRU evicts a slot |
 | a conversation moved to another backend | reprocess everything |
 
-Pinning prevents the last two. That table is why this router exists.
+Parked copies prevent the last two. That table is why this router exists.
 
 **A slot that reads a long prompt stops every other slot on its instance.**
 Those slots run at 0.02 to 0.06 tokens a second, for the 55 to 65 seconds that
