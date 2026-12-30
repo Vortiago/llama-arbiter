@@ -103,7 +103,7 @@ function sumRates(work) {
   return known.length ? known.reduce((a, b) => a + b, 0) : null;
 }
 
-/** @typedef {"swap" | "write" | "read" | "hold" | "drain" | "down" | "idle"} Mode */
+/** @typedef {import("./modes.js").Mode} Mode */
 /** @typedef {{ mode: Mode, word: string, model: string, rate: number | null,
  *              reason: string | null, work: Work[] }} State */
 

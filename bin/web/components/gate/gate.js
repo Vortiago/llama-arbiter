@@ -8,7 +8,7 @@ import { createRain } from "./rain.js";
 
 /** @typedef {import("../../lib/card.js").Swap} Swap */
 /** `move` is a turn whose cache goes to or from the disk.
- * @typedef {"swap" | "write" | "read" | "hold" | "drain" | "down" | "idle" | "move"} GateMode */
+ * @typedef {import("../../lib/modes.js").Mode | "move"} GateMode */
 /** What one gate draws. `arc` is how much of the outer line is drawn, 0 to 1. `turn` is
  * how far the ring stands from its place, in degrees. `rain` is in marks a second.
  * @typedef {{ mode: GateMode, model: string, figure: string, unit: string, arc: number,
