@@ -84,6 +84,13 @@ class TheSharedStartOfAMessage(StartCase, unittest.TestCase):
         self.assertEqual(link.ops(), ["restore"])
         self.assertEqual(link.files(), made.files("save"))
 
+    def test_the_feed_names_the_park_of_an_opening(self):
+        self.ask("one", "case one")
+        self.ask("two", "case two")
+        did = [f["did"] for f in self.pool.dashboard.files]
+        self.assertEqual(did[0], "park opening")
+        self.assertLessEqual(set(did), {"park opening", "recall opening"})
+
     def test_a_short_shared_start_is_not_worth_a_file(self):
         self.RUBRIC = "Judge it.\n"
         self.ask("one", "case one")

@@ -36,6 +36,7 @@ from dataclasses import dataclass
 from functools import cached_property
 
 from ..identity import conversation_id, once_key, prompt_key, short_key
+from ..kinds import how_started
 from ..protocol.systemone import SYSTEMONE_UP, answers, systemone_largest
 from ..protocol.body import (fields_of, hoist_system, prompt_cuts, read_only,
                              tool_errors, wants_stream, with_template_effort)
@@ -61,19 +62,6 @@ def capture(directory, conv, body, keep):
             spent.unlink(missing_ok=True)
     except OSError as err:
         print(f"[router] could not write the capture: {err}", flush=True)
-
-
-def how_started(warm, recalled, loaded):
-    """Name what a request extended instead of reading. `warm`: its own
-    cache was in a slot. `recalled`: its own copy came back from disk.
-    `loaded`: a saved opening was put in the slot."""
-    if recalled:
-        return "recalled"
-    if loaded:
-        return "saved prompt"
-    if warm:
-        return "warm slot"
-    return "cold"
 
 
 def timing_fields(read, reply):

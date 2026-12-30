@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 
 import router
+from router import kinds
 from router.card import Card
 from router.web.live import parts_of
 
@@ -56,6 +57,11 @@ class Sample(unittest.TestCase):
     def test_the_sample_has_the_shape_the_router_sends(self):
         sample = json.loads(SAMPLE.read_text())
         self.assertEqual(differences(self.sent(), sample), [])
+
+    def test_the_sample_names_starts_and_moves_in_the_routers_words(self):
+        turns = json.loads(SAMPLE.read_text())["turns"]
+        self.assertLessEqual({r["started"] for r in turns["recent_requests"]}, set(kinds.STARTS))
+        self.assertLessEqual({f["did"] for f in turns["recent_files"]}, set(kinds.MOVES))
 
     def test_a_field_on_one_side_only_is_a_difference(self):
         self.assertEqual(differences({"a": 1, "b": {"c": 1}}, {"a": 2, "b": {"d": 1}}),

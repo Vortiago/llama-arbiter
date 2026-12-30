@@ -61,11 +61,11 @@
   "turns": {
     "recent_requests": [
       {"conv": "x/1", "backend": "gpu_a", "path": "/v1/chat/completions", "took": 9.0, "waited": 2.0,
-       "started": "warm slot", "tokens": 130, "read": 100, "reused": 100, "at": 50.0, "ctx": 1000,
+       "started": "slot", "tokens": 130, "read": 100, "reused": 100, "at": 50.0, "ctx": 1000,
        "pre_ms": 333.0, "gen_ms": 1090.0, "gen_n": 30, "tg": 27.5, "serving": "gpu_a", "slot": 0, "model": "a"}
     ],
     "recent_files": [
-      {"did": "parked", "name": "x", "at": 50.0, "backend": "gpu_a", "slot": 0, "bytes": 5, "model": "a"}
+      {"did": "park", "name": "x", "at": 50.0, "backend": "gpu_a", "slot": 0, "bytes": 5, "model": "a"}
     ],
     "cache_choices": [
       {"cuts": 1, "stored": 100, "shared": null, "copied": null, "held": 100, "conv": "x/1", "model": "a"}

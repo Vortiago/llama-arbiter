@@ -52,13 +52,13 @@ class HowARequestStarted(unittest.TestCase):
     """The dashboard's caching view names what each request extended."""
 
     def test_its_own_copy_back_from_disk(self):
-        self.assertEqual(router.how_started(False, True, False), "recalled")
+        self.assertEqual(router.how_started(False, True, False), "recall")
 
     def test_a_saved_opening(self):
-        self.assertEqual(router.how_started(False, False, True), "saved prompt")
+        self.assertEqual(router.how_started(False, False, True), "opening")
 
     def test_its_own_cache_still_in_a_slot(self):
-        self.assertEqual(router.how_started(True, False, False), "warm slot")
+        self.assertEqual(router.how_started(True, False, False), "slot")
 
     def test_nothing(self):
         self.assertEqual(router.how_started(False, False, False), "cold")

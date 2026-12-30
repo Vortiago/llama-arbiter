@@ -527,7 +527,8 @@ class ACopyBeatsAnOpening(unittest.TestCase):
         pool.turn(router.Ask("/v1/chat/completions", body, "c1"), FakeClient())
 
         self.assertEqual(pool.link.ops(), ["restore"])
-        self.assertEqual(pool.dashboard.requests[0]["started"], "recalled")
+        self.assertEqual(pool.dashboard.requests[0]["started"], "recall")
+        self.assertEqual(pool.dashboard.files[0]["did"], "recall")
 
     def test_a_turn_with_no_copy_loads_the_opening_it_shares(self):
         pool = one_backend()
@@ -538,7 +539,8 @@ class ACopyBeatsAnOpening(unittest.TestCase):
         pool.turn(router.Ask("/v1/chat/completions", body, "c1"), FakeClient())
 
         self.assertEqual(pool.link.ops(), ["restore"])
-        self.assertEqual(pool.dashboard.requests[0]["started"], "saved prompt")
+        self.assertEqual(pool.dashboard.requests[0]["started"], "opening")
+        self.assertEqual(pool.dashboard.files[0]["did"], "recall opening")
 
 
 class AWaitForAnOpeningWatchesTheClient(unittest.TestCase):

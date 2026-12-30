@@ -3,6 +3,7 @@
 import time
 from ...backends import generates
 from ...identity import copy_is_current, short_key
+from ...kinds import HANDOFF
 from ...transport import Gone, Overloaded, Rejected
 from ..copies import CARRY
 
@@ -228,7 +229,7 @@ class Carry:
             if pool.pins.get(conv):
                 pool.slots.end_claims(target, slot, conv)
             self.lease.move()
-            pool.dashboard.note_file("moved", conv, target, slot, self.size)
+            pool.dashboard.note_file(HANDOFF, conv, target, slot, self.size)
             pool.dashboard.flow.note(conv, "generate", target["name"], slot)
             pool.cv.notify_all()
         pool.events.write("migrate", conv=short_key(conv),

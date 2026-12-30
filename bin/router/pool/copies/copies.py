@@ -4,6 +4,7 @@ a slot."""
 import time
 from dataclasses import dataclass
 from ...identity import short_key
+from ...kinds import PARK, RECALL
 from ...transport import Rejected
 from .kept import Kept
 from .parks import Parks
@@ -188,7 +189,7 @@ class Copies:
             record["parked_turn"] = saved.turn       # for copy_is_current
             record["parked_tokens"] = saved.tokens
             record["parked_holds"] = saved.holds
-            self.pool.dashboard.note_file("parked", conv, be, slot, saved.written)
+            self.pool.dashboard.note_file(PARK, conv, be, slot, saved.written)
             return
         # The copy from an earlier turn stays: it is in the other file, and it
         # is still a prefix. The slot goes only if no later turn started while
@@ -239,7 +240,7 @@ class Copies:
                 record["backend"] = be["name"]
                 record["slot"] = target_slot
             note_bytes = record.get("bytes", 0) if record else 0
-            pool.dashboard.note_file("recalled", conv, be, target_slot, note_bytes)
+            pool.dashboard.note_file(RECALL, conv, be, target_slot, note_bytes)
         pool.store.settle(name)
         pool.events.write("recall", conv=short_key(conv), backend=be["name"],
                      slot=target_slot, ok=True, bytes=note_bytes,

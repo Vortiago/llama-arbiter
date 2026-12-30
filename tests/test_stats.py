@@ -178,10 +178,20 @@ class Stats(unittest.TestCase):
     def test_counts_what_each_request_started_from(self):
         """The caches view: how many turns read their whole prompt again."""
         self.write([dict(request(NOW + 1), started="cold"),
-                    dict(request(NOW + 2), started="recalled"),
-                    dict(request(NOW + 3), started="recalled"), request(NOW + 4)])
+                    dict(request(NOW + 2), started="recall"),
+                    dict(request(NOW + 3), started="recall"), request(NOW + 4)])
         self.assertEqual(self.hour("alpha")["totals"]["starts"],
-                         {"cold": 1, "recalled": 2, "other": 1})
+                         {"cold": 1, "recall": 2, "other": 1})
+
+    def test_a_start_in_the_old_words_counts_as_the_new_word(self):
+        """The history files of an older router name the starts in its words."""
+        self.write([dict(request(NOW + 1), started="warm slot"),
+                    dict(request(NOW + 2), started="slot"),
+                    dict(request(NOW + 3), started="recalled"),
+                    dict(request(NOW + 4), started="saved prompt"),
+                    dict(request(NOW + 5), started="opening")])
+        self.assertEqual(self.hour("alpha")["totals"]["starts"],
+                         {"slot": 2, "recall": 1, "opening": 2})
 
     def test_last_used_is_the_newest_request_even_before_the_range(self):
         self.write([request(NOW - 5 * HOUR, "beta")])
