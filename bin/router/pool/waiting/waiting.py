@@ -81,7 +81,7 @@ class Waiting:
             # row of the turn ahead, which is keyed by conversation too.
             # `kind` rides along, or a queue of typed questions shows as
             # a queue of unlabelled rows until each one starts reading.
-            pool.dashboard.flow.note(conv, "queued", kind=kind)
+            pool.dashboard.flow.note(conv, "queued", kind=kind, turn=ticket)
         if began is not None:
             print(f"[router] {short_key(conv)} waited "
                   f"{time.time() - began:.0f}s for the turn ahead of it",

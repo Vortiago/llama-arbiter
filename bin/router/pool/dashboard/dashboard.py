@@ -48,18 +48,22 @@ class Dashboard:
                                "bytes": size})
 
     def note_stage(self, conv, stage, backend=None, slot=None, kind=None,
-                   stays=None):
+                   stays=None, turn=None):
         """Move a turn along its stages, for the flow dashboard. `stays` says
-        the turn answers where it is read and never moves to a generator."""
+        the turn answers where it is read and never moves to a generator.
+        `turn` is the turn's number. The pin keeps it, so a copy made after
+        the turn names the turn it holds."""
         pool = self.pool
         with pool.cv:
-            self.flow.note(conv, stage, backend, slot, kind)
+            self.flow.note(conv, stage, backend, slot, kind, turn)
             record = pool.pins.get(conv) if conv else None
             if record is not None and stays is not None:
                 record["stays"] = stays
+            if record is not None and turn is not None:
+                record["turn"] = turn
 
     def note_request(self, conv, be, path, took, waited, started, tokens,
-                     read_prompt_n=None, read_cache_n=None,
+                     turn=None, read_prompt_n=None, read_cache_n=None,
                      images=0, image_tokens_=0, **extra):
         """Record one finished request for the dashboard. `tokens` has the
         reply room taken off. The two read counts come from the reply's
@@ -71,7 +75,8 @@ class Dashboard:
         and `reused`, the event keeps the reply's own `read_prompt_n` and
         `read_cache_n` (see turn.run)."""
         with self.pool.cv:
-            row = {"conv": short_key(conv), "backend": be["name"], "path": path,
+            row = {"conv": short_key(conv), "turn": turn,
+                   "backend": be["name"], "path": path,
                    "took": round(took, 1), "waited": round(waited, 1),
                    "started": started, "tokens": tokens,
                    "read": read_prompt_n, "reused": read_cache_n,
