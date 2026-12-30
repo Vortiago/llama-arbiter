@@ -18,8 +18,10 @@ which the router does not do)
 
 **Turn**:
 One prompt the client sends, and the reply it gets, inside a conversation.
-One backend reads the prompt and writes the reply, in one slot. A running
-turn holds a claim on its conversation, and releases it once.
+One backend reads the prompt and writes the reply, in one slot. The router
+keeps one record of a running turn: its number, its conversation and its
+kind. The record holds the turn's claim on its conversation, and releases it
+once.
 _Avoid_: exchange, round, request as a name for the whole turn
 
 **Turn number**:
@@ -29,6 +31,13 @@ Each part of the feed that belongs to the turn names it as `turn`: its slot,
 its flow rows, its request row, its waiter and its file moves. The dashboard
 joins the parts of a turn by it, in one place.
 _Avoid_: turn id, request id, ticket as a name outside the wait queue
+
+**Waiting reason**:
+Why a turn with no slot still waits: `turn` (the turn ahead holds its
+conversation), `prefill` (the slot of a backend that holds it is busy),
+`down` (every backend that holds it is down or draining) or `big` (no
+backend holds it). The feed calls it `waiting_on`.
+_Avoid_: wait cause, blocker
 
 **Ask**:
 What one client sent for one turn, as the router reads it: the path, the
@@ -89,7 +98,8 @@ _Avoid_: pin, assignment, binding, lease, affinity, home
 **Claim**:
 What holds a slot while work uses it: a turn that reads and answers in it, or
 a save that reads it.
-A slot with no claim is free.
+A slot with no claim is free. A turn also claims its conversation, so one
+turn of it runs at a time.
 _Avoid_: lock, reservation, booking
 
 **Slot ledger**:
