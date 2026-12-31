@@ -24,7 +24,7 @@
 
 <template id="tpl-stats-model">
 <article class="cut card">
-  <div class="ends"><h3 class="wrap" data-slot="name"></h3><span class="tone" data-slot="state"></span></div>
+  <div class="ends"><h3 class="wrap"><i class="mark" data-slot="mark" hidden></i><span data-slot="name"></span></h3><span class="tone" data-slot="state"></span></div>
   <span class="tone" data-slot="address"></span>
   <div class="figures">
     <div class="write" data-slot="gen"><strong class="num" data-slot="says"></strong><span>Write tok/s</span><div class="track" aria-hidden="true" data-slot="spread"><i class="most"></i><i class="middle"></i></div><span class="dim small" data-slot="between"></span></div>
@@ -43,7 +43,7 @@
 
 <template id="tpl-stats-swaps">
 <div class="lane">
-  <div class="ends"><span class="wrap" data-slot="name"></span><span class="num" data-slot="middle"></span></div>
+  <div class="ends"><span class="wrap"><i class="mark" data-slot="mark" hidden></i><span data-slot="name"></span></span><span class="num" data-slot="middle"></span></div>
   <div class="dots" role="img" data-slot="dots"></div>
 </div>
 </template>

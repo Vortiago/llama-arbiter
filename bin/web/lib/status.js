@@ -133,7 +133,9 @@ export function stateOf(now, card) {
     reason: mode === "down" ? own?.backends.find((be) => be.down_reason)?.down_reason ?? null : null };
 }
 
-/** @typedef {{ key: string, what: string, count: number, waited: number, tokens: number | null, why: string }} Waiting */
+/** `mark` is the model's, and null for a turn.
+ * @typedef {{ key: string, what: string, count: number, waited: number, tokens: number | null, why: string,
+ *             mark: import("./model-mark.js").Mark | null }} Waiting */
 
 /** @type {Record<string, string>} */
 const WHY = { turn: "previous turn", big: "too large", prefill: "slot busy", down: "backend down" };
@@ -142,8 +144,8 @@ const WHY = { turn: "previous turn", big: "too large", prefill: "slot busy", dow
  * @param {Now} now @param {import("./card.js").Reading} card @returns {Waiting[]} */
 export function waitingOf({ waiting_detail = [] }, card) {
   const turns = waiting_detail.map((w) => ({ key: `turn ${w.turn}`, what: w.conv, count: 1,
-    waited: w.waited, tokens: w.tokens, why: WHY[w.waiting_on] ?? w.waiting_on }));
+    waited: w.waited, tokens: w.tokens, why: WHY[w.waiting_on] ?? w.waiting_on, mark: null }));
   const models = card.models.filter((m) => m.waiting).map((m) => ({ key: m.name, what: m.name,
-    count: m.waiting, waited: m.waited, tokens: null, why: m.why ?? "" }));
+    count: m.waiting, waited: m.waited, tokens: null, why: m.why ?? "", mark: m.mark }));
   return [...turns, ...models];
 }

@@ -2,6 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { shelvesOf } from "./shelves.js";
+import { markAt } from "./model-mark.js";
 
 const GIB = 2 ** 30;
 const copy = (/** @type {string} */ conv, /** @type {number} */ used, bytes = GIB) => ({ name: `${conv}.park`, kind: "copy", conv, bytes, used, parked_at: used + 1 });
@@ -22,4 +23,9 @@ test("a model the router has no disk for has no shelf", () => {
 test("the shelves by model name", () => {
   const shelves = shelvesOf({ models: ["qwen", "Bonsai", "nano"].map((name) => ({ name, disk: disk([]) })) });
   assert.deepEqual(shelves.map((s) => s.name), ["Bonsai", "nano", "qwen"]);
+});
+
+test("each shelf carries the mark of its model's place in the router's list", () => {
+  const shelves = shelvesOf({ models: ["qwen", "Bonsai"].map((name) => ({ name, disk: disk([]) })) });
+  assert.deepEqual(shelves.map((s) => [s.name, s.mark]), [["Bonsai", markAt(1)], ["qwen", markAt(0)]]);
 });

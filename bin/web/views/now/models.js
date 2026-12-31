@@ -8,6 +8,7 @@ import { ctxOf } from "../../lib/status.js";
 import { drawAddress } from "../../lib/address.js";
 import { count, secs, span } from "../../lib/units.js";
 import { control } from "../../lib/control.js";
+import { markCard, paintMark } from "../../lib/model-mark.js";
 
 /** @typedef {import("../../lib/card.js").CardModel} Model */
 /** @typedef {import("../../lib/card.js").Reading} Reading */
@@ -17,6 +18,8 @@ import { control } from "../../lib/control.js";
 function fillModel(row, m, card, settings) {
   const held = card.hold?.model === m.name ? card.hold : null;
   /** @type {HTMLElement} */ (row).dataset.mode = m.mode;
+  paintMark(pick(row, "mark"), m.mark);
+  markCard(row, m.mark, m.place);
   pick(row, "state").textContent = m.word;
   pick(row, "queue").textContent = held?.left != null ? `${span(held.left)} left`
     : m.waiting ? `${m.waiting} waiting` : "";

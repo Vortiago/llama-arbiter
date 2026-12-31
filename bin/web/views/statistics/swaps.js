@@ -5,6 +5,7 @@ import { renderRegion } from "../../lib/render.js";
 import { time } from "../../lib/format.js";
 import { count, secs } from "../../lib/units.js";
 import { swapsOf } from "./stats-model.js";
+import { paintMark } from "../../lib/model-mark.js";
 
 /** @typedef {import("../../lib/stats.js").Stats} Stats */
 
@@ -29,9 +30,10 @@ export function drawSwaps(root, stats) {
   const sig = JSON.stringify(stats.swaps);
   renderRegion(pick(root, "swaps"), () => {
     const all = new DocumentFragment();
-    for (const { name, seconds, middle } of rows) {
+    for (const { name, seconds, middle, mark } of rows) {
       const row = tpl("tpl-stats-swaps");
       pick(row, "name").textContent = name;
+      paintMark(pick(row, "mark"), mark);
       pick(row, "middle").textContent = secs(middle);
       const dots = pick(row, "dots");
       dots.ariaLabel = seconds.length ? `${count(seconds.length)} swaps, ${secs(seconds[0])} to ${secs(seconds[seconds.length - 1])}` : "No swaps";

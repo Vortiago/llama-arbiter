@@ -17,12 +17,20 @@ export const markAt = (place) => MARKS[place] ?? null;
 /** @param {string} name @param {string[]} served the router's models, in its order @returns {Mark | null} */
 export const markOf = (name, served) => markAt(served.indexOf(name));
 
-/** A model's mark before its name. With no mark the element hides.
+/** The tick before a model's name, in its colour. With no mark the tick hides.
  * @param {Element} el @param {Mark | null} mark */
 export function paintMark(el, mark) {
   const node = /** @type {HTMLElement} */ (el);
   node.hidden = !mark;
-  if (!mark) return;
-  node.style.setProperty("--colour", mark.colour);
-  node.dataset.shape = mark.shape;
+  if (mark) node.style.setProperty("--colour", mark.colour);
+}
+
+/** A model's card or row in its colour (shell.css, `.marked`): its corners, a light
+ * that runs along it while the model is on the card, a pulse while it loads.
+ * @param {Element} el @param {Mark | null} mark @param {import("./card.js").Place | null} place */
+export function markCard(el, mark, place) {
+  const node = /** @type {HTMLElement} */ (el);
+  node.classList.toggle("marked", Boolean(mark));
+  if (mark) node.style.setProperty("--colour", mark.colour); else node.style.removeProperty("--colour");
+  node.dataset.place = place ?? "off";
 }

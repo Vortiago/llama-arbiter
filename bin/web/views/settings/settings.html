@@ -29,14 +29,14 @@
 </template>
 
 <template id="tpl-settings-corner"><td></td></template>
-<template id="tpl-settings-model"><th scope="col"><div class="wrap" data-slot="name"></div><span class="amber" data-slot="address"></span></th></template>
+<template id="tpl-settings-model"><th scope="col"><div class="wrap"><i class="mark" data-slot="mark" hidden></i><span data-slot="name"></span></div><span class="amber" data-slot="address"></span></th></template>
 <template id="tpl-settings-row"><tr><th scope="row"></th></tr></template>
 <template id="tpl-settings-cell"><td></td></template>
 <template id="tpl-settings-fact"><tr><th scope="row" data-slot="name"></th><td class="end wrap" data-slot="says"></td></tr></template>
 
 <template id="tpl-settings-backend">
 <div class="backend">
-  <span class="name" data-slot="name"></span>
+  <span class="name"><i class="mark" data-slot="mark" hidden></i><span data-slot="name"></span></span>
   <span class="mono dim url" data-slot="url"></span>
   <span class="tone" data-slot="state"></span>
   <button type="button" class="btn" data-slot="action"></button>

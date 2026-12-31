@@ -2,6 +2,7 @@
 // What the Stats view draws, out of what the router counted. No DOM.
 import { big, count, median, rate, share, span } from "../../lib/units.js";
 import { inModelOrder } from "../../lib/model-order.js";
+import { markOf } from "../../lib/model-mark.js";
 
 /** @typedef {import("../../lib/stats.js").Stats} Stats */
 /** @typedef {import("../../lib/stats.js").ModelStats} ModelStats */
@@ -40,9 +41,10 @@ export const fastest = (models, key) => Math.max(1, ...models.map((m) => m.total
 
 /** The swaps to each model, by name. @param {Stats} stats */
 export function swapsOf({ models, swaps }) {
+  const served = models.map((m) => m.name);
   const rows = inModelOrder(models, (m) => m.name).map(({ name }) => {
     const seconds = swaps.filter((s) => s.ok && s.to === name).map((s) => s.seconds).sort((a, b) => a - b);
-    return { name, seconds, middle: median(seconds) };
+    return { name, seconds, middle: median(seconds), mark: markOf(name, served) };
   });
   return { rows, failed: swaps.filter((s) => !s.ok) };
 }
