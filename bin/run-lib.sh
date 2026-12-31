@@ -137,11 +137,7 @@ launch_backend() { # launch_backend <card|ram> <name> <port> <script> [VAR=value
 
 # row_model <VAR=value ...>: the model a row serves, its ALIAS, or nothing for
 # a table that names no model.
-row_model() {
-  local word model=
-  for word in "$@"; do [[ $word == ALIAS=* ]] && model=${word#ALIAS=}; done
-  echo "$model"
-}
+row_model() { row_word ALIAS "$@"; }
 
 # start_backends [model]: start the rows of one model, or every row, in table
 # order. One at a time: each backend reads its weights to warm its page cache,
