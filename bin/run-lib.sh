@@ -82,23 +82,21 @@ port_free() {
 
 # start_backend <name> <port> <script> [VAR=value ...]: start a backend for
 # the card. The trailing arguments are the VAR=value words of its row's
-# launch line in the table (python3 -m router.rows). START_RELEASED is for a
-# start in RAM (start_released_backend): on the card the backend would never
-# answer /health with 200.
-start_backend() {
-  local word words=()
-  for word in "${@:4}"; do [[ $word == START_RELEASED=* ]] || words+=("$word"); done
-  launch_backend card "$1" "$2" "$3" ${words[@]+"${words[@]}"}
-}
+# launch line in the table (python3 -m router.rows).
+start_backend() { launch_backend card "$@"; }
 
 # The one place a backend starts: for the card, or in RAM without it. A row
 # with NEED_GIB first makes room (make_room).
 launch_backend() { # launch_backend <card|ram> <name> <port> <script> [VAR=value ...]
-  local where=$1 name=$2 port=$3 script=$4 need said=; shift 4
+  local where=$1 name=$2 port=$3 script=$4 need said= limit=2400 answer= released=0; shift 4
+  # In RAM the backend is ready when /health says it is released.
+  [[ $where == ram ]] && said=" in RAM" limit=$RELEASED_START_LIMIT answer=$CARD_RELEASED released=1
+  # The row's own START_RELEASED says where start-all.sh starts it. This
+  # start says where it goes: the last word wins.
+  set -- "$@" "START_RELEASED=$released"
   port_free "$name" "$port" || return 1
   need=$(row_word NEED_GIB "$@")
   [[ -z $need ]] || make_room "$need" "$(row_model "$@")"
-  [[ $where == ram ]] && said=" in RAM"
   echo "starting $name$said..."
   local began=$SECONDS
   keep_log "$name"
@@ -112,11 +110,7 @@ launch_backend() { # launch_backend <card|ram> <name> <port> <script> [VAR=value
   env PORT="$port" BACKEND_ROW="$*" "$@" nohup "$ROOT/bin/$script" > "$RUN/$name.log" 2>&1 &
   echo $! > "$RUN/$name.pid"
   local ready=0
-  if [[ $where == ram ]]; then
-    wait_for "$port" "$name" "$RELEASED_START_LIMIT" /health "$CARD_RELEASED" && ready=1
-  else
-    wait_for "$port" "$name" 2400 && ready=1
-  fi
+  wait_for "$port" "$name" "$limit" /health "$answer" && ready=1
   row_wins "$name"
   if (( ! ready )); then
     [[ $where == card ]] || stop_backend "$name"
@@ -124,7 +118,7 @@ launch_backend() { # launch_backend <card|ram> <name> <port> <script> [VAR=value
   fi
   echo "    took $((SECONDS - began))s"
   if [[ $where == ram ]]; then
-    echo "$(date +%s) $(row_model "$@")" > "$RUN/$name.released"
+    mark_released "$name" "$(row_model "$@")"
     return 0
   fi
   # A backend that turns the prefill split on pays a one-time expert pin on
@@ -137,11 +131,7 @@ launch_backend() { # launch_backend <card|ram> <name> <port> <script> [VAR=value
 
 # row_model <VAR=value ...>: the model a row serves, its ALIAS, or nothing for
 # a table that names no model.
-row_model() {
-  local word model=
-  for word in "$@"; do [[ $word == ALIAS=* ]] && model=${word#ALIAS=}; done
-  echo "$model"
-}
+row_model() { row_word ALIAS "$@"; }
 
 # start_backends [model]: start the rows of one model, or every row, in table
 # order. One at a time: each backend reads its weights to warm its page cache,
@@ -172,9 +162,11 @@ stop_backend() {
 # restart_backend <name> <port> <script> [VAR=value ...]: stop one backend
 # and start it again. Its prime places its own files. The RAM copies stay:
 # prime reuses a copy that is there. The port is the row's, also when no
-# start recorded one.
+# start recorded one. A released backend starts again in RAM, without the
+# card.
 restart_backend() {
-  local name=$1 port=$2 dir
+  local name=$1 port=$2 dir where=card
+  released "$name" && where=ram
   echo "$port" > "$RUN/$name.port"
   # 60 s: llama-server can take that long to release 124 GiB.
   stop_server "$name" 60
@@ -185,7 +177,7 @@ restart_backend() {
     while read -r dir; do drop_ram_dir "$dir"; done < <(
       comm -23 <(sort -u "$RUN/$name.ram") <(ram_dirs "${@:4}" | sort -u))
   fi
-  start_backend "$@"
+  launch_backend "$where" "$@"
 }
 
 # stop_server <name> [patience]: stop one backend's server by its pid file

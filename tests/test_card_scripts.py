@@ -523,8 +523,8 @@ class RestartBackend(unittest.TestCase):
     """bin/restart-backend.sh with the real run-lib.sh. The row comes from a
     stub common.sh, and curl logs what the script asks the router."""
 
-    def restart(self, script="dies.sh", **env):
-        root = fake_root(self)
+    def restart(self, script="dies.sh", root=None, **env):
+        root = root or fake_root(self)
         for name in ("restart-backend.sh", "run-lib.sh", "keep-lib.sh"):
             (root / "bin" / name).write_text((BIN / name).read_text())
         (root / "bin" / "common.sh").write_text(

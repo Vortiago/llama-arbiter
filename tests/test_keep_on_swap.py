@@ -9,14 +9,14 @@ loads.
 import os
 import subprocess
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ports import free_ports  # noqa: E402
-from test_card_scripts import alive, fake_backend  # noqa: E402
+from test_card_scripts import RestartBackend, alive, fake_backend, fake_root, root_env  # noqa: E402
 from test_end_to_end import wait_for  # noqa: E402
+from test_launch_scripts import write_meminfo  # noqa: E402
 
 BIN = Path(__file__).resolve().parent.parent / "bin"
 
@@ -57,37 +57,23 @@ GIB = 2 ** 20                       # kB
 class Keep(unittest.TestCase):
 
     def setUp(self):
-        self.root = Path(tempfile.mkdtemp(prefix="keep-"))
-        self.addCleanup(subprocess.run, ["rm", "-rf", str(self.root)])
+        self.root = fake_root(self)
         self.run_dir = self.root / "run"
-        for d in ("bin", "run", "fake"):
-            (self.root / d).mkdir()
-        lives = self.root / "bin" / "lives.sh"
-        lives.write_text("#!/bin/bash\nexec -a llama-server sleep 60\n")
-        curl = self.root / "fake" / "curl"
-        curl.write_text(FAKE_CURL)
-        holder = self.root / "holder.sh"
-        holder.write_text(HOLDER)
-        for f in (lives, curl, holder):
-            f.chmod(0o755)
-        self.addCleanup(lambda: [subprocess.run(["kill", "-9", f.read_text().strip()],
-                                                capture_output=True)
-                                 for f in self.run_dir.glob("*.pid")])
+        (self.root / "fake" / "curl").write_text(FAKE_CURL)
+        (self.root / "holder.sh").write_text(HOLDER)
         self.meminfo = self.root / "meminfo"
         self.free(500)
         self.port = free_ports(4)
 
     def free(self, gib):
-        self.meminfo.write_text(f"MemTotal: {600 * GIB} kB\nMemAvailable: {gib * GIB} kB\n")
+        write_meminfo(self.meminfo, gib)
 
     def lib(self, script, rows="", **env):
         """Source run-lib.sh with `rows` as the table, then run `script`."""
         return subprocess.run(
             ["bash", "-c", f'source "{BIN}/run-lib.sh"; '
              'backend_rows() { printf "%s\\n" "$ROWS" | sed "/^$/d"; }; ' + script],
-            env={"PATH": f"{self.root / 'fake'}:{os.environ['PATH']}", "HOME": str(self.root),
-                 "ROOT": str(self.root), "RUN": str(self.run_dir), "ROWS": rows,
-                 "CURL_LOG": str(self.root / "curl.log"), "MEMINFO": str(self.meminfo), **env},
+            env=root_env(self.root, ROWS=rows, MEMINFO=str(self.meminfo), **env),
             capture_output=True, text=True, timeout=60)
 
     def asked(self):
@@ -300,7 +286,7 @@ class StartReleased(Keep):
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual((self.run_dir / "said").read_text().split("|")[0], "1")
 
-    def test_a_start_for_the_card_drops_start_released(self):
+    def test_a_start_for_the_card_turns_start_released_off(self):
         """Started released on the card, the backend would never say /health
         200, and the start would wait for it."""
         probe = self.root / "bin" / "probe.sh"
@@ -309,14 +295,58 @@ class StartReleased(Keep):
         probe.chmod(0o755)
         done = self.lib(f"start_backend b0 {self.port} probe.sh ALIAS=beta KEEP=1 START_RELEASED=1")
         self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertEqual((self.run_dir / "said").read_text().strip(), "unset|ALIAS=beta KEEP=1")
+        self.assertEqual((self.run_dir / "said").read_text().strip(),
+                         "0|ALIAS=beta KEEP=1 START_RELEASED=1 START_RELEASED=0")
 
     def test_a_start_released_that_never_says_released_fails(self):
-        done = self.lib("start_released_backend b0 {0} lives.sh ALIAS=beta KEEP=1 "
+        done = self.lib("launch_backend ram b0 {0} lives.sh ALIAS=beta KEEP=1 "
                         "START_RELEASED=1".format(self.port), HEALTH="loading",
                         RELEASED_START_LIMIT="1")
         self.assertNotEqual(done.returncode, 0)
         self.assertFalse((self.run_dir / "b0.released").exists())
+
+
+class Restart(Keep):
+    """A released backend takes the card in the same process at its next
+    swap. Left running, it never ran a new build or row."""
+
+    def probe(self):
+        probe = self.root / "bin" / "probe.sh"
+        probe.write_text('#!/bin/bash\necho "$START_RELEASED" > "$RUN/said"\n'
+                         "exec -a llama-server sleep 60\n")
+        probe.chmod(0o755)
+
+    def test_a_released_backend_starts_again_in_ram(self):
+        self.probe()
+        old = self.running("a0", released_at=100, model="alpha")
+        done = self.lib(f"restart_backend a0 {self.port} probe.sh ALIAS=alpha KEEP=1",
+                        HEALTH="released")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertTrue(wait_for(lambda: not alive(old)))
+        self.assertTrue(alive(self.pid("a0")))
+        self.assertEqual((self.run_dir / "said").read_text().strip(), "1")
+        since, model = (self.run_dir / "a0.released").read_text().split()
+        self.assertEqual(model, "alpha")
+        self.assertGreater(int(since), 100)
+        self.assertNotIn("card/take", self.asked())
+
+    def test_a_backend_on_the_card_starts_again_for_the_card(self):
+        self.probe()
+        self.running("a0")
+        done = self.lib(f"restart_backend a0 {self.port} probe.sh ALIAS=alpha KEEP=1")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual((self.run_dir / "said").read_text().strip(), "0")
+        self.assertFalse((self.run_dir / "a0.released").exists())
+
+    def test_restart_backend_sh_restarts_a_released_row_off_the_card(self):
+        old = self.running("a0", released_at=100, model="alpha")
+        code, said = RestartBackend.restart(self, "lives.sh", root=self.root,
+                                            CARD_LOADED="beta", HEALTH="released")
+        self.assertEqual(code, 0)
+        self.assertEqual(said, [], "a released backend serves no turns: no drain")
+        self.assertTrue(wait_for(lambda: not alive(old)))
+        self.assertTrue(alive(self.pid("a0")))
+        self.assertTrue((self.run_dir / "a0.released").exists())
 
 
 class StopAll(Keep):

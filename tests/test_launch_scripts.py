@@ -21,6 +21,12 @@ FAKE_SERVER = ('#!/bin/sh\nn=$(nice 2>/dev/null); [ -n "$n" ] || n=$(ps -o ni= -
                ' "moe_ahead=${GGML_MOE_AHEAD-unset}"\n')
 
 
+def write_meminfo(path, gib):
+    """Write a /proc/meminfo with `gib` GiB available at `path`."""
+    path.write_text(f"MemTotal: {600 * 2**20} kB\nMemAvailable: {gib * 2**20} kB\n")
+    return str(path)
+
+
 def niceness_after(increment):
     """What `nice -n increment` gives under this test's own niceness: the suite may run under nice."""
     return f"nice={min(os.nice(0) + increment, 19)} "
@@ -374,10 +380,7 @@ class Arbiter(unittest.TestCase):
         self.assertEqual(read_config(err.splitlines()), {"n_ubatch": 1024})
 
     def meminfo(self, gib):
-        """A /proc/meminfo with `gib` GiB available."""
-        path = Path(tempfile.mkdtemp(prefix="meminfo-")) / "meminfo"
-        path.write_text(f"MemTotal: {400 * 2**20} kB\nMemAvailable: {gib * 2**20} kB\n")
-        return str(path)
+        return write_meminfo(Path(tempfile.mkdtemp(prefix="meminfo-")) / "meminfo", gib)
 
     def test_a_row_that_needs_more_memory_than_is_free_does_not_start(self):
         code, out, err = launch("arbiter-nano.sh", **self.ROW, NEED_GIB="230",
@@ -470,7 +473,8 @@ class TheRowWinsOverTheConfigFile(unittest.TestCase):
         self.assertEqual(flag(out, "--alias"), "beta")
 
     def test_start_backend_hands_the_row_over(self):
-        """start-all.sh starts every row through start_backend."""
+        """start-all.sh starts every row through start_backend. The start
+        says it is for the card last."""
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "bin").mkdir()
@@ -483,7 +487,7 @@ class TheRowWinsOverTheConfigFile(unittest.TestCase):
                             'start_backend b0 1 probe.sh CTX=32768 ALIAS=beta'],
                            env=env, capture_output=True, text=True, timeout=30)
             self.assertEqual((root / "row").read_text().strip(),
-                             "CTX=32768 ALIAS=beta")
+                             "CTX=32768 ALIAS=beta START_RELEASED=0")
 
     @unittest.skipUnless(os.path.isdir("/dev/shm"), "needs a tmpfs at /dev/shm")
     def test_start_backend_records_the_rows_ram_copies(self):

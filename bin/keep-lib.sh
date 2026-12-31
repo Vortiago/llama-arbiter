@@ -43,7 +43,7 @@ release_backend() {
     echo "$name: the release answered $code, so it stops" >&2
     return 1
   fi
-  echo "$(date +%s) $3" > "$RUN/$name.released"
+  mark_released "$name" "$3"
   echo "    released in $((SECONDS - began))s"
 }
 
@@ -88,9 +88,15 @@ mem_available_gib() {
   awk '/^MemAvailable:/ {print int($2 / 1048576)}' "${MEMINFO:-/proc/meminfo}" 2>/dev/null
 }
 
-# released_oldest_first [model to spare]: the released backends that run, the
-# one released longest ago first. A mark whose process ended goes.
-released_oldest_first() {
+# mark_released <name> <model>: the backend gave the card back now.
+mark_released() { echo "$(date +%s) $2" > "$RUN/$1.released"; }
+
+# released <name>: the backend runs and has given the card back.
+released() { alive "$1" && [[ -f $RUN/$1.released ]]; }
+
+# released_oldest [model to spare]: the released backend that runs and was
+# released longest ago. A mark whose process ended goes.
+released_oldest() {
   local file name since model
   for file in "$RUN"/*.released; do
     [[ -f $file ]] || continue
@@ -99,7 +105,7 @@ released_oldest_first() {
     { read -r since model < "$file"; } 2>/dev/null || :
     [[ -n ${1-} && $model == "$1" ]] && continue
     echo "${since:-0} $name"
-  done | sort -n | cut -d' ' -f2
+  done | sort -n | awk 'NR == 1 {print $2}'
 }
 
 # make_room <GiB> [model to spare]: stop released backends, the one released
@@ -109,17 +115,12 @@ make_room() {
   local need=$1 spare=${2-} free name
   [[ -r ${MEMINFO:-/proc/meminfo} ]] || return 0
   while free=$(mem_available_gib) && (( ${free:-0} < need )); do
-    name=$(released_oldest_first "$spare")
-    name=${name%%$'\n'*}
+    name=$(released_oldest "$spare")
     [[ -n $name ]] || return 0
     echo "$name gives its RAM back: $need GiB needed, $free GiB available"
     stop_backend "$name"
   done
 }
-
-# start_released_backend <name> <port> <script> [VAR=value ...]: start one
-# row in RAM, without the card.
-start_released_backend() { launch_backend ram "$@"; }
 
 # start_released_backends <card model>: start in RAM, without the card, every
 # row of another model with KEEP=1 and START_RELEASED=1. Its first swap takes
@@ -132,7 +133,7 @@ start_released_backends() {
     [[ $(row_model $rest) != "$card" ]] && row_keeps $rest &&
       [[ $(row_word START_RELEASED $rest) == 1 ]] || continue
     # shellcheck disable=SC2086
-    start_released_backend "$name" "$port" "$script" $rest ||
+    launch_backend ram "$name" "$port" "$script" $rest ||
       echo "$name did not start in RAM. Its first swap starts it." >&2
   done < <(backend_rows)
   return 0
