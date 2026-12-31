@@ -77,6 +77,13 @@ like that goes to the model on the card when there is one. `DEFAULT_MODEL`
 names it, and its files keep the store's own directories.
 _Avoid_: fallback, primary
 
+**current**:
+The model name a client asks for when any model will do. The request runs
+on the model on the card, or on the default model when the card is empty.
+No served model may have this name. A name the router does not serve works
+the same way, but current is the one to use.
+_Avoid_: pin, auto, any
+
 **Pool**:
 The backends of one model, and what the router keeps for them: the
 conversations, the openings and the store. A turn, a copy or an opening
