@@ -9,5 +9,6 @@ const NAMES = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
 export const byName = (a, b) => NAMES.compare(a, b) || (a < b ? -1 : a > b ? 1 : 0);
 
 /** A copy of the list, by the model name of each item.
- * @template T @param {T[]} items @param {(item: T) => string} nameOf @returns {T[]} */
+ * @template T
+ * @param {T[]} items @param {(item: T) => string} nameOf @returns {T[]} */
 export const inModelOrder = (items, nameOf) => [...items].sort((a, b) => byName(nameOf(a), nameOf(b)));
