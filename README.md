@@ -428,14 +428,32 @@ one table, one pool per model, the default model's files in `RUN/slots`.
   1800).
 - A swap:
   1. parks the old model's conversations;
-  2. runs `SWAP_CMD OLD NEW` (default `bin/swap-model.sh`), which stops the
+  2. takes the old model's backends out of service;
+  3. runs `SWAP_CMD OLD NEW` (default `bin/swap-model.sh`), which stops the
      old model's backends and starts the new model's. Each start first reads
      the row's weight files into RAM (`prime` in `bin/common.sh`: the
      model's shards, its draft and each `LLAMA_ARG_SHARD` file), then waits
-     up to 2400 s for the backend's `/health`. A slow start fits in that;
-  3. waits until the router sees every backend of the new model up, at most
+     up to 2400 s for the backend's `/health`. A slow start fits in that.
+     A row with `KEEP=1` stays in RAM instead (see below);
+  4. waits until the router sees every backend of the new model up, at most
      `SWAP_UP_TIMEOUT` seconds (default 600) after `SWAP_CMD` returns;
-  4. writes the new model into `RUN/card-loaded`.
+  5. writes the new model into `RUN/card-loaded`.
+- The swap event says the park apart, as `park_seconds`. Its `seconds` is
+  the rest: what the swap adds.
+- A row with `KEEP=1` (`bin/keep-lib.sh`) is for a backend that can give
+  the card back and keep its model in RAM, in the same process:
+  - The old model's kept row releases the card (`POST /card/release`) and
+    stays in RAM. A release that fails, or a model with no such route
+    (404), stops the backend.
+  - The new model's kept row that runs takes the card again (`POST
+    /card/take`), then answers `/health`. A take that fails stops the
+    backend and starts it again.
+  - A start of a row with `NEED_GIB` first stops released backends, the one
+    released longest ago first, until `MemAvailable` covers `NEED_GIB`.
+  - With `START_RELEASED=1` too, `start-all.sh` starts the row in RAM
+    without the card when its model is not on the card. Its first swap
+    takes the card.
+  - `stop-all.sh` stops released backends too.
 - A swap that fails swaps back. The requests that waited for it get 503.
 - `/v1/models` gives each model `status.value`: `loaded` or `unloaded`.
 - The dashboard's **Now** view shows the model on the card, the requests that

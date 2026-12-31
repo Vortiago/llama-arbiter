@@ -51,9 +51,10 @@ def card_for(models, env, events, stats=None):
 
     The models take turns on one card. The router starts with the model
     named in RUN/card-loaded, which start-all.sh starts too, or else the
-    default. A swap parks the old model's caches, runs SWAP_CMD OLD NEW
-    (bin/swap-model.sh: stop the old model's backends, start the new
-    model's), and waits until the new model's pool sees them up. The usual
+    default. A swap parks the old model's caches, takes its backends out of
+    service, runs SWAP_CMD OLD NEW (bin/swap-model.sh: the old model's
+    backends leave the card, the new model's come on), and waits until the
+    new model's pool sees them up. It returns the seconds of the park. The usual
     swap times come from `stats` (store/stats.py), at the start and after
     each swap."""
     if len(models.pools) < 2:

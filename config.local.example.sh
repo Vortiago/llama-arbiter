@@ -211,6 +211,12 @@
 #   tools/gguf-add-d2t.py or tools/gguf-d2t-shard.py makes the head
 #   (tools/README.md). The counts come from your own conversations, so do not
 #   publish them.
+# - KEEP=1: a swap releases the card and keeps the model in RAM, and the next
+#   swap takes the card again in the same process. Only for a backend with
+#   the card routes (bin/keep-lib.sh). START_RELEASED=1 too: start-all.sh
+#   loads the row into RAM without the card when its model is not on it.
+# - NEED_GIB: the RAM the model needs to start. A start first stops released
+#   backends until MemAvailable covers it.
 # - CTX: use the largest context that keeps some VRAM free when a conversation
 #   fills it. The use still grows a little after the start.
 # - A swap reads the new model's files again when the page cache lost them. For
