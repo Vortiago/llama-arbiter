@@ -162,9 +162,11 @@ stop_backend() {
 # restart_backend <name> <port> <script> [VAR=value ...]: stop one backend
 # and start it again. Its prime places its own files. The RAM copies stay:
 # prime reuses a copy that is there. The port is the row's, also when no
-# start recorded one.
+# start recorded one. A released backend starts again in RAM, without the
+# card.
 restart_backend() {
-  local name=$1 port=$2 dir
+  local name=$1 port=$2 dir where=card
+  released "$name" && where=ram
   echo "$port" > "$RUN/$name.port"
   # 60 s: llama-server can take that long to release 124 GiB.
   stop_server "$name" 60
@@ -175,7 +177,7 @@ restart_backend() {
     while read -r dir; do drop_ram_dir "$dir"; done < <(
       comm -23 <(sort -u "$RUN/$name.ram") <(ram_dirs "${@:4}" | sort -u))
   fi
-  start_backend "$@"
+  launch_backend "$where" "$@"
 }
 
 # stop_server <name> [patience]: stop one backend's server by its pid file

@@ -14,7 +14,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ports import free_ports  # noqa: E402
-from test_card_scripts import alive, fake_backend, fake_root, root_env  # noqa: E402
+from test_card_scripts import RestartBackend, alive, fake_backend, fake_root, root_env  # noqa: E402
 from test_end_to_end import wait_for  # noqa: E402
 from test_launch_scripts import write_meminfo  # noqa: E402
 
@@ -304,6 +304,49 @@ class StartReleased(Keep):
                         RELEASED_START_LIMIT="1")
         self.assertNotEqual(done.returncode, 0)
         self.assertFalse((self.run_dir / "b0.released").exists())
+
+
+class Restart(Keep):
+    """A released backend takes the card in the same process at its next
+    swap. Left running, it never ran a new build or row."""
+
+    def probe(self):
+        probe = self.root / "bin" / "probe.sh"
+        probe.write_text('#!/bin/bash\necho "$START_RELEASED" > "$RUN/said"\n'
+                         "exec -a llama-server sleep 60\n")
+        probe.chmod(0o755)
+
+    def test_a_released_backend_starts_again_in_ram(self):
+        self.probe()
+        old = self.running("a0", released_at=100, model="alpha")
+        done = self.lib(f"restart_backend a0 {self.port} probe.sh ALIAS=alpha KEEP=1",
+                        HEALTH="released")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertTrue(wait_for(lambda: not alive(old)))
+        self.assertTrue(alive(self.pid("a0")))
+        self.assertEqual((self.run_dir / "said").read_text().strip(), "1")
+        since, model = (self.run_dir / "a0.released").read_text().split()
+        self.assertEqual(model, "alpha")
+        self.assertGreater(int(since), 100)
+        self.assertNotIn("card/take", self.asked())
+
+    def test_a_backend_on_the_card_starts_again_for_the_card(self):
+        self.probe()
+        self.running("a0")
+        done = self.lib(f"restart_backend a0 {self.port} probe.sh ALIAS=alpha KEEP=1")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual((self.run_dir / "said").read_text().strip(), "0")
+        self.assertFalse((self.run_dir / "a0.released").exists())
+
+    def test_restart_backend_sh_restarts_a_released_row_off_the_card(self):
+        old = self.running("a0", released_at=100, model="alpha")
+        code, said = RestartBackend.restart(self, "lives.sh", root=self.root,
+                                            CARD_LOADED="beta", HEALTH="released")
+        self.assertEqual(code, 0)
+        self.assertEqual(said, [], "a released backend serves no turns: no drain")
+        self.assertTrue(wait_for(lambda: not alive(old)))
+        self.assertTrue(alive(self.pid("a0")))
+        self.assertTrue((self.run_dir / "a0.released").exists())
 
 
 class StopAll(Keep):

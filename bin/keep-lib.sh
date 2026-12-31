@@ -91,6 +91,9 @@ mem_available_gib() {
 # mark_released <name> <model>: the backend gave the card back now.
 mark_released() { echo "$(date +%s) $2" > "$RUN/$1.released"; }
 
+# released <name>: the backend runs and has given the card back.
+released() { alive "$1" && [[ -f $RUN/$1.released ]]; }
+
 # released_oldest [model to spare]: the released backend that runs and was
 # released longest ago. A mark whose process ended goes.
 released_oldest() {
