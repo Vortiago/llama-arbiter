@@ -1,5 +1,6 @@
 // @ts-check
 // The files each model keeps on disk: copies of conversations, and openings.
+import { inModelOrder } from "./model-order.js";
 
 /** @typedef {import("./status.js").Caches} Caches */
 /** @typedef {import("./status.js").CacheFile} CacheFile */
@@ -7,9 +8,9 @@
 /** @typedef {{ name: string, copies: CacheFile[], openings: CacheFile[],
  *              copyBudget: Budget, openingBudget: Budget }} Shelf */
 
-/** @param {Caches} caches @returns {Shelf[]} */
+/** By model name. @param {Caches} caches @returns {Shelf[]} */
 export function shelvesOf(caches) {
-  return caches.models.flatMap(({ name, disk }) => {
+  return inModelOrder(caches.models, (m) => m.name).flatMap(({ name, disk }) => {
     if (!disk) return [];
     const copies = disk.files.filter((f) => f.kind === "copy");
     const openings = disk.files.filter((f) => f.kind !== "copy");

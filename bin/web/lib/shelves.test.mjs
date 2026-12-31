@@ -18,3 +18,8 @@ test("copies from the oldest use, openings from the largest", () => {
 test("a model the router has no disk for has no shelf", () => {
   assert.deepEqual(shelvesOf({ models: [{ name: "a" }] }), []);
 });
+
+test("the shelves by model name", () => {
+  const shelves = shelvesOf({ models: ["qwen", "Bonsai", "nano"].map((name) => ({ name, disk: disk([]) })) });
+  assert.deepEqual(shelves.map((s) => s.name), ["Bonsai", "nano", "qwen"]);
+});
