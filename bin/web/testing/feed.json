@@ -61,8 +61,8 @@
       }
     ],
     "models": [
-      {"name": "a", "default": true, "backends": ["gpu_a"], "up": true},
-      {"name": "b", "default": false, "backends": ["gpu_b"], "up": false}
+      {"name": "a", "default": true, "colour": "magenta", "backends": ["gpu_a"], "up": true},
+      {"name": "b", "default": false, "colour": "green", "backends": ["gpu_b"], "up": false}
     ]
   },
   "turns": {

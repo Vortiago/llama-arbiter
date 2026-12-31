@@ -5,6 +5,7 @@ import { loadParts } from "../../../lib/load.js";
 import { pick, tpl } from "../../../lib/templates.js";
 import { createSegmented } from "../../../components/segmented/segmented.js";
 import { tickText } from "../chart/chart-model.js";
+import { paintSwatch } from "../../../lib/model-mark.js";
 import { timeTicks } from "../chart/time-model.js";
 import { createPlot, list } from "../chart/plot.js";
 import { legendOf, speedOf, tipOf } from "./speed-model.js";
@@ -39,16 +40,16 @@ export async function createSpeed(signal) {
       pick(button, "name").textContent = k.name;
       pick(button, "median").textContent = k.median;
       pick(button, "turns").textContent = k.turns;
-      pick(button, "swatch").style.setProperty("--colour", k.colour);
+      paintSwatch(pick(button, "swatch"), k.mark);
       /** @type {HTMLElement} */ (button).dataset.name = k.name;
     });
     const shown = speed.models.filter((m) => !hidden.has(m.name));
     plot.draw({
       ticks: speed.ticks.map((v) => ({ y: v / speed.top, label: tickText(v) })),
       xticks: timeTicks(win), columns: speed.columns,
-      layers: [...shown.map((m) => ({ key: `dots ${m.name}`, kind: "dots", d: m.dots, colour: m.colour })),
-        ...shown.flatMap((m) => [{ key: `under ${m.name}`, kind: "under", d: m.line },
-          { key: `line ${m.name}`, kind: "line", d: m.line, colour: m.colour }])],
+      points: shown.map((m) => ({ key: m.name, dots: m.dots, mark: m.mark })),
+      layers: shown.flatMap((m) => [{ key: `under ${m.name}`, kind: "under", d: m.line },
+        { key: `line ${m.name}`, kind: "line", d: m.line, mark: m.mark }]),
       summary: `${TITLES[measure]}: ${keys.map((k) => `${k.name} ${k.median}, ${k.turns}`).join("; ")}`,
       tipAt: (j) => tipOf(speed, win, j, hidden),
     });

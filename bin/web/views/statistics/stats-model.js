@@ -37,11 +37,11 @@ export function speedOf(spread, top) {
 /** @param {ModelStats[]} models @param {"gen_tps" | "pre_tps"} key */
 export const fastest = (models, key) => Math.max(1, ...models.map((m) => m.totals[key]?.[2] ?? 0));
 
-/** @param {Stats} stats */
-export function swapsOf({ models, swaps }) {
-  const rows = models.map(({ name }) => {
+/** The swaps to each model. @param {Stats} stats @param {import("../../lib/model-mark.js").Marked[]} models */
+export function swapsOf({ swaps }, models) {
+  const rows = models.map(({ name, mark }) => {
     const seconds = swaps.filter((s) => s.ok && s.to === name).map((s) => s.seconds).sort((a, b) => a - b);
-    return { name, seconds, middle: median(seconds) };
+    return { name, seconds, middle: median(seconds), mark };
   });
   return { rows, failed: swaps.filter((s) => !s.ok) };
 }

@@ -1,6 +1,7 @@
 // @ts-check
 // Each model over an hour, a day, a week or a month.
 import { loadParts } from "../../lib/load.js";
+import { listen } from "../../lib/feed.js";
 import { mount, pick, tpl, withPending } from "../../lib/templates.js";
 import { getStats, getTurns } from "../../lib/stats.js";
 import { count } from "../../lib/units.js";
@@ -35,17 +36,21 @@ export default {
     pick(root, "pair").append(context.el, wait.el);
     graphs.prepend(speed.el);
     graphs.append(heat.el);
-    let range = "week";
+    let range = "week", heard = "";
     /** @type {Turns | null} */ let turns = null;
+    /** @type {{ stats: Stats, all: Turns } | null} */ let counted = null;
+    /** @type {import("../../lib/status.js").ModelEntry[] | null} */ let models = null;
 
-    /** @param {Stats} stats @param {Turns} all */
-    function drawGraphs(stats, all) {
-      const win = windowOf(stats), series = seriesOf(stats, all);
+    /** The graphs and the swaps, once both the counts and the router's models are here. */
+    function drawGraphs() {
+      if (!counted || !models) return;
+      const { stats, all } = counted, win = windowOf(stats), series = seriesOf(stats, all, models);
       graphs.hidden = false;
       speed.draw(series, win);
       context.draw(series);
       wait.draw(series, win);
       heat.draw(all);
+      drawSwaps(root, stats, models);
     }
 
     /** @param {boolean} fresh read the turns again too */
@@ -59,8 +64,8 @@ export default {
         pick(root, "turns").textContent = `${count(summaryOf(stats).turns)} turns`;
         pick(root, "summary").textContent = summaryLine(stats);
         drawCards(stats);
-        drawGraphs(stats, all);
-        drawSwaps(root, stats);
+        counted = { stats, all };
+        drawGraphs();
       } catch (err) {
         if (signal.aborted) return;
         error.textContent = String(/** @type {Error} */ (err).message);
@@ -71,6 +76,13 @@ export default {
     const picker = await createSegmented({ label: "Range", options: RANGES, value: range,
       onPick: (id) => { range = id; void withPending(root, read(false)); } }, signal);
     pick(root, "ranges").append(picker.el);
+    listen(["now"], ({ now }) => {
+      const marks = JSON.stringify(now.models.map((m) => [m.name, m.colour]));
+      if (marks === heard) return;
+      heard = marks;
+      models = now.models;
+      drawGraphs();
+    }, signal);
     mount(container, root);
     void withPending(root, read(true));
     every(() => { if (!document.hidden) void read(true); }, REFRESH_MS, signal);

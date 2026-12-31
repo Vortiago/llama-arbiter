@@ -4,6 +4,7 @@ import { stateOf } from "./status.js";
 import { cardOf } from "./card.js";
 import { progressParts, rate } from "./units.js";
 import { dial } from "../components/gate/geometry.js";
+import { markIn } from "./model-mark.js";
 
 /** @typedef {import("./status.js").Now} Now */
 /** @typedef {import("./status.js").State} State */
@@ -34,14 +35,17 @@ function arcOf({ state, card }) {
   return state.mode === "hold" ? card.hold?.share ?? 1 : 0;
 }
 
-/** A down card draws no chevron and no glyph. @param {CardRead} read @returns {GateView} */
+/** A down card draws no chevron and no glyph. The chevrons are in the colour of the model
+ * on the card, or the one that loads, and in the gate's own with no model colour.
+ * @param {CardRead} read @returns {GateView} */
 export function cardGate({ state, card }) {
   const down = state.mode === "down", swap = down ? null : card.swap;
   const moving = state.mode === "write" || state.mode === "read";
   const [figure, unit] = swap ? progressParts(swap.sofar, swap.usual)
     : down ? ["–", ""] : [moving ? rate(state.rate) : "0", "tok/s"];
   const { lit, locked } = down ? { lit: 0, locked: 0 } : dial(swap ? swap.share : null);
-  return { mode: state.mode, model: state.model, figure, unit, turn: 0,
+  const colour = markIn(card.models, state.model)?.colour ?? null;
+  return { mode: state.mode, model: state.model, colour, figure, unit, turn: 0,
     arc: down ? 0 : arcOf({ state, card }),
     rain: state.mode === "write" ? state.rate ?? 0 : 0,
     lit, locked, spin: swap?.usual ? Math.min(SLOWEST_SPIN, (0.8 * swap.usual) / 7) : 0.8,

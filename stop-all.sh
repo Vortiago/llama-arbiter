@@ -10,7 +10,7 @@ RUN=${RUN:-$ROOT/run}
 shopt -s nullglob
 
 # Every pid file, not a fixed list. A backend started by hand, or from an
-# older table, must stop too.
+# older table, must stop too, and so must a released one (bin/keep-lib.sh).
 others=()
 for file in "$RUN"/*.pid; do
   name=${file##*/}; name=${name%.pid}

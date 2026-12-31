@@ -7,7 +7,7 @@
   .key[aria-pressed="false"] { opacity: .5; border-color: color-mix(in oklab, var(--line) 60%, var(--panel)); }
   .key strong { font-size: 18px; }
   .key .dim { font-size: 12px; }
-  .swatch { width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--colour); background: var(--colour); }
-  [aria-pressed="false"] .swatch { background: transparent; }
+  .swatch { width: 10px; height: 10px; background: var(--colour); }
+  [aria-pressed="false"] .swatch { opacity: .35; }
   .plot { --high: 300px; }
 }

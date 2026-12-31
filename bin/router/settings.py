@@ -3,6 +3,8 @@
 import os
 from dataclasses import dataclass, replace
 
+from .colours import parse_colour
+
 EFFORT_MAP_FORM = "level=level pairs, comma separated, as medium=high"
 
 
@@ -108,6 +110,8 @@ class Tuning:
                                       # boundary can write three in one push.
     flow_log: int = 150               # stage transitions the flow view replays
     capture_keep: int = 24            # bodies kept per conversation
+    colour: str | None = None         # the model's colour (router/colours.py).
+                                      # None: its name picks one.
 
     # -- the template
     # Pairs of an effort level a client asks for and the level the template
@@ -142,6 +146,7 @@ MODEL_SETTINGS = {
     "park_min_new_tokens": ("park_min_new_tokens", int),
     "prefix_min_chars": ("prefix_min_chars", int),
     "system_min_chars": ("system_min_chars", int),
+    "colour": ("colour", parse_colour),
 }
 
 

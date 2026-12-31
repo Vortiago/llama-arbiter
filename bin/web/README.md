@@ -20,7 +20,7 @@ router: it reads these files on each request, but not its own code.
 - `views/<name>/`: one folder for each view, with its page, its styles, its
   logic and its tests. In a view, a file with a test beside it uses no DOM.
 - `components/<name>/`: parts that more than one view uses.
-- `lib/`: the stream, the status, units, model addresses, and the toolkit's files.
+- `lib/`: the stream, the status, units, model addresses, the order of models, and the toolkit's files.
 - `fonts/`: Chakra Petch 600 for headings and numbers, under the Open Font
   License (`fonts/OFL.txt`).
 

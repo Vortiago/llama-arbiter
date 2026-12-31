@@ -10,6 +10,8 @@ import { bucketOf, columnsOf, middleOf, spanText } from "../chart/time-model.js"
 /** @typedef {ReturnType<typeof waitOf>} Wait */
 
 const LEAST_TOP = 10;
+/** The median's colour and the p90's. */
+export const P50 = Object.freeze({ colour: "var(--gate)" }), P90 = Object.freeze({ colour: "var(--p90)" });
 
 /** @param {Series[]} series @param {Window} win */
 export function waitOf(series, win) {
@@ -45,5 +47,5 @@ export function tipOf({ stats, top }, win, j) {
   return { label,
     rows: [{ name: "Median", value: secondsText(s.p50) }, { name: "p90", value: secondsText(s.p90) },
       { name: "Longest", value: secondsText(s.max) }, { name: "Turns", value: count(s.n) }],
-    marks: [{ x, y: Math.min(s.p50, top) / top, colour: "var(--gate)" }, { x, y: Math.min(s.p90, top) / top, colour: "var(--p90)" }] };
+    marks: [{ x, y: Math.min(s.p50, top) / top, mark: P50 }, { x, y: Math.min(s.p90, top) / top, mark: P90 }] };
 }

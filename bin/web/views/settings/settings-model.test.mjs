@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { setLocale } from "../../lib/format.js";
 import { count } from "../../lib/units.js";
 import { feed } from "../../testing/feed.mjs";
-import { backendRow, settingsTable, threadsOf } from "./settings-model.js";
+import { backendRow, backendsInOrder, settingsTable, threadsOf } from "./settings-model.js";
 
 setLocale("en");
 const sample = feed();
@@ -79,4 +79,17 @@ test("a backend's state, and what its button does", () => {
 test("the nodes are the ones the backend's process runs on, and none is not known", () => {
   const rows = settingsTable([backend({ nodes: [0, 1] }), backend({ name: "b", nodes: null })], {});
   assert.deepEqual(rows.find((r) => r.name === "Nodes")?.cells.map((c) => c.says), ["0, 1", count(null)]);
+});
+
+test("the backends by their model's name, then by their own", () => {
+  const models = [{ name: "qwen", backends: [backend({ name: "gpu_b" }), backend({ name: "gpu_a" })] },
+    { name: "Bonsai", backends: [backend({ name: "cpu" })] }, { name: "nano", backends: [backend({ name: "gpu_c" })] }];
+  assert.deepEqual(backendsInOrder(models).map(({ be, m }) => [m.name, be.name]),
+    [["Bonsai", "cpu"], ["nano", "gpu_c"], ["qwen", "gpu_a"], ["qwen", "gpu_b"]]);
+});
+
+test("a backend that was never up goes by its model's name, not the empty one it reports", () => {
+  const models = [{ name: "alpha", backends: [backend({ name: "a0", model: "alpha" })] },
+    { name: "beta", backends: [backend({ name: "b0", model: "", up: false })] }];
+  assert.deepEqual(backendsInOrder(models).map(({ be, m }) => [m.name, be.name]), [["alpha", "a0"], ["beta", "b0"]]);
 });

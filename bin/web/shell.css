@@ -22,10 +22,15 @@
     --prompt:  light-dark(#0b6fa8, #3fa9e8);
     --reply: light-dark(#177a3c, #3ec676);
     --fault:   light-dark(#b3261e, #ff8170);
-    /* The models, in the router's order. */
+    /* The models' colours: blue, orange, aqua, yellow, magenta, green, violet, red (lib/model-mark.js). */
     --model-1: light-dark(#257de0, #338ced);
     --model-2: light-dark(#f47230, #e76624);
     --model-3: light-dark(#00b894, #00a888);
+    --model-4: light-dark(#e0b000, #e6b000);
+    --model-5: light-dark(#ee7fac, #e24d8b);
+    --model-6: light-dark(#008a17, #0aac23);
+    --model-7: light-dark(#6a4ce2, #9887ef);
+    --model-8: light-dark(#ec4647, #eb6263);
     --on-gate: light-dark(#ffffff, #10222a);
     --flash: #ffffff;
     --head: "Chakra Petch", Bahnschrift, "DIN Alternate", sans-serif;
@@ -68,6 +73,31 @@
 
   .address { display: block; width: 154px; max-width: 100%; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
   .amber { color: var(--gate); }
+
+  /* A model's own colour (lib/model-mark.js). Before its name: a bevelled tick, like
+     the corner of a card. On its card: the bevelled corners, and a thin edge. While
+     it is on the card a light runs along the top edge; while it loads, the corners pulse. */
+  .mark { display: inline-block; flex: none; width: 16px; height: 5px; margin-inline-end: 8px; vertical-align: .2em; background: var(--colour, var(--ink)); clip-path: polygon(5px 0, 100% 0, calc(100% - 5px) 100%, 0 100%); }
+  .marked { position: relative; border-color: color-mix(in oklab, var(--colour) 40%, var(--line)); }
+  .cut.marked::before { content: ""; position: absolute; inset: -1px; border: 2px solid var(--colour); border-radius: inherit; corner-shape: inherit; pointer-events: none;
+    mask: linear-gradient(var(--ink) 0 0) top right / 64px 40px no-repeat, linear-gradient(var(--ink) 0 0) bottom left / 64px 40px no-repeat; }
+  .zip { display: none; }
+  .marked .zip { display: block; position: absolute; inset-inline: 0; inset-block-start: -1px; height: 2px; overflow: clip; pointer-events: none; opacity: 0; }
+  .cut.marked .zip { inset-inline-end: 22px; }
+  .zip::after { content: ""; position: absolute; inset-block: 0; inset-inline-start: 0; width: 30%; background: linear-gradient(90deg, transparent, var(--colour), transparent); transform: translateX(-116.667%); }
+  .marked:is([data-place="on"], [data-place="held"]) .zip { opacity: 1; }
+  .marked:is([data-place="on"], [data-place="held"]) .zip::after { animation: zip 3.6s linear infinite; }
+  .marked[data-place="loading"]::before, .marked[data-place="loading"] .mark { animation: pulse 1.1s ease-in-out infinite alternate; }
+
+  /* A model's shape in a chart, beside its colour. */
+  [data-shape="circle"] { border-radius: 50%; }
+  [data-shape="square"] { border-radius: 1px; }
+  [data-shape="triangle"] { clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+  [data-shape="diamond"] { clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); }
+  [data-shape="down"] { clip-path: polygon(0 0, 100% 0, 50% 100%); }
+  [data-shape="plus"] { clip-path: polygon(33% 0, 67% 0, 67% 33%, 100% 33%, 100% 67%, 67% 67%, 67% 100%, 33% 100%, 33% 67%, 0 67%, 0 33%, 33% 33%); }
+  [data-shape="pentagon"] { clip-path: polygon(50% 0, 100% 38%, 81% 100%, 19% 100%, 0 38%); }
+  [data-shape="star"] { clip-path: polygon(50% 0, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%); }
 
   button, .btn { font: 600 15px/1.2 var(--head); color: var(--ink); cursor: pointer; }
   .btn { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 18px; border: 1px solid var(--line); border-radius: 0 12px 0 12px; corner-shape: bevel; background: transparent; text-decoration: none; }
@@ -138,6 +168,9 @@
     .two, .lane { grid-template-columns: minmax(0, 1fr); }
   }
 }
+
+@keyframes zip { from { transform: translateX(-116.667%); } to { transform: translateX(350%); } }
+@keyframes pulse { from { opacity: 1; } to { opacity: .3; } }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }

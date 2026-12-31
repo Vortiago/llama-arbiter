@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { setLocale } from "../../../lib/format.js";
-import { colourOf, dotPath, linePath, p99, quantile, scaleOf, secondsText, tickText } from "./chart-model.js";
+import { dotsOf, linePath, p99, quantile, scaleOf, secondsText, shapePath, tickText } from "./chart-model.js";
 
 setLocale("en");
 
@@ -22,19 +22,28 @@ test("the top of a scale is p99 and a twentieth more, on a nice step", () => {
   assert.equal(p99([]), null);
 });
 
-test("every turn is a dot, cut at the top", () => {
-  assert.equal(dotPath([[0, 0], [0.5, 50], [1, 200]], 100), "M0.0 300.0h0.01M500.0 150.0h0.01M1000.0 0.0h0.01");
-  assert.equal(dotPath([], 100), "");
+test("every turn is a dot, across and up from 0 to 1, cut at the top", () => {
+  assert.deepEqual(dotsOf([[0, 0], [0.5, 50], [1, 200]], 100), [[0, 0], [0.5, 0.5], [1, 1]]);
+  assert.deepEqual(dotsOf([], 100), []);
+});
+
+test("each dot in its model's shape, in pixels, so a wide graph does not stretch it", () => {
+  const at = /** @type {[number, number][]} */ ([[0.5, 0.5]]);
+  assert.equal(shapePath("square", at, 2000, 300), "M997.0 147.0h6v6h-6Z");
+  assert.equal(shapePath("circle", at, 1000, 600), "M497.0 300.0a3 3 0 1 0 6 0a3 3 0 1 0 -6 0Z");
+  assert.equal(shapePath("triangle", at, 1000, 300), "M500.0 146.4l3.6 6.3h-7.2Z");
+  assert.equal(shapePath("diamond", at, 1000, 300), "M500.0 146.1l3.9 3.9l-3.9 3.9l-3.9 -3.9Z");
+  assert.equal(shapePath("down", at, 1000, 300), "M500.0 153.6l3.6 -6.3h-7.2Z");
+  assert.equal(shapePath("plus", at, 1000, 300), "M498.8 146.5h2.4v2.3h2.3v2.4h-2.3v2.3h-2.4v-2.3h-2.3v-2.4h2.3Z");
+  assert.equal(shapePath("pentagon", at, 1000, 300), "M500.0 146.4l3.4 2.5l-1.3 4h-4.2l-1.3 -4Z");
+  assert.equal(shapePath("star", at, 1000, 300), "M500.0 146.0l.9 2.7l2.9 .1l-2.3 1.7l.9 2.7l-2.4 -1.6l-2.4 1.6l.9 -2.7l-2.3 -1.7l2.9 -.1Z");
+  assert.equal(shapePath("circle", [], 1000, 300), "");
 });
 
 test("a line breaks where a point is missing, and a lone point is a dot", () => {
   assert.equal(linePath([[0, 10], [0.1, 20], null, [0.3, 0]], 20), "M0.0 150.0L100.0 0.0M300.0 300.0h0.01");
   assert.equal(linePath([null, [0.2, 10], null], 20), "M200.0 150.0h0.01");
   assert.equal(linePath([null], 20), "");
-});
-
-test("a model's colour is its place among the models, and a fourth has none of its own", () => {
-  assert.deepEqual([0, 1, 2, 3].map(colourOf), ["var(--model-1)", "var(--model-2)", "var(--model-3)", "var(--dim)"]);
 });
 
 test("ticks and seconds are written short", () => {

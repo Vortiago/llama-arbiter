@@ -6,6 +6,7 @@ import { reconcileList } from "../../lib/render.js";
 import { listen, routerNow } from "../../lib/feed.js";
 import { cardOf } from "../../lib/card.js";
 import { secs } from "../../lib/units.js";
+import { markIn, paintMark } from "../../lib/model-mark.js";
 
 /** @typedef {import("../../lib/card.js").CardModel} Model */
 
@@ -18,13 +19,16 @@ function labelOf(m) {
 /** Until the reader picks one, it is the model on the card.
  * @param {AbortSignal} signal */
 export async function createModelPicker(signal) {
-  await loadParts(import.meta.url, "./model-picker.html", null, signal);
+  await loadParts(import.meta.url, "./model-picker.html", "./model-picker.css", signal);
   const el = /** @type {HTMLElement} */ (tpl("tpl-model-picker").firstElementChild);
   const select = /** @type {HTMLSelectElement} */ (pick(el, "select"));
   let picked = false;
-  select.addEventListener("change", () => { picked = true; }, { signal });
+  /** @type {Model[]} */ let models = [];
+  const paint = () => paintMark(pick(el, "mark"), markIn(models, select.value));
+  select.addEventListener("change", () => { picked = true; paint(); }, { signal });
   listen(["now"], ({ now }) => {
-    const card = cardOf(now, routerNow()), models = card.models, chosen = select.value;
+    const card = cardOf(now, routerNow()), chosen = select.value;
+    models = card.models;
     const fill = (/** @type {Element} */ row, /** @type {Model} */ m) => {
       const option = /** @type {HTMLOptionElement} */ (row);
       const label = labelOf(m);
@@ -38,6 +42,7 @@ export async function createModelPicker(signal) {
       return option;
     }, fill);
     select.value = picked ? chosen || models[0].name : card.model;
+    paint();
   }, signal);
   return { el, value: () => select.value,
     /** @param {boolean} off */

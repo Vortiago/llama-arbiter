@@ -8,6 +8,7 @@ import { waitingOf } from "../../lib/status.js";
 import { cardOf } from "../../lib/card.js";
 import { count, span } from "../../lib/units.js";
 import { shownOf } from "./shown.js";
+import { paintMark } from "../../lib/model-mark.js";
 
 /** @typedef {import("../../lib/status.js").Waiting} Waiting */
 
@@ -17,6 +18,7 @@ function fill(row, w) {
   pick(row, "waited").textContent = span(w.waited);
   pick(row, "size").textContent = w.tokens == null ? "" : `${count(w.tokens)} tokens`;
   pick(row, "why").textContent = w.why;
+  paintMark(pick(row, "mark"), w.mark);
 }
 
 /** @param {Waiting} w */

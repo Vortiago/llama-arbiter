@@ -5,6 +5,7 @@ import { renderRegion } from "../../lib/render.js";
 import { time } from "../../lib/format.js";
 import { count, secs } from "../../lib/units.js";
 import { swapsOf } from "./stats-model.js";
+import { paintMark, shapeOf } from "../../lib/model-mark.js";
 
 /** @typedef {import("../../lib/stats.js").Stats} Stats */
 
@@ -19,23 +20,29 @@ function dot(klass, at, row) {
   return el;
 }
 
-/** @param {ParentNode} root @param {Stats} stats */
-export function drawSwaps(root, stats) {
-  const { rows, failed } = swapsOf(stats);
+/** @param {ParentNode} root @param {Stats} stats @param {import("../../lib/model-mark.js").Marked[]} models */
+export function drawSwaps(root, stats, models) {
+  const { rows, failed } = swapsOf(stats, models);
   pick(root, "swapPanel").hidden = !stats.swaps.length;
   const top = MINUTE * Math.max(1, Math.ceil(Math.max(0, ...rows.flatMap((r) => r.seconds)) / MINUTE));
   pick(root, "swapHalf").textContent = secs(top / 2);
   pick(root, "swapTop").textContent = secs(top);
-  const sig = JSON.stringify(stats.swaps);
+  const sig = JSON.stringify([stats.swaps, rows.map((r) => r.mark)]);
   renderRegion(pick(root, "swaps"), () => {
     const all = new DocumentFragment();
-    for (const { name, seconds, middle } of rows) {
+    for (const { name, seconds, middle, mark } of rows) {
       const row = tpl("tpl-stats-swaps");
       pick(row, "name").textContent = name;
+      paintMark(pick(row, "mark"), mark);
       pick(row, "middle").textContent = secs(middle);
       const dots = pick(row, "dots");
       dots.ariaLabel = seconds.length ? `${count(seconds.length)} swaps, ${secs(seconds[0])} to ${secs(seconds[seconds.length - 1])}` : "No swaps";
-      dots.append(...seconds.map((s, i) => dot("", (100 * s) / top, i % DOT_ROWS)));
+      if (mark) dots.style.setProperty("--colour", mark.colour);
+      dots.append(...seconds.map((s, i) => {
+        const one = dot("", (100 * s) / top, i % DOT_ROWS);
+        one.dataset.shape = shapeOf(mark);
+        return one;
+      }));
       if (middle != null) dots.append(dot("middle", (100 * middle) / top, 0));
       all.append(row);
     }

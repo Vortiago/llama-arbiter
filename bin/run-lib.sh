@@ -5,6 +5,12 @@
 RUN=${RUN:-$ROOT/run}
 ROUTER_PORT=${ROUTER_PORT:-8090}
 
+# Beside this file, also where a test links this file into a root of its own.
+run_lib=${BASH_SOURCE[0]}
+[[ -L $run_lib ]] && run_lib=$(readlink "$run_lib")
+source "$(dirname "$run_lib")/keep-lib.sh"
+unset run_lib
+
 # Keep the last run's log. A restart is when it is needed, and the tools that
 # read these logs read whole files.
 keep_log() { [[ -f $RUN/$1.log ]] && mv -f "$RUN/$1.log" "$RUN/$1.log.prev"; return 0; }
@@ -35,8 +41,10 @@ pid_on_port() {
   fi
 }
 
-wait_for() { # wait_for <port> <name> <seconds> [path]
-  local port=$1 name=$2 limit=$3 path=${4:-/health} end=$((SECONDS + $3)) pid=
+# wait_for <port> <name> <seconds> [path] [answer]: wait until the path
+# answers 200, or with `answer`, until its body holds that text.
+wait_for() {
+  local port=$1 name=$2 limit=$3 path=${4:-/health} answer=${5-} end=$((SECONDS + $3)) pid= said
   # The caller wrote the pid file just before. Read it once: no fork a poll.
   { read -r pid < "$RUN/$name.pid"; } 2>/dev/null
   # A swap waits here: check 4 times a second, not every 3 s.
@@ -44,7 +52,13 @@ wait_for() { # wait_for <port> <name> <seconds> [path]
     kill -0 "$pid" 2>/dev/null || { echo "$name stopped. See $RUN/$name.log" >&2; return 1; }
     # -m: a server that takes the connection and never answers must not hang
     # the wait.
-    curl -sf -m 3 "http://127.0.0.1:$port$path" >/dev/null 2>&1 && { echo "  $name ready on :$port"; return 0; }
+    if [[ -n $answer ]]; then
+      # No pipe to grep -q: with pipefail, curl cut off by it fails the check.
+      said=$(curl -s -m 3 "http://127.0.0.1:$port$path" 2>/dev/null) || :
+      [[ $said == *"$answer"* ]] && { echo "  $name ready on :$port"; return 0; }
+    else
+      curl -sf -m 3 "http://127.0.0.1:$port$path" >/dev/null 2>&1 && { echo "  $name ready on :$port"; return 0; }
+    fi
     sleep 0.25
   done
   echo "$name did not start within ${limit}s" >&2; return 1
@@ -66,12 +80,24 @@ port_free() {
   [[ -z $holder ]] || { echo "$1: port $2 is held by pid $holder, not starting" >&2; return 1; }
 }
 
-# The one place a backend starts. The trailing arguments are the VAR=value
-# words of its row's launch line in the table (python3 -m router.rows).
-start_backend() { # start_backend <name> <port> <script> [VAR=value ...]
-  local name=$1 port=$2 script=$3; shift 3
+# start_backend <name> <port> <script> [VAR=value ...]: start a backend for
+# the card. The trailing arguments are the VAR=value words of its row's
+# launch line in the table (python3 -m router.rows).
+start_backend() { launch_backend card "$@"; }
+
+# The one place a backend starts: for the card, or in RAM without it. A row
+# with NEED_GIB first makes room (make_room).
+launch_backend() { # launch_backend <card|ram> <name> <port> <script> [VAR=value ...]
+  local where=$1 name=$2 port=$3 script=$4 need said= limit=2400 answer= released=0; shift 4
+  # In RAM the backend is ready when /health says it is released.
+  [[ $where == ram ]] && said=" in RAM" limit=$RELEASED_START_LIMIT answer=$CARD_RELEASED released=1
+  # The row's own START_RELEASED says where start-all.sh starts it. This
+  # start says where it goes: the last word wins.
+  set -- "$@" "START_RELEASED=$released"
   port_free "$name" "$port" || return 1
-  echo "starting $name..."
+  need=$(row_word NEED_GIB "$@")
+  [[ -z $need ]] || make_room "$need" "$(row_model "$@")"
+  echo "starting $name$said..."
   local began=$SECONDS
   keep_log "$name"
   # `env`, not prefix assignments: a prefix assignment on a shell function
@@ -84,10 +110,17 @@ start_backend() { # start_backend <name> <port> <script> [VAR=value ...]
   env PORT="$port" BACKEND_ROW="$*" "$@" nohup "$ROOT/bin/$script" > "$RUN/$name.log" 2>&1 &
   echo $! > "$RUN/$name.pid"
   local ready=0
-  wait_for "$port" "$name" 2400 && ready=1
+  wait_for "$port" "$name" "$limit" /health "$answer" && ready=1
   row_wins "$name"
-  (( ready )) || return 1
+  if (( ! ready )); then
+    [[ $where == card ]] || stop_backend "$name"
+    return 1
+  fi
   echo "    took $((SECONDS - began))s"
+  if [[ $where == ram ]]; then
+    mark_released "$name" "$(row_model "$@")"
+    return 0
+  fi
   # A backend that turns the prefill split on pays a one-time expert pin on
   # its first split. Every start does it now, before the readers start and
   # take the memory bus. Set WARM_MOE_SPLIT=0 to let the first prompt pay.
@@ -98,11 +131,7 @@ start_backend() { # start_backend <name> <port> <script> [VAR=value ...]
 
 # row_model <VAR=value ...>: the model a row serves, its ALIAS, or nothing for
 # a table that names no model.
-row_model() {
-  local word model=
-  for word in "$@"; do [[ $word == ALIAS=* ]] && model=${word#ALIAS=}; done
-  echo "$model"
-}
+row_model() { row_word ALIAS "$@"; }
 
 # start_backends [model]: start the rows of one model, or every row, in table
 # order. One at a time: each backend reads its weights to warm its page cache,
@@ -117,7 +146,7 @@ start_backends() {
     # shellcheck disable=SC2086  # rest is a list of VAR=value words, by design
     [[ -z $want || $(row_model $rest) == "$want" ]] || continue
     # shellcheck disable=SC2086
-    start_backend "$name" "$port" "$script" $rest || return 1
+    on_card "$name" "$port" "$script" $rest || return 1
     started=1
   done < <(backend_rows)
   [[ -z $want ]] || (( started )) || { echo "no row of the table launches model $want" >&2; return 1; }
@@ -133,9 +162,11 @@ stop_backend() {
 # restart_backend <name> <port> <script> [VAR=value ...]: stop one backend
 # and start it again. Its prime places its own files. The RAM copies stay:
 # prime reuses a copy that is there. The port is the row's, also when no
-# start recorded one.
+# start recorded one. A released backend starts again in RAM, without the
+# card.
 restart_backend() {
-  local name=$1 port=$2 dir
+  local name=$1 port=$2 dir where=card
+  released "$name" && where=ram
   echo "$port" > "$RUN/$name.port"
   # 60 s: llama-server can take that long to release 124 GiB.
   stop_server "$name" 60
@@ -146,7 +177,7 @@ restart_backend() {
     while read -r dir; do drop_ram_dir "$dir"; done < <(
       comm -23 <(sort -u "$RUN/$name.ram") <(ram_dirs "${@:4}" | sort -u))
   fi
-  start_backend "$@"
+  launch_backend "$where" "$@"
 }
 
 # stop_server <name> [patience]: stop one backend's server by its pid file
@@ -177,17 +208,18 @@ stop_server() {
       echo "$name: pid $pid is something else now, leaving it alone" >&2
     fi
   done
-  rm -f "$file" "$RUN/$name.port"
+  rm -f "$file" "$RUN/$name.port" "$RUN/$name.released"
   return 0
 }
 
-# stop_backends <model>: stop the rows of one model.
+# stop_backends <model>: take the rows of one model off the card. A kept row
+# stays in RAM (off_card), the rest stop.
 stop_backends() {
   local name port script rest
   while read -r name port script rest; do
     [[ -n $name ]] || continue
     # shellcheck disable=SC2086
-    [[ $(row_model $rest) == "$1" ]] && stop_backend "$name"
+    [[ $(row_model $rest) == "$1" ]] && off_card "$name" "$port" $rest
   done < <(backend_rows)
   return 0
 }

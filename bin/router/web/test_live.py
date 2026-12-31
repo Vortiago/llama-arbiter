@@ -46,6 +46,14 @@ class Parts(unittest.TestCase):
         self.assertEqual(parts["now"]["models"], [{"name": "alpha", "up": True}])
         self.assertEqual(parts["caches"]["models"][0]["disk"]["files"], [{"name": "a.park"}])
 
+    def test_now_alone_names_each_models_colour(self):
+        """The dashboard finds the colour of a model in another part by its name."""
+        said = status()
+        said["models"] = [dict(said["models"][0], colour="red")]
+        parts = parts_of(said)
+        self.assertEqual(parts["now"]["models"][0]["colour"], "red")
+        self.assertNotIn("colour", parts["caches"]["models"][0])
+
     def test_a_field_no_part_names_is_in_now(self):
         self.assertEqual(parts_of(status(brand_new=1))["now"]["brand_new"], 1)
 

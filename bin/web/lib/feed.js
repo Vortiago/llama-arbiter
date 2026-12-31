@@ -6,6 +6,7 @@
  */
 
 import { moves } from "./moves.js";
+import { nowOf } from "./status.js";
 
 /** @typedef {import("./status.js").Said} Said */
 /** @typedef {keyof Said} Part */
@@ -61,7 +62,7 @@ function open() {
     // answer that is no stream: a proxy's 502 while the router restarts.
     if (es.readyState === EventSource.CLOSED) setTimeout(open, RETRY_MS);
   });
-  for (const part of PARTS) es.addEventListener(part, (e) => take(part, JSON.parse(e.data)));
+  for (const part of PARTS) es.addEventListener(part, (e) => take(part, part === "now" ? nowOf(JSON.parse(e.data)) : JSON.parse(e.data)));
   es.addEventListener("clock", (e) => {
     ahead = JSON.parse(e.data).at - Date.now() / 1000;
     take("clock", routerNow());

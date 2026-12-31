@@ -133,13 +133,17 @@
 # where some rows name a model and others do not, and checks each model's
 # rows as a table of their own. The object form carries settings for each
 # model: effort_map, park_budget_gb, park_max_age_days, block_budget_gb,
-# park_min_tokens, park_min_new_tokens, system_min_chars and
-# prefix_min_chars. A model without one takes the global value. The last two
-# are the characters an opening needs before it is saved: one that ends with
+# park_min_tokens, park_min_new_tokens, system_min_chars,
+# prefix_min_chars and colour. A model without one takes the global value. The
+# last two numbers are the characters an opening needs before it is saved: one that ends with
 # the system prompt (2000), and a deeper one (8000). Raise both for a model that reads fast: it
 # gains little from a short opening, and each one is a write to the disk.
+# colour is the model's colour on the dashboard: blue, orange, aqua, yellow,
+# magenta, green, violet or red. Without it the model's name picks one.
+# Two models may not set one colour.
 #
-#   {"models": {"beta": {"effort_map": "medium=high", "park_budget_gb": 64}},
+#   {"models": {"beta": {"effort_map": "medium=high", "park_budget_gb": 64,
+#                        "colour": "yellow"}},
 #    "backends": [
 #     {"name": "a0", "url": "http://127.0.0.1:8080",
 #      "model": "alpha", "launch": "qwen-mtp.sh"},
@@ -211,6 +215,12 @@
 #   tools/gguf-add-d2t.py or tools/gguf-d2t-shard.py makes the head
 #   (tools/README.md). The counts come from your own conversations, so do not
 #   publish them.
+# - KEEP=1: a swap releases the card and keeps the model in RAM, and the next
+#   swap takes the card again in the same process. Only for a backend with
+#   the card routes (bin/keep-lib.sh). START_RELEASED=1 too: start-all.sh
+#   loads the row into RAM without the card when its model is not on it.
+# - NEED_GIB: the RAM the model needs to start. A start first stops released
+#   backends until MemAvailable covers it.
 # - CTX: use the largest context that keeps some VRAM free when a conversation
 #   fills it. The use still grows a little after the start.
 # - A swap reads the new model's files again when the page cache lost them. For

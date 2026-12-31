@@ -5,14 +5,21 @@ import { loadParts } from "../../../lib/load.js";
 import { pick, tpl } from "../../../lib/templates.js";
 import { reconcileList } from "../../../lib/render.js";
 import { el } from "../../../lib/svg.js";
+import { shapePath } from "./chart-model.js";
+import { colourOf, paintSwatch, shapeOf } from "../../../lib/model-mark.js";
 
-/** @typedef {{ key: string, kind: string, d: string, colour?: string }} Layer */
-/** @typedef {{ name: string, colour?: string, value: string }} TipRow */
-/** @typedef {{ x: number, y: number, colour: string }} Mark */
-/** @typedef {{ label: string, rows: TipRow[], marks: Mark[] }} Tip */
+/** @typedef {import("../../../lib/model-mark.js").Paint} Paint */
+/** A path in the graph's units. One with no `mark` is in the colour its kind has.
+ * @typedef {{ key: string, kind: string, d: string, mark?: Paint | null }} Layer */
+/** A model's dots, across and up from 0 to 1, in the colour and shape of its mark.
+ * @typedef {{ key: string, dots: [number, number][], mark: Paint | null }} Points */
+/** A row with no `mark` has no swatch. @typedef {{ name: string, mark?: Paint | null, value: string }} TipRow */
+/** @typedef {{ x: number, y: number, mark: Paint | null }} Dot */
+/** @typedef {{ label: string, rows: TipRow[], marks: Dot[] }} Tip */
 /** y and x are from 0 to 1.
  * @typedef {{ ticks: { y: number, label: string }[], xticks: { x: number, label: string }[],
- *             columns: [number, number][], layers: Layer[], summary: string, tipAt: (j: number) => Tip }} Frame */
+ *             columns: [number, number][], layers: Layer[], points: Points[], summary: string,
+ *             tipAt: (j: number) => Tip }} Frame */
 
 const FLIP_AT = 0.55;
 /** @param {number} u */
@@ -36,15 +43,15 @@ function fillRow(line, r) {
   pick(line, "name").textContent = r.name;
   pick(line, "value").textContent = r.value;
   const swatch = pick(line, "swatch");
-  swatch.hidden = !r.colour;
-  if (r.colour) swatch.style.setProperty("--colour", r.colour);
+  swatch.hidden = r.mark === undefined;
+  if (r.mark !== undefined) paintSwatch(swatch, r.mark);
 }
 
-/** @param {Element} i @param {Mark} m */
+/** @param {Element} i @param {Dot} m */
 function fillMark(i, m) {
   style(i).setProperty("--x", pct(m.x));
   style(i).setProperty("--y", pct(m.y));
-  style(i).setProperty("--colour", m.colour);
+  paintSwatch(i, m.mark);
 }
 
 /** @param {string} title @param {AbortSignal} signal */
@@ -52,9 +59,11 @@ export async function createPlot(title, signal) {
   await loadParts(import.meta.url, "./plot.html", "./plot.css", signal);
   const root = /** @type {HTMLElement} */ (tpl("tpl-plot").firstElementChild);
   const area = pick(root, "area"), column = pick(root, "column"), tip = pick(root, "tip");
-  const marks = pick(root, "marks"), layers = pick(root, "layers");
+  const marks = pick(root, "marks"), layers = pick(root, "layers"), points = pick(root, "points");
   /** @type {Frame | null} */ let frame = null;
   /** @type {number | null} */ let at = null;
+  /** The area's size in px, from the first time it is laid out. @type {{ width: number, height: number } | null} */
+  let size = null;
 
   function hover() {
     const j = frame && at != null && at < frame.columns.length ? at : null;
@@ -67,8 +76,21 @@ export async function createPlot(title, signal) {
     tip.classList.toggle("flip", x >= FLIP_AT);
     pick(tip, "when").textContent = said.label;
     list(pick(tip, "rows"), said.rows, (r) => r.name, row, fillRow);
-    list(marks, said.marks, (m) => `${m.colour} ${m.y}`, dot, fillMark);
+    list(marks, said.marks, (m) => `${colourOf(m.mark)} ${m.y}`, dot, fillMark);
   }
+
+  // The dots are drawn in px, so the graph's stretch does not bend their shapes.
+  function drawDots() {
+    if (!size) return;
+    const { width, height } = size;
+    list(points, frame?.points ?? [], (p) => p.key, () => el("path", {}), (path, p) => {
+      path.setAttribute("d", shapePath(shapeOf(p.mark), p.dots, width, height));
+      style(path).setProperty("--colour", colourOf(p.mark));
+    });
+  }
+  const resized = new ResizeObserver(([entry]) => { size = entry.contentRect; drawDots(); });
+  resized.observe(area);
+  signal.addEventListener("abort", () => resized.disconnect(), { once: true });
 
   /** @param {number | null} next */
   const point = (next) => { if (next !== at) { at = next; hover(); } };
@@ -108,8 +130,9 @@ export async function createPlot(title, signal) {
     list(layers, next.layers, (l) => l.key, () => el("path", {}), (path, l) => {
       path.setAttribute("class", l.kind);
       path.setAttribute("d", l.d);
-      if (l.colour) style(path).setProperty("--colour", l.colour);
+      if (l.mark !== undefined) style(path).setProperty("--colour", colourOf(l.mark));
     });
+    drawDots();
     hover();
   }
 

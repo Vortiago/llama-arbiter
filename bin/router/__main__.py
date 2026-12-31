@@ -51,9 +51,10 @@ def card_for(models, env, events, stats=None):
 
     The models take turns on one card. The router starts with the model
     named in RUN/card-loaded, which start-all.sh starts too, or else the
-    default. A swap parks the old model's caches, runs SWAP_CMD OLD NEW
-    (bin/swap-model.sh: stop the old model's backends, start the new
-    model's), and waits until the new model's pool sees them up. The usual
+    default. A swap parks the old model's caches, takes its backends out of
+    service, runs SWAP_CMD OLD NEW (bin/swap-model.sh: the old model's
+    backends leave the card, the new model's come on), and waits until the
+    new model's pool sees them up. It returns the seconds of the park. The usual
     swap times come from `stats` (store/stats.py), at the start and after
     each swap."""
     if len(models.pools) < 2:
@@ -64,7 +65,11 @@ def card_for(models, env, events, stats=None):
     ready = float(env.get("SWAP_UP_TIMEOUT") or 600)
 
     def swap(old, new):
+        began = time.monotonic()
         park_everything(Models.of(models.pools[old]), models.pools[old].tuning)
+        parked = time.monotonic() - began
+        models.pools[old].off_card()
+        models.pools[new].on_card()
         done = subprocess.run([command, old, new])
         if done.returncode != 0:
             raise RuntimeError(f"{command} {old} {new} exited with {done.returncode}")
@@ -73,6 +78,7 @@ def card_for(models, env, events, stats=None):
         if not models.pools[new].wait_up(ready):
             raise RuntimeError(f"the {new} backends did not come up in {ready:.0f} s")
         state.write_text(new + "\n")
+        return parked
 
     def usual():
         events.flush()                  # the swap just made is in the log

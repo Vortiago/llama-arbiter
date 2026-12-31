@@ -84,6 +84,14 @@ No served model may have this name. A name the router does not serve works
 the same way, but current is the one to use.
 _Avoid_: pin, auto, any
 
+**Model colour**:
+The colour the dashboard shows a model in, with its own shape in the charts:
+one of blue, orange, aqua, yellow, magenta, green, violet and red. A model's
+entry under `models` in the backend table may set it as `colour`. A model
+that sets none gets one from its name, so it keeps it after other models
+come or go. No two models share one, and a model past the eighth has none.
+_Avoid_: model colour by place, accent, grey
+
 **Pool**:
 The backends of one model, and what the router keeps for them: the
 conversations, the openings and the store. A turn, a copy or an opening
@@ -136,6 +144,27 @@ _Avoid_: switch, load, reload
 How long one model keeps the card while other models wait. It starts when the
 model comes onto the card.
 _Avoid_: turn, shift, window
+
+**Kept row**:
+A row with `KEEP=1`. Its backend stays in RAM across a swap: it releases
+the card when its model leaves, and takes it when its model comes back. A
+release or a take that fails stops the backend, and the swap starts it
+again. Only a backend with the card routes can do this. Every other row
+stops and starts.
+_Avoid_: resident, parked backend (park is for conversations), sleep
+
+**Release**:
+A kept row's backend gives the card back and keeps its model in RAM. The
+process keeps its port. While released it answers every request with 503.
+A released backend stops when a start needs its RAM, the one released
+longest ago first. Not the end of a card hold.
+_Avoid_: unload, suspend, evict, park
+
+**Take**:
+A released backend puts its model on the card again. The take is done when
+the backend answers `/health` with 200. Only then does the router send it
+a request.
+_Avoid_: load, resume, reload, acquire
 
 **Card hold**:
 A time when only one model may use the card. The other models wait. It ends at

@@ -8,6 +8,7 @@ import { time } from "../../lib/format.js";
 import { count, gib, share } from "../../lib/units.js";
 import { getStats } from "../../lib/stats.js";
 import { shelvesOf } from "../../lib/shelves.js";
+import { paintMark } from "../../lib/model-mark.js";
 import { wirePicks } from "../../lib/picks.js";
 import { disksOf, startsOf } from "./caches-model.js";
 
@@ -24,9 +25,10 @@ const describe = (f) => [f.conv, gib(f.bytes), time((f.used ?? 0) * 1000,
 const clone = (id) => /** @type {HTMLElement} */ (tpl(id).firstElementChild);
 
 /** @param {Shelf} shelf @param {WeakMap<Element, CacheFile>} files */
-function buildCopies({ name, copies, copyBudget }, files) {
+function buildCopies({ name, mark, copies, copyBudget }, files) {
   const row = clone("tpl-caches-copies"), strip = pick(row, "strip");
   pick(row, "name").textContent = name;
+  paintMark(pick(row, "mark"), mark);
   pick(row, "says").textContent = `${gib(copyBudget.bytes)}, ${count(copies.length)} copies`;
   strip.ariaLabel = `Copies of ${name}, oldest first`;
   const blocks = copies.map((file, i) => {
@@ -43,11 +45,12 @@ function buildCopies({ name, copies, copyBudget }, files) {
 }
 
 /** @param {Shelf} shelf @param {number} largest bytes, of any model's openings */
-function buildRack({ name, openings, openingBudget }, largest) {
+function buildRack({ name, mark, openings, openingBudget }, largest) {
   const rack = clone("tpl-caches-rack");
   const used = openings.filter((o) => o.loads).length;
   const says = `${count(used)} of ${count(openings.length)} used`;
   pick(rack, "name").textContent = name;
+  paintMark(pick(rack, "mark"), mark);
   pick(rack, "says").textContent = `${gib(openingBudget.bytes)}, ${says}`;
   pick(rack, "crystals").ariaLabel = says;
   pick(rack, "crystals").append(...openings.map((o) => {
@@ -101,8 +104,8 @@ export default {
       if (file) picked.textContent = describe(file);
     }, signal);
 
-    listen(["caches"], ({ caches }) => {
-      const shelves = shelvesOf(caches);
+    listen(["now", "caches"], ({ now, caches }) => {
+      const shelves = shelvesOf(caches, now.models);
       const all = (/** @type {"copies" | "openings"} */ key) => shelves.reduce((n, s) => n + s[key].length, 0);
       pick(root, "title").textContent = `${count(all("copies"))} copies, ${count(all("openings"))} openings`;
       if (shelves[0]) {
@@ -113,10 +116,10 @@ export default {
       renderRegion(pick(root, "copies"), () => {
         picked.textContent = "";
         return together(shelves.map((s) => buildCopies(s, files)));
-      }, { sig: JSON.stringify(shelves.map((s) => [s.name, s.copies.map((f) => [f.conv, f.bytes, f.used])])) });
+      }, { sig: JSON.stringify(shelves.map((s) => [s.name, s.mark?.name, s.copies.map((f) => [f.conv, f.bytes, f.used])])) });
       const largest = Math.max(1, ...shelves.flatMap((s) => s.openings.map((o) => o.bytes)));
       renderRegion(pick(root, "racks"), () => together(shelves.map((s) => buildRack(s, largest))),
-        { sig: JSON.stringify(shelves.map((s) => [s.name, s.openings])) });
+        { sig: JSON.stringify(shelves.map((s) => [s.name, s.mark?.name, s.openings])) });
     }, signal);
 
     listen(["machine"], ({ machine }) => {

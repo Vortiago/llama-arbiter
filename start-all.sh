@@ -20,6 +20,10 @@ drop_ram_copies
 # starts every row.
 loaded=$(card_model)
 start_backends "$loaded"
+# Rows of the other models with KEEP=1 and START_RELEASED=1 load into RAM,
+# without the card, so their first swap only takes the card. Before the
+# router: a swap to one that still loads would stop it and start it again.
+start_released_backends "$loaded"
 
 echo "starting router..."
 start_router

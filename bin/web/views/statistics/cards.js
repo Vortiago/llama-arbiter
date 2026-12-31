@@ -4,6 +4,7 @@ import { pick, tpl } from "../../lib/templates.js";
 import { reconcileList } from "../../lib/render.js";
 import { listen, routerNow } from "../../lib/feed.js";
 import { drawAddress } from "../../lib/address.js";
+import { markCard } from "../../lib/model-mark.js";
 import { relTime } from "../../lib/format.js";
 import { cardOf as readCard } from "../../lib/card.js";
 import { cardOf, fastest, speedOf } from "./stats-model.js";
@@ -11,6 +12,7 @@ import { cardOf, fastest, speedOf } from "./stats-model.js";
 /** @typedef {import("../../lib/stats.js").Stats} Stats */
 /** @typedef {import("../../lib/stats.js").ModelStats} ModelStats */
 /** @typedef {import("../../lib/status.js").Now} Now */
+/** @typedef {{ model: ModelStats, live: import("../../lib/card.js").CardModel }} Card */
 
 /** @param {HTMLElement} figure @param {ReturnType<typeof speedOf>} speed */
 function fillSpeed(figure, speed) {
@@ -28,8 +30,8 @@ export function createCards(host, signal) {
   /** @type {Stats | null} */ let stats = null;
   /** @type {Now | null} */ let now = null;
 
-  /** @param {Element} el @param {ModelStats} model */
-  function fill(el, model) {
+  /** @param {Element} el @param {Card} item */
+  function fill(el, { model, live }) {
     const card = /** @type {HTMLElement} */ (el), all = /** @type {Stats} */ (stats);
     const said = cardOf(model, all);
     pick(card, "turns").textContent = said.turns;
@@ -42,22 +44,28 @@ export function createCards(host, signal) {
     pick(card, "used").textContent = model.last_used ? relTime(model.last_used * 1000) : "–";
     fillSpeed(pick(card, "gen"), speedOf(model.totals.gen_tps, fastest(all.models, "gen_tps")));
     fillSpeed(pick(card, "pre"), speedOf(model.totals.pre_tps, fastest(all.models, "pre_tps")));
-    const live = now && readCard(now, routerNow()).models.find((m) => m.name === model.name);
-    const { word, mode } = live ?? { word: "", mode: "idle" };
-    card.dataset.mode = mode;
-    pick(card, "state").textContent = word;
+    card.dataset.mode = live.mode;
+    pick(card, "state").textContent = live.word;
+    markCard(card, live.mark, live.place);
   }
 
-  /** @param {ModelStats} model */
-  function build(model) {
+  /** @param {Card} item */
+  function build(item) {
     const card = /** @type {HTMLElement} */ (tpl("tpl-stats-model").firstElementChild);
-    pick(card, "name").textContent = model.name;
-    pick(card, "address").append(drawAddress(model.name));
-    fill(card, model);
+    pick(card, "name").textContent = item.model.name;
+    pick(card, "address").append(drawAddress(item.model.name));
+    fill(card, item);
     return card;
   }
 
-  const draw = () => { if (stats) reconcileList(host, stats.models, (m) => m.name, build, fill); };
+  /** A card for each model the router serves and counted, in the order of the models. */
+  function draw() {
+    if (!stats || !now) return;
+    const counted = stats.models;
+    const cards = readCard(now, routerNow()).models.flatMap((live) =>
+      counted.filter((m) => m.name === live.name).map((model) => ({ model, live })));
+    reconcileList(host, cards, ({ model }) => model.name, build, fill);
+  }
   listen(["now"], (said) => { now = said.now; draw(); }, signal);
   return (next) => { stats = next; draw(); };
 }

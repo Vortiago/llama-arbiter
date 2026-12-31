@@ -7,8 +7,8 @@ import { time } from "../../../lib/format.js";
 /** @typedef {import("../../../lib/stats.js").Turns} Turns */
 /** `edges` holds where each bucket starts, and then where the last one ends.
  * @typedef {{ range: string, start: number, end: number, step: number, edges: number[], count: number }} Window */
-/** `k` is each turn's place among all of the model's turns.
- * @typedef {{ name: string, index: number, at: number[], write: (number | null)[], read: (number | null)[],
+/** `mark` is the model's colour and shape (lib/model-mark.js). `k` is each turn's place among all of the model's turns.
+ * @typedef {{ name: string, mark: import("../../../lib/model-mark.js").Mark | null, at: number[], write: (number | null)[], read: (number | null)[],
  *             ctx: (number | null)[], wait: (number | null)[], k: number[] }} Series */
 
 const MINUTE = 60, HOUR = 3600, DAY = 86400;
@@ -103,12 +103,12 @@ export function spanText(win, j) {
   return `${time(a * 1000, { ...DATE, ...CLOCK })}–${time(b * 1000, CLOCK)}`;
 }
 
-/** The turns of each model in the stats, in its order, from the start of the range to now.
- * @param {Stats} stats @param {Turns} turns @returns {Series[]} */
-export function seriesOf(stats, turns) {
-  return stats.models.map(({ name }, index) => {
+/** The turns of each model, from the start of the range to now.
+ * @param {Stats} stats @param {Turns} turns @param {import("../../../lib/model-mark.js").Marked[]} models @returns {Series[]} */
+export function seriesOf(stats, turns, models) {
+  return models.map(({ name, mark }) => {
     /** @type {Series} */
-    const s = { name, index, at: [], write: [], read: [], ctx: [], wait: [], k: [] };
+    const s = { name, mark, at: [], write: [], read: [], ctx: [], wait: [], k: [] };
     const model = turns.models.find((m) => m.name === name);
     model?.t.forEach((t, k) => {
       const at = turns.start + t;

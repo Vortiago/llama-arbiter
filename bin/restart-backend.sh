@@ -35,7 +35,14 @@ env=($rest "${sweep[@]}")
 # shellcheck disable=SC2086
 row_on_card $rest
 case $? in
-  1) echo "$name is not on the card ($(card_model) is). The next swap starts it from the table."
+  1) # A released backend serves no turns, so no drain. Its next swap takes
+     # the card in this process: only a restart gives it the new build and row.
+     if released "$name"; then
+       restart_backend "$name" "$port" "$script" "${env[@]}" ||
+         { echo "$name did not start again in RAM. The next swap starts it." >&2; exit 1; }
+       exit 0
+     fi
+     echo "$name is not on the card ($(card_model) is). The next swap starts it from the table."
      exit 0 ;;
   2) die "no card model, so $name is left alone" ;;
 esac

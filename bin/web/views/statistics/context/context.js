@@ -4,6 +4,7 @@ import { loadParts } from "../../../lib/load.js";
 import { pick, tpl } from "../../../lib/templates.js";
 import { count } from "../../../lib/units.js";
 import { tickText } from "../chart/chart-model.js";
+import { paintSwatch } from "../../../lib/model-mark.js";
 import { createPlot, list } from "../chart/plot.js";
 import { contextOf, tipOf } from "./context-model.js";
 
@@ -24,14 +25,14 @@ export async function createContext(signal) {
     const ctx = contextOf(series), live = ctx.models.filter((m) => m.n);
     list(pick(root, "legend"), live, (m) => m.name, key, (span, m) => {
       pick(span, "name").textContent = m.name;
-      pick(span, "swatch").style.setProperty("--colour", m.colour);
+      paintSwatch(pick(span, "swatch"), m.mark);
     });
     plot.draw({
       ticks: ctx.ticks.map((v) => ({ y: v / ctx.top, label: tickText(v) })),
       xticks: ctx.xticks, columns: ctx.columns,
-      layers: [...live.map((m) => ({ key: `dots ${m.name}`, kind: "dots", d: m.dots, colour: m.colour })),
-        ...live.flatMap((m) => [{ key: `under ${m.name}`, kind: "under", d: m.line },
-          { key: `line ${m.name}`, kind: "line", d: m.line, colour: m.colour }])],
+      points: live.map((m) => ({ key: m.name, dots: m.dots, mark: m.mark })),
+      layers: live.flatMap((m) => [{ key: `under ${m.name}`, kind: "under", d: m.line },
+        { key: `line ${m.name}`, kind: "line", d: m.line, mark: m.mark }]),
       summary: `${TITLE}: ${live.map((m) => `${m.name}, ${count(m.n)} turns`).join("; ")}`,
       tipAt: (j) => tipOf(ctx, j),
     });

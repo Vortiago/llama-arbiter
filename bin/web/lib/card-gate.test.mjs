@@ -13,10 +13,12 @@ const now = (over = {}) => /** @type {any} */ ({ ...sample, backends: [backend()
   card: card(), flow: { live: [], log: [] }, ...over });
 const slots = (/** @type {any[]} */ detail) => ({ backends: [backend({ slots_detail: detail })] });
 const gateOf = (/** @type {any} */ n, link = true, at = 0) => cardGate(readCard(n, link, at));
+/** The colour the sample's model has on the dashboard. */
+const colourOf = (/** @type {string} */ name) => sample.models.find((/** @type {any} */ m) => m.name === name).mark.colour;
 
 test("an idle card shows its model and no work", () => {
   assert.deepEqual(gateOf(now()),
-    { mode: "idle", model: "a", figure: "0", unit: "tok/s", arc: 0, turn: 0, rain: 0, lit: 7, locked: 7, spin: 0.8, swapping: false });
+    { mode: "idle", model: "a", colour: colourOf("a"), figure: "0", unit: "tok/s", arc: 0, turn: 0, rain: 0, lit: 7, locked: 7, spin: 0.8, swapping: false });
 });
 
 test("a writing card rains at its write rate", () => {
@@ -48,6 +50,16 @@ test("a card hold draws what is left of it", () => {
 test("with no stream the card is down, even in a swap", () => {
   const read = readCard(now({ card: card({ swap_to: "b", swap_since: 10 }) }), false, 35);
   assert.deepEqual([read.state.mode, read.state.word, read.state.rate], ["down", "Offline", null]);
-  assert.deepEqual(cardGate(read), { mode: "down", model: "b", figure: "–", unit: "", arc: 0, turn: 0, rain: 0,
+  assert.deepEqual(cardGate(read), { mode: "down", model: "b", colour: colourOf("b"), figure: "–", unit: "", arc: 0, turn: 0, rain: 0,
     lit: 0, locked: 0, spin: 0.8, swapping: false });
+});
+
+test("the chevrons take the colour of the model on the card, and in a swap of the model that loads", () => {
+  assert.equal(gateOf(now()).colour, colourOf("a"));
+  assert.equal(gateOf(now({ card: card({ swap_to: "b", swap_since: 10 }) }), true, 35).colour, colourOf("b"));
+});
+
+test("a model with no colour of its own leaves the chevrons in the gate's colour", () => {
+  const models = [...sample.models, { name: "i", default: false, colour: null, mark: null, backends: [], up: false }];
+  assert.equal(gateOf(now({ models, card: card({ swap_to: "i", swap_since: 10 }) }), true, 35).colour, null);
 });

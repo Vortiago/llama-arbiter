@@ -4,12 +4,13 @@ import assert from "node:assert/strict";
 import { setLocale } from "../../../lib/format.js";
 import { windowOf } from "../chart/time-model.js";
 import { legendOf, speedOf, tipOf } from "./speed-model.js";
+import { MARKS } from "../../../lib/model-mark.js";
 
 process.env.TZ = "UTC";
 setLocale("en-GB");
 const win = windowOf(/** @type {any} */ ({ range: "hour", start: 0, now: 900 }));
 const series = (/** @type {string} */ name, /** @type {number} */ index, /** @type {number[]} */ at, /** @type {(number | null)[]} */ write) =>
-  ({ name, index, at, write, read: write.map((v) => (v == null ? null : 10 * v)), ctx: [], wait: [], k: [] });
+  ({ name, mark: MARKS[index], at, write, read: write.map((v) => (v == null ? null : 10 * v)), ctx: [], wait: [], k: [] });
 const models = [series("model-a", 0, [10, 20, 30, 310, 320, 610, 620, 630], [10, 20, 30, 40, 50, 60, null, 0]),
   series("model-b", 1, [305, 306, 307], [30, 30, 30])];
 
@@ -22,8 +23,8 @@ test("one scale for all models: p99 of every turn in the range, on a nice step",
 
 test("every turn with a rate is a dot", () => {
   const [, b] = speedOf(models, win, "write").models;
-  assert.equal(b.dots, "M338.9 187.5h0.01M340.0 187.5h0.01M341.1 187.5h0.01");
-  assert.equal(b.colour, "var(--model-2)");
+  assert.deepEqual(b.dots.map(([x, y]) => [Number(x.toFixed(4)), y]), [[0.3389, 0.375], [0.34, 0.375], [0.3411, 0.375]]);
+  assert.equal(b.mark, MARKS[1]);
 });
 
 test("a median for each bucket, and a bucket of fewer than three turns breaks the line", () => {
@@ -36,21 +37,21 @@ test("a median for each bucket, and a bucket of fewer than three turns breaks th
 
 test("the legend says each model's median and turns", () => {
   assert.deepEqual(legendOf(speedOf(models, win, "write")), [
-    { name: "model-a", colour: "var(--model-1)", median: "40.0", turns: "6 turns" },
-    { name: "model-b", colour: "var(--model-2)", median: "30.0", turns: "3 turns" }]);
+    { name: "model-a", mark: MARKS[0], median: "40.0", turns: "6 turns" },
+    { name: "model-b", mark: MARKS[1], median: "30.0", turns: "3 turns" }]);
 });
 
 test("a bucket's tooltip: its time, and each shown model's median and turns", () => {
   const speed = speedOf(models, win, "write");
   assert.deepEqual(tipOf(speed, win, 1, new Set(["model-a"])), { label: "Thu 1 Jan, 00:05–00:10",
-    rows: [{ name: "model-b", colour: "var(--model-2)", value: "median 30.0 · 3 turns" }],
-    marks: [{ x: 0.5, y: 0.375, colour: "var(--model-2)" }] });
+    rows: [{ name: "model-b", mark: MARKS[1], value: "median 30.0 · 3 turns" }],
+    marks: [{ x: 0.5, y: 0.375, mark: MARKS[1] }] });
   assert.deepEqual(tipOf(speedOf([models[1]], win, "write"), win, 0, new Set()).rows,
-    [{ name: "model-b", colour: "var(--model-2)", value: "–" }]);
+    [{ name: "model-b", mark: MARKS[1], value: "–" }]);
 });
 
 test("no turns in the range still has a scale", () => {
   const speed = speedOf([series("model-a", 0, [], [])], win, "write");
   assert.equal(speed.top, 1.25);
-  assert.deepEqual([speed.models[0].dots, speed.models[0].median], ["", null]);
+  assert.deepEqual([speed.models[0].dots, speed.models[0].median], [[], null]);
 });

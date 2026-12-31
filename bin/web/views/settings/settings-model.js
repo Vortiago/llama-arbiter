@@ -2,10 +2,18 @@
 // The settings each backend runs with, side by side. No DOM.
 import { count } from "../../lib/units.js";
 import { ctxOf } from "../../lib/status.js";
+import { byName } from "../../lib/model-order.js";
 
 /** @typedef {import("../../lib/status.js").Backend} Backend */
 /** @typedef {import("../../lib/status.js").Config} Config */
 /** @typedef {{ name: string, cells: { says: string, odd: boolean }[] }} Row */
+
+/** Each backend with its model, by the model's name, then by the backend's. A backend
+ * says its model only once it was up, so the name is the model's own.
+ * @template {{ name: string, backends: Backend[] }} M
+ * @param {M[]} models @returns {{ be: Backend, m: M }[]} */
+export const backendsInOrder = (models) => models.flatMap((m) => m.backends.map((be) => ({ be, m })))
+  .sort((a, b) => byName(a.m.name, b.m.name) || byName(a.be.name, b.be.name));
 
 /** llama-server names its threads only in this line.
  * @param {Config} config @returns {number | null} */
