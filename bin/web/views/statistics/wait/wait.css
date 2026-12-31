@@ -1,0 +1,8 @@
+@layer components;
+@scope (.wait) {
+  :scope { --p90: color-mix(in oklab, var(--gate) 55%, var(--ink)); }
+  .key i { width: 16px; }
+  .median { height: 3px; border-radius: 2px; background: var(--gate); }
+  .p90 { border-block-start: 2px dashed var(--p90); }
+  .band { height: 10px; border-radius: 2px; background: color-mix(in oklab, var(--gate) 22%, transparent); }
+}

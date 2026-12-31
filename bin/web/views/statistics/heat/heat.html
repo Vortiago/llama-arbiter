@@ -1,0 +1,14 @@
+<template id="tpl-heat">
+<section class="cut stack heat">
+  <div class="head"><h2>Turns by hour</h2><div data-slot="measures"></div></div>
+  <div class="grid" tabindex="0" role="group" data-slot="grid">
+    <div class="row hours" aria-hidden="true" data-slot="hours"><span></span></div>
+    <div class="days" data-slot="rows"></div>
+  </div>
+  <div class="foot">
+    <div class="ramp"><span data-slot="lo"></span><i class="bar" aria-hidden="true"></i><span data-slot="hi"></span><span class="none"><i aria-hidden="true"></i>none</span></div>
+    <output data-slot="readout"></output>
+  </div>
+</section>
+</template>
+<template id="tpl-heat-row"><div class="row"><span class="day" data-slot="day"></span></div></template>
