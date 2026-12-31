@@ -21,7 +21,7 @@ import { markFor } from "./model-mark.js";
  * @typedef {{ models: string[], loaded: string, swap_to: string | null, held: string | null,
  *              swap_since: number | null, hold_since: number | null, hold_until: number | null,
  *              hold_seconds: number, usual_swap: Record<string, number>, running: number,
- *              card_time: number, idle: number, next: string | null, closes_in: number | null,
+ *              card_time: number, next: string | null, closes_in: number | null,
  *              waiting: Record<string, number>, oldest_wait: Record<string, number> }} Card */
 /** Each part of a turn names `turn`, the router's number for it. The number is
  * unique while the router runs, and counts from 1 again after a restart.

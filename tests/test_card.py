@@ -38,13 +38,12 @@ class Recorder:
 
 class Scheduler(unittest.TestCase):
     card_time = 30.0
-    idle = 0.0
 
     def setUp(self):
         self.swaps = []
         self.events = Recorder()
         self.card = Card(MODELS, loaded="alpha", swap=self.swap,
-                         card_time=self.card_time, idle=self.idle, events=self.events)
+                         card_time=self.card_time, events=self.events)
 
     def swap(self, old, new):
         self.swaps.append((old, new))
@@ -269,7 +268,7 @@ class Scheduler(unittest.TestCase):
         keeps the arrival time of its first try (17 Dec 2026: /v1/systemone
         retried every 900 s and each retry went to the back)."""
         self.card = Card(["alpha", "beta", "gamma"], loaded="alpha", swap=self.swap,
-                         card_time=self.card_time, idle=self.idle, events=self.events)
+                         card_time=self.card_time, events=self.events)
         hold, slow = self.busy()
         gone = threading.Event()
         first = threading.Thread(target=lambda: self.assertRaises(
@@ -358,7 +357,7 @@ class CardTime(Scheduler):
         just swapped in for the requests it came for (11 Dec 2026: Qwen3.8
         swapped in and out in 31 s, its request still waiting)."""
         self.card = Card(["alpha", "beta", "gamma"], loaded="alpha", swap=self.swap,
-                         card_time=self.card_time, idle=self.idle, events=self.events)
+                         card_time=self.card_time, events=self.events)
         hold, slow = self.busy()
         first, first_out = self.work("beta")
         self.assertTrue(wait_for(lambda: self.card.status()["waiting"]["beta"] == 1))
@@ -397,38 +396,20 @@ class CardTime(Scheduler):
         self.assertEqual(self.swaps, [], "nobody is left to swap for")
 
 
-class IdleGrace(Scheduler):
-    """During its card time a model keeps the card for `idle` seconds after its
-    last request ends: an agent's next request comes a few seconds after
-    the last reply, once its tool has run."""
-    idle = 0.4
+class NoGrace(unittest.TestCase):
+    """A model with nothing running or queued hands the card over at once
+    (user, 31 Dec 2026): several sessions each getting progress beats one
+    session finishing while the others wait, even with a swap between two
+    turns of one task. The card time is the one rule."""
 
-    def test_an_idle_model_hands_the_card_over_after_the_grace(self):
-        other, out = self.work("beta")
-        time.sleep(0.2)
-        self.assertEqual(self.swaps, [], "still within the grace")
-        other.join(5)
-        self.assertEqual(out["result"], (None, "beta"))
-        self.assertEqual(self.swaps, [("alpha", "beta")])
-
-    def test_a_follow_up_within_the_grace_runs_without_a_swap(self):
-        first, _ = self.work("alpha")
-        first.join(2)
-        other, out = self.work("beta")
-        time.sleep(0.1)
-        follow, follow_out = self.work("alpha")
-        follow.join(2)
-        self.assertEqual(follow_out["result"], (None, "alpha"))
-        self.assertEqual(self.swaps, [])
-        other.join(5)
-        self.assertEqual(self.swaps, [("alpha", "beta")])
-
-    def test_after_its_card_time_there_is_no_grace(self):
-        self.card.card_time = 0.1
-        time.sleep(0.2)
-        other, out = self.work("beta")
-        other.join(0.3)
-        self.assertEqual(out.get("result"), (None, "beta"))
+    def test_a_model_with_nothing_running_hands_the_card_over_at_once(self):
+        swaps = []
+        card = Card(MODELS, loaded="alpha", swap=lambda old, new: swaps.append((old, new)))
+        began = time.monotonic()
+        self.assertEqual(card.enter("beta"), "beta")
+        self.assertLess(time.monotonic() - began, 1.0)
+        self.assertEqual(swaps, [("alpha", "beta")])
+        card.leave()
 
 
 class UsualSwap(Scheduler):
@@ -446,7 +427,7 @@ class UsualSwap(Scheduler):
             reads.append(1)
             return {"beta": float(len(reads))}
         self.card = Card(MODELS, loaded="alpha", swap=self.swap, usual=usual,
-                         idle=self.idle, events=self.events)
+                         events=self.events)
         self.card.learn_usual_swap().join(5)
         self.assertEqual(self.card.status()["usual_swap"], {"beta": 1.0})
         self.card.status()

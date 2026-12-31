@@ -86,8 +86,7 @@ def card_for(models, env, events, stats=None):
 
     state.write_text(loaded + "\n")
     card = Card(list(models.pools), loaded, swap,
-                card_time=float(env.get("CARD_TIME") or 900),
-                idle=float(env.get("CARD_IDLE") or 60), events=events,
+                card_time=float(env.get("CARD_TIME") or 900), events=events,
                 usual=usual if stats else None)
     card.learn_usual_swap()
     return card

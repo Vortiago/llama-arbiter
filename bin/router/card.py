@@ -4,10 +4,9 @@ Only one model's backends run at a time: the card holds one model. Each
 model keeps its own pool (router/models.py). A request for the loaded model
 goes on. A request for another model waits:
 
-- The swap runs when the loaded model has no request running: at once once
-  its card time is over, and during its card time after `idle` seconds with
-  nothing running, since an agent's next request follows its last reply
-  within seconds.
+- The swap runs as soon as the loaded model has no request running or
+  queued (user, 31 Dec 2026): several sessions each getting progress beats
+  one session finishing while the others wait.
 - Each model has a card time of `card_time` seconds from the moment it came
   onto the card. Once its card time is over and another model waits, it
   takes no new request, so its running ones end and the swap comes. A model
@@ -53,7 +52,7 @@ SWAP_BACK_RETRY_WITHIN = 60.0
 
 
 class Card:
-    def __init__(self, models, loaded, swap, card_time=900.0, idle=60.0, events=None,
+    def __init__(self, models, loaded, swap, card_time=900.0, events=None,
                  hold_seconds=1800.0, usual=None):
         """`models` in the router's order. swap(old, new) loads the new model
         and raises if it did not come up. It returns the seconds it parked,
@@ -66,8 +65,6 @@ class Card:
         self.swap = swap
         self.card_time = float(card_time)
         self.card_time_began = time.monotonic()       # when the loaded model came on
-        self.idle = float(idle)
-        self.idle_since = self.card_time_began        # when its last request ended
         self.events = events or EventLog(on=False)
         self.cv = threading.Condition()
         self.running = 0
@@ -141,10 +138,8 @@ class Card:
                         return self.loaded
                     if not wait:
                         return None
-                    handover = (deadline if deadline is None or now >= deadline
-                                else min(deadline, self.idle_since + self.idle))
                     if (self.swap_to is None and self.running == 0 and want == self._next()
-                            and handover is not None and now >= handover):
+                            and deadline is not None):
                         self._swap_to(want)
                         continue
                     # A notify comes with every change but two: the clock
@@ -153,8 +148,6 @@ class Card:
                     # deadline then returns at once, and the loop spins.
                     waits = [w for w in (deadline - now if open_ and deadline
                                          and deadline > now else None,
-                                         handover - now if self.running == 0 and handover
-                                         and handover > now else None,
                                          ALIVE_EVERY if alive is not None else None)
                              if w is not None]
                     self.cv.wait(min(waits) if waits else None)
@@ -165,8 +158,6 @@ class Card:
     def leave(self):
         with self.cv:
             self.running -= 1
-            if self.running == 0:
-                self.idle_since = time.monotonic()
             self.cv.notify_all()
 
     def hold(self, model, seconds=None):
@@ -250,7 +241,7 @@ class Card:
         took = ended - started
         self.swap_to = self.swap_began = self.swap_since = None
         self.swapped += took
-        self.card_time_began = self.idle_since = ended
+        self.card_time_began = ended
         if error is None:
             self.loaded = new
             self.failed.pop(new, None)
@@ -305,7 +296,7 @@ class Card:
                     # read, and the streams send what changed.
                     "swap_since": self.swap_since, "hold_since": self.hold_since,
                     "hold_until": self.hold_until, "hold_seconds": self.hold_seconds,
-                    "running": self.running, "card_time": self.card_time, "idle": self.idle,
+                    "running": self.running, "card_time": self.card_time,
                     "next": self._next(), "usual_swap": dict(self.usual_swap),
                     "closes_in": (None if self.held == self.loaded or deadline is None
                                   else round(max(0.0, deadline - now), 1)),

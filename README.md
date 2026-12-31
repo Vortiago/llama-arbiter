@@ -418,9 +418,9 @@ one table, one pool per model, the default model's files in `RUN/slots`.
   900), counted from when it came on. When its card time is over and another
   model has requests waiting, it takes no new requests, and the router swaps
   as soon as its running requests finish. A model swapped in always gets its
-  whole card time. During its card time it hands the card over early once it
-  has had nothing running for `CARD_IDLE` seconds (default 60): an agent's
-  next request comes seconds after the last reply.
+  whole card time. During its card time it hands the card over as soon as
+  it has nothing running or queued, also between two turns of one task:
+  several sessions each get progress.
 - A request waits for its model with no deadline, as it does for a slot.
   When its client leaves, it leaves the queue.
 - `POST /router/hold/<model>?seconds=N` takes the card for one model at
