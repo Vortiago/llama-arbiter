@@ -2,47 +2,63 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { setLocale } from "../../../lib/format.js";
-import { contextOf, jitter, logX, tipOf } from "./context-model.js";
+import { axisOf, contextOf, tipOf } from "./context-model.js";
 
 setLocale("en");
 const series = (/** @type {string} */ name, /** @type {number} */ index, /** @type {(number | null)[]} */ ctx, /** @type {(number | null)[]} */ write) =>
   ({ name, index, at: ctx.map(() => 0), write, read: [], ctx, wait: [], k: ctx.map((_, k) => k) });
 const models = [series("model-a", 0, [3000, 3000, 3000, 3000, 3000, null, 3000], [10, 20, 30, 40, 50, 99, null]),
   series("model-b", 1, [100000, 100000, 100000, 100000], [60, 60, 60, 60]), series("model-c", 2, [], [])];
+const steps = (/** @type {number} */ step, /** @type {number} */ top) =>
+  Array.from({ length: top / step + 1 }, (_, i) => i * step);
 
-test("context is on a log scale from half a k to 512k, cut at both ends", () => {
-  assert.deepEqual([0.1, 0.5, 1, 4, 256].map(logX), [0, 0, 0.1, 0.3, 0.9]);
-  assert.ok(logX(5000) < 1);
+test("the axis ends on the tick after the largest context, with 4 to 8 ticks of a power of two in k", () => {
+  assert.deepEqual(axisOf(400), { top: 448, width: 16, ticks: steps(64, 448) });
+  assert.deepEqual(axisOf(384), { top: 384, width: 16, ticks: steps(64, 384) });
+  assert.deepEqual(axisOf(120), { top: 128, width: 8, ticks: steps(16, 128) });
+  assert.deepEqual(axisOf(128), { top: 128, width: 8, ticks: [0, 32, 64, 96, 128] });
+  assert.deepEqual(axisOf(0.5), { top: 1, width: 1, ticks: [0, 1] });
+  assert.deepEqual(axisOf(0), { top: 1, width: 1, ticks: [0, 1] });
 });
 
-test("a turn's jitter is its own, the same on every draw, under half a k", () => {
-  assert.equal(jitter(0), -0.5);
-  assert.equal(jitter(1), 0.261);
-  assert.ok([...Array(100).keys()].every((k) => Math.abs(jitter(k)) <= 0.5));
+test("a bucket is a power of two in k, 16 to 31 of them across an axis of 16k or more", () => {
+  for (const max of [16, 40, 100, 120, 128, 200, 300, 400, 448, 449, 1000]) {
+    const { top, width } = axisOf(max), n = top / width;
+    assert.ok(Number.isInteger(Math.log2(width)) && n >= 16 && n < 32, `${max}k: ${n} buckets`);
+  }
 });
 
-test("a median per log2 bucket, drawn from five turns", () => {
+test("a turn's dot is at its context on a linear axis, and a median per bucket is drawn from five turns", () => {
   const ctx = contextOf(models);
   assert.equal(ctx.top, 80);
+  assert.equal(ctx.columns.length, 28);
+  assert.deepEqual(ctx.columns[1], [1 / 28, 2 / 28]);
+  assert.deepEqual(ctx.xticks.map((t) => t.label), ["0", "16k", "32k", "48k", "64k", "80k", "96k", "112k"]);
+  assert.deepEqual(ctx.xticks.map((t) => t.x), [0, 1, 2, 3, 4, 5, 6, 7].map((i) => i / 7));
   const [a, b] = ctx.models;
-  assert.deepEqual([a.ns[2], a.meds[2], a.n], [5, 30, 5]);
-  assert.equal(a.line, "M250.0 187.5h0.01");
-  assert.deepEqual([b.ns[7], b.line], [4, ""]);
+  assert.deepEqual([a.ns[0], a.meds[0], a.n], [5, 30, 5]);
+  assert.equal(a.line, "M17.9 187.5h0.01");
+  assert.ok(a.dots.startsWith("M26.2 262.5h0.01M26.2 225.0h0.01"));
   assert.equal(a.dots.split("M").length - 1, 5);
-  assert.deepEqual(ctx.xticks.map((t) => [t.x, t.label]), [[0.1, "1k"], [0.3, "4k"], [0.5, "16k"], [0.7, "64k"], [0.9, "256k"]]);
+  assert.deepEqual([b.ns[24], b.line], [4, ""]);
 });
 
-test("a turn's bucket is its own context, not its jittered dot", () => {
-  const [a] = contextOf([series("model-a", 0, [4096, 4096, 4096, 4096, 4096], [10, 20, 30, 40, 50])]).models;
-  assert.deepEqual([a.ns[2], a.ns[3], a.meds[3]], [0, 5, 30]);
+test("a turn's bucket is its own context, and the largest one is in the last bucket", () => {
+  const [a] = contextOf([series("model-a", 0, [4095, 4096, 100000], [10, 20, 30])]).models;
+  assert.deepEqual([a.ns[0], a.ns[1], a.ns[24]], [1, 1, 1]);
+  const edge = contextOf([series("model-a", 0, [131072, 0], [10, 20])]);
+  assert.equal(edge.columns.length, 16);
+  assert.deepEqual([edge.models[0].ns[15], edge.models[0].ns[0]], [1, 1]);
+  assert.ok(edge.models[0].dots.startsWith("M1000.0 "));
 });
 
-test("a bucket's tooltip names its context and each model with turns in the range", () => {
+test("a bucket's tooltip names its span of context and each model with turns in the range", () => {
   const ctx = contextOf(models);
-  assert.deepEqual(tipOf(ctx, 2), { label: "2k–4k context",
+  assert.deepEqual(tipOf(ctx, 0), { label: "0–4k context",
     rows: [{ name: "model-a", colour: "var(--model-1)", value: "median 30.0 · 5 turns" },
       { name: "model-b", colour: "var(--model-2)", value: "–" }],
-    marks: [{ x: 0.25, y: 0.375, colour: "var(--model-1)" }] });
-  assert.equal(tipOf(ctx, 0).label, "under 1k context");
-  assert.deepEqual(tipOf(ctx, 7).marks, []);
+    marks: [{ x: 0.5 / 28, y: 0.375, colour: "var(--model-1)" }] });
+  assert.equal(tipOf(ctx, 24).label, "96k–100k context");
+  assert.deepEqual(tipOf(ctx, 24).marks, []);
+  assert.equal(tipOf(contextOf([series("model-a", 0, [409600], [10])]), 16).label, "256k–272k context");
 });
