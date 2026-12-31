@@ -1,7 +1,7 @@
 // @ts-check
 // Write or read speed of every turn over the range, and its median per bucket. No DOM.
 import { count, median, rate } from "../../../lib/units.js";
-import { colourOf, dotsOf, linePath, p99, scaleOf, shapeOf } from "../chart/chart-model.js";
+import { dotsOf, linePath, p99, scaleOf } from "../chart/chart-model.js";
 import { bucketOf, columnsOf, middleOf, spanText, xOf } from "../chart/time-model.js";
 
 /** @typedef {import("../chart/time-model.js").Series} Series */
@@ -26,7 +26,7 @@ export function speedOf(series, win, measure) {
   const { top, ticks } = scaleOf(p99(turns.flatMap((t) => t.points.map((p) => p[1]))) || 1);
   const models = turns.map(({ s, points, buckets }) => {
     const meds = buckets.map(median), ns = buckets.map((b) => b.length);
-    return { name: s.name, colour: colourOf(s.mark), shape: shapeOf(s.mark), dots: dotsOf(points, top), meds, ns,
+    return { name: s.name, mark: s.mark, dots: dotsOf(points, top), meds, ns,
       line: linePath(meds.map((m, j) => (m != null && ns[j] >= LINE_TURNS ? [middleOf(win, j), m] : null)), top),
       median: median(points.map((p) => p[1])), n: points.length };
   });
@@ -35,16 +35,16 @@ export function speedOf(series, win, measure) {
 
 /** @param {Speed} speed */
 export const legendOf = ({ models }) =>
-  models.map(({ name, colour, shape, median: m, n }) => ({ name, colour, shape, median: rate(m), turns: `${count(n)} turns` }));
+  models.map(({ name, mark, median: m, n }) => ({ name, mark, median: rate(m), turns: `${count(n)} turns` }));
 
 /** @param {Speed} speed @param {Window} win @param {number} j @param {Set<string>} hidden */
 export function tipOf({ models, top }, win, j, hidden) {
   const shown = models.filter((m) => !hidden.has(m.name)), x = middleOf(win, j);
   return { label: spanText(win, j),
-    rows: shown.map(({ name, colour, shape, meds, ns }) =>
-      ({ name, colour, shape, value: ns[j] ? `median ${rate(meds[j])} · ${count(ns[j])} turns` : "–" })),
-    marks: shown.flatMap(({ colour, shape, meds }) => {
+    rows: shown.map(({ name, mark, meds, ns }) =>
+      ({ name, mark, value: ns[j] ? `median ${rate(meds[j])} · ${count(ns[j])} turns` : "–" })),
+    marks: shown.flatMap(({ mark, meds }) => {
       const m = meds[j];
-      return m == null ? [] : [{ x, y: Math.min(m, top) / top, colour, shape }];
+      return m == null ? [] : [{ x, y: Math.min(m, top) / top, mark }];
     }) };
 }

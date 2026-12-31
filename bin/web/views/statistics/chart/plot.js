@@ -6,13 +6,15 @@ import { pick, tpl } from "../../../lib/templates.js";
 import { reconcileList } from "../../../lib/render.js";
 import { el } from "../../../lib/svg.js";
 import { shapePath } from "./chart-model.js";
+import { colourOf, paintSwatch, shapeOf } from "../../../lib/model-mark.js";
 
-/** @typedef {import("../../../lib/model-mark.js").Shape} Shape */
-/** A layer of kind "dots" has `dots` in the graph's units and a `shape`; the others a path `d`.
- * @typedef {{ key: string, kind: string, d?: string, dots?: [number, number][], shape?: Shape, colour?: string }} Layer */
-/** @typedef {{ name: string, colour?: string, shape?: Shape, value: string }} TipRow */
-/** @typedef {{ x: number, y: number, colour: string, shape?: Shape }} Mark */
-/** @typedef {{ label: string, rows: TipRow[], marks: Mark[] }} Tip */
+/** @typedef {import("../../../lib/model-mark.js").Paint} Paint */
+/** A layer of kind "dots" has `dots` in the graph's units, in the shape of its `mark`; the others a path `d`.
+ * A layer with no `mark` is in the colour its kind has.
+ * @typedef {{ key: string, kind: string, d?: string, dots?: [number, number][], mark?: Paint | null }} Layer */
+/** A row with no `mark` has no swatch. @typedef {{ name: string, mark?: Paint | null, value: string }} TipRow */
+/** @typedef {{ x: number, y: number, mark: Paint | null }} Dot */
+/** @typedef {{ label: string, rows: TipRow[], marks: Dot[] }} Tip */
 /** y and x are from 0 to 1.
  * @typedef {{ ticks: { y: number, label: string }[], xticks: { x: number, label: string }[],
  *             columns: [number, number][], layers: Layer[], summary: string, tipAt: (j: number) => Tip }} Frame */
@@ -39,17 +41,15 @@ function fillRow(line, r) {
   pick(line, "name").textContent = r.name;
   pick(line, "value").textContent = r.value;
   const swatch = pick(line, "swatch");
-  swatch.hidden = !r.colour;
-  if (r.colour) swatch.style.setProperty("--colour", r.colour);
-  swatch.dataset.shape = r.shape ?? "circle";
+  swatch.hidden = r.mark === undefined;
+  if (r.mark !== undefined) paintSwatch(swatch, r.mark);
 }
 
-/** @param {Element} i @param {Mark} m */
+/** @param {Element} i @param {Dot} m */
 function fillMark(i, m) {
   style(i).setProperty("--x", pct(m.x));
   style(i).setProperty("--y", pct(m.y));
-  style(i).setProperty("--colour", m.colour);
-  /** @type {HTMLElement} */ (i).dataset.shape = m.shape ?? "circle";
+  paintSwatch(i, m.mark);
 }
 
 /** @param {string} title @param {AbortSignal} signal */
@@ -72,7 +72,7 @@ export async function createPlot(title, signal) {
     tip.classList.toggle("flip", x >= FLIP_AT);
     pick(tip, "when").textContent = said.label;
     list(pick(tip, "rows"), said.rows, (r) => r.name, row, fillRow);
-    list(marks, said.marks, (m) => `${m.colour} ${m.y}`, dot, fillMark);
+    list(marks, said.marks, (m) => `${colourOf(m.mark)} ${m.y}`, dot, fillMark);
   }
 
   // The dots are drawn in px, so the graph's stretch does not bend their shapes.
@@ -80,8 +80,8 @@ export async function createPlot(title, signal) {
     const dots = frame?.layers.filter((l) => l.kind === "dots") ?? [];
     const { width, height } = area.getBoundingClientRect();
     list(points, dots, (l) => l.key, () => el("path", {}), (path, l) => {
-      path.setAttribute("d", shapePath(l.shape ?? "circle", l.dots ?? [], width, height));
-      if (l.colour) style(path).setProperty("--colour", l.colour);
+      path.setAttribute("d", shapePath(shapeOf(l.mark ?? null), l.dots ?? [], width, height));
+      style(path).setProperty("--colour", colourOf(l.mark ?? null));
     });
   }
   const resized = new ResizeObserver(drawDots);
@@ -126,7 +126,7 @@ export async function createPlot(title, signal) {
     list(layers, next.layers.filter((l) => l.kind !== "dots"), (l) => l.key, () => el("path", {}), (path, l) => {
       path.setAttribute("class", l.kind);
       path.setAttribute("d", l.d ?? "");
-      if (l.colour) style(path).setProperty("--colour", l.colour);
+      if (l.mark !== undefined) style(path).setProperty("--colour", colourOf(l.mark));
     });
     drawDots();
     hover();

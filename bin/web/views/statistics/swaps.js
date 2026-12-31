@@ -5,7 +5,7 @@ import { renderRegion } from "../../lib/render.js";
 import { time } from "../../lib/format.js";
 import { count, secs } from "../../lib/units.js";
 import { swapsOf } from "./stats-model.js";
-import { paintMark } from "../../lib/model-mark.js";
+import { paintMark, shapeOf } from "../../lib/model-mark.js";
 
 /** @typedef {import("../../lib/stats.js").Stats} Stats */
 
@@ -37,10 +37,10 @@ export function drawSwaps(root, stats, models) {
       pick(row, "middle").textContent = secs(middle);
       const dots = pick(row, "dots");
       dots.ariaLabel = seconds.length ? `${count(seconds.length)} swaps, ${secs(seconds[0])} to ${secs(seconds[seconds.length - 1])}` : "No swaps";
+      if (mark) dots.style.setProperty("--colour", mark.colour);
       dots.append(...seconds.map((s, i) => {
         const one = dot("", (100 * s) / top, i % DOT_ROWS);
-        one.dataset.shape = mark?.shape ?? "circle";
-        if (mark) one.style.setProperty("--colour", mark.colour);
+        one.dataset.shape = shapeOf(mark);
         return one;
       }));
       if (middle != null) dots.append(dot("middle", (100 * middle) / top, 0));

@@ -7,7 +7,6 @@ const WIDE = 1000, HIGH = 300;
 
 /** @typedef {[number, number]} Point a place from 0 to 1 across, and a value */
 /** @typedef {import("../../../lib/model-mark.js").Shape} Shape */
-/** @typedef {import("../../../lib/model-mark.js").Mark} Mark */
 
 /** The value at the nearest rank. @param {number[]} sorted @param {number} p */
 export const quantile = (sorted, p) => (sorted.length ? sorted[Math.round((sorted.length - 1) * p)] : null);
@@ -63,12 +62,6 @@ export function linePath(points, top) {
     return `${move}${place(p[0], p[1], top)}${alone ? "h0.01" : ""}`;
   }).join("");
 }
-
-/** A model's colour in a graph: its mark's, else ink. @param {Mark | null} mark */
-export const colourOf = (mark) => mark?.colour ?? "var(--ink)";
-
-/** @param {Mark | null} mark @returns {Shape} */
-export const shapeOf = (mark) => mark?.shape ?? "circle";
 
 /** @param {number} v */
 export const tickText = (v) => num(v, { maximumFractionDigits: 1 });

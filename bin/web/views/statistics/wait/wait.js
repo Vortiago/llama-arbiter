@@ -6,7 +6,7 @@ import { count } from "../../../lib/units.js";
 import { secondsText, tickText } from "../chart/chart-model.js";
 import { timeTicks } from "../chart/time-model.js";
 import { createPlot } from "../chart/plot.js";
-import { tipOf, waitOf } from "./wait-model.js";
+import { P50, tipOf, waitOf } from "./wait-model.js";
 
 /** @typedef {import("../chart/time-model.js").Series} Series */
 /** @typedef {import("../chart/time-model.js").Window} Window */
@@ -27,7 +27,7 @@ export async function createWait(signal) {
       ticks: wait.ticks.map((v) => ({ y: v / wait.top, label: `${tickText(v)} s` })),
       xticks: timeTicks(win), columns: wait.columns,
       layers: [{ key: "band", kind: "band", d: wait.band }, { key: "p90", kind: "p90", d: wait.p90 },
-        { key: "p50", kind: "line", d: wait.p50, colour: "var(--gate)" }],
+        { key: "p50", kind: "line", d: wait.p50, mark: P50 }],
       summary: `${TITLE}: median ${secondsText(p50)}, p90 ${secondsText(p90)}, ${count(n)} turns`,
       tipAt: (j) => tipOf(wait, win, j),
     });

@@ -1,7 +1,7 @@
 // @ts-check
 // Write speed of every turn in the range by its context, on a linear axis. No DOM.
 import { count, median, rate } from "../../../lib/units.js";
-import { colourOf, dotsOf, linePath, p99, scaleOf, shapeOf, tickText } from "../chart/chart-model.js";
+import { dotsOf, linePath, p99, scaleOf, tickText } from "../chart/chart-model.js";
 
 /** @typedef {import("../chart/time-model.js").Series} Series */
 /** @typedef {ReturnType<typeof contextOf>} Context */
@@ -33,7 +33,7 @@ export function contextOf(series) {
     /** @type {number[][]} */ const buckets = Array.from({ length: n }, () => []);
     shown[i].forEach(({ k, v }) => buckets[Math.min(n - 1, Math.floor(k / axis.width))].push(v));
     const meds = buckets.map(median), ns = buckets.map((b) => b.length);
-    return { name: s.name, colour: colourOf(s.mark), shape: shapeOf(s.mark), meds, ns, n: shown[i].length,
+    return { name: s.name, mark: s.mark, meds, ns, n: shown[i].length,
       dots: dotsOf(shown[i].map(({ k, v }) => /** @type {[number, number]} */ ([k / axis.top, v])), top),
       line: linePath(meds.map((m, j) => (m != null && ns[j] >= LINE_TURNS ? [(j + 0.5) / n, m] : null)), top) };
   });
@@ -46,10 +46,10 @@ export function contextOf(series) {
 export function tipOf({ models, top, width, columns }, j) {
   const live = models.filter((m) => m.n), x = (j + 0.5) / columns.length;
   return { label: `${kText(j * width)}–${kText((j + 1) * width)} context`,
-    rows: live.map(({ name, colour, shape, meds, ns }) =>
-      ({ name, colour, shape, value: ns[j] ? `median ${rate(meds[j])} · ${count(ns[j])} turns` : "–" })),
-    marks: live.flatMap(({ colour, shape, meds, ns }) => {
+    rows: live.map(({ name, mark, meds, ns }) =>
+      ({ name, mark, value: ns[j] ? `median ${rate(meds[j])} · ${count(ns[j])} turns` : "–" })),
+    marks: live.flatMap(({ mark, meds, ns }) => {
       const m = meds[j];
-      return m == null || ns[j] < LINE_TURNS ? [] : [{ x, y: Math.min(m, top) / top, colour, shape }];
+      return m == null || ns[j] < LINE_TURNS ? [] : [{ x, y: Math.min(m, top) / top, mark }];
     }) };
 }

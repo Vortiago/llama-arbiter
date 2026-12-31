@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { setLocale } from "../../../lib/format.js";
 import { windowOf } from "../chart/time-model.js";
-import { tipOf, waitOf } from "./wait-model.js";
+import { P50, P90, tipOf, waitOf } from "./wait-model.js";
 
 process.env.TZ = "UTC";
 setLocale("en-GB");
@@ -35,6 +35,6 @@ test("a bucket's tooltip: its time, median, p90, longest and turns", () => {
   const wait = waitOf(models, win);
   assert.deepEqual(tipOf(wait, win, 0), { label: "Thu 1 Jan, 00:00–00:05",
     rows: [{ name: "Median", value: "6.0 s" }, { name: "p90", value: "9.0 s" }, { name: "Longest", value: "10 s" }, { name: "Turns", value: "10" }],
-    marks: [{ x: 1 / 6, y: 6 / 25, colour: "var(--gate)" }, { x: 1 / 6, y: 9 / 25, colour: "var(--p90)" }] });
+    marks: [{ x: 1 / 6, y: 6 / 25, mark: P50 }, { x: 1 / 6, y: 9 / 25, mark: P90 }] });
   assert.deepEqual(tipOf(wait, win, 1).rows, [{ name: "Turns", value: "0" }]);
 });

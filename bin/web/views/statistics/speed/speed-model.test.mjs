@@ -24,7 +24,7 @@ test("one scale for all models: p99 of every turn in the range, on a nice step",
 test("every turn with a rate is a dot", () => {
   const [, b] = speedOf(models, win, "write").models;
   assert.deepEqual(b.dots, [[338.9, 187.5], [340, 187.5], [341.1, 187.5]]);
-  assert.deepEqual([b.colour, b.shape], ["var(--model-2)", "square"]);
+  assert.equal(b.mark, MARKS[1]);
 });
 
 test("a median for each bucket, and a bucket of fewer than three turns breaks the line", () => {
@@ -37,17 +37,17 @@ test("a median for each bucket, and a bucket of fewer than three turns breaks th
 
 test("the legend says each model's median and turns", () => {
   assert.deepEqual(legendOf(speedOf(models, win, "write")), [
-    { name: "model-a", colour: "var(--model-1)", shape: "circle", median: "40.0", turns: "6 turns" },
-    { name: "model-b", colour: "var(--model-2)", shape: "square", median: "30.0", turns: "3 turns" }]);
+    { name: "model-a", mark: MARKS[0], median: "40.0", turns: "6 turns" },
+    { name: "model-b", mark: MARKS[1], median: "30.0", turns: "3 turns" }]);
 });
 
 test("a bucket's tooltip: its time, and each shown model's median and turns", () => {
   const speed = speedOf(models, win, "write");
   assert.deepEqual(tipOf(speed, win, 1, new Set(["model-a"])), { label: "Thu 1 Jan, 00:05–00:10",
-    rows: [{ name: "model-b", colour: "var(--model-2)", shape: "square", value: "median 30.0 · 3 turns" }],
-    marks: [{ x: 0.5, y: 0.375, colour: "var(--model-2)", shape: "square" }] });
+    rows: [{ name: "model-b", mark: MARKS[1], value: "median 30.0 · 3 turns" }],
+    marks: [{ x: 0.5, y: 0.375, mark: MARKS[1] }] });
   assert.deepEqual(tipOf(speedOf([models[1]], win, "write"), win, 0, new Set()).rows,
-    [{ name: "model-b", colour: "var(--model-2)", shape: "square", value: "–" }]);
+    [{ name: "model-b", mark: MARKS[1], value: "–" }]);
 });
 
 test("no turns in the range still has a scale", () => {

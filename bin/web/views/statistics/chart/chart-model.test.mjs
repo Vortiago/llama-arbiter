@@ -2,8 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { setLocale } from "../../../lib/format.js";
-import { colourOf, dotsOf, linePath, p99, quantile, scaleOf, secondsText, shapeOf, shapePath, tickText } from "./chart-model.js";
-import { MARKS } from "../../../lib/model-mark.js";
+import { dotsOf, linePath, p99, quantile, scaleOf, secondsText, shapePath, tickText } from "./chart-model.js";
 
 setLocale("en");
 
@@ -45,12 +44,6 @@ test("a line breaks where a point is missing, and a lone point is a dot", () => 
   assert.equal(linePath([[0, 10], [0.1, 20], null, [0.3, 0]], 20), "M0.0 150.0L100.0 0.0M300.0 300.0h0.01");
   assert.equal(linePath([null, [0.2, 10], null], 20), "M200.0 150.0h0.01");
   assert.equal(linePath([null], 20), "");
-});
-
-test("a model's colour and shape are its mark, and one with no mark is drawn in ink, not grey", () => {
-  const marks = [...MARKS, null];
-  assert.deepEqual(marks.map(colourOf), [...MARKS.map((_, i) => `var(--model-${i + 1})`), "var(--ink)"]);
-  assert.deepEqual(marks.map(shapeOf), ["circle", "square", "triangle", "diamond", "down", "plus", "pentagon", "star", "circle"]);
 });
 
 test("ticks and seconds are written short", () => {

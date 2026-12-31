@@ -21,6 +21,22 @@ export const markFor = (colour) => MARKS.find((m) => m.name === colour) ?? null;
 /** The mark of the model of this name. @param {Marked[]} models @param {string} name @returns {Mark | null} */
 export const markIn = (models, name) => models.find((m) => m.name === name)?.mark ?? null;
 
+/** What a swatch or a line is drawn in: a model's mark, or a colour of the page's own.
+ * @typedef {{ colour: string, shape?: Shape }} Paint */
+
+/** A model with no mark is drawn in ink. @param {Paint | null} paint */
+export const colourOf = (paint) => paint?.colour ?? "var(--ink)";
+
+/** @param {Paint | null} paint @returns {Shape} */
+export const shapeOf = (paint) => paint?.shape ?? "circle";
+
+/** A swatch in a chart, in the colour and shape of its model. @param {Element} el @param {Paint | null} paint */
+export function paintSwatch(el, paint) {
+  const node = /** @type {HTMLElement} */ (el);
+  node.style.setProperty("--colour", colourOf(paint));
+  node.dataset.shape = shapeOf(paint);
+}
+
 /** The tick before a model's name, in its colour. With no mark the tick hides.
  * @param {Element} el @param {Mark | null} mark */
 export function paintMark(el, mark) {
