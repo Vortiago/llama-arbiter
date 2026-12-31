@@ -44,6 +44,10 @@ const SHAPES = {
   square: (x, y) => `M${tenth(x - 3)} ${tenth(y - 3)}h6v6h-6Z`,
   triangle: (x, y) => `M${tenth(x)} ${tenth(y - 3.6)}l3.6 6.3h-7.2Z`,
   diamond: (x, y) => `M${tenth(x)} ${tenth(y - 3.9)}l3.9 3.9l-3.9 3.9l-3.9 -3.9Z`,
+  down: (x, y) => `M${tenth(x)} ${tenth(y + 3.6)}l3.6 -6.3h-7.2Z`,
+  plus: (x, y) => `M${tenth(x - 1.2)} ${tenth(y - 3.5)}h2.4v2.3h2.3v2.4h-2.3v2.3h-2.4v-2.3h-2.3v-2.4h2.3Z`,
+  pentagon: (x, y) => `M${tenth(x)} ${tenth(y - 3.6)}l3.4 2.5l-1.3 4h-4.2l-1.3 -4Z`,
+  star: (x, y) => `M${tenth(x)} ${tenth(y - 4)}l.9 2.7l2.9 .1l-2.3 1.7l.9 2.7l-2.4 -1.6l-2.4 1.6l.9 -2.7l-2.3 -1.7l2.9 -.1Z`,
 };
 
 /** The dots as one path in px, each in the model's shape, so a wide graph stretches none.

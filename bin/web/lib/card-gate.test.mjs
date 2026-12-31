@@ -58,6 +58,6 @@ test("the chevrons take the colour of the model on the card, and in a swap of th
 });
 
 test("a model with no colour of its own leaves the chevrons in the gate's colour", () => {
-  const models = [...sample.models, ...["c", "d", "e"].map((name) => ({ name, default: false, backends: [], up: false }))];
-  assert.equal(gateOf(now({ models, card: card({ swap_to: "e", swap_since: 10 }) }), true, 35).colour, null);
+  const models = [...sample.models, ..."cdefghi".split("").map((name) => ({ name, default: false, backends: [], up: false }))];
+  assert.equal(gateOf(now({ models, card: card({ swap_to: "i", swap_since: 10 }) }), true, 35).colour, null);
 });

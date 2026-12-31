@@ -3,13 +3,17 @@
 // served models fixes it, so a sorted, filtered or hidden list repaints no
 // model. No mark is used twice: a model past the last one has none.
 
-/** @typedef {"circle" | "square" | "triangle" | "diamond"} Shape */
-/** @typedef {{ colour: string, shape: Shape }} Mark */
+/** @typedef {"circle" | "square" | "triangle" | "diamond" | "down" | "plus" | "pentagon" | "star"} Shape */
+/** @typedef {{ name: string, colour: string, shape: Shape }} Mark */
 
-/** @type {Mark[]} */
+/** The colours a model may have, each with its own shape (shell.css --model-N). No grey:
+ * a model with none of these has no mark.
+ * @type {Mark[]} */
 const MARKS = [
-  { colour: "var(--model-1)", shape: "circle" }, { colour: "var(--model-2)", shape: "square" },
-  { colour: "var(--model-3)", shape: "triangle" }, { colour: "var(--model-4)", shape: "diamond" }];
+  { name: "blue", colour: "var(--model-1)", shape: "circle" }, { name: "orange", colour: "var(--model-2)", shape: "square" },
+  { name: "aqua", colour: "var(--model-3)", shape: "triangle" }, { name: "yellow", colour: "var(--model-4)", shape: "diamond" },
+  { name: "magenta", colour: "var(--model-5)", shape: "down" }, { name: "green", colour: "var(--model-6)", shape: "plus" },
+  { name: "violet", colour: "var(--model-7)", shape: "pentagon" }, { name: "red", colour: "var(--model-8)", shape: "star" }];
 
 /** @param {number} place in the router's models @returns {Mark | null} */
 export const markAt = (place) => MARKS[place] ?? null;
