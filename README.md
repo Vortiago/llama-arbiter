@@ -474,6 +474,47 @@ one table, one pool per model, the default model's files in `RUN/slots`.
 - The event log has a `swap` event per swap. A `sample` event names its
   model and how many of its backends were up.
 
+## Text log
+
+The router can keep the text of each request and its answer, as training
+data for draft models. It is off by default.
+
+- `TEXT_LOG_DIR` turns it on. It names a folder. The router makes the folder
+  if it is missing.
+- To turn it off, unset `TEXT_LOG_DIR` and restart the router.
+- To delete all of it, remove the folder.
+- `TEXT_LOG_LIMIT_GB` is the most the folder holds, 50 by default. Over the
+  limit, the oldest files go first. There is no age limit.
+
+What it keeps:
+
+- One file a day, `texts-YYYYMMDD.jsonl`. The files of the days before are
+  packed with gzip when the day changes.
+- One `turn` line a request: the time, the conversation, the model, the
+  engine build, the reasoning effort, the new messages and the whole answer.
+  The answer has its content, reasoning, tool calls, finish reason, and
+  `cut` when it did not end well (`client_left`, `error` or `length`).
+- A `turn` line keeps only the messages that are new since the last line of
+  its conversation. `after` names that line, and `keep` says how many of its
+  messages come first. A client that changes an earlier message gets a line
+  from the first message that differs.
+- The system prompt of `/v1/messages` and the tool definitions go in a line
+  of their own, once a file. A `turn` line names them by hash.
+- Each file stands alone. `bin/router/textlog/rebuild.py` reads the files
+  and gives each request back whole.
+
+What it does not keep:
+
+- Request headers and API keys.
+- Image data. An image part becomes a note that it was there.
+- Requests whose User-Agent starts with `curl/` or `Python-urllib/`. These
+  are test requests.
+- Requests with no `messages` list, and typed questions.
+
+The log never slows or fails an answer. A writer thread writes each record
+after the answer ends. When its queue is full, or a write fails, the record
+is dropped with one log line.
+
 ## Tests
 
     python3 -m unittest discover -s tests -p "test_*.py"

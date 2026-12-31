@@ -30,6 +30,7 @@ The modules, in the order a turn meets them:
     pool.copies     the park, the recall, and which copies are kept
     pool.openings   the opening a new conversation starts from
     pool.dashboard  what all of it reports
+    textlog         the text of each request and its answer, when it is on
     pool.watch      the poll that says which backend is up, and what the polls
                     add up to
     store.files     what that leaves on disk
