@@ -20,12 +20,12 @@ export async function createWait(signal) {
   const plot = await createPlot(TITLE, signal);
   pick(root, "plot").append(plot.el);
 
-  /** @param {Series[]} series @param {Window} win @param {number} offset */
-  function draw(series, win, offset) {
+  /** @param {Series[]} series @param {Window} win */
+  function draw(series, win) {
     const wait = waitOf(series, win), { p50, p90, n } = wait.all;
     plot.draw({
       ticks: wait.ticks.map((v) => ({ y: v / wait.top, label: `${tickText(v)} s` })),
-      xticks: timeTicks(win, offset), columns: wait.columns,
+      xticks: timeTicks(win), columns: wait.columns,
       layers: [{ key: "band", kind: "band", d: wait.band }, { key: "p90", kind: "p90", d: wait.p90 },
         { key: "p50", kind: "line", d: wait.p50, colour: "var(--gate)" }],
       summary: `${TITLE}: median ${secondsText(p50)}, p90 ${secondsText(p90)}, ${count(n)} turns`,

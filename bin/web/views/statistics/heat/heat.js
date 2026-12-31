@@ -94,6 +94,6 @@ export async function createHeat(signal) {
   pick(root, "measures").append(picker.el);
 
   return { el: root,
-    /** @param {Turns} turns @param {number} offset */
-    draw: (turns, offset) => { heat = heatOf(turns, offset); draw(); } };
+    /** @param {Turns} turns */
+    draw: (turns) => { heat = heatOf(turns); draw(); } };
 }

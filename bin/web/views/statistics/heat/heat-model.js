@@ -3,6 +3,7 @@
 import { time } from "../../../lib/format.js";
 import { count, median, rate } from "../../../lib/units.js";
 import { secondsText } from "../chart/chart-model.js";
+import { localOf, localTime } from "../chart/time-model.js";
 
 /** @typedef {import("../../../lib/stats.js").Turns} Turns */
 /** `out` is an hour outside the log: before its start, or after now.
@@ -11,20 +12,18 @@ import { secondsText } from "../chart/chart-model.js";
 /** @typedef {{ rows: Row[] }} Heat */
 /** @typedef {"turns" | "write" | "wait"} Measure */
 
-const HOUR = 3600, DAY = 86400, HOURS = 24, LEAST = 8;
+const HOURS = 24, LEAST = 8;
 const WHEN = /** @type {Intl.DateTimeFormatOptions} */ ({ weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
-/** @param {Turns} turns @param {number} offset the local clock's, east of UTC @returns {Heat} */
-export function heatOf({ start, now, models }, offset) {
-  const day = (/** @type {number} */ t) => Math.floor((t + offset) / DAY);
-  const hour = (/** @type {number} */ t) => Math.floor((((t + offset) % DAY) + DAY) % DAY / HOUR);
+/** @param {Turns} turns @returns {Heat} */
+export function heatOf({ start, now, models }) {
   const firstTurn = Math.min(...models.flatMap((m) => m.t.slice(0, 1).map((t) => start + t)));
-  const first = Math.min(day(Number.isFinite(firstTurn) ? firstTurn : now), day(now)), last = day(now);
+  const last = localOf(now).day, first = Math.min(localOf(Number.isFinite(firstTurn) ? firstTurn : now).day, last);
   /** @type {{ n: number, writes: number[], waits: number[] }[]} */
   const sums = Array.from({ length: (last - first + 1) * HOURS }, () => ({ n: 0, writes: [], waits: [] }));
   for (const m of models) {
     m.t.forEach((t, k) => {
-      const at = start + t, sum = sums[(day(at) - first) * HOURS + hour(at)];
+      const { day, hour } = localOf(start + t), sum = sums[(day - first) * HOURS + hour];
       if (!sum) return;
       sum.n++;
       const write = m.write[k], wait = m.wait[k];
@@ -32,13 +31,11 @@ export function heatOf({ start, now, models }, offset) {
       if (wait != null) sum.waits.push(wait);
     });
   }
-  return { rows: Array.from({ length: last - first + 1 }, (_, d) => {
-    const at = (first + d) * DAY - offset;
-    return { at, cells: Array.from({ length: HOURS }, (_, h) => {
-      const sum = sums[d * HOURS + h], from = at + h * HOUR;
-      return { n: sum.n, write: median(sum.writes), wait: median(sum.waits), out: from + HOUR <= start || from > now };
-    }) };
-  }) };
+  return { rows: Array.from({ length: last - first + 1 }, (_, d) => ({ at: localTime(first + d),
+    cells: Array.from({ length: HOURS }, (_, h) => {
+      const sum = sums[d * HOURS + h], from = localTime(first + d, h), to = localTime(first + d, h + 1);
+      return { n: sum.n, write: median(sum.writes), wait: median(sum.waits), out: to <= start || from > now };
+    }) })) };
 }
 
 /** @param {Cell} cell @param {Measure} measure */
@@ -66,6 +63,6 @@ export function rampOf({ rows }, measure) {
 /** @param {Heat} heat @param {number} d a row @param {number} h an hour */
 export function readoutOf({ rows }, d, h) {
   const { at, cells } = rows[d], c = cells[h];
-  return [time((at + h * HOUR) * 1000, WHEN), `${count(c.n)} turns`,
+  return [time(localTime(localOf(at).day, h) * 1000, WHEN), `${count(c.n)} turns`,
     `write ${c.write == null ? "–" : `${rate(c.write)} tok/s`}`, `wait ${secondsText(c.wait)}`].join(" · ");
 }

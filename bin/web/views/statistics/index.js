@@ -6,7 +6,7 @@ import { getStats, getTurns } from "../../lib/stats.js";
 import { count } from "../../lib/units.js";
 import { createSegmented } from "../../components/segmented/segmented.js";
 import { summaryLine, summaryOf } from "./stats-model.js";
-import { localOffset, seriesOf, windowOf } from "./chart/time-model.js";
+import { seriesOf, windowOf } from "./chart/time-model.js";
 import { createCards } from "./cards.js";
 import { drawSwaps } from "./swaps.js";
 import { createSpeed } from "./speed/speed.js";
@@ -40,12 +40,12 @@ export default {
 
     /** @param {Stats} stats @param {Turns} all */
     function drawGraphs(stats, all) {
-      const offset = localOffset(stats.now), win = windowOf(stats, offset), series = seriesOf(stats, all);
+      const win = windowOf(stats), series = seriesOf(stats, all);
       graphs.hidden = false;
-      speed.draw(series, win, offset);
+      speed.draw(series, win);
       context.draw(series);
-      wait.draw(series, win, offset);
-      heat.draw(all, offset);
+      wait.draw(series, win);
+      heat.draw(all);
     }
 
     /** @param {boolean} fresh read the turns again too */

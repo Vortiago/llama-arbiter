@@ -7,7 +7,7 @@ import { tipOf, waitOf } from "./wait-model.js";
 
 process.env.TZ = "UTC";
 setLocale("en-GB");
-const win = windowOf(/** @type {any} */ ({ range: "hour", start: 0, now: 900 }), 0);
+const win = windowOf(/** @type {any} */ ({ range: "hour", start: 0, now: 900 }));
 const series = (/** @type {string} */ name, /** @type {number[]} */ at, /** @type {(number | null)[]} */ wait) =>
   ({ name, index: 0, at, write: [], read: [], ctx: [], wait, k: [] });
 const models = [series("model-a", [1, 2, 3, 4, 5, 6, 610], [1, 2, 3, 4, 5, null, 20]),

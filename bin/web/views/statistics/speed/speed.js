@@ -24,13 +24,13 @@ export async function createSpeed(signal) {
   const root = /** @type {HTMLElement} */ (tpl("tpl-speed").firstElementChild);
   /** @type {Measure} */ let measure = "write";
   /** @type {Set<string>} */ const hidden = new Set();
-  /** @type {{ series: Series[], win: Window, offset: number } | null} */ let last = null;
+  /** @type {{ series: Series[], win: Window } | null} */ let last = null;
   const plot = await createPlot(TITLES[measure], signal);
   pick(root, "plot").append(plot.el);
 
   function draw() {
     if (!last) return;
-    const { series, win, offset } = last, speed = speedOf(series, win, measure), keys = legendOf(speed);
+    const { series, win } = last, speed = speedOf(series, win, measure), keys = legendOf(speed);
     pick(root, "title").textContent = TITLES[measure];
     plot.retitle(TITLES[measure]);
     const key = () => /** @type {Element} */ (tpl("tpl-speed-key").firstElementChild);
@@ -45,7 +45,7 @@ export async function createSpeed(signal) {
     const shown = speed.models.filter((m) => !hidden.has(m.name));
     plot.draw({
       ticks: speed.ticks.map((v) => ({ y: v / speed.top, label: tickText(v) })),
-      xticks: timeTicks(win, offset), columns: speed.columns,
+      xticks: timeTicks(win), columns: speed.columns,
       layers: [...shown.map((m) => ({ key: `dots ${m.name}`, kind: "dots", d: m.dots, colour: m.colour })),
         ...shown.flatMap((m) => [{ key: `under ${m.name}`, kind: "under", d: m.line },
           { key: `line ${m.name}`, kind: "line", d: m.line, colour: m.colour }])],
@@ -65,6 +65,6 @@ export async function createSpeed(signal) {
   pick(root, "measures").append(picker.el);
 
   return { el: root,
-    /** @param {Series[]} series @param {Window} win @param {number} offset */
-    draw: (series, win, offset) => { last = { series, win, offset }; draw(); } };
+    /** @param {Series[]} series @param {Window} win */
+    draw: (series, win) => { last = { series, win }; draw(); } };
 }

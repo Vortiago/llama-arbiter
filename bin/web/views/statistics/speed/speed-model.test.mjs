@@ -7,7 +7,7 @@ import { legendOf, speedOf, tipOf } from "./speed-model.js";
 
 process.env.TZ = "UTC";
 setLocale("en-GB");
-const win = windowOf(/** @type {any} */ ({ range: "hour", start: 0, now: 900 }), 0);
+const win = windowOf(/** @type {any} */ ({ range: "hour", start: 0, now: 900 }));
 const series = (/** @type {string} */ name, /** @type {number} */ index, /** @type {number[]} */ at, /** @type {(number | null)[]} */ write) =>
   ({ name, index, at, write, read: write.map((v) => (v == null ? null : 10 * v)), ctx: [], wait: [], k: [] });
 const models = [series("model-a", 0, [10, 20, 30, 310, 320, 610, 620, 630], [10, 20, 30, 40, 50, 60, null, 0]),

@@ -3,43 +3,49 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { bucketOf, columnsOf, middleOf, seriesOf, timeTicks, windowOf } from "./time-model.js";
 
-const HOUR = 3600, DAY = 86400;
-const stats = (/** @type {object} */ over) => /** @type {any} */ ({ range: "day", step: 1800, start: 10 * DAY, end: 11 * DAY,
-  now: 11 * DAY - 600, models: [{ name: "model-a" }, { name: "model-b" }], swaps: [], ...over });
+process.env.TZ = "Asia/Kolkata";
+
+// The local clock is 5:30 east of UTC.
+const HOUR = 3600, DAY = 86400, EAST = 5.5 * HOUR;
+const stats = (/** @type {object} */ over) => /** @type {any} */ ({ range: "day", step: 1800, start: 10 * DAY - EAST,
+  end: 11 * DAY - EAST, now: 11 * DAY - EAST - 600, models: [{ name: "model-a" }, { name: "model-b" }], swaps: [], ...over });
 const column = (/** @type {object} */ over) => ({ name: "model-a", t: [], write: [], read: [], ctx: [], wait: [], ...over });
 
 test("a range has its own bucket size, on the local clock", () => {
-  const win = windowOf(stats({}), 0);
-  assert.deepEqual([win.start, win.end, win.step, win.count], [10 * DAY, 11 * DAY - 600, HOUR, 24]);
-  assert.equal(windowOf(stats({ range: "hour" }), 0).step, 300);
-  assert.equal(windowOf(stats({ range: "week" }), 0).step, 6 * HOUR);
-  assert.equal(windowOf(stats({ range: "month" }), 0).step, DAY);
-  const east = windowOf(stats({}), 1800);
-  assert.equal(east.first, 10 * DAY - 1800);
-  assert.equal(east.count, 25);
+  const win = windowOf(stats({}));
+  assert.deepEqual([win.start, win.end, win.step, win.count], [10 * DAY - EAST, 11 * DAY - EAST - 600, HOUR, 24]);
+  assert.equal(win.edges[0], 10 * DAY - EAST);
+  assert.equal(windowOf(stats({ range: "hour" })).step, 300);
+  assert.equal(windowOf(stats({ range: "week" })).step, 6 * HOUR);
+  assert.equal(windowOf(stats({ range: "month" })).step, DAY);
+  const late = windowOf(stats({ start: 10 * DAY - EAST + 1800 }));
+  assert.equal(late.edges[0], 10 * DAY - EAST);
+  assert.equal(late.count, 24);
 });
 
 test("a turn goes in the bucket that holds it, the last one too", () => {
-  const win = windowOf(stats({}), 0);
-  assert.equal(bucketOf(win, 10 * DAY), 0);
-  assert.equal(bucketOf(win, 10 * DAY + HOUR), 1);
+  const win = windowOf(stats({}));
+  assert.equal(bucketOf(win, 10 * DAY - EAST), 0);
+  assert.equal(bucketOf(win, 10 * DAY - EAST + HOUR), 1);
   assert.equal(bucketOf(win, win.end), 23);
 });
 
 test("a bucket's column is cut to the range, and its point is in the middle of that", () => {
-  const win = windowOf(stats({}), 1800);
+  const win = windowOf(stats({ start: 10 * DAY - EAST + 1800 }));
   const cols = columnsOf(win);
-  assert.deepEqual(cols[0], [0, 1800 / (DAY - 600)]);
-  assert.equal(cols[24][1], 1);
-  assert.equal(middleOf(win, 0), 900 / (DAY - 600));
+  assert.deepEqual(cols[0], [0, 1800 / (DAY - 2400)]);
+  assert.equal(cols[23][1], 1);
+  assert.equal(middleOf(win, 0), 900 / (DAY - 2400));
 });
 
 test("ticks fall on round local times", () => {
-  const ticks = timeTicks(windowOf(stats({}), 0), 0);
-  assert.deepEqual(ticks.map((t) => (t.at - 10 * DAY) / HOUR), [0, 4, 8, 12, 16, 20]);
+  const ticks = timeTicks(windowOf(stats({})));
+  assert.deepEqual(ticks.map((t) => (t.at - 10 * DAY + EAST) / HOUR), [0, 4, 8, 12, 16, 20]);
   assert.equal(ticks[1].x, (4 * HOUR) / (DAY - 600));
-  const week = timeTicks(windowOf(stats({ range: "week", start: 10 * DAY + HOUR, now: 17 * DAY }), 0), 0);
-  assert.deepEqual(week.map((t) => t.at / DAY), [11, 12, 13, 14, 15, 16, 17]);
+  const week = timeTicks(windowOf(stats({ range: "week", start: 10 * DAY - EAST + HOUR, now: 17 * DAY - EAST })));
+  assert.deepEqual(week.map((t) => (t.at + EAST) / DAY), [11, 12, 13, 14, 15, 16, 17]);
+  const hour = timeTicks(windowOf(stats({ range: "hour", start: 10 * DAY - EAST + 60, now: 10 * DAY - EAST + HOUR })));
+  assert.deepEqual(hour.map((t) => (t.at - 10 * DAY + EAST) / 60), [15, 30, 45, 60]);
 });
 
 test("the turns of each model in the range, in the order and by the place of the models", () => {
