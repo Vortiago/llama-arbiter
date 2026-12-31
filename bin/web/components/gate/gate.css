@@ -12,7 +12,7 @@
   .ring { stroke: var(--dim); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; transform: rotate(var(--ring, 0deg)); transform-origin: center; transition: transform var(--spin, .8s) cubic-bezier(.45, .05, .3, 1); }
   .unlit { fill: var(--well); stroke: var(--line); stroke-width: 2; stroke-linejoin: round; }
   /* The lit chevrons, in the model's colour: lighter at the outer edge, a bright rim, a soft
-     glow behind. Now and then a glint crosses one of them, one at a time; a chevron that
+     glow behind. Every few seconds a glint crosses one of them (gate.js); a chevron that
      locks sparkles. Opacity and transform alone move, and reduced motion stops them. */
   .lit { stroke: color-mix(in oklab, var(--chevron, var(--gate)) 45%, var(--flash)); stroke-width: 1.2; stroke-linejoin: round; }
   .deep { stop-color: var(--chevron, var(--gate)); }
@@ -20,7 +20,8 @@
   .glow { fill: var(--chevron, var(--gate)); opacity: .5; }
   .dark, .shine { stop-color: var(--flash); stop-opacity: 0; }
   .shine { stop-opacity: .9; }
-  .glint { opacity: 0; animation: glint 36s linear calc(var(--i) * 4s) infinite; }
+  .glint { opacity: 0; }
+  .glint.on { animation: glint 1s ease-out; }
   .spark { fill: var(--flash); opacity: 0; transform-origin: center; animation: spark .8s ease-out; }
   .face { position: absolute; inset: 27%; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; background: radial-gradient(circle, var(--well) 42%, transparent 71%); }
   .figure { font-size: clamp(38px, 12cqi, 58px); line-height: 1; }
@@ -37,8 +38,7 @@
 }
 @keyframes glint {
   0%, 100% { opacity: 0; }
-  1.5% { opacity: 1; }
-  3.5% { opacity: 0; }
+  40% { opacity: 1; }
 }
 @keyframes spark {
   from { opacity: .9; transform: scale(1); }

@@ -4,7 +4,7 @@ import { loadParts } from "../../lib/load.js";
 import { pick, tpl } from "../../lib/templates.js";
 import { addressOf } from "../../lib/address.js";
 import { el as svg } from "../../lib/svg.js";
-import { CHEVRONS, chevrons, ringAngle, ringPath, sparkOf } from "./geometry.js";
+import { CHEVRONS, chevrons, nextGlint, ringAngle, ringPath, sparkOf } from "./geometry.js";
 import { createRain } from "./rain.js";
 
 /** `move` is a turn whose cache goes to or from the disk.
@@ -17,6 +17,9 @@ import { createRain } from "./rain.js";
  * @typedef {{ mode: GateMode, model: string, colour: string | null, figure: string, unit: string, arc: number,
  *             turn: number, rain: number, lit: number, locked: number, spin: number,
  *             swapping: boolean }} GateView */
+
+/** A glint every few seconds, on one lit chevron, for about a second. */
+const GLINT_EVERY_MS = 4000, GLINT_MS = 1000;
 
 /** How far behind the face each layer of a tilted gate's rim is, in px. */
 const RIM = [-34, -28, -22, -16, -10, -5];
@@ -36,14 +39,28 @@ export function createGate(signal, { tilted = false } = {}) {
   ring.setAttribute("d", ringPath());
   burst.addEventListener("animationend", () => { burst.hidden = true; }, { signal });
   spark.addEventListener("animationend", () => spark.toggleAttribute("hidden", true), { signal });
-  // One glint for each chevron, made once. CSS takes turns among the lit ones.
-  const shines = Array.from({ length: CHEVRONS }, (_, i) => {
-    const shine = svg("path", { class: "glint", fill: "url(#gate-glint)", d: chevrons(i, i + 1) });
-    /** @type {SVGElement} */ (shine).style.setProperty("--i", String(i));
-    return shine;
-  });
+  // One glint for each chevron, made once. A timer lights one lit chevron's glint at a time.
+  const shines = Array.from({ length: CHEVRONS }, (_, i) => svg("path", { class: "glint", fill: "url(#gate-glint)", d: chevrons(i, i + 1) }));
   glints.append(...shines);
   let swapping = false, wasLit = -1;     // -1 until the first update: a page that opens does not sparkle
+  let lastGlint = -1, timer = 0;
+  const still = matchMedia("(prefers-reduced-motion: reduce)");
+  const wait = () => {
+    clearTimeout(timer);
+    if (!signal.aborted && !document.hidden && !still.matches) timer = setTimeout(glint, GLINT_EVERY_MS);
+  };
+  function glint() {
+    const next = nextGlint(lastGlint, Math.max(0, wasLit));
+    if (next !== null) {
+      lastGlint = next;
+      shines[next].classList.add("on");
+      setTimeout(() => shines[next].classList.remove("on"), GLINT_MS);
+    }
+    wait();
+  }
+  document.addEventListener("visibilitychange", wait, { signal });
+  signal.addEventListener("abort", () => clearTimeout(timer), { once: true });
+  wait();
   el.classList.toggle("tilted", tilted);
   if (tilted) {
     el.prepend(...RIM.map((z) => {
@@ -63,7 +80,6 @@ export function createGate(signal, { tilted = false } = {}) {
       el.style.setProperty("--spin", `${spin.toFixed(1)}s`);
       lit.setAttribute("d", chevrons(0, on));
       glow.setAttribute("d", chevrons(0, on));
-      shines.forEach((shine, i) => shine.toggleAttribute("hidden", i >= on));
       const sparks = wasLit < 0 ? null : sparkOf({ lit: wasLit, swapping }, { lit: on, swapping: swaps, down: mode === "down" });
       if (sparks) {
         spark.setAttribute("d", chevrons(...sparks));
