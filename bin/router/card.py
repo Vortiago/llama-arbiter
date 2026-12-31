@@ -18,7 +18,7 @@ goes on. A request for another model waits:
 - A request waits with no deadline, as it does for a slot, until its client
   leaves. Then it leaves the queue, and is no reason to swap.
 - A failed swap answers its waiters with an error and loads the old model
-  again.
+  again, with a second try when the first fails.
 - A card hold (a benchmark) goes first and closes the loaded model at once.
   Once in, it keeps the card for its model, open to that model's requests,
   until release().
@@ -43,6 +43,9 @@ class ClientGone(Exception):
 
 # How often a waiting request looks whether its client is still there.
 ALIVE_EVERY = 1.0
+
+# Tries to load the old model again after a failed swap.
+SWAP_BACK_TRIES = 2
 
 
 class Card:
@@ -225,10 +228,12 @@ class Card:
             parked = self.swap(old, new)
         except Exception as e:   # noqa: BLE001 - any failure goes to the waiters
             error = f"loading {new} failed: {e}"
-            try:
-                self.swap(new, old)
-            except Exception as e2:   # noqa: BLE001
-                error += f"; loading {old} again failed too: {e2}"
+            for _ in range(SWAP_BACK_TRIES):
+                try:
+                    self.swap(new, old)
+                    break
+                except Exception as e2:   # noqa: BLE001
+                    error += f"; loading {old} again failed too: {e2}"
         finally:
             self.cv.acquire()
         ended = time.monotonic()

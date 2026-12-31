@@ -213,6 +213,36 @@ class Scheduler(unittest.TestCase):
         self.assertFalse(swap_row["ok"])
         self.assertIn("beta did not start", swap_row["error"])
 
+    def test_a_failed_swap_back_is_tried_once_more(self):
+        """The swap back failed once, at a dead backend's free port, and
+        the router served no model."""
+        calls = []
+
+        def swap(old, new):
+            calls.append((old, new))
+            if new == "beta" or calls.count(("beta", "alpha")) == 1:
+                raise RuntimeError(f"{new} did not start")
+
+        self.card.swap = swap
+        t, out = self.work("beta")
+        t.join(5)
+        self.assertEqual(calls, [("alpha", "beta"), ("beta", "alpha"), ("beta", "alpha")])
+        self.assertIn("beta did not start", out["result"][0])
+        self.assertEqual(self.card.loaded, "alpha")
+
+    def test_a_swap_back_that_keeps_failing_is_given_up(self):
+        calls = []
+
+        def swap(old, new):
+            calls.append((old, new))
+            raise RuntimeError(f"{new} did not start")
+
+        self.card.swap = swap
+        t, out = self.work("beta")
+        t.join(5)
+        self.assertEqual(calls, [("alpha", "beta"), ("beta", "alpha"), ("beta", "alpha")])
+        self.assertIn("alpha did not start", out["result"][0])
+
     def test_a_retry_keeps_its_place_in_the_queue(self):
         """A client that gives up and sends the same conversation again
         keeps the arrival time of its first try (17 Dec 2026: /v1/systemone
