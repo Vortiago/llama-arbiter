@@ -83,7 +83,7 @@ port_free() {
 # start_backend <name> <port> <script> [VAR=value ...]: start a backend for
 # the card. The trailing arguments are the VAR=value words of its row's
 # launch line in the table (python3 -m router.rows). START_RELEASED is for a
-# start in RAM (start_released_backend): on the card the backend would never
+# start in RAM (launch_backend ram): on the card the backend would never
 # answer /health with 200.
 start_backend() {
   local word words=()

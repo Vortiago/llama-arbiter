@@ -35,7 +35,7 @@ fi
 # EFFORT is how long the model thinks where a request does not say it.
 [[ -n ${EFFORT:-} ]] && args+=(--effort "$EFFORT")
 # The model loads into RAM and leaves the card free. Its first take puts it
-# on the card. Only a start off the card passes it (start_released_backend).
+# on the card. Only a start off the card passes it (launch_backend ram).
 [[ ${START_RELEASED:-0} == 1 ]] && args+=(--released)
 # UBATCH is how many tokens of a prompt one pass reads, as for llama-server. The
 # line has llama.cpp's name, so the config page shows it.

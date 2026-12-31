@@ -119,10 +119,6 @@ make_room() {
   done
 }
 
-# start_released_backend <name> <port> <script> [VAR=value ...]: start one
-# row in RAM, without the card.
-start_released_backend() { launch_backend ram "$@"; }
-
 # start_released_backends <card model>: start in RAM, without the card, every
 # row of another model with KEEP=1 and START_RELEASED=1. Its first swap takes
 # the card. One that fails is said and left: the card model serves.
@@ -134,7 +130,7 @@ start_released_backends() {
     [[ $(row_model $rest) != "$card" ]] && row_keeps $rest &&
       [[ $(row_word START_RELEASED $rest) == 1 ]] || continue
     # shellcheck disable=SC2086
-    start_released_backend "$name" "$port" "$script" $rest ||
+    launch_backend ram "$name" "$port" "$script" $rest ||
       echo "$name did not start in RAM. Its first swap starts it." >&2
   done < <(backend_rows)
   return 0

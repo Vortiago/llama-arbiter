@@ -312,7 +312,7 @@ class StartReleased(Keep):
         self.assertEqual((self.run_dir / "said").read_text().strip(), "unset|ALIAS=beta KEEP=1")
 
     def test_a_start_released_that_never_says_released_fails(self):
-        done = self.lib("start_released_backend b0 {0} lives.sh ALIAS=beta KEEP=1 "
+        done = self.lib("launch_backend ram b0 {0} lives.sh ALIAS=beta KEEP=1 "
                         "START_RELEASED=1".format(self.port), HEALTH="loading",
                         RELEASED_START_LIMIT="1")
         self.assertNotEqual(done.returncode, 0)
