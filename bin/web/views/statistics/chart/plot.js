@@ -62,6 +62,8 @@ export async function createPlot(title, signal) {
   const marks = pick(root, "marks"), layers = pick(root, "layers"), points = pick(root, "points");
   /** @type {Frame | null} */ let frame = null;
   /** @type {number | null} */ let at = null;
+  /** The area's size in px, from the first time it is laid out. @type {{ width: number, height: number } | null} */
+  let size = null;
 
   function hover() {
     const j = frame && at != null && at < frame.columns.length ? at : null;
@@ -79,13 +81,14 @@ export async function createPlot(title, signal) {
 
   // The dots are drawn in px, so the graph's stretch does not bend their shapes.
   function drawDots() {
-    const { width, height } = area.getBoundingClientRect();
+    if (!size) return;
+    const { width, height } = size;
     list(points, frame?.points ?? [], (p) => p.key, () => el("path", {}), (path, p) => {
       path.setAttribute("d", shapePath(shapeOf(p.mark), p.dots, width, height));
       style(path).setProperty("--colour", colourOf(p.mark));
     });
   }
-  const resized = new ResizeObserver(drawDots);
+  const resized = new ResizeObserver(([entry]) => { size = entry.contentRect; drawDots(); });
   resized.observe(area);
   signal.addEventListener("abort", () => resized.disconnect(), { once: true });
 
