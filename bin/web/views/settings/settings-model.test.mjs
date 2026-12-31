@@ -82,7 +82,14 @@ test("the nodes are the ones the backend's process runs on, and none is not know
 });
 
 test("the backends by their model's name, then by their own", () => {
-  const backends = [backend({ name: "gpu_b", model: "qwen" }), backend({ name: "cpu", model: "Bonsai" }),
-    backend({ name: "gpu_a", model: "qwen" }), backend({ name: "gpu_c", model: "nano" })];
-  assert.deepEqual(backendsInOrder(backends).map((be) => be.name), ["cpu", "gpu_c", "gpu_a", "gpu_b"]);
+  const models = [{ name: "qwen", backends: [backend({ name: "gpu_b" }), backend({ name: "gpu_a" })] },
+    { name: "Bonsai", backends: [backend({ name: "cpu" })] }, { name: "nano", backends: [backend({ name: "gpu_c" })] }];
+  assert.deepEqual(backendsInOrder(models).map(({ be, m }) => [m.name, be.name]),
+    [["Bonsai", "cpu"], ["nano", "gpu_c"], ["qwen", "gpu_a"], ["qwen", "gpu_b"]]);
+});
+
+test("a backend that was never up goes by its model's name, not the empty one it reports", () => {
+  const models = [{ name: "alpha", backends: [backend({ name: "a0", model: "alpha" })] },
+    { name: "beta", backends: [backend({ name: "b0", model: "", up: false })] }];
+  assert.deepEqual(backendsInOrder(models).map(({ be, m }) => [m.name, be.name]), [["alpha", "a0"], ["beta", "b0"]]);
 });
