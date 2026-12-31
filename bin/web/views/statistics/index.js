@@ -12,6 +12,7 @@ import { drawSwaps } from "./swaps.js";
 import { createSpeed } from "./speed/speed.js";
 import { createContext } from "./context/context.js";
 import { createWait } from "./wait/wait.js";
+import { createHeat } from "./heat/heat.js";
 
 /** @typedef {import("../../lib/stats.js").Stats} Stats */
 /** @typedef {import("../../lib/stats.js").Turns} Turns */
@@ -28,10 +29,12 @@ export default {
     await loadParts(import.meta.url, "./statistics.html", "./style.css", signal);
     const root = /** @type {HTMLElement} */ (tpl("tpl-stats").firstElementChild);
     const drawCards = createCards(pick(root, "models"), signal);
-    const [speed, context, wait] = await Promise.all([createSpeed(signal), createContext(signal), createWait(signal)]);
+    const [speed, context, wait, heat] = await Promise.all([createSpeed(signal), createContext(signal),
+      createWait(signal), createHeat(signal)]);
     const graphs = pick(root, "graphs"), error = pick(root, "error");
     pick(root, "pair").append(context.el, wait.el);
     graphs.prepend(speed.el);
+    graphs.append(heat.el);
     let range = "week";
     /** @type {Turns | null} */ let turns = null;
 
@@ -42,6 +45,7 @@ export default {
       speed.draw(series, win, offset);
       context.draw(series);
       wait.draw(series, win, offset);
+      heat.draw(all, offset);
     }
 
     /** @param {boolean} fresh read the turns again too */
