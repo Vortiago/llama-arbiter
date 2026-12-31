@@ -59,4 +59,4 @@ export function sparkOf(was, now) {
 
 /** The lit chevron that glints after `last`. @param {number} last -1 for none yet @param {number} lit
  * @returns {number | null} */
-export const nextGlint = (last, lit) => (lit > 0 ? (last + 1) % lit : null);
+export const nextGlint = (last, lit) => (lit > 0 ? (last + 1 < lit ? last + 1 : 0) : null);

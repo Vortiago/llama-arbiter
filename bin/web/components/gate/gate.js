@@ -43,7 +43,9 @@ export function createGate(signal, { tilted = false } = {}) {
   const shines = Array.from({ length: CHEVRONS }, (_, i) => svg("path", { class: "glint", fill: "url(#gate-glint)", d: chevrons(i, i + 1) }));
   glints.append(...shines);
   let swapping = false, wasLit = -1;     // -1 until the first update: a page that opens does not sparkle
-  let lastGlint = -1, timer = 0;
+  let lastGlint = -1;
+  /** @type {ReturnType<typeof setTimeout> | undefined} */
+  let timer;
   const still = matchMedia("(prefers-reduced-motion: reduce)");
   const wait = () => {
     clearTimeout(timer);
