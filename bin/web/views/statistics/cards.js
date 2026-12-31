@@ -4,7 +4,7 @@ import { pick, tpl } from "../../lib/templates.js";
 import { reconcileList } from "../../lib/render.js";
 import { listen, routerNow } from "../../lib/feed.js";
 import { drawAddress } from "../../lib/address.js";
-import { markCard, paintMark } from "../../lib/model-mark.js";
+import { markCard } from "../../lib/model-mark.js";
 import { relTime } from "../../lib/format.js";
 import { cardOf as readCard } from "../../lib/card.js";
 import { cardOf, fastest, speedOf } from "./stats-model.js";
@@ -46,7 +46,6 @@ export function createCards(host, signal) {
     fillSpeed(pick(card, "pre"), speedOf(model.totals.pre_tps, fastest(all.models, "pre_tps")));
     card.dataset.mode = live.mode;
     pick(card, "state").textContent = live.word;
-    paintMark(pick(card, "mark"), live.mark);
     markCard(card, live.mark, live.place);
   }
 

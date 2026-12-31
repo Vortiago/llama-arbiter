@@ -1,6 +1,7 @@
 // @ts-check
 // A model's own mark: a colour and a shape. The router gives each model its
 // colour (router/colours.py), and the mark is that colour's.
+import { pick } from "./templates.js";
 
 /** @typedef {"circle" | "square" | "triangle" | "diamond" | "down" | "plus" | "pentagon" | "star"} Shape */
 /** @typedef {{ name: string, colour: string, shape: Shape }} Mark */
@@ -45,12 +46,13 @@ export function paintMark(el, mark) {
   if (mark) node.style.setProperty("--colour", mark.colour);
 }
 
-/** A model's card or row in its colour (shell.css, `.marked`): its corners, a light
- * that runs along it while the model is on the card, a pulse while it loads.
+/** A model's card or row in its colour (shell.css, `.marked`): its corners, its tick, a
+ * light that runs along it while the model is on the card, a pulse while it loads.
  * @param {Element} el @param {Mark | null} mark @param {import("./card.js").Place | null} place */
 export function markCard(el, mark, place) {
   const node = /** @type {HTMLElement} */ (el);
   node.classList.toggle("marked", Boolean(mark));
+  pick(node, "mark").hidden = !mark;
   if (mark) node.style.setProperty("--colour", mark.colour); else node.style.removeProperty("--colour");
   node.dataset.place = place ?? "off";
 }
