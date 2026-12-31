@@ -4,8 +4,10 @@
 #   bin/swap-model.sh <old model> <new model>
 #
 # with the models as the `model` of their rows in the table. The router has
-# parked the old model's conversations already, and stays up. This stops the
-# old model's backends, which frees the card, and starts the new model's.
+# parked the old model's conversations already, and stays up. This takes the
+# old model's backends off the card and puts the new model's on it: a row
+# with KEEP=1 releases and takes the card and stays in RAM
+# (bin/keep-lib.sh). Every other row stops and starts.
 #
 # The new model's backends prime their weights, every mirror copy included:
 # both models mirrored need more RAM than the test machine has, so the page cache lost

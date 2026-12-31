@@ -5,6 +5,12 @@
 RUN=${RUN:-$ROOT/run}
 ROUTER_PORT=${ROUTER_PORT:-8090}
 
+# Beside this file, also where a test links this file into a root of its own.
+run_lib=${BASH_SOURCE[0]}
+[[ -L $run_lib ]] && run_lib=$(readlink "$run_lib")
+source "$(dirname "$run_lib")/keep-lib.sh"
+unset run_lib
+
 # Keep the last run's log. A restart is when it is needed, and the tools that
 # read these logs read whole files.
 keep_log() { [[ -f $RUN/$1.log ]] && mv -f "$RUN/$1.log" "$RUN/$1.log.prev"; return 0; }
@@ -35,8 +41,10 @@ pid_on_port() {
   fi
 }
 
-wait_for() { # wait_for <port> <name> <seconds> [path]
-  local port=$1 name=$2 limit=$3 path=${4:-/health} end=$((SECONDS + $3)) pid=
+# wait_for <port> <name> <seconds> [path] [answer]: wait until the path
+# answers 200, or with `answer`, until its body holds that text.
+wait_for() {
+  local port=$1 name=$2 limit=$3 path=${4:-/health} answer=${5-} end=$((SECONDS + $3)) pid=
   # The caller wrote the pid file just before. Read it once: no fork a poll.
   { read -r pid < "$RUN/$name.pid"; } 2>/dev/null
   # A swap waits here: check 4 times a second, not every 3 s.
@@ -44,7 +52,12 @@ wait_for() { # wait_for <port> <name> <seconds> [path]
     kill -0 "$pid" 2>/dev/null || { echo "$name stopped. See $RUN/$name.log" >&2; return 1; }
     # -m: a server that takes the connection and never answers must not hang
     # the wait.
-    curl -sf -m 3 "http://127.0.0.1:$port$path" >/dev/null 2>&1 && { echo "  $name ready on :$port"; return 0; }
+    if [[ -n $answer ]]; then
+      curl -s -m 3 "http://127.0.0.1:$port$path" 2>/dev/null | grep -qF "$answer" &&
+        { echo "  $name ready on :$port"; return 0; }
+    else
+      curl -sf -m 3 "http://127.0.0.1:$port$path" >/dev/null 2>&1 && { echo "  $name ready on :$port"; return 0; }
+    fi
     sleep 0.25
   done
   echo "$name did not start within ${limit}s" >&2; return 1
@@ -66,12 +79,26 @@ port_free() {
   [[ -z $holder ]] || { echo "$1: port $2 is held by pid $holder, not starting" >&2; return 1; }
 }
 
-# The one place a backend starts. The trailing arguments are the VAR=value
-# words of its row's launch line in the table (python3 -m router.rows).
-start_backend() { # start_backend <name> <port> <script> [VAR=value ...]
-  local name=$1 port=$2 script=$3; shift 3
+# start_backend <name> <port> <script> [VAR=value ...]: start a backend for
+# the card. The trailing arguments are the VAR=value words of its row's
+# launch line in the table (python3 -m router.rows). START_RELEASED is for a
+# start in RAM (start_released_backend): on the card the backend would never
+# answer /health with 200.
+start_backend() {
+  local word words=()
+  for word in "${@:4}"; do [[ $word == START_RELEASED=* ]] || words+=("$word"); done
+  launch_backend card "$1" "$2" "$3" ${words[@]+"${words[@]}"}
+}
+
+# The one place a backend starts: for the card, or in RAM without it. A row
+# with NEED_GIB first makes room (make_room).
+launch_backend() { # launch_backend <card|ram> <name> <port> <script> [VAR=value ...]
+  local where=$1 name=$2 port=$3 script=$4 need said=; shift 4
   port_free "$name" "$port" || return 1
-  echo "starting $name..."
+  need=$(row_word NEED_GIB "$@")
+  [[ -z $need ]] || make_room "$need" "$(row_model "$@")"
+  [[ $where == ram ]] && said=" in RAM"
+  echo "starting $name$said..."
   local began=$SECONDS
   keep_log "$name"
   # `env`, not prefix assignments: a prefix assignment on a shell function
@@ -84,10 +111,21 @@ start_backend() { # start_backend <name> <port> <script> [VAR=value ...]
   env PORT="$port" BACKEND_ROW="$*" "$@" nohup "$ROOT/bin/$script" > "$RUN/$name.log" 2>&1 &
   echo $! > "$RUN/$name.pid"
   local ready=0
-  wait_for "$port" "$name" 2400 && ready=1
+  if [[ $where == ram ]]; then
+    wait_for "$port" "$name" "$RELEASED_START_LIMIT" /health "$CARD_RELEASED" && ready=1
+  else
+    wait_for "$port" "$name" 2400 && ready=1
+  fi
   row_wins "$name"
-  (( ready )) || return 1
+  if (( ! ready )); then
+    [[ $where == card ]] || stop_backend "$name"
+    return 1
+  fi
   echo "    took $((SECONDS - began))s"
+  if [[ $where == ram ]]; then
+    echo "$(date +%s) $(row_model "$@")" > "$RUN/$name.released"
+    return 0
+  fi
   # A backend that turns the prefill split on pays a one-time expert pin on
   # its first split. Every start does it now, before the readers start and
   # take the memory bus. Set WARM_MOE_SPLIT=0 to let the first prompt pay.
@@ -117,7 +155,7 @@ start_backends() {
     # shellcheck disable=SC2086  # rest is a list of VAR=value words, by design
     [[ -z $want || $(row_model $rest) == "$want" ]] || continue
     # shellcheck disable=SC2086
-    start_backend "$name" "$port" "$script" $rest || return 1
+    on_card "$name" "$port" "$script" $rest || return 1
     started=1
   done < <(backend_rows)
   [[ -z $want ]] || (( started )) || { echo "no row of the table launches model $want" >&2; return 1; }
@@ -177,17 +215,18 @@ stop_server() {
       echo "$name: pid $pid is something else now, leaving it alone" >&2
     fi
   done
-  rm -f "$file" "$RUN/$name.port"
+  rm -f "$file" "$RUN/$name.port" "$RUN/$name.released"
   return 0
 }
 
-# stop_backends <model>: stop the rows of one model.
+# stop_backends <model>: take the rows of one model off the card. A kept row
+# stays in RAM (off_card), the rest stop.
 stop_backends() {
   local name port script rest
   while read -r name port script rest; do
     [[ -n $name ]] || continue
     # shellcheck disable=SC2086
-    [[ $(row_model $rest) == "$1" ]] && stop_backend "$name"
+    [[ $(row_model $rest) == "$1" ]] && off_card "$name" "$port" $rest
   done < <(backend_rows)
   return 0
 }

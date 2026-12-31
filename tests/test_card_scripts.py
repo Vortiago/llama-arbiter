@@ -305,6 +305,7 @@ class StartAll(unittest.TestCase):
         (root / "bin" / "run-lib.sh").write_text(
             'backend_names() { :; }; alive() { return 1; }; '
             'start_backends() { echo "started ${1-}"; }; start_router() { echo router; }; '
+            'start_released_backends() { echo "in ram but ${1-}"; }; '
             'card_model() { echo alpha; }; drop_ram_copies() { echo dropped ram; }\n' + lib)
         done = subprocess.run(["bash", str(root / "start-all.sh")],
                               env={"PATH": os.environ["PATH"], "HOME": str(root), **env},
@@ -321,6 +322,12 @@ class StartAll(unittest.TestCase):
         out = self.start_all()
         self.assertLess(out.index("dropped ram"), out.index("started alpha"))
 
+    def test_the_other_models_start_in_ram_after_the_card_model_and_before_the_router(self):
+        # Started after the router, a swap could come while one still loads.
+        out = self.start_all()
+        self.assertLess(out.index("started alpha"), out.index("in ram but alpha"))
+        self.assertLess(out.index("in ram but alpha"), out.index("router"))
+
 
 class RestartAll(unittest.TestCase):
     """restart-all.sh in a root of its own: common.sh, run-lib.sh and
@@ -333,6 +340,7 @@ class RestartAll(unittest.TestCase):
         (root / "restart-all.sh").write_text((BIN.parent / "restart-all.sh").read_text())
         (root / "bin" / "common.sh").write_text(f"RUN={root}/run\n")
         lib = (BIN / "run-lib.sh").read_text()
+        (root / "bin" / "keep-lib.sh").write_text((BIN / "keep-lib.sh").read_text())
         (root / "bin" / "run-lib.sh").write_text(
             lib + '\nbackend_rows() { printf "%s\\n" "$ROWS" | sed "/^$/d"; }\n'
             'alive() { [[ $1 == router || $1 == a0 ]]; }\n'
@@ -517,7 +525,7 @@ class RestartBackend(unittest.TestCase):
 
     def restart(self, script="dies.sh", **env):
         root = fake_root(self)
-        for name in ("restart-backend.sh", "run-lib.sh"):
+        for name in ("restart-backend.sh", "run-lib.sh", "keep-lib.sh"):
             (root / "bin" / name).write_text((BIN / name).read_text())
         (root / "bin" / "common.sh").write_text(
             f'RUN={root}/run\n'
