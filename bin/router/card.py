@@ -17,7 +17,8 @@ goes on. A request for another model waits:
 - A request waits with no deadline, as it does for a slot, until its client
   leaves. Then it leaves the queue, and is no reason to swap.
 - A failed swap answers its waiters with an error and loads the old model
-  again, with a second try when the first fails.
+  again, with a second try when the first fails. The failed model waits a
+  card time before it is tried again.
 - A card hold (a benchmark) goes first and closes the loaded model at once.
   Once in, it keeps the card for its model, open to that model's requests,
   until release().
@@ -95,12 +96,19 @@ class Card:
 
     def _next(self):
         """The model to load next: a hold's, else the one whose request
-        waited longest."""
+        waited longest. A model whose swap failed waits a card time first:
+        each try of a broken model costs a swap and a swap back."""
         if self.held not in (None, self.loaded):
             return self.held
+        now = time.monotonic()
         heads = [(times[0], m) for m, times in self.waiting.items()
-                 if times and m != self.loaded]
+                 if times and m != self.loaded and self._retry_at(m) <= now]
         return min(heads)[1] if heads else None
+
+    def _retry_at(self, model):
+        """When a model whose swap failed may be tried again."""
+        fail = self.failed.get(model)
+        return fail[0] + self.card_time if fail else 0.0
 
     def enter(self, want=None, alive=None, wait=True, key=None):
         """Wait until `want` (None: any) is loaded and open. Returns the model
@@ -148,6 +156,8 @@ class Card:
                     # deadline then returns at once, and the loop spins.
                     waits = [w for w in (deadline - now if open_ and deadline
                                          and deadline > now else None,
+                                         self._retry_at(want) - now
+                                         if self._retry_at(want) > now else None,
                                          ALIVE_EVERY if alive is not None else None)
                              if w is not None]
                     self.cv.wait(min(waits) if waits else None)

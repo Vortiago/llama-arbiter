@@ -320,6 +320,30 @@ class CardTime(Scheduler):
     takes new work until `card_time` seconds after it came onto the card."""
     card_time = 0.5
 
+    def test_a_model_that_failed_to_load_waits_a_card_time_before_another_try(self):
+        """Without a wait, each new request for a broken model ran another
+        failed swap and swap back, and the loaded model's requests waited
+        through each. Its requests wait in the queue instead, and the
+        loaded model serves."""
+        def swap(old, new):
+            self.swaps.append((old, new))
+            if new == "beta":
+                raise RuntimeError("beta did not start")
+
+        self.card.swap = swap
+        first, first_out = self.work("beta")
+        first.join(5)
+        self.assertIn("beta did not start", first_out["result"][0])
+        again, again_out = self.work("beta")
+        time.sleep(0.2)
+        mine, mine_out = self.work("alpha")
+        mine.join(1)
+        self.assertEqual(mine_out.get("result"), (None, "alpha"))
+        self.assertEqual(self.swaps, [("alpha", "beta"), ("beta", "alpha")],
+                         "no second try within a card time")
+        again.join(5)
+        self.assertEqual(self.swaps.count(("alpha", "beta")), 2, "tried again after it")
+
     def test_the_loaded_model_takes_work_until_its_card_time_ends(self):
         hold, slow = self.busy()
         other, other_out = self.work("beta")

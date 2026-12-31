@@ -417,10 +417,9 @@ one table, one pool per model, the default model's files in `RUN/slots`.
 - Each model keeps the card for a card time of `CARD_TIME` seconds (default
   900), counted from when it came on. When its card time is over and another
   model has requests waiting, it takes no new requests, and the router swaps
-  as soon as its running requests finish. A model swapped in always gets its
-  whole card time. During its card time it hands the card over as soon as
-  it has nothing running or queued, also between two turns of one task:
-  several sessions each get progress.
+  as soon as its running requests finish. During its card time it hands the
+  card over as soon as it has nothing running or queued, also between two
+  turns of one task: several sessions each get progress.
 - A request waits for its model with no deadline, as it does for a slot.
   When its client leaves, it leaves the queue.
 - `POST /router/hold/<model>?seconds=N` takes the card for one model at
@@ -455,7 +454,9 @@ one table, one pool per model, the default model's files in `RUN/slots`.
     takes the card.
   - `stop-all.sh` stops released backends too.
 - A swap that fails swaps back, and tries the swap back a second time when
-  it fails too. The requests that waited for it get 503.
+  it fails too. The requests that waited for it get 503. Later requests for
+  that model wait one card time before the next try: each try costs a swap
+  and a swap back.
 - `/v1/models` gives each model `status.value`: `loaded` or `unloaded`.
 - The dashboard's **Now** view shows the model on the card, the requests that
   wait for another one, and how far a swap is. **Reserve** there is `POST
