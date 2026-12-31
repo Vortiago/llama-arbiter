@@ -39,7 +39,7 @@ test("a turn's dot is at its context on a linear axis, and a median per bucket i
   const [a, b] = ctx.models;
   assert.deepEqual([a.ns[0], a.meds[0], a.n], [5, 30, 5]);
   assert.equal(a.line, "M17.9 187.5h0.01");
-  assert.deepEqual(a.dots.slice(0, 2), [[26.2, 262.5], [26.2, 225]]);
+  assert.deepEqual(a.dots.slice(0, 2).map(([x, y]) => [Number(x.toFixed(4)), y]), [[0.0262, 0.125], [0.0262, 0.25]]);
   assert.equal(a.dots.length, 5);
   assert.deepEqual([a.mark, b.mark], [MARKS[0], MARKS[1]]);
   assert.deepEqual([b.ns[24], b.line], [4, ""]);
@@ -51,7 +51,7 @@ test("a turn's bucket is its own context, and the largest one is in the last buc
   const edge = contextOf([series("model-a", 0, [131072, 0], [10, 20])]);
   assert.equal(edge.columns.length, 16);
   assert.deepEqual([edge.models[0].ns[15], edge.models[0].ns[0]], [1, 1]);
-  assert.equal(edge.models[0].dots[0][0], 1000);
+  assert.equal(edge.models[0].dots[0][0], 1);
 });
 
 test("a bucket's tooltip names its span of context and each model with turns in the range", () => {

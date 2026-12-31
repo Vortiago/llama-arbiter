@@ -22,13 +22,13 @@ test("the top of a scale is p99 and a twentieth more, on a nice step", () => {
   assert.equal(p99([]), null);
 });
 
-test("every turn is a dot in the graph's units, cut at the top", () => {
-  assert.deepEqual(dotsOf([[0, 0], [0.5, 50], [1, 200]], 100), [[0, 300], [500, 150], [1000, 0]]);
+test("every turn is a dot, across and up from 0 to 1, cut at the top", () => {
+  assert.deepEqual(dotsOf([[0, 0], [0.5, 50], [1, 200]], 100), [[0, 0], [0.5, 0.5], [1, 1]]);
   assert.deepEqual(dotsOf([], 100), []);
 });
 
 test("each dot in its model's shape, in pixels, so a wide graph does not stretch it", () => {
-  const at = /** @type {[number, number][]} */ ([[500, 150]]);
+  const at = /** @type {[number, number][]} */ ([[0.5, 0.5]]);
   assert.equal(shapePath("square", at, 2000, 300), "M997.0 147.0h6v6h-6Z");
   assert.equal(shapePath("circle", at, 1000, 600), "M497.0 300.0a3 3 0 1 0 6 0a3 3 0 1 0 -6 0Z");
   assert.equal(shapePath("triangle", at, 1000, 300), "M500.0 146.4l3.6 6.3h-7.2Z");

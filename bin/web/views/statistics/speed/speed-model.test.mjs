@@ -23,7 +23,7 @@ test("one scale for all models: p99 of every turn in the range, on a nice step",
 
 test("every turn with a rate is a dot", () => {
   const [, b] = speedOf(models, win, "write").models;
-  assert.deepEqual(b.dots, [[338.9, 187.5], [340, 187.5], [341.1, 187.5]]);
+  assert.deepEqual(b.dots.map(([x, y]) => [Number(x.toFixed(4)), y]), [[0.3389, 0.375], [0.34, 0.375], [0.3411, 0.375]]);
   assert.equal(b.mark, MARKS[1]);
 });
 

@@ -11,7 +11,7 @@ import { colourOf, paintSwatch, shapeOf } from "../../../lib/model-mark.js";
 /** @typedef {import("../../../lib/model-mark.js").Paint} Paint */
 /** A path in the graph's units. One with no `mark` is in the colour its kind has.
  * @typedef {{ key: string, kind: string, d: string, mark?: Paint | null }} Layer */
-/** A model's dots in the graph's units, in the colour and shape of its mark.
+/** A model's dots, across and up from 0 to 1, in the colour and shape of its mark.
  * @typedef {{ key: string, dots: [number, number][], mark: Paint | null }} Points */
 /** A row with no `mark` has no swatch. @typedef {{ name: string, mark?: Paint | null, value: string }} TipRow */
 /** @typedef {{ x: number, y: number, mark: Paint | null }} Dot */

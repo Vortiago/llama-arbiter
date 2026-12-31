@@ -29,10 +29,9 @@ export function scaleOf(max) {
 /** A point in the graph's units. @param {number} u @param {number} v @param {number} top */
 export const place = (u, v, top) => `${(u * WIDE).toFixed(1)} ${(HIGH - (Math.min(v, top) / top) * HIGH).toFixed(1)}`;
 
-/** Each point in the graph's units, to a tenth. @param {Point[]} points @param {number} top
+/** Each point across and up, from 0 to 1, cut at the top. @param {Point[]} points @param {number} top
  * @returns {[number, number][]} */
-export const dotsOf = (points, top) => points.map(([u, v]) =>
-  [Number((u * WIDE).toFixed(1)), Number((HIGH - (Math.min(v, top) / top) * HIGH).toFixed(1))]);
+export const dotsOf = (points, top) => points.map(([u, v]) => [u, Math.min(v, top) / top]);
 
 /** @param {number} v */
 const tenth = (v) => v.toFixed(1);
@@ -50,9 +49,9 @@ const SHAPES = {
 };
 
 /** The dots as one path in px, each in the model's shape, so a wide graph stretches none.
- * @param {Shape} shape @param {[number, number][]} dots in the graph's units @param {number} width px @param {number} height px */
+ * @param {Shape} shape @param {[number, number][]} dots across and up, from 0 to 1 @param {number} width px @param {number} height px */
 export const shapePath = (shape, dots, width, height) =>
-  dots.map(([x, y]) => SHAPES[shape]((x * width) / WIDE, (y * height) / HIGH)).join("");
+  dots.map(([x, y]) => SHAPES[shape](x * width, (1 - y) * height)).join("");
 
 /** One line through the points, broken at each null; a lone point is a dot. @param {(Point | null)[]} points @param {number} top */
 export function linePath(points, top) {
