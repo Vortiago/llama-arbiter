@@ -60,7 +60,7 @@ COMMON = [
     "--temp", "1.0", "--top-p", "0.95", "--top-k", "20", "--min-p", "0.0",
 ]
 
-# The flags of bin/cpu-prefill.sh and bin/cpu-generate.sh, one slot each.
+# One slot each. The reader is strict on every core; the generator runs half the threads, not strict.
 ROLE_FLAGS = {
     "prefill": ["--threads", "32", "--threads-batch", "32", "--cpu-range", "0-31",
                 "--cpu-strict", "1", "--batch-size", "512", "--ubatch-size", "512"],

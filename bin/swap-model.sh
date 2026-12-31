@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Swap the model on the card. With CARD_TURNS=1 the router runs this as
+# Swap the model on the card. With two models or more the router runs this as
 #
 #   bin/swap-model.sh <old model> <new model>
 #

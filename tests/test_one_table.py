@@ -16,8 +16,7 @@ BIN = Path(__file__).resolve().parent.parent / "bin"
 
 
 def row(name, port, model=None, launch="qwen-mtp.sh CTX=1"):
-    said = {"name": name, "url": f"http://127.0.0.1:{port}", "pref": 0,
-            "prefill": True, "generate": True, "node": 0}
+    said = {"name": name, "url": f"http://127.0.0.1:{port}"}
     if model is not None:
         said["model"] = model
     if launch is not None:
@@ -101,8 +100,8 @@ class TheLaunchScriptsReadTheRoutersTable(TableCase):
 
 
 class TheCardModel(TableCase):
-    """With CARD_TURNS=1 only one model's backends start: the one the router
-    loaded last, else the default."""
+    """Only one model's backends start: the one the router loaded last, else
+    the default."""
 
     TABLE = [row("a0", 8080, "alpha"), row("b0", 8081, "beta")]
 

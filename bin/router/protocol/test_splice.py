@@ -3,7 +3,6 @@ import json
 import unittest
 
 import router
-from router.protocol.splice import as_cache_write
 
 
 class AnAnthropicStreamOpensWithAMessage(unittest.TestCase):
@@ -113,39 +112,6 @@ class TheBackendsMessageStartIsTakenOut(unittest.TestCase):
         splice = router.AnthropicSplice()
         self.assertEqual(self.through(splice, self.END), self.END)
 
-    def usage_after(self, prefilled):
-        splice = router.AnthropicSplice(prefilled)
-        _, data = router.read_event(self.through(splice, self.START + self.END))
-        return data["usage"]
-
-    def test_what_the_read_pass_prefilled_is_a_cache_write(self):
-        """The generator restores the read and finds nearly all of it
-        cached. The read pass is where the prompt was written."""
-        usage = self.usage_after(prefilled=5)
-        self.assertEqual(usage["cache_creation_input_tokens"], 5)
-        self.assertEqual(usage["cache_read_input_tokens"], 3)
-        self.assertEqual(usage["input_tokens"], 40)
-
-    def test_the_three_input_counts_keep_their_sum(self):
-        """Claude Code sizes the context from that sum. A larger one can
-        start a compaction early."""
-        for prefilled in (0, 5, 8, 100):
-            usage = self.usage_after(prefilled)
-            self.assertEqual(usage["input_tokens"]
-                             + usage["cache_read_input_tokens"]
-                             + usage.get("cache_creation_input_tokens", 0),
-                             48, prefilled)
-
-    def test_a_whole_reply_reports_the_cache_write_too(self):
-        body = json.dumps({"type": "message", "usage": {
-            "input_tokens": 4, "cache_read_input_tokens": 900,
-            "output_tokens": 7}}).encode()
-        usage = json.loads(router.with_cache_write(body, 300))["usage"]
-        self.assertEqual((usage["input_tokens"],
-                          usage["cache_read_input_tokens"],
-                          usage["cache_creation_input_tokens"],
-                          usage["output_tokens"]), (4, 600, 300, 7))
-
     def test_the_tool_calls_and_the_stop_reason_are_counted(self):
         tool = lambda index: router.sse_event("content_block_start", {
             "type": "content_block_start", "index": index,
@@ -215,19 +181,14 @@ class TheBackendsMessageStartIsTakenOut(unittest.TestCase):
         body = b'{"type": "message", "content": []}'
         self.assertEqual(router.take_timings(body), (body, {}))
 
-    def test_a_whole_reply_that_is_not_json_is_left_alone(self):
-        self.assertEqual(router.with_cache_write(b"not json", 300), b"not json")
-
     def test_whatever_is_left_over_is_still_sent(self):
         """A backend that stops mid-event has still said something."""
         splice = router.AnthropicSplice()
         self.assertEqual(self.through(splice, b"data: half"), b"data: half")
 
 
-class AnOpenAIUsageLosesTheReadPassFromItsCache(unittest.TestCase):
-    """An openai usage has no field for a cache write. What the read pass
-    prefilled leaves cached_tokens, and prompt_tokens stays the whole
-    prompt."""
+class AnOpenAIUsageIsReadAsItPasses(unittest.TestCase):
+    """The usage chunk of an openai stream is read for the turn record."""
 
     USAGE = {"prompt_tokens": 500, "completion_tokens": 3,
              "prompt_tokens_details": {"cached_tokens": 480}}
@@ -236,37 +197,12 @@ class AnOpenAIUsageLosesTheReadPassFromItsCache(unittest.TestCase):
         return ("data: " + json.dumps({"choices": [], "usage": self.USAGE})
                 + "\n\n").encode()
 
-    def test_the_read_pass_is_taken_out_of_cached_tokens(self):
-        usage = as_cache_write(self.USAGE, 300)
-        self.assertEqual(usage["prompt_tokens_details"]["cached_tokens"], 180)
-        self.assertEqual(usage["prompt_tokens"], 500)
-
-    def test_cached_tokens_never_go_below_zero(self):
-        usage = as_cache_write(self.USAGE, 900)
-        self.assertEqual(usage["prompt_tokens_details"]["cached_tokens"], 0)
-
-    def test_the_client_gets_the_usage_chunk_with_it(self):
-        tee = router.OaiUsageSplice(strip=False, prefilled=300)
-        out = tee.feed(self.chunk()) + tee.tail()
-        self.assertTrue(out.startswith(b"data: "), out)
-        usage = json.loads(out[len(b"data: "):])["usage"]
-        self.assertEqual(usage["prompt_tokens_details"]["cached_tokens"], 180)
-        self.assertEqual(tee.usage, usage)
-
-    def test_a_chunk_the_client_did_not_ask_for_is_read_with_it(self):
-        """The router logs tee.usage as what the client was told."""
-        tee = router.OaiUsageSplice(strip=True, prefilled=300)
-        self.assertEqual(tee.feed(self.chunk()) + tee.tail(), b"")
-        self.assertEqual(tee.usage["prompt_tokens_details"]["cached_tokens"], 180)
-
-    def test_a_stream_with_no_read_pass_goes_through_as_it_came(self):
+    def test_the_client_gets_the_usage_chunk_as_it_came(self):
         tee = router.OaiUsageSplice(strip=False)
         self.assertEqual(tee.feed(self.chunk()) + tee.tail(), self.chunk())
+        self.assertEqual(tee.usage, self.USAGE)
 
-    def test_a_whole_reply_loses_it_too(self):
-        body = json.dumps({"object": "chat.completion",
-                           "usage": self.USAGE}).encode()
-        usage = json.loads(router.with_cache_write(body, 300))["usage"]
-        self.assertEqual((usage["prompt_tokens"],
-                          usage["prompt_tokens_details"]["cached_tokens"]),
-                         (500, 180))
+    def test_a_chunk_the_client_did_not_ask_for_is_read_and_taken_out(self):
+        tee = router.OaiUsageSplice(strip=True)
+        self.assertEqual(tee.feed(self.chunk()) + tee.tail(), b"")
+        self.assertEqual(tee.usage, self.USAGE)

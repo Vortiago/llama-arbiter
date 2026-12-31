@@ -103,17 +103,16 @@ class AWholeReplyIsReadOnce(unittest.TestCase):
     """A reply that is not streamed is read whole, rewritten, and read for
     the Reply."""
 
-    def test_an_anthropic_reply_loses_its_timings_and_reports_the_write(self):
+    def test_an_anthropic_reply_loses_its_timings(self):
         body = json.dumps({
             "content": [{"type": "tool_use"}, {"type": "text"}],
             "stop_reason": "tool_use", "timings": {"predicted_n": 7},
             "usage": {"input_tokens": 5, "output_tokens": 7,
                       "cache_read_input_tokens": 100}}).encode()
-        sent, reply = router.ANTHROPIC.read_whole(body, 40)
+        sent, reply = router.ANTHROPIC.read_whole(body)
         said = json.loads(sent)
         self.assertNotIn("timings", said)
-        self.assertEqual((said["usage"]["cache_read_input_tokens"],
-                          said["usage"]["cache_creation_input_tokens"]), (60, 40))
+        self.assertEqual(said["usage"]["cache_read_input_tokens"], 100)
         self.assertEqual(reply.timings, {"predicted_n": 7})
         self.assertEqual(reply.usage, said["usage"])
         self.assertEqual((reply.facts["tool_calls"], reply.facts["stop_reason"]),
@@ -121,25 +120,24 @@ class AWholeReplyIsReadOnce(unittest.TestCase):
         self.assertIsNone(reply.fingerprint)
 
     def test_an_anthropic_body_that_is_not_a_reply_passes_as_it_came(self):
-        sent, reply = router.ANTHROPIC.read_whole(b"[1, 2]", 40)
+        sent, reply = router.ANTHROPIC.read_whole(b"[1, 2]")
         self.assertEqual(sent, b"[1, 2]")
         self.assertEqual(reply, router.Reply(facts=None))
 
-    def test_an_openai_reply_keeps_its_timings_and_moves_the_cached_tokens(self):
+    def test_an_openai_reply_passes_as_it_came(self):
         body = json.dumps({
             "system_fingerprint": "b1-x", "timings": {"predicted_n": 7},
             "usage": {"prompt_tokens": 110,
                       "prompt_tokens_details": {"cached_tokens": 100}}}).encode()
-        sent, reply = router.OPENAI.read_whole(body, 40)
+        sent, reply = router.OPENAI.read_whole(body)
         said = json.loads(sent)
-        self.assertEqual(said["timings"], {"predicted_n": 7})
-        self.assertEqual(said["usage"]["prompt_tokens_details"]["cached_tokens"], 60)
+        self.assertEqual(sent, body)
         self.assertEqual(reply, router.Reply(timings={"predicted_n": 7},
                                              usage=said["usage"],
                                              fingerprint="b1-x"))
 
     def test_an_openai_reply_with_no_usage_says_none(self):
-        _, reply = router.OPENAI.read_whole(b'{"choices": []}', None)
+        _, reply = router.OPENAI.read_whole(b'{"choices": []}')
         self.assertEqual(reply, router.Reply())
 
 
@@ -150,29 +148,29 @@ class AStreamTheRouterOpened(unittest.TestCase):
     def test_openai_asks_for_the_usage_and_takes_it_out_again(self):
         fields, splice = router.OPENAI.for_stream({"stream": True})
         self.assertEqual(fields["stream_options"], {"include_usage": True})
-        self.assertTrue(splice(None, True).strip)
+        self.assertTrue(splice(True).strip)
 
     def test_openai_leaves_the_usage_a_client_asked_for(self):
         asked = {"stream": True, "stream_options": {"include_usage": True}}
         fields, splice = router.OPENAI.for_stream(asked)
         self.assertIs(fields, asked)
-        self.assertFalse(splice(None, True).strip)
+        self.assertFalse(splice(True).strip)
 
     def test_anthropic_reports_usage_unasked(self):
         asked = {"stream": True}
         fields, splice = router.ANTHROPIC.for_stream(asked)
         self.assertIs(fields, asked)
-        self.assertIsInstance(splice(None, True), router.AnthropicSplice)
+        self.assertIsInstance(splice(True), router.AnthropicSplice)
 
     def test_openai_reads_every_reply(self):
         for streamed in (True, False):
-            self.assertIsInstance(router.OPENAI.splice(None, streamed),
+            self.assertIsInstance(router.OPENAI.splice(streamed),
                                   router.OaiUsageSplice)
 
     def test_anthropic_rewrites_an_event_stream_only(self):
-        self.assertIsInstance(router.ANTHROPIC.splice(None, True),
+        self.assertIsInstance(router.ANTHROPIC.splice(True),
                               router.AnthropicSplice)
-        self.assertIsNone(router.ANTHROPIC.splice(None, False))
+        self.assertIsNone(router.ANTHROPIC.splice(False))
 
 
 if __name__ == "__main__":

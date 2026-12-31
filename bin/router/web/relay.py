@@ -36,13 +36,12 @@ def left(begun):
     return Gone("while its prompt was being read") if begun else ClientLeft()
 
 
-def relay(sink, upstream, *, dialect, name, prefilled=None, splice=None,
-          begun=None, whole=False):
+def relay(sink, upstream, *, dialect, name, splice=None, begun=None,
+          whole=False):
     """Pass the backend's reply on to the sink, and return its Reply.
 
-    `name` is the backend's. `prefilled` is what a read pass wrote, which
-    the reply does not report as a cache hit. `splice` is what
-    dialect.for_stream chose for a stream the router opened. `begun` is called once, when the reply
+    `name` is the backend's. `splice` is what dialect.for_stream chose for
+    a stream the router opened. `begun` is called once, when the reply
     begins. `whole` lets a json reply be read whole and rewritten. Raises
     Gone when the client has left."""
     opened = sink.streaming
@@ -68,7 +67,7 @@ def relay(sink, upstream, *, dialect, name, prefilled=None, splice=None,
         # The usage changes its length, so it is read whole first: a reply
         # that is not streamed is short.
         with upstream:
-            body, reply = dialect.read_whole(upstream.read(), prefilled)
+            body, reply = dialect.read_whole(upstream.read())
             sink.head(upstream.status, upstream.headers, len(body))
             sink.put(body)
         return reply
@@ -84,8 +83,7 @@ def relay(sink, upstream, *, dialect, name, prefilled=None, splice=None,
             # The backend can be quiet for an hour, and a client drops a
             # stream quiet for five minutes.
             sink.keep_alive()
-        rewrite = ((splice or dialect.splice)(prefilled, streamed)
-                   if opened else None)
+        rewrite = (splice or dialect.splice)(streamed) if opened else None
         try:
             while True:
                 chunk = read(8192)

@@ -44,7 +44,7 @@ class AFileMoveNamesTheTurnItServes(unittest.TestCase):
 
     def test_a_recall_names_the_turn_it_starts(self):
         pool = one_backend()
-        pool.pins["c1"] = parked_copy()
+        pool.conversations.add("c1", parked_copy())
         number = self.turn(pool, "c1")
         self.assertEqual([(f["did"], f["turn"]) for f in pool.dashboard.files],
                          [("recall", number)])
@@ -69,31 +69,9 @@ class AFileMoveNamesTheTurnItServes(unittest.TestCase):
         self.assertEqual([(f["name"], f["turn"]) for f in parks], [("c1", number)])
 
 
-class AHandoffKeepsOneNumber(unittest.TestCase):
-    """One slot reads the turn and another writes it. It is one turn."""
-
-    def test_the_reader_the_generator_and_the_move_name_one_number(self):
-        pool = make_pool([
-            {"name": "cpu", "url": "http://cpu", "pref": 0, "generate": False},
-            {"name": "gpu", "url": "http://gpu", "pref": 1, "prefill": False}])
-        for be in pool.backends:
-            be.update(up=True, n_ctx=150000)
-        client = FakeClient()
-        pool.turn(ask("c1"), client)
-        self.assertEqual(client.relayed, ["gpu"])
-        status = pool.status()
-        log = status["flow"]["log"]
-        self.assertEqual({(r["stage"], r["backend"]) for r in log} >= {("prefill", "cpu"), ("generate", "gpu")}, True)
-        handoff = [f for f in status["recent_files"] if f["did"] == "handoff"]
-        self.assertEqual(len(handoff), 1)
-        number = status["recent_requests"][0]["turn"]
-        self.assertEqual({r["turn"] for r in log} | {handoff[0]["turn"]}, {number})
-
-
 class ATurnWithNoConversationIsATurn(unittest.TestCase):
     """The router runs it, so it is a turn. /v1/responses with no session
-    header names no conversation. A backend that reads and generates needs
-    no once key for it."""
+    header names no conversation."""
 
     BODY = json.dumps({"input": "say hi"}).encode()
 
@@ -102,12 +80,12 @@ class ATurnWithNoConversationIsATurn(unittest.TestCase):
         seen = {}
 
         class Watching(FakeClient):
-            def relay(self, link, be, fields, body=None, prefilled=None, begun=None):
+            def relay(self, link, be, fields, body=None, begun=None):
                 if begun:
                     begun()
                 be["slots_detail"] = [{"id": s, "busy": True} for s in range(be["slots"])]
                 seen.update(pool.status())
-                return super().relay(link, be, fields, body, prefilled)
+                return super().relay(link, be, fields, body)
 
         pool.turn(router.Ask("/v1/responses", self.BODY), Watching())
         return pool, seen

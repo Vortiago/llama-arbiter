@@ -7,7 +7,7 @@ from functools import partial
 from .body import anthropic_effort, openai_effort
 from .reply import Reply
 from .splice import (AnthropicSplice, OaiUsageSplice, read_anthropic, read_oai,
-                     wants_usage, with_cache_write, with_usage)
+                     wants_usage, with_usage)
 from .sse import sse_data, sse_event
 
 
@@ -65,16 +65,16 @@ class Anthropic:
         for its reply. This protocol reports usage unprompted."""
         return fields, self.splice
 
-    def splice(self, prefilled, streamed):
+    def splice(self, streamed):
         """What rewrites the backend's stream onto the one the router
         opened, or None. Only an event stream has a message_start to take
         out."""
-        return AnthropicSplice(prefilled) if streamed else None
+        return AnthropicSplice() if streamed else None
 
-    def read_whole(self, body, prefilled):
+    def read_whole(self, body):
         """A whole reply as the client gets it, and the Reply. `timings` is
         not a field of this protocol, so it comes out."""
-        return read_anthropic(body, prefilled)
+        return read_anthropic(body)
 
     def usage_event(self, usage):
         """The usage event's fields, under short names."""
@@ -118,11 +118,10 @@ class OpenAI:
             return fields, self.splice
         return with_usage(fields), partial(self.splice, strip=True)
 
-    def splice(self, prefilled, streamed, strip=False):
-        return OaiUsageSplice(strip=strip, prefilled=prefilled)
+    def splice(self, streamed, strip=False):
+        return OaiUsageSplice(strip=strip)
 
-    def read_whole(self, body, prefilled):
-        body = with_cache_write(body, prefilled)
+    def read_whole(self, body):
         usage, timings, fingerprint = read_oai(body)
         return body, Reply.of(timings, usage, fingerprint=fingerprint)
 

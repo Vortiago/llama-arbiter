@@ -88,7 +88,7 @@ class SessionKey(unittest.TestCase):
                          "abc")
 
     def test_a_subagent_is_its_own_conversation(self):
-        """A subagent has its own prompt, so it must not share a pin."""
+        """A subagent has its own prompt, so it must not share a record."""
         both = router.session_key({"x-claude-code-session-id": "abc",
                                    "x-claude-code-agent-id": "sub1"})
         self.assertNotEqual(both, router.session_key({"x-claude-code-session-id": "abc"}))

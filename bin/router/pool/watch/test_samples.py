@@ -29,12 +29,12 @@ class TheSampleEventKeepsTheLongSeries(unittest.TestCase):
 
     def test_one_event_every_sample_every_polls(self):
         tuning = replace(SANDBOX.tuning, sample_every=3)
-        pool = make_pool([backend("cpu", 0)], events=self.log, tuning=tuning,
+        pool = make_pool([backend("cpu")], events=self.log, tuning=tuning,
                          watch=False)
         be = pool.backends[0]
         be.update(up=True, counters={"tokens_predicted_total": 100.0},
                   slots_detail=[{"phase": "generating", "tg_rate": 10.0}],
-                  cache={"evictions": 2, "checkpoints": 5})
+                  cache={"rereads": 2, "checkpoints": 5})
         for i in range(3):
             be["counters"]["tokens_predicted_total"] += 5
             pool.watch.samples.take(100.0 + i)
@@ -46,11 +46,22 @@ class TheSampleEventKeepsTheLongSeries(unittest.TestCase):
         self.assertIn("machine", got[0])
         self.assertIn("disk", got[0])
 
+    def test_a_slow_generating_slot_is_charged_as_generation(self):
+        tuning = replace(SANDBOX.tuning, sample_every=3)
+        pool = make_pool([backend("cpu", 0)], events=self.log, tuning=tuning,
+                         watch=False)
+        pool.backends[0].update(up=True, slots_detail=[
+            {"phase": "generating", "tg_rate": 0.05}])
+        for i in range(3):
+            pool.watch.samples.take(100.0 + i)
+        self.assertEqual(self.samples()[0]["slot_seconds"]["cpu"],
+                         {"read": 0.0, "gen": 2.0})
+
     def test_a_sample_names_its_model_and_how_many_backends_were_up(self):
         """The models view (store/stats.py) counts the time a model was on
         the card from the samples of its pool with a backend up."""
         tuning = replace(SANDBOX.tuning, sample_every=1)
-        pool = make_pool([backend("a0", 0), backend("a1", 1)], events=self.log,
+        pool = make_pool([backend("a0"), backend("a1")], events=self.log,
                          tuning=tuning, watch=False, model="alpha")
         pool.backends[0].update(up=True)
         pool.watch.samples.take(100.0)
@@ -59,7 +70,7 @@ class TheSampleEventKeepsTheLongSeries(unittest.TestCase):
 
     def test_nothing_before_the_cadence(self):
         tuning = replace(SANDBOX.tuning, sample_every=30)
-        pool = make_pool([backend("cpu", 0)], events=self.log, tuning=tuning,
+        pool = make_pool([backend("cpu")], events=self.log, tuning=tuning,
                          watch=False)
         pool.backends[0].update(up=True)
         for i in range(5):
@@ -70,7 +81,7 @@ class TheSampleEventKeepsTheLongSeries(unittest.TestCase):
         """A backend restart zeroes its counters. The delta is the new value,
         the same rule since_reset uses, not a negative or a skipped poll."""
         tuning = replace(SANDBOX.tuning, sample_every=3)
-        pool = make_pool([backend("cpu", 0)], events=self.log, tuning=tuning,
+        pool = make_pool([backend("cpu")], events=self.log, tuning=tuning,
                          watch=False)
         be = pool.backends[0]
         be.update(up=True, counters={"tokens_predicted_total": 100.0})
@@ -88,7 +99,7 @@ class TheSampleEventKeepsTheLongSeries(unittest.TestCase):
         sample must agree, or the two series part at every boundary: a slot
         that read for the interval then generated would be charged the wrong
         way in one of them."""
-        pool = make_pool([backend("cpu", 0)], events=self.log, watch=False)
+        pool = make_pool([backend("cpu")], events=self.log, watch=False)
         be = pool.backends[0]
         be.update(up=True, slots_detail=[{"phase": "reading", "tg_rate": None}])
         pool.watch.samples.take(100.0)
@@ -96,7 +107,7 @@ class TheSampleEventKeepsTheLongSeries(unittest.TestCase):
         be["slots_detail"] = [{"phase": "generating", "tg_rate": 10.0}]
         pool.watch.samples.take(105.0)
         pool.watch.history.push(pool.backends, 105.0)
-        charge = pool.watch.samples.charge["cpu"]
+        charge = pool.watch.samples.slot_seconds["cpu"]
         hist = pool.watch.history.rows["cpu"]["cur"]
         self.assertEqual((charge["read"], charge["gen"]), (5.0, 0.0))
         self.assertEqual((hist["read"], hist["gen"]), (5.0, 0.0))

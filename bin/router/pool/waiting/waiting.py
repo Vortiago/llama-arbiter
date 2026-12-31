@@ -2,8 +2,8 @@
 
 import itertools
 import time
-from ...backends import prefills
 from ...identity import short_key
+from ..turn.turn import Turn
 
 # Each turn's number: its wait ticket. One count for the whole router, so two
 # models never give one number. A restart counts from 1 again.
@@ -14,38 +14,39 @@ class Waiting:
     """Count the requests with no slot yet, and let one turn of a
     conversation run at a time.
 
-    A turn calls begin and end around its wait, and claim_turn and
-    finish_turn around itself. Readers.acquire calls note_reason. The
-    dashboard reads report. There is no lock here: see Pool."""
+    begin makes a turn's record, and the turn calls end once its wait is
+    over. The record claims its conversation and releases it through claim
+    and release. Readers.acquire calls note_reason. The dashboard reads
+    report. There is no lock here: see Pool."""
 
     def __init__(self, pool):
         self.pool = pool
-        # conversation -> the wait ticket of the turn serving it now. A
-        # conversation is one pin, one slot and one copy on disk. Two turns at
-        # once corrupt all three: seen once as one conversation recalled onto
-        # two backends ninety seconds apart.
+        # conversation -> the record of the turn serving it now. A
+        # conversation is one record, one slot and one copy on disk. Two
+        # turns at once corrupt all three: seen once as one conversation
+        # recalled onto two backends ninety seconds apart.
         self.turns = {}
         self.waiters = {}         # ticket -> the waiting request
 
-    def begin(self, conv, tokens, images=0, image_tokens_=0):
-        """Count a request as waiting until end. Returns its ticket, which
-        is the turn's number."""
+    def begin(self, conv, tokens, images=0, image_tokens_=0, kind=None):
+        """Count a turn as waiting until end. Returns the turn's record, with
+        its number."""
         with self.pool.cv:
-            ticket = next(NUMBERS)
-            self.waiters[ticket] = {
+            turn = Turn(next(NUMBERS), conv, kind, waiting=self)
+            self.waiters[turn.number] = {
                 "conv": conv, "tokens": tokens,
                 "images": images, "image_tokens": image_tokens_,
                 "reason": None,        # note_reason sets it during the wait
-                "asks": None,          # Readers.acquire sets it: see _passes
+                "asks": False,         # Readers.acquire sets it: see _passes
                 "since": time.time()}
-            return ticket
+            return turn
 
-    def end(self, ticket):
-        """Stop counting a request as waiting. Returns why it waited, for the
+    def end(self, turn):
+        """Stop counting a turn as waiting. Returns why it waited, for the
         request record: the reason snapshotted while it was still in the
         queue, or None when it never had to wait."""
         with self.pool.cv:
-            waiter = self.waiters.pop(ticket, None)
+            waiter = self.waiters.pop(turn.number, None)
             self.pool.cv.notify_all()      # a younger one may go now
             return (waiter or {}).get("reason")
 
@@ -53,87 +54,81 @@ class Waiting:
         """Snapshot why a waiter is about to wait, onto the waiter. Held under
         the lock: `_reason` has to run while the waiter is still in the
         queue and before Slots.take re-points the record at the backend that
-        takes it. Classified any later, every served request reads `pinned`
-        and `turn`/`big` are unreachable."""
+        takes it. Classified any later, `turn` and `big` are unreachable."""
         waiter = self.waiters.get(ticket) if ticket is not None else None
         if waiter is not None:
             waiter["reason"] = self._reason(ticket, waiter)
 
-    def claim_turn(self, conv, ticket, alive=None, kind=None):
-        """Hold this conversation until finish_turn. One turn of it at a time.
-
-        Returns True when the turn holds it. False means the client left and
-        nothing is held. No deadline: a re-read costs more than any wait."""
-        pool = self.pool
+    def claim(self, turn, alive=None):
+        """Hold the turn's conversation until its release. See Turn.claim."""
+        pool, conv = self.pool, turn.conv
         began = None
         with pool.cv:
-            while self.turns.get(conv, ticket) != ticket:
+            while conv and conv in self.turns:
                 if alive is not None and not alive():
                     return False
                 began = began or time.time()
                 # Snapshot before the wait: this is a wait for the turn ahead.
-                self.note_reason(ticket)
+                self.note_reason(turn.number)
                 pool.cv.wait(1.0)
             if conv:
-                self.turns[conv] = ticket
-            # Noted here, not in begin: a waiting turn must not move the
-            # row of the turn ahead, which is keyed by conversation too.
-            # `kind` rides along, or a queue of typed questions shows as
-            # a queue of unlabelled rows until each one starts reading.
-            pool.dashboard.flow.note(conv, "queued", kind=kind, turn=ticket)
+                self.turns[conv] = turn
+            turn.held = True
+            pool.dashboard.flow.note(turn, "queued")
         if began is not None:
             print(f"[router] {short_key(conv)} waited "
                   f"{time.time() - began:.0f}s for the turn ahead of it",
                   flush=True)
         return True
 
-    def finish_turn(self, conv, ticket):
-        """Let the next turn of this conversation start. The ticket must
-        match: a turn that gave up waiting never held it."""
-        pool = self.pool
-        if not conv:
-            return
+    def release(self, turn):
+        """End the turn's row on the flow board, and let the next turn of its
+        conversation start. A turn that never held its conversation has
+        nothing to give back. See Turn.release."""
+        pool, conv = self.pool, turn.conv
         with pool.cv:
-            if self.turns.get(conv) == ticket:
+            if not turn.held:
+                return
+            turn.held = False
+            pool.dashboard.flow.note(turn, "done")
+            if conv:
                 del self.turns[conv]
-                pool.cv.notify_all()
+                pool.conversations.settle(conv)
+            pool.cv.notify_all()
 
     def _reason(self, ticket, w):
-        """Why one waiter is waiting: `turn`, `pinned`, `big` or `prefill`, or
-        None when there is no such waiter. Held under the lock."""
+        """Why one waiter is waiting, or None when there is no such waiter:
+        `turn`, the turn ahead of it holds its conversation. `prefill`, a
+        backend in service holds it, and its slot is busy. `down`, every
+        backend that holds it is down or draining. `big`, no backend holds
+        it. Held under the lock."""
         pool = self.pool
         if w is None:
             return None
-        takers = [be for be in pool.backends
-                  if be["up"] and not be.get("draining") and prefills(be)]
-        largest = max([be["n_ctx"] for be in takers], default=0)
-        record = pool.pins.get(w["conv"]) if w["conv"] else None
-        pinned = record["backend"] if record else None
         held = self.turns.get(w["conv"]) if w["conv"] else None
-        if held is not None and held != ticket:
+        if held is not None and held.number != ticket:
             return "turn"
-        if pinned and any(be["name"] == pinned and be["up"]
-                          and prefills(be) for be in pool.backends):
-            return "pinned"
-        if w["tokens"] > largest:
-            return "big"
-        return "prefill"
+        fits = [be for be in pool.backends if w["tokens"] <= be["n_ctx"]]
+        if any(self._takes_work(be) for be in fits):
+            return "prefill"
+        if fits or not any(self._takes_work(be) for be in pool.backends):
+            return "down"
+        return "big"
+
+    @staticmethod
+    def _takes_work(be):
+        return be["up"] and not be.get("draining")
 
     def report(self, now):
-        """Each waiter, and what it waits for. Held under the lock. A pin is
-        named only when acquire would wait for it: a pin to a generator is
-        dropped at once."""
+        """Each waiter, and what it waits for. Held under the lock."""
         rows = []
         for ticket, w in self.waiters.items():
-            waiting_on = self._reason(ticket, w)
-            record = self.pool.pins.get(w["conv"]) if w["conv"] else None
-            pinned = record["backend"] if record else None
             rows.append({"conv": short_key(w["conv"]), "turn": ticket,
                          "since": w["since"],
                          "waited": round(now - w["since"], 1),
-                         "tokens": w["tokens"], "waiting_on": waiting_on,
+                         "tokens": w["tokens"],
+                         "waiting_on": self._reason(ticket, w),
                          "images": w.get("images", 0),
-                         "image_tokens": w.get("image_tokens", 0),
-                         "backend": pinned if waiting_on == "pinned" else None})
+                         "image_tokens": w.get("image_tokens", 0)})
         rows.sort(key=lambda r: r["since"])
         return rows

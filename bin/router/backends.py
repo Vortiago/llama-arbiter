@@ -1,18 +1,14 @@
-"""The table of backends to serve, and what each one may do."""
+"""The table of backends to serve."""
 
 import json, os, re
 from pathlib import Path
 from urllib.parse import urlsplit
-from .settings import handoff_on
 from .store.files import DEFAULT_MARK, STORE_SUFFIXES, store_for
 
-# A prefill is compute bound for tens of minutes. A generation is memory
-# bound for seconds. A turn moves forward in `pref` to the first instance
-# that generates: GenerateQueue.generators. One slot per instance: a slot
-# reading a long prompt blocks every other slot on it.
+# Every backend reads and answers its own turns. Keys of an older table,
+# as `pref`, `prefill`, `generate` and `node`, are ignored.
 DEFAULT_BACKENDS = [
-    {"name": "solo", "url": "http://127.0.0.1:8080", "pref": 0,
-     "prefill": True, "generate": True, "node": 0, "launch": "qwen-mtp.sh"},
+    {"name": "solo", "url": "http://127.0.0.1:8080", "launch": "qwen-mtp.sh"},
 ]
 
 
@@ -56,7 +52,7 @@ def read_table(env=None):
                          f"serves")
     for model, rows in by_model(table, default).items():
         check_rows(rows, whence if model is None
-                   else f"{whence} for model {model}", env)
+                   else f"{whence} for model {model}")
     return table, settings, whence
 
 
@@ -212,60 +208,13 @@ def by_model(table, default):
     return groups
 
 
-def check_rows(table, whence, env):
-    """Refuse the rows of one model when some turn could not be served on
-    them."""
+def check_rows(table, whence):
+    """Refuse a row that misses a field the router needs."""
     for be in table:
-        short = {"name", "url", "pref", "prefill", "generate", "node"} - set(be)
+        short = {"name", "url"} - set(be)
         if short:
-            hint = ("  (`reads: true` is now `prefill` and `generate`; "
-                    "`reads: false` is `prefill: false, generate: true`)"
-                    if "reads" in be else "")
-            raise SystemExit(f"[router] backend {be.get('name', be)} has no "
-                             f"{', '.join(sorted(short))}{hint}")
-        if not (prefills(be) or generates(be)):
-            raise SystemExit(f"[router] backend {be['name']} neither prefills "
-                             f"nor generates, so nothing can be sent to it")
-    for job in ("prefill", "generate"):
-        if not any(be[job] for be in table):
-            raise SystemExit(f"[router] no backend in {whence} can "
-                             f"{job}, so no request could be served")
-    if not any(be["prefill"] is True for be in table):
-        raise SystemExit(f"[router] no backend in {whence} reads every path, "
-                         f"so some request could not be served")
-    # Every path is read somewhere, so every path needs a generator: a path
-    # read on a backend set not to answer it would otherwise wait for a
-    # generator that is not there, or answer on the reader.
-    if not any(be["generate"] is True for be in table):
-        raise SystemExit(f"[router] no backend in {whence} generates every "
-                         f"path, so some request could not be served")
-    # A turn leaves its reader only through the handoff.
-    if not handoff_on(env) and not all(be["generate"] is True for be in table):
-        raise SystemExit("[router] the handoff is off, which keeps every turn "
-                         "on the backend that read it, so every backend has "
-                         "to generate every path")
-
-
-def prefills(be, path=None):
-    """May a prompt sent to this path be read on this backend.
-
-    `prefill` is true, false, or the paths the backend reads for. No path
-    asks whether it reads anything at all."""
-    said = be.get("prefill", True)
-    if isinstance(said, list):
-        return bool(said) if path is None else path in said
-    return bool(said)
-
-
-def generates(be, path=None):
-    """May a reply for this path be generated on this backend.
-
-    `generate` is true, false, or the paths the backend generates for. No
-    path asks whether it generates anything at all."""
-    said = be.get("generate", True)
-    if isinstance(said, list):
-        return bool(said) if path is None else path in said
-    return bool(said)
+            raise SystemExit(f"[router] backend {be.get('name', be)} in "
+                             f"{whence} has no {', '.join(sorted(short))}")
 
 
 def engine(be):

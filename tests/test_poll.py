@@ -53,29 +53,6 @@ class TheCountersAreTheBareOnes(unittest.TestCase):
         self.assertEqual(router.counters("a lots\nb 2\n"), {"b": 2.0})
 
 
-class HowFastABackendReads(unittest.TestCase):
-    """The lifetime prompt rate, from the bare counters. The router ranks
-    readers by it, so a reset of the dashboard's averages must not move it."""
-
-    def test_tokens_read_over_the_seconds_spent_reading(self):
-        self.assertEqual(router.read_rate(router.counters(METRICS)), 100.0)
-
-    def test_nothing_before_a_second_of_reading(self):
-        self.assertIsNone(router.read_rate({"prompt_tokens_total": 12,
-                                            "prompt_seconds_total": 0.5}))
-
-    def test_nothing_from_a_backend_that_has_not_answered(self):
-        self.assertIsNone(router.read_rate({}))
-
-    def test_nothing_from_a_few_short_prompts(self):
-        """Per-request overhead dominates a short prompt. The test machine's gpu read
-        46 tokens of smoke tests in 1.5 s, 30 tokens/s, and ranked below the
-        cpus (35) it reads three times as fast as; never chosen, it never
-        read enough to be measured again."""
-        self.assertIsNone(router.read_rate({"prompt_tokens_total": 46,
-                                            "prompt_seconds_total": 1.5}))
-
-
 class TheStatsAreWhatTheDashboardShows(unittest.TestCase):
     """The counters are lifetime totals. These are the figures a reader
     compares two backends with."""
@@ -160,15 +137,15 @@ class ASlotRateCountsOnlyTheTimeSpentOnThatWork(unittest.TestCase):
                                    next_token={"n_decoded": 70})
         self.assertEqual(detail[0]["tg_rate"], 30.0)    # 60 tokens over 2 s generating
 
-    def test_a_stalled_slot_still_shows_its_low_rate(self):
+    def test_a_slow_slot_still_shows_its_low_rate(self):
         sample, _ = self.poll({}, 100.0, next_token={"n_decoded": 10})
         sample, detail = self.poll(sample, 110.0, next_token={"n_decoded": 13})
         self.assertEqual(detail[0]["tg_rate"], 0.3)
 
 
 class WhatIsLeftToReadIsWhatTheDashboardCountsDown(unittest.TestCase):
-    """`prompt` is what a slot has still to read. Its two arithmetics differ:
-    one needs patches/slots-report-the-prompt-size.patch."""
+    """`prompt` is what a slot has still to read, out of the prompt the task
+    arrived with (patches/slots-report-the-prompt-size.patch)."""
 
     def test_a_patched_backend_reports_the_prompt_it_arrived_with(self):
         _, detail = router.slot_state(
@@ -177,15 +154,12 @@ class WhatIsLeftToReadIsWhatTheDashboardCountsDown(unittest.TestCase):
         self.assertEqual(detail[0]["prompt"], 300)
         self.assertEqual(detail[0]["whole"], 1000)
 
-    def test_an_unpatched_backend_falls_back_to_what_it_does_report(self):
-        """n_prompt_tokens grows with every token generated, so the generated
-        ones come off before the cached ones."""
-        row = slot(n_prompt_tokens_cache=600, next_token={"n_decoded": 50})
-        row.pop("n_prompt_tokens_total")
-        row["n_prompt_tokens"] = 1000
+    def test_a_slot_with_no_task_has_nothing_to_read(self):
+        """The backend sends no prompt size for a slot that has no task."""
+        row = {"id": 0, "is_processing": False, "next_token": {"n_decoded": 0}}
         _, detail = router.slot_state([row], {}, 10.0, 100.0)
-        self.assertEqual(detail[0]["prompt"], 350)     # 1000 - 50 - 600
-        self.assertIsNone(detail[0]["whole"], "the fallback is not the prompt's size")
+        self.assertEqual(detail[0]["prompt"], 0)
+        self.assertIsNone(detail[0]["whole"])
 
     def test_a_slot_says_which_of_the_three_things_it_is_doing(self):
         idle = router.slot_state([slot(is_processing=False)], {}, 10.0, 1.0)[1]

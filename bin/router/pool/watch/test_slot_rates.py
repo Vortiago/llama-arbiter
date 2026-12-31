@@ -7,12 +7,10 @@ from router.testing import SANDBOX, make_pool
 class ASlotRateIsNullUntilOneIsMeasured(unittest.TestCase):
     """A rate needs a window, and there is no rate before the first one.
 
-    Reported as 0.0 that is indistinguishable from a slot crawling at zero,
-    which is exactly what STALL_RATE tests for - so every turn read as stalled
-    for its first RATE_WINDOW, on the dashboard and in the history."""
+    Reported as 0.0 that is indistinguishable from a slot crawling at zero."""
 
     def setUp(self):
-        self.pool = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0}],
+        self.pool = make_pool([{"name": "cpu", "url": "http://cpu"}],
                                 watch=False)
         self.be = self.pool.backends[0]
 
@@ -66,7 +64,7 @@ class WhatIsLeftToRead(unittest.TestCase):
     patches/slots-report-the-prompt-size.patch adds the prompt's own size."""
 
     def pool(self):
-        made = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0}],
+        made = make_pool([{"name": "cpu", "url": "http://cpu"}],
                            watch=False)
         made.backends[0].update(up=True, slots=1, n_ctx=150000)
         return made
@@ -108,12 +106,3 @@ class WhatIsLeftToRead(unittest.TestCase):
         self.assertEqual(row["cached"] + row["done"] + row["prompt"], 89848)
         self.assertEqual(row["phase"], "generating")
 
-    def test_a_backend_without_the_patch_still_answers(self):
-        """It has no better number to offer, so the old arithmetic stands."""
-        slot = self.raw()
-        del slot["n_prompt_tokens_total"]
-        pool = self.pool()
-        pool.watch._read_slots(pool.backends[0], [slot])
-        row = pool.backends[0]["slots_detail"][0]
-        self.assertEqual(row["cached"], 88824)
-        self.assertGreaterEqual(row["prompt"], 0)

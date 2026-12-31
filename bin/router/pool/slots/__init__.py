@@ -2,5 +2,5 @@
 
 from .holds import Holds
 from .lease import ReaderLease
-from .ledger import Claims, Ledger
+from .ledger import ONE_SLOT, Claims, Ledger
 from .slots import Slots

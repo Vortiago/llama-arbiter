@@ -3,7 +3,7 @@ import unittest
 from dataclasses import replace
 
 import router
-from router.testing import FakeLink, SANDBOX, in_flight, make_pool, pin
+from router.testing import FakeLink, SANDBOX, in_flight, make_pool, conversation
 from .prefix_case import PrefixCase
 
 
@@ -33,15 +33,15 @@ class StartCase(PrefixCase):
 
         return Render(fail_on=fail_on)
 
-    def ask(self, conv, case, fail_on=None):
+    def ask(self, conv, case, fail_on=None, turn=None):
         link = self.renders(fail_on)
-        self.pool.pins[conv] = pin("cpu", slot=None)
+        self.pool.conversations.add(conv, conversation(None))
         in_flight(self.pool, conv)
         self.pool.link = link
         cuts, messages, system, tools = router.prompt_cuts(
             {"messages": self.messages(case)})
         loaded = self.pool.openings.warm_prefix(conv, cuts, messages, system, tools,
-                                       self.cpu, 1, router.OPENAI)
+                                       self.cpu, 1, router.OPENAI, turn=turn)
         return loaded, link
 
     def setUp(self):
@@ -91,12 +91,11 @@ class TheSharedStartOfAMessage(StartCase, unittest.TestCase):
         self.assertEqual(did[0], "park opening")
         self.assertLessEqual(set(did), {"park opening", "recall opening"})
 
-    def test_the_moves_of_an_opening_name_the_turn_in_the_slot(self):
-        """An opening is no conversation's, so the turn that reads or
-        recalls it is the one in its slot."""
+    def test_the_moves_of_an_opening_name_the_turn_that_made_them(self):
+        """An opening is no conversation's. The turn that reads or recalls
+        it names itself."""
         self.ask("one", "case one")
-        self.pool.dashboard.note_stage("two", "prefill", "cpu", 1, turn=9)
-        self.ask("two", "case two")
+        self.ask("two", "case two", turn=9)
         self.assertEqual({f["turn"] for f in list(self.pool.dashboard.files)[:2]}, {9})
 
     def test_a_short_shared_start_is_not_worth_a_file(self):
@@ -112,7 +111,7 @@ class TheSharedStartOfAMessage(StartCase, unittest.TestCase):
         (SANDBOX.store.slots / name).write_bytes(b"x")
         (SANDBOX.store.slots / f"base-{self.base}.park").write_bytes(b"x")
         self.pool.openings.shelf.save()
-        again = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0}],
+        again = make_pool([{"name": "cpu", "url": "http://cpu"}],
                           store=SANDBOX.store, watch=False)
         again.adopt(remove=lambda name: None)
         self.assertIn(name, again.openings.shelf.files.values())
@@ -157,7 +156,7 @@ class TheSharedStartAfterAShortSystemPrompt(TheSharedStartOfAMessage):
         name = made.files("save")[0]
         (SANDBOX.store.slots / name).write_bytes(b"x")
         self.pool.openings.shelf.save()
-        again = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0}],
+        again = make_pool([{"name": "cpu", "url": "http://cpu"}],
                           store=SANDBOX.store, watch=False)
         again.adopt(remove=lambda name: None)
         self.assertIn(name, again.openings.shelf.files.values())
@@ -171,7 +170,7 @@ class TheSharedStartAfterAShortSystemPrompt(TheSharedStartOfAMessage):
         self.ask("one", "case one")
         _, made = self.ask("two", "case two")
         self.pool.link = self.renders()
-        self.pool.pins["five"] = pin("cpu", slot=None)
+        self.pool.conversations.add("five", conversation(None))
         in_flight(self.pool, "five")
         cuts, messages, system, tools = router.prompt_cuts(
             {"messages": self.messages("case five")})

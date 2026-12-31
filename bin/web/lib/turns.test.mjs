@@ -35,14 +35,20 @@ test("a turn joins only the parts that name it, whatever their time or name", ()
   assert.deepEqual([byId(said).get(7)?.request?.gen_n, byId(said).get(7)?.saved], [99, 99]);
 });
 
-test("a turn read in one slot and written in another is one turn in two places", () => {
+test("a turn reads and writes in one slot, so it is in one place", () => {
   const said = feed();
-  const live = { ...said.now.flow.live[0], stage: "generate", backend: "gpu_b", slot: 0 };
+  const live = { ...said.now.flow.live[0], stage: "generate" };
   said.now.flow.live = [live];
-  said.now.flow.log.unshift({ ...said.now.flow.log[0], stage: "generate", backend: "gpu_b", slot: 0, at: 70 });
+  said.now.flow.log.unshift({ ...said.now.flow.log[0], stage: "generate", at: 70 });
   const t = byId(said).get(2);
   assert.equal(t?.stage, "generate");
-  assert.deepEqual(t?.places, [{ backend: "gpu_a", slot: 1 }, { backend: "gpu_b", slot: 0 }]);
+  assert.deepEqual(t?.places, [{ backend: "gpu_a", slot: 1 }]);
+});
+
+test("a finished turn is in the place its request names", () => {
+  const said = feed();
+  said.turns.recent_requests.unshift({ ...said.turns.recent_requests[0], turn: 7, backend: "gpu_b", slot: 0 });
+  assert.deepEqual(byId(said).get(7)?.places, [{ backend: "gpu_b", slot: 0 }]);
 });
 
 test("a turn that waits has no slot yet", () => {

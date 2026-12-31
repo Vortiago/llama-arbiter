@@ -16,9 +16,9 @@ class Openings:
     A turn calls warm_prefix. `shelf` has the openings on disk, and `builder`
     reads the one nobody has yet.
 
-    No pin is read here. Slots answers has_cache, and Holds.note_choice
-    measures what the pins and the holds could have offered. There is no
-    lock here: see Pool."""
+    No conversation's record is read here. Slots answers has_cache, and
+    Holds.note_choice measures what the records and the holds could have
+    offered. There is no lock here: see Pool."""
 
     def __init__(self, pool):
         self.pool = pool
@@ -28,12 +28,13 @@ class Openings:
         self.heads = {}
 
     def warm_prefix(self, conv, cuts, messages, system, tools, be, slot,
-                    dialect, alive=None, template=None):
+                    dialect, alive=None, template=None, turn=None):
         """Load the opening this request shares into a slot on this backend,
         or read and save the one nobody has yet. Returns True when an
-        opening was loaded."""
+        opening was loaded. `turn` is the number of the turn that asks."""
         pool = self.pool
-        prompt = Prompt(messages, system, tools, be, slot, dialect, alive, template)
+        prompt = Prompt(messages, system, tools, be, slot, dialect, alive,
+                        template, turn)
         with pool.cv:
             if pool.slots.has_cache(conv):
                 return False       # its own cache is better
@@ -54,9 +55,9 @@ class Openings:
                 self.builder.building[plan.key] = time.time()
 
         if plan.do == "load":
-            return self.shelf.load(plan.key, plan.name, be, slot)
+            return self.shelf.load(plan.key, plan.name, be, slot, turn)
         if plan.do == "wait":
-            return self.builder.wait_for(plan.key, be, slot, alive)
+            return self.builder.wait_for(plan.key, be, slot, alive, turn)
         return self.builder.read(plan, prompt)
 
     def _plan(self, cuts, stored, prompt):

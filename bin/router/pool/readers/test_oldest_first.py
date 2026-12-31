@@ -3,12 +3,12 @@ import threading
 import time
 import unittest
 
-from router.testing import make_pool, pin
+from router.testing import make_pool, conversation
 
 
 def where(lease):
-    """(backend, slot) of the lease a read took, or None."""
-    return (lease.backend, lease.slot) if lease else None
+    """The backend of the lease a read took, or None."""
+    return lease.backend if lease else None
 
 
 class TheOldestRequestGoesFirst(unittest.TestCase):
@@ -17,12 +17,12 @@ class TheOldestRequestGoesFirst(unittest.TestCase):
     request, and one request waited 111 minutes."""
 
     def setUp(self):
-        self.pool = make_pool([{"name": "a", "url": "http://a", "pref": 0},
-                               {"name": "b", "url": "http://b", "pref": 0}],
+        self.pool = make_pool([{"name": "a", "url": "http://a"},
+                               {"name": "b", "url": "http://b"}],
                               watch=False)
         self.a, self.b = self.pool.backends
         self.a.update(up=True, slots=1, n_ctx=1000)
-        self.pool.ledger.claim_read(self.a, 0)
+        self.pool.ledger.claim_read(self.a)
         self.b.update(up=False)
         self.leave = threading.Event()
         self.addCleanup(self.leave.set)
@@ -39,7 +39,7 @@ class TheOldestRequestGoesFirst(unittest.TestCase):
         def run():
             try:
                 got.append(where(self.pool.readers.acquire(
-                    conv, tokens, alive, ticket=ticket)))
+                    conv, tokens, alive, ticket=ticket.number)))
             finally:
                 self.pool.waiting.end(ticket)
 
@@ -58,7 +58,7 @@ class TheOldestRequestGoesFirst(unittest.TestCase):
         ticket = self.pool.waiting.begin(conv, tokens)
         try:
             return where(self.pool.readers.acquire(conv, tokens, lambda: False,
-                                                   ticket=ticket))
+                                                   ticket=ticket.number))
         finally:
             self.pool.waiting.end(ticket)
 
@@ -67,40 +67,43 @@ class TheOldestRequestGoesFirst(unittest.TestCase):
         self.free(self.a)
         self.assertIsNone(self.one_look("younger"))
         hand.join(5)
-        self.assertEqual(got, [(self.a, 0)])
+        self.assertEqual(got, [self.a])
 
     def test_with_nobody_older_it_takes_the_slot(self):
         self.free(self.a)
-        self.assertEqual(self.one_look("only"), (self.a, 0))
+        self.assertEqual(self.one_look("only"), self.a)
 
     def test_an_older_request_too_big_for_the_slot_holds_nobody_back(self):
         self.b.update(up=True, slots=1, n_ctx=9000)
-        self.pool.ledger.claim_read(self.b, 0)
+        self.pool.ledger.claim_read(self.b)
         self.wait_for_slot("big", tokens=5000)
         self.free(self.a)
-        self.assertEqual(self.one_look("small"), (self.a, 0))
+        self.assertEqual(self.one_look("small"), self.a)
 
-    def test_an_older_request_pinned_elsewhere_holds_nobody_back(self):
+    def test_an_older_request_that_last_ran_elsewhere_still_goes_first(self):
+        """It waits for any free slot, not for the backend it last ran on."""
         self.b.update(up=True, slots=1, n_ctx=1000)
-        self.pool.ledger.claim_read(self.b, 0)
-        self.pool.pins["older"] = pin("b")
-        self.wait_for_slot("older")
+        self.pool.ledger.claim_read(self.b)
+        self.pool.conversations.add("older", conversation("b"))
+        _, hand, got = self.wait_for_slot("older")
         self.free(self.a)
-        self.assertEqual(self.one_look("younger"), (self.a, 0))
+        self.assertIsNone(self.one_look("younger"))
+        hand.join(5)
+        self.assertEqual(got, [self.a])
 
     def test_a_request_behind_its_own_earlier_turn_holds_nobody_back(self):
         """It has a ticket, but it waits for its conversation, not a slot."""
         self.pool.waiting.begin("same", 500)
         self.free(self.a)
-        self.assertEqual(self.one_look("younger"), (self.a, 0))
+        self.assertEqual(self.one_look("younger"), self.a)
 
     def test_the_turn_whose_cache_is_in_the_slot_still_goes_first(self):
         """It costs the older request less than a save and a load. Both
         rules at once must not leave the slot idle."""
         self.wait_for_slot("older")
-        self.pool.pins["here"] = pin("a", slot=0)
+        self.pool.conversations.add("here", conversation("a"))
         self.free(self.a)
-        self.assertEqual(self.one_look("here"), (self.a, 0))
+        self.assertEqual(self.one_look("here"), self.a)
 
     def test_a_request_that_stops_waiting_wakes_the_next(self):
         """The next one may have looked while this one was still ahead."""

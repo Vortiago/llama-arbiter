@@ -17,9 +17,8 @@
     },
     "rates_since": null,
     "waiting": 0,
-    "waiting_to_generate": 0,
     "waiting_detail": [],
-    "pinned_conversations": 1,
+    "conversations": 1,
     "saved_prompts": 1,
     "card": {
       "models": ["a", "b"],
@@ -50,14 +49,14 @@
           {"id": 1, "busy": true, "phase": "reading", "prompt": 60, "done": 40, "cached": 100, "decoded": 0,
            "limit": null, "whole": 200, "pp_rate": 20.0, "tg_rate": null, "turn": 2}
         ],
-        "cache": {"prompts": 1, "used_mib": 10.0, "limit_mib": 100.0},
-        "draining": false, "down_reason": null, "prefill": true, "generate": true, "node": 0,
+        "cache": {"rereads": 0, "checkpoints": 1, "mapped_mib": 10.0, "lazy_mib": 0.0, "last_error": null},
+        "draining": false, "down_reason": null, "nodes": [0],
         "engine": "llama.cpp", "park_min_tokens": 1024, "park_min_new_tokens": 0, "busy": 0, "active": 0
       },
       {
         "name": "gpu_b", "url": "http://127.0.0.1:2", "model": "b", "slots": 1, "n_ctx": 0,
         "up": false, "served": 0, "stats": {}, "slots_detail": [], "cache": {},
-        "draining": false, "down_reason": null, "prefill": true, "generate": true, "node": 0,
+        "draining": false, "down_reason": null, "nodes": [0],
         "engine": "llama.cpp", "park_min_tokens": 1024, "park_min_new_tokens": 0, "busy": 0, "active": 0
       }
     ],
@@ -71,19 +70,19 @@
       {"conv": "x/1", "turn": 1, "backend": "gpu_a", "path": "/v1/chat/completions", "took": 9.0,
        "waited": 2.0, "started": "slot", "tokens": 130, "read": 100, "reused": 100, "images": 0,
        "image_tokens": 0, "at": 50.0, "ctx": 1000,
-       "pre_ms": 333.0, "gen_ms": 1090.0, "gen_n": 30, "tg": 27.5, "serving": "gpu_a", "slot": 0, "model": "a"},
+       "pre_ms": 333.0, "gen_ms": 1090.0, "gen_n": 30, "tg": 27.5, "slot": 0, "model": "a"},
       {"conv": "r/3", "turn": null, "backend": "gpu_b", "path": "/v1/chat/completions", "took": 9.0,
        "waited": 2.0, "started": "recall", "tokens": 130, "read": 100, "reused": 100, "images": 0,
        "image_tokens": 0, "at": 30.0, "ctx": 1000,
-       "pre_ms": 333.0, "gen_ms": 1090.0, "gen_n": 30, "tg": 27.5, "serving": "gpu_b", "slot": 0, "model": "b"},
+       "pre_ms": 333.0, "gen_ms": 1090.0, "gen_n": 30, "tg": 27.5, "slot": 0, "model": "b"},
       {"conv": "o/4", "turn": null, "backend": "gpu_b", "path": "/v1/chat/completions", "took": 9.0,
        "waited": 2.0, "started": "opening", "tokens": 130, "read": 100, "reused": 100, "images": 0,
        "image_tokens": 0, "at": 20.0, "ctx": 1000,
-       "pre_ms": 333.0, "gen_ms": 1090.0, "gen_n": 30, "tg": 27.5, "serving": "gpu_b", "slot": 0, "model": "b"},
+       "pre_ms": 333.0, "gen_ms": 1090.0, "gen_n": 30, "tg": 27.5, "slot": 0, "model": "b"},
       {"conv": "c/5", "turn": null, "backend": "gpu_b", "path": "/v1/chat/completions", "took": 9.0,
        "waited": 2.0, "started": "cold", "tokens": 130, "read": 100, "reused": 100, "images": 0,
        "image_tokens": 0, "at": 10.0, "ctx": 1000,
-       "pre_ms": 333.0, "gen_ms": 1090.0, "gen_n": 30, "tg": 27.5, "serving": "gpu_b", "slot": 0, "model": "b"}
+       "pre_ms": 333.0, "gen_ms": 1090.0, "gen_n": 30, "tg": 27.5, "slot": 0, "model": "b"}
     ],
     "recent_files": [
       {"did": "recall", "name": "y", "turn": 2, "at": 61.0, "backend": "gpu_a", "slot": 1, "bytes": 5,
@@ -93,8 +92,6 @@
       {"did": "recall opening", "name": "o", "turn": null, "at": 30.0, "backend": "gpu_b", "slot": 0, "bytes": 5,
        "model": "b"},
       {"did": "park opening", "name": "o", "turn": null, "at": 20.0, "backend": "gpu_b", "slot": 0, "bytes": 5,
-       "model": "b"},
-      {"did": "handoff", "name": "o", "turn": null, "at": 10.0, "backend": "gpu_b", "slot": 0, "bytes": 5,
        "model": "b"}
     ],
     "cache_choices": [
@@ -118,8 +115,8 @@
     "keep": 60,
     "since": 0.0,
     "backends": {
-      "gpu_a": {"done": [{"read": 0.0, "gen": 1.0, "stalled": 0.0, "secs": 10.0}],
-                "cur": {"read": 0.0, "gen": 0.0, "stalled": 0.0, "secs": 0.0}}
+      "gpu_a": {"done": [{"read": 0.0, "gen": 1.0, "secs": 10.0}],
+                "cur": {"read": 0.0, "gen": 0.0, "secs": 0.0}}
     },
     "load": {"node0.cpu": {"done": [0.1], "cur": 0.1}}
   },
@@ -133,7 +130,7 @@
           "bases": {"count": 1},
           "deeps": {"count": 0},
           "files": [
-            {"name": "x.park", "kind": "copy", "conv": "x/1", "bytes": 5, "backend": "gpu_a", "slot": 0,
+            {"name": "x.park", "kind": "copy", "conv": "x/1", "bytes": 5, "backend": "gpu_a",
              "parked_at": 50.0, "used": 50.0, "doomed": false},
             {"name": "base-1", "file": "base-1.bin", "kind": "system prompt", "bytes": 3, "loads": 2}
           ]

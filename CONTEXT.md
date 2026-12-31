@@ -8,22 +8,36 @@ thing, the one here is the one to write.
 ## The work
 
 **Conversation**:
-One client's continuing run of turns with the model. It has one pin, one slot
-and one parked copy. One turn runs at a time.
-_Avoid_: session, chat, thread
+One client's continuing run of turns with the model. The router keeps one
+record of it: the conversation's slot, its hold, its parked copy and when it
+last ran. The record lives while a slot or a copy holds the conversation's
+cache. One turn runs at a time. The running turn's own facts are on the
+turn, not here.
+_Avoid_: session, chat, thread, pin (it reads as keeping work on one device,
+which the router does not do)
 
 **Turn**:
 One prompt the client sends, and the reply it gets, inside a conversation.
+One backend reads the prompt and writes the reply, in one slot. The router
+keeps one record of a running turn: its number, its conversation and its
+kind. The record holds the turn's claim on its conversation, and releases it
+once.
 _Avoid_: exchange, round, request as a name for the whole turn
 
 **Turn number**:
 The number the router gives a turn when it takes the request. It counts up
 from 1 and is unique while the router runs. A restart counts from 1 again.
 Each part of the feed that belongs to the turn names it as `turn`: its slot,
-its flow rows, its request row, its waiter and its file moves. A turn that one
-slot reads and another writes keeps one number. The dashboard joins the parts
-of a turn by it, in one place.
+its flow rows, its request row, its waiter and its file moves. The dashboard
+joins the parts of a turn by it, in one place.
 _Avoid_: turn id, request id, ticket as a name outside the wait queue
+
+**Waiting reason**:
+Why a turn with no slot still waits: `turn` (the turn ahead holds its
+conversation), `prefill` (the slot of a backend that holds it is busy),
+`down` (every backend that holds it is down or draining) or `big` (no
+backend holds it). The feed calls it `waiting_on`.
+_Avoid_: wait cause, blocker
 
 **Ask**:
 What one client sent for one turn, as the router reads it: the path, the
@@ -43,16 +57,11 @@ _Avoid_: ingest, process, evaluate
 To write the reply. The work is memory bound and runs for seconds.
 _Avoid_: inference, decode, completion
 
-**Handoff**:
-The move of a turn from the backend that read its prompt to the one that
-writes the reply.
-_Avoid_: migration, transfer, failover
-
 ## Where the work runs
 
 **Backend**:
-One `llama-server` process. Each one prefills, generates, or does both, and
-serves one model.
+One `llama-server` process. It reads and answers its own turns, and serves
+one model. A turn never moves from one backend to another.
 _Avoid_: instance, server, worker, node
 
 **Model**:
@@ -62,54 +71,48 @@ name for it.
 _Avoid_: engine, checkpoint, weights as a name for the model
 
 **Default model**:
-The model a request goes to when it asks for no model the router serves.
-Clients send names of their own, so most requests go here. `DEFAULT_MODEL`
+The model the router serves first, and the one a request goes to when it
+asks for no model the router serves and no model is on the card. A request
+like that goes to the model on the card when there is one. `DEFAULT_MODEL`
 names it, and its files keep the store's own directories.
 _Avoid_: fallback, primary
 
 **Pool**:
-The backends of one model, and what the router keeps for them: the pins, the
-openings, the generate queue and the store. A turn, a copy or an opening
+The backends of one model, and what the router keeps for them: the
+conversations, the openings and the store. A turn, a copy or an opening
 never moves from one pool to another. One model is one pool.
 _Avoid_: cluster, fleet, group
-
-**Generator**:
-The backend a turn moves to after another backend reads its prompt: one of
-the backends of its pool, of the best pref, that generate and come before the
-reader.
-Generators of one pref are peers, and a turn takes whichever has a free
-slot. It may prefill as well.
-_Avoid_: writer, responder
 
 **Slot**:
 One place inside a backend that can hold a prompt. Each backend runs one,
 because a slot reading a long prompt stops every other slot beside it.
 _Avoid_: worker, lane, seat
 
-**Pin**:
-The record that ties a conversation to the backend and slot holding its cache.
-The router sends the next turn where the pin says. It holds no claim: the
-ledger does.
-_Avoid_: assignment, binding, lease, affinity
+**Conversation's slot**:
+The backend whose slot holds a conversation's cache, or none. A backend is
+one slot, so the backend says it all. The next turn takes the
+conversation's slot when it is free. Else it takes the first free backend
+in the table, and recalls the parked copy there. A turn never waits for one
+backend. The conversation's slot holds no claim: the ledger does.
+_Avoid_: pin, assignment, binding, lease, affinity, home
 
 **Claim**:
-What holds a slot while work uses it: a turn that reads or generates in it,
-a save that reads it, or a carried turn handed it before its restore lands.
-A slot with no claim is free.
+What holds a slot while work uses it: a turn that reads and answers in it, or
+a save that reads it.
+A slot with no claim is free. A turn also claims its conversation, so one
+turn of it runs at a time.
 _Avoid_: lock, reservation, booking
 
 **Slot ledger**:
-The one record of every claim on the slots of a backend. Every answer to
-"which slot is free" reads it. It also says which turn reads in which slot,
+The one record of every claim on the slot of a backend. Every answer to
+"is the slot free" reads it. It also says which turn reads in which slot,
 and so which conversation has a turn in flight. Short form: **ledger**.
-_Avoid_: busy count, slot accounts, `inflight` or `using` on the pin
+_Avoid_: busy count, slot accounts, `inflight` or `using` on the conversation
 
 **Reader lease**:
-A turn's claim on the slot its prompt was read in. The take that claims the
-slot makes it. The handoff may lend it, give it back or move it to a
-generator. From the claim of a generator slot until the restore lands, the
-lease holds that claim too. The turn releases it at its end, and every
-claim it holds goes back once. It is not the pin. Short form: **lease**.
+A turn's claim on the slot it reads and answers in. The take that claims the
+slot makes it. The turn releases it at its end, and the claim goes back
+once. It is not the conversation's slot. Short form: **lease**.
 _Avoid_: reader_released, holds_reader, `Slots.release`
 
 ## The card
@@ -142,18 +145,20 @@ _Avoid_: save, evict, spill, persist
 **Park reservation**:
 The right to park one conversation from one slot. A park is one of two
 kinds:
-- A sweep park: the router parks a conversation no turn holds (sweep,
-  later). The record must be idle on the backend, worth a copy, and held by
+- A sweep park: the router parks a conversation no turn holds (sweep). The record must be idle on the backend, worth a copy, and held by
   no other park. `allowed` is this one rule.
-- An owner park: a turn parks its own conversation (partial, carry). The
+- An owner park: a turn parks its own conversation (partial). The
   turn owns the record, so the idle and worth rules do not apply.
 
-It holds the pin still until the park ends, whatever the park does. Short
-form: **reservation**.
+It holds the conversation still until the park ends, whatever the park does.
+It takes the hold of the slot when it is made, and the copy gets that hold,
+whatever the next turn does while the save runs. Short form:
+**reservation**.
 _Avoid_: setting `parking` by hand, one flag per caller
 
 **Parked copy**:
-What a park leaves on disk. Short form: **copy**.
+What a park leaves on disk: the file, its size, when it was written, and its
+hold. Short form: **copy**.
 _Avoid_: conversation cache, live cache, state file, snapshot
 
 **Recall**:
@@ -171,7 +176,9 @@ opening there.
 _Avoid_: split, boundary, checkpoint
 
 **Hold**:
-What a slot has in it now, named by the cuts it covers. Not a card hold.
+What a cache holds: its tokens, its turn count, the cuts it covers, the
+opening it starts with, and the number of the turn it comes from. A slot has a hold, and so has a parked copy.
+A copy is current when its turn count is the slot's. Not a card hold.
 _Avoid_: contents, state
 
 **Want**:

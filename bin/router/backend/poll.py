@@ -9,10 +9,6 @@ reading and holds what carries between polls.
 import re
 
 RATE_FLOOR = 1.0     # seconds. Under this a count is not a rate.
-# A read rate needs this many tokens too: per-request overhead dominates a
-# few short prompts, and a reader ranked by such a figure is never chosen to
-# read enough to be measured again.
-READ_TOKENS_FLOOR = 2048
 
 # The one labelled counter this router reads. Every other metric it wants is
 # bare: position i counts the verification steps that accepted at least i+1
@@ -57,17 +53,6 @@ def accepted_positions(text):
             except ValueError:
                 pass
     return out
-
-
-def read_rate(value):
-    """Tokens a second this backend has read prompts at over its life, from
-    the raw counters, or None before it has read for RATE_FLOOR seconds and
-    READ_TOKENS_FLOOR tokens."""
-    seconds = value.get("prompt_seconds_total", 0)
-    tokens = value.get("prompt_tokens_total", 0)
-    if seconds < RATE_FLOOR or tokens < READ_TOKENS_FLOOR:
-        return None
-    return tokens / seconds
 
 
 def stats(value, per_pos=None, lifetime=None):
@@ -185,22 +170,13 @@ def slot_state(raw, previous, rate_window, now):
                         "pp_rate": pp_rate, "tg_rate": tg_rate,
                         "measured": measured}
 
-        # n_prompt_tokens_total is the prompt the task arrived with, from
-        # patches/slots-report-the-prompt-size.patch. n_prompt_tokens grows
-        # while the prompt is read and with every token generated: a slot 98%
-        # served from cache reported "512 / 89,848 read".
+        # The prompt the task arrived with, from
+        # patches/slots-report-the-prompt-size.patch. A slot with no task
+        # has none. n_prompt_tokens grows while the prompt is read and with
+        # every token generated: a slot 98% served from cache reported
+        # "512 / 89,848 read".
         whole = slot.get("n_prompt_tokens_total")
-        if whole is None:
-            # Without the patch, the old arithmetic is the fallback. It is not
-            # the prompt's size: it is only what the slot holds, and it grows
-            # while the prompt is read. Left unnamed so the bar does not pin
-            # its track to a number that moves.
-            whole = max(0, slot.get("n_prompt_tokens", 0) - decoded)
-            to_read = max(0, whole - cached)
-            known = None
-        else:
-            to_read = max(0, whole - cached - processed)
-            known = whole
+        to_read = max(0, (whole or 0) - cached - processed)
         detail.append({
             "id": sid,
             "busy": busy,
@@ -211,10 +187,8 @@ def slot_state(raw, previous, rate_window, now):
             "decoded": decoded,
             # The most tokens the reply may have, or null.
             "limit": decoded + remain if remain >= 0 else None,
-            # The prompt the task arrived with, when the backend reports it
-            # (patches/slots-report-the-prompt-size.patch). The bar pins its
-            # track to this; absent, it falls back to cached + done + left.
-            "whole": known,
+            # The bar pins its track to this; null when the slot has no task.
+            "whole": whole,
             # null, not 0.0, until a window has resolved.
             "pp_rate": round(pp_rate, 1) if measured else None,
             "tg_rate": round(tg_rate, 1) if measured else None,

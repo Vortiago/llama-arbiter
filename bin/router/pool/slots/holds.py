@@ -15,9 +15,9 @@ class Holds:
 
     def __init__(self, pool):
         self.pool = pool
-        # (backend, slot) -> the cuts that slot holds.
+        # backend -> the cuts its slot holds.
         self.slots = {}
-        # (backend, slot) -> deepest message index held. -1: system prompt.
+        # backend -> deepest message index its slot holds. -1: system prompt.
         self.depth = {}
         # conversation -> what warm_prefix found and did.
         self.choices = OrderedDict()
@@ -28,24 +28,20 @@ class Holds:
         """Record what a slot holds now, for a later request to start from."""
         pool = self.pool
         with pool.cv:
-            record = pool.pins.get(conv) if conv else None
+            record = pool.conversations.get(conv)
             if not record or not cuts:
                 return
-            # The opening this turn left on, for forget_stale_park.
-            record["opening"] = cuts[0][1]
-            # Every cut, kept past the slot, for the fork measurement.
-            record["holds"] = {key for _, key in cuts}
-            if record["slot"] is None:
+            record.held(cuts)
+            if record.slot != be["name"]:
                 return
-            self.slots[(be["name"], record["slot"])] = {key for _, key in cuts}
-            self.depth[(be["name"], record["slot"])] = max(i for i, _ in cuts)
+            self.slots[be["name"]] = {key for _, key in cuts}
+            self.depth[be["name"]] = max(i for i, _ in cuts)
 
     def forget(self, name):
         """This backend restarted, so its slots hold nothing. Held under the
         lock."""
-        for key in [k for k in self.slots if k[0] == name]:
-            del self.slots[key]
-            self.depth.pop(key, None)
+        self.slots.pop(name, None)
+        self.depth.pop(name, None)
 
     def note_choice(self, conv, cuts, stored, shelf, plan):
         """Record what a new conversation could have started from, beside
@@ -86,21 +82,20 @@ class Holds:
         """The deepest cut past the base opening that another conversation's
         parked copy shares, and that conversation. Held under the lock."""
         copied, copied_from = None, None
-        for other, pin in self.pool.pins.items():
-            if other == conv or not pin.get("parked"):
+        for other, record in self.pool.conversations.parked():
+            if other == conv:
                 continue
-            hit = deepest_shared(cuts, pin.get("holds") or ())
+            hit = deepest_shared(cuts, record.copy.hold.cuts or ())
             if hit and hit[1] != cuts[0][1] and (copied is None
                                                  or hit[0] > copied[0]):
                 copied, copied_from = hit, other
         return copied, copied_from
 
     def _note_fork(self, conv, cuts, shared):
-        """Log whose session this one branched off, once a depth. The pins
-        say whose slot holds the deep cut. Held under the lock."""
-        parent = next((c for c, p in self.pool.pins.items()
-                       if shared[1] in self.slots.get(
-                           (p["backend"], p["slot"]), ())), None)
+        """Log whose session this one branched off, once a depth. The
+        records say whose slot holds the deep cut. Held under the lock."""
+        parent = next((c for c, record in self.pool.conversations.items()
+                       if shared[1] in self.slots.get(record.slot, ())), None)
         if (not parent or parent == conv
                 or self.forked.get(conv) == (parent, shared[0])):
             return
@@ -119,6 +114,6 @@ class Holds:
 
     def report(self):
         """A row for each slot that holds something. Held under the lock."""
-        return [{"backend": name, "slot": slot, "cuts": len(keys),
-                 "through": self.depth.get((name, slot))}
-                for (name, slot), keys in sorted(self.slots.items()) if keys]
+        return [{"backend": name, "cuts": len(keys),
+                 "through": self.depth.get(name)}
+                for name, keys in sorted(self.slots.items()) if keys]

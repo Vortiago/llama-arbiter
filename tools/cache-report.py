@@ -166,9 +166,7 @@ if back:
     kinds = defaultdict(float)
     for r in back:
         kinds[r.get("kind")] += 1
-    ev_mib = sum(r.get("amount") or 0 for r in back if r.get("kind") == "evicted")
-    line = "  ".join(f"{k}={int(v)}" for k, v in sorted(kinds.items()))
-    print(line + f", evicted total {ev_mib / 1024:.1f} GiB")
+    print("  ".join(f"{k}={int(v)}" for k, v in sorted(kinds.items())))
 
 usage = [r for r in rows if r["event"] == "usage"]
 if usage:

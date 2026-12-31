@@ -7,18 +7,20 @@ from ...identity import short_key
 from ...kinds import MOVES
 from ...store.files import shelf_of
 from ..machine import Flow
+from ..slots import ONE_SLOT
 
 
-def disk_summary(pins, openings, opening_bytes, tuning):
+def disk_summary(conversations, openings, opening_bytes, tuning):
     """What the two slot directories hold against their budgets.
+    `conversations` is the Pool's records.
 
     `tuning` has no default. Both budgets below are the operator's to
     set, so a caller that dropped it drew one number while the sweeps
     enforced another."""
-    copies = [(conv, p) for conv, p in pins.items() if p.get("parked")]
+    copies = [record.copy for _, record in conversations.parked()]
     kinds = [shelf_of(name) for name in openings.values()]
     return {"copies": {"count": len(copies),
-                       "bytes": sum(p.get("bytes") or 0 for _, p in copies),
+                       "bytes": sum(copy.bytes for copy in copies),
                        "budget": tuning.park_budget},
             # One budget over both shelves.
             "openings": {"count": len(openings),
@@ -51,25 +53,16 @@ class Dashboard:
                                "at": time.time(), "backend": be["name"],
                                "slot": slot, "bytes": size})
 
-    def note_stage(self, conv, stage, backend=None, slot=None, kind=None,
-                   stays=None, turn=None):
-        """Move a turn along its stages, for the flow dashboard. `stays` says
-        the turn answers where it is read and never moves to a generator.
-        `turn` is the turn's number. The pin keeps it, so a copy made after
-        the turn names the turn it holds."""
-        pool = self.pool
-        with pool.cv:
-            self.flow.note(conv, stage, backend, slot, kind, turn)
-            record = pool.pins.get(conv) if conv else None
-            if record is not None and stays is not None:
-                record["stays"] = stays
-            if record is not None and turn is not None:
-                record["turn"] = turn
+    def note_stage(self, turn, stage, backend=None, slot=None):
+        """Move a turn along its stages, for the flow dashboard. `turn` is
+        its record."""
+        with self.pool.cv:
+            self.flow.note(turn, stage, backend, slot)
 
-    def note_start(self, conv, started, turn=None):
+    def note_start(self, turn, started):
         """Say how a live turn started, once its cache is in its slot."""
         with self.pool.cv:
-            self.flow.note_start(conv, started, turn)
+            self.flow.note_start(turn, started)
 
     def note_request(self, conv, be, path, took, waited, started, tokens,
                      turn=None, read_prompt_n=None, read_cache_n=None,
@@ -82,7 +75,7 @@ class Dashboard:
 
         The names differ by reader: the dashboard row shows them as `read`
         and `reused`, the event keeps the reply's own `read_prompt_n` and
-        `read_cache_n` (see turn.run)."""
+        `read_cache_n` (see turn/run.py)."""
         with self.pool.cv:
             row = {"conv": short_key(conv), "turn": turn,
                    "backend": be["name"], "path": path,
@@ -120,9 +113,8 @@ class Dashboard:
                                       for c in reversed(choices)],
                     "machine": pool.watch.machine.report(pool.backends),
                     "waiting": len(pool.waiting.waiters),
-                    "waiting_to_generate": pool.generate_queue.waiting(),
                     "waiting_detail": pool.waiting.report(now),
-                    "pinned_conversations": len(pool.pins),
+                    "conversations": len(pool.conversations),
                     "saved_prompts": len(pool.openings.shelf.files),
                     "recent_files": list(self.files),
                     "recent_requests": list(self.requests),
@@ -137,13 +129,10 @@ class Dashboard:
                 "stats", "cache", "draining", "down_reason")
         detail = be.get("slots_detail") or []
         return dict({k: be[k] for k in keys},
-                    slots_detail=[dict(s, turn=self.flow.turn_at(be["name"], s["id"]))
+                    slots_detail=[dict(s, turn=self.pool.ledger.turn_in(be)
+                                       if s["id"] == ONE_SLOT else None)
                                   for s in detail],
-                    # The raw setting, not a yes/no: a list names the paths
-                    # this backend may serve, and "generates anything" hid it.
-                    prefill=be.get("prefill", True),
-                    generate=be.get("generate", True),
-                    node=be.get("node"),
+                    nodes=be.get("nodes"),
                     engine=engine(be),
                     # The model's, so the settings page shows them per row.
                     park_min_tokens=self.pool.tuning.park_min_tokens,
@@ -156,7 +145,7 @@ class Dashboard:
     def _disk(self, openings, mounts):
         """The slot files and the disks they are on. Held under the lock."""
         pool = self.pool
-        disk = disk_summary(pool.pins, pool.openings.shelf.files, pool.openings.shelf.sizes,
+        disk = disk_summary(pool.conversations, pool.openings.shelf.files, pool.openings.shelf.sizes,
                             pool.tuning)
         disk["files"] = (openings["bases"] + openings["deeps"]
                          + pool.copies.kept.report())

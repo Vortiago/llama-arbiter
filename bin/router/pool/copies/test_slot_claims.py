@@ -8,24 +8,19 @@ from router.testing import FakeLink, make_pool
 class MidCopy:
     """One backend, and a copy of a finished turn still reading its slot.
 
-    SLOTS says how many the backend has. The link blocks every call, so the
-    copy `saving` starts is still running when the case asserts."""
-
-    SLOTS = 1
+    The link blocks every call, so the copy `saving` starts is still running
+    when the case asserts."""
 
     def setUp(self):
         self.link = FakeLink(block=True, written=1 << 30)
-        self.pool = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0}],
+        self.pool = make_pool([{"name": "cpu", "url": "http://cpu"}],
                               link=self.link, watch=False)
         self.be = self.pool.backends[0]
-        self.be.update(up=True, n_ctx=150000, slots=self.SLOTS,
-                       slots_detail=[{"id": i, "busy": False}
-                                     for i in range(self.SLOTS)])
+        self.be.update(up=True, n_ctx=150000)
 
     def saving(self, conv):
         """Run one turn of `conv`, then leave its copy mid-save."""
         lease = self.pool.slots.take(self.be, conv, tokens=10)
-        self.pool.ledger.pick_slot(self.be, conv)
         lease.release()                              # the client has its reply
         self.saver = threading.Thread(target=self.pool.copies.parks.park_partial,
                                       args=(conv, self.be, 0), daemon=True)
@@ -38,19 +33,15 @@ class MidCopy:
 class ASlotBeingSavedIsNotHandedOut(MidCopy, unittest.TestCase):
     """A save reads the slot it copies. A restore into that slot while the save
     runs writes one conversation's cache to disk under another's name, and the
-    first conversation then re-reads its whole prompt.
+    first conversation then re-reads its whole prompt."""
 
-    pick_slot used to work out which slots were taken and then fall through
-    to ids[0] regardless, so on a one-slot backend it always answered 0."""
-
-    def test_the_only_slot_is_refused_while_its_cache_is_saved(self):
+    def test_the_slot_is_refused_while_its_cache_is_saved(self):
         self.saving("first")
-        self.assertIsNone(self.pool.ledger.pick_slot(self.be, "second"))
+        self.assertIsNone(self.pool.slots.take(self.be, "second", tokens=10))
 
     def test_acquire_counts_the_slot_the_save_is_reading(self):
-        """pick_slot answering None is the last line, not the plan. acquire
-        already waits for a slot, already watches the client, and already
-        ranks the other backends, so it is the one that has to know."""
+        """acquire waits for a slot, watches the client, and ranks the other
+        backends, so it is the one that has to know."""
         self.saving("first")
         self.assertIsNone(self.pool.readers.acquire("second", 10, alive=lambda: False))
 
@@ -68,16 +59,14 @@ class ASlotBeingSavedIsNotHandedOut(MidCopy, unittest.TestCase):
         self.saver.join(10)
 
         self.assertFalse(self.pool.ledger.copying(self.be))
-        self.assertEqual(self.pool.ledger.pick_slot(self.be, "second"), 0)
+        self.assertTrue(self.pool.ledger.free(self.be))
 
 
 class OneFlagPerClaim(MidCopy, unittest.TestCase):
-    """A read claim says this turn owns the pin and its slot. `parking` says a
+    """A read claim says this turn owns the record and its slot. `parking` says a
     copy of the record is being written. They were one flag, and the two
     readings disagree: a turn is over when its client has the reply, a park
     runs on past that."""
-
-    SLOTS = 2
 
     def test_a_turn_that_is_over_does_not_still_own_its_slot(self):
         """The park outlives the turn. Told by one flag, a record being
@@ -90,8 +79,8 @@ class OneFlagPerClaim(MidCopy, unittest.TestCase):
         self.assertTrue(self.pool.copies.parking("done"),
                         "nothing says a copy is being written")
         # The slot being copied out is still refused, by the claim that
-        # means what it says. The other one is free and is the answer.
-        self.assertEqual(self.pool.ledger.pick_slot(self.be, "other"), 1)
+        # means what it says.
+        self.assertFalse(self.pool.ledger.free(self.be))
 
     def test_a_copy_that_outlives_its_turn_gives_its_claim_back(self):
         """A copy can take post_timeout, and the conversation's next turn can
@@ -99,31 +88,16 @@ class OneFlagPerClaim(MidCopy, unittest.TestCase):
         the claim stayed on the record and every later copy of that
         conversation was refused for the life of the process."""
         self.saving("c")
-        self.pool.slots.take(self.be, "c", tokens=10)      # its next turn starts
+        self.pool.conversations.took_slot("c", "gpu", tokens=10)  # its next turn
         self.link.release()
         self.saver.join(10)
 
         self.assertFalse(self.pool.copies.parking("c"),
                          "the copy that finished kept its claim")
 
-    def test_a_turn_saving_over_its_own_slot_does_not_fill_the_backend(self):
-        """Every turn calls ensure_parked, which copies the cache it is about
-        to read over out of the slot it was just handed. Counted once as the
-        turn's and once as the save's, that one slot filled two places for
-        the length of the copy, and a backend with an idle slot refused work
-        for eleven seconds at the median."""
-        self.pool.slots.take(self.be, "reader", tokens=10)
-        self.assertEqual(self.pool.ledger.pick_slot(self.be, "reader"), 0)
-        with self.pool.cv:
-            self.pool.ledger.claim_save(self.be, 0)   # ensure_parked, on slot 0
-
-        self.assertTrue(self.pool.ledger.usable(self.be, 10),
-                        "slot 1 is idle, and the backend says it is full")
-
     def test_a_save_on_a_slot_no_turn_holds_still_counts(self):
         """The case the count exists for."""
-        self.be["slots"] = 1
         with self.pool.cv:
-            self.pool.ledger.claim_save(self.be, 0)
+            self.pool.ledger.claim_save(self.be)
 
         self.assertFalse(self.pool.ledger.usable(self.be, 10))

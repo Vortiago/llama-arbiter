@@ -13,7 +13,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 # one backend with one knob moved. Read before common.sh runs config.local.sh,
 # so a name the config sets does not pass for a knob and beat the row.
 sweep=()
-for name_of in BATCH UBATCH TB SLOTS PRIME CACHE_RAM CPUSET CKPT_STEP CKPT_N NICE STRICT PIN_BATCH N_CPU_MOE CPU_MOE_DRAFT THREADS; do
+for name_of in BATCH UBATCH TB SLOTS PRIME CACHE_RAM CKPT_STEP CKPT_N NICE N_CPU_MOE CPU_MOE_DRAFT THREADS; do
   [[ -n ${!name_of:-} ]] && sweep+=("$name_of=${!name_of}")
 done
 

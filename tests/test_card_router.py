@@ -44,10 +44,10 @@ class TwoModels(EndToEnd):
     def setUp(self):
         super().setUp()
         tuning = test_end_to_end.SANDBOX.tuning
-        table = [dict(self.stub("a0", 0, model="alpha",
+        table = [dict(self.stub("a0", model="alpha",
                                 store=router.store_for("alpha", "alpha", self.root)),
                       model="alpha"),
-                 dict(self.stub("b0", 0, model="beta",
+                 dict(self.stub("b0", model="beta",
                                 store=router.store_for("beta", "alpha", self.root)),
                       model="beta")]
         self.models = router.build_models(table, {}, "alpha", tuning=tuning,
@@ -242,27 +242,8 @@ class CardInFrontOfTwoModels(TwoModels):
         self.assertEqual(err.exception.code, 405)
 
 
-class WithoutACard(TwoModels):
-    """CARD_TURNS off: both models serve at once, as before."""
-
-    def setUp(self):
-        super().setUp()
-        self.models.card = None
-
-    def test_v1_models_has_no_load_state(self):
-        for m in self.get("/v1/models")["data"]:
-            self.assertNotIn("status", m)
-
-    def test_each_model_answers_without_a_swap(self):
-        self.assertEqual(self.ask("beta"), 200)
-        self.assertEqual(self.swaps, [])
-
-    def test_the_status_has_no_card(self):
-        self.assertNotIn("card", self.get("/router/json"))
-
-
 class CardWiring(TwoModels):
-    """__main__.card_for: CARD_TURNS builds the Card, and its swap parks the
+    """__main__.card_for: two models build the Card, and its swap parks the
     old model's caches, runs SWAP_CMD OLD NEW and records the loaded model."""
 
     def setUp(self):
@@ -272,11 +253,12 @@ class CardWiring(TwoModels):
         self.cmd = self.root / "swap.sh"
         self.cmd.write_text(f'#!/bin/sh\necho "$1 $2" >> {self.calls}\n')
         self.cmd.chmod(0o755)
-        self.env = {"CARD_TURNS": "1", "SWAP_CMD": str(self.cmd), "RUN": str(self.root)}
+        self.env = {"SWAP_CMD": str(self.cmd), "RUN": str(self.root)}
 
-    def card(self, stats=None, **env):
+    def card(self, stats=None, models=None, **env):
         import router.__main__ as main
-        return main.card_for(self.models, dict(self.env, **env), Recorder(), stats)
+        return main.card_for(models or self.models, dict(self.env, **env),
+                             Recorder(), stats)
 
     def test_the_usual_swaps_come_from_the_stats(self):
         class Stats:
@@ -288,8 +270,9 @@ class CardWiring(TwoModels):
     def test_without_stats_there_are_no_usual_swaps(self):
         self.assertEqual(self.card().status()["usual_swap"], {})
 
-    def test_without_card_turns_there_is_no_card(self):
-        self.assertIsNone(self.card(CARD_TURNS="0"))
+    def test_one_model_has_no_card(self):
+        one = router.Models.of(self.models.pools["alpha"])
+        self.assertIsNone(self.card(models=one))
 
     def test_the_default_model_is_loaded_first(self):
         self.assertEqual(self.card().loaded, "alpha")
@@ -317,8 +300,8 @@ class CardWiring(TwoModels):
         self.assertEqual(self.calls.read_text(), "alpha beta\n")
         self.assertEqual((self.root / "card-loaded").read_text(), "beta\n")
         alpha = self.models.pools["alpha"]
-        self.assertTrue(alpha.pins, "the turn left a pin")
-        self.assertTrue(all(pin.get("parked") for pin in alpha.pins.values()),
+        self.assertTrue(alpha.conversations, "the turn left no record")
+        self.assertTrue(all(record.copy for record in alpha.conversations.values()),
                         "every live cache of alpha was parked")
 
     def test_a_swap_forgets_what_the_old_models_slots_held(self):
@@ -328,9 +311,9 @@ class CardWiring(TwoModels):
         self.ask("alpha")
         wait_for(lambda: not self.models.pools["alpha"].waiting.turns)
         alpha = self.models.pools["alpha"]
-        self.assertTrue(any(pin["slot"] is not None for pin in alpha.pins.values()))
+        self.assertTrue(any(record.slot for record in alpha.conversations.values()))
         card.swap("alpha", "beta")
-        self.assertTrue(all(pin["slot"] is None for pin in alpha.pins.values()))
+        self.assertTrue(all(record.slot is None for record in alpha.conversations.values()))
 
     def test_a_swap_fails_when_the_new_model_does_not_come_up(self):
         self.b0.down = True

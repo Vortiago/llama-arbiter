@@ -168,7 +168,7 @@ class TheRealLaunchScript(unittest.TestCase):
         (root / "bin").symlink_to(ROOT / "bin")
         fake = root / "new" / "llama-server"
         (root / "table.json").write_text(json.dumps([
-            {"name": "a", "url": "http://127.0.0.1:1", "pref": 0, "node": 0, "prefill": True, "generate": True}]))
+            {"name": "a", "url": "http://127.0.0.1:1"}]))
         (root / "config.local.sh").write_text(
             f"export ROUTER_BACKENDS={root}/table.json SERVER_MTP=/live/llama-server CTX=9 PORT=1 "
             f"PRIME=0 NUMA_MODE=off SLOT_DIR=/live/slots\n")

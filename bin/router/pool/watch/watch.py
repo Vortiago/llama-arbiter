@@ -7,6 +7,7 @@ from ...sizing import VISION
 from ...store.backendlog import CacheWatch, read_config, read_vision
 from ..disks import Disks
 from ..machine import History, Machine
+from .backend_nodes import backend_nodes
 from .rates import Rates
 from .samples import Samples
 
@@ -19,9 +20,9 @@ class Watch:
     `history`, `machine`, `rates`, read_mounts and read_settings.
 
     A poll writes the backend's own record: `up`, `slots`, `n_ctx`, `model`,
-    `misses`, `seen`, `stats`, `counters`, `cache`, `config` and why it is
-    down. It touches no pin. A backend that came back has empty slots, and
-    Slots.forget_slots deals with that.
+    `misses`, `seen`, `stats`, `counters`, `cache`, `config`, `nodes` and why
+    it is down. It touches no conversation's record. A backend that came back has
+    an empty slot, and Slots.forget_slots deals with that.
 
     `polling` allows one poll at a time. For the rest there is no lock here:
     see Pool."""
@@ -30,14 +31,13 @@ class Watch:
         self.pool = pool
         # One poll at a time: resume polls too, beside the watch loop.
         self.polling = threading.Lock()
-        # Each backend reports prompt cache evictions only in its own log.
+        # Each backend reports its rereads only in its own log.
         self.cache_watch = {be["name"]: CacheWatch(
             pool.store.log(be["name"]),
             sink=lambda kind, value, name=be["name"]: pool.events.write(
                 "backend", backend=name, kind=kind, amount=value))
             for be in pool.backends}
-        self.history = History(pool.tuning.history_keep, pool.tuning.history_step,
-                               pool.tuning.stall_rate)
+        self.history = History(pool.tuning.history_keep, pool.tuning.history_step)
         self.machine = Machine(
             gpu_poll=pool.tuning.gpu_poll,
             disks=Disks((pool.store.slots, pool.store.blocks)))
@@ -121,7 +121,7 @@ class Watch:
     @staticmethod
     def _still_up(be, answered):
         """Two misses before down: a loaded box can miss a 3 second deadline
-        once, and down re-pins every waiting conversation. A backend of
+        once, and down sends every waiting turn to another backend. A backend of
         another model is out at once: one turn sent there offers it this
         model's copies."""
         if answered:
@@ -187,18 +187,10 @@ class Watch:
                                     if d["phase"] == "generating"), 1)
 
     def _read_cache(self, be):
-        """Total the prompt cache events this backend has logged."""
+        """Total what this backend has logged about its cache and memory."""
         watch = self.cache_watch[be["name"]]
-        before = watch.stats["evictions"]
         watch.poll()
         be["cache"] = dict(watch.stats)
-        if watch.stats["evictions"] > before:
-            print(f"[router] {be['name']} prompt cache: "
-                  f"{watch.stats['evictions']} evictions, "
-                  f"{watch.stats['evicted_mib']:.0f} MiB dropped, "
-                  f"holding {watch.stats['prompts']} prompts "
-                  f"in {watch.stats['used_mib']:.0f} of "
-                  f"{watch.stats['limit_mib']:.0f} MiB", flush=True)
 
     def read_settings(self, be):
         """A backend's startup settings, from its log. Read again when the
@@ -243,12 +235,15 @@ class Watch:
     def _note_up(self, be):
         """One `up` event: the code and settings this instance came back
         with, read from its log. The build is the one line that says which
-        code is running, and the poll is where the log has just been read."""
+        code is running, and the poll is where the log has just been read.
+        The NUMA nodes come from the process that came up."""
         config = self.read_settings(be)
         be["down_reason"] = None
+        be["nodes"] = backend_nodes(self.pool.store.pid(be["name"]),
+                                    self.machine.nodes)
         self.pool.events.write("up", backend=be["name"],
                                build=config.get("build"), config=config,
-                               ctx=be["n_ctx"], node=be.get("node"))
+                               ctx=be["n_ctx"], nodes=be["nodes"])
         print(f"[router] {be['name']} is up: "
               f"{be['slots']} slots, {be['n_ctx']} ctx each", flush=True)
 
@@ -265,8 +260,7 @@ class Watch:
         reason = self._why_down(be)
         be["down_reason"] = reason
         be["down_since"] = time.time()
-        self.pool.events.write("down", backend=be["name"], node=be.get("node"),
-                               reason=reason, since=be["down_since"])
+        self.pool.events.write("down", backend=be["name"], reason=reason, since=be["down_since"])
         print(f"[router] {be['name']} is down"
               + (f": {reason}" if reason else ""), flush=True)
 

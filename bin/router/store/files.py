@@ -1,10 +1,11 @@
 """Everything one run keeps on disk."""
 
-import json, os, queue, shutil, threading, time
+import os, queue, shutil, threading, time
 from contextlib import contextmanager
 from pathlib import Path
 from collections import OrderedDict
 from ..identity import SHELF_MARKS
+from . import maps
 
 # The file in the default model's slot directory that names that model.
 DEFAULT_MARK = "default-model"
@@ -18,8 +19,8 @@ CAN_DROP_PAGES = hasattr(os, "fdatasync") and hasattr(os, "posix_fadvise")
 # cannot be stopped.
 SETTLE_AFTER = 1.0
 
-# The endings of the files a store keeps: copies and openings, the pin and
-# opening maps, and a map while it is written.
+# The endings of the files a store keeps: copies and openings, the maps of
+# conversations and openings, and a map while it is written.
 STORE_SUFFIXES = (".park", ".json", ".new")
 
 
@@ -87,10 +88,6 @@ class Store:
         except FileNotFoundError:
             return None
 
-    def holds_copies(self):
-        """True when a copy or an opening is in the slot directory."""
-        return any(self.slots.glob("*.park"))
-
     def size(self, name):
         """Bytes in one slot file, or 0 when it is gone."""
         try:
@@ -107,7 +104,7 @@ class Store:
 
     def drop(self, name):
         """Delete a slot file, and whatever it points at. Never raises: it
-        runs before the turn ticket goes back, and claim_turn has no
+        runs before the turn releases its claim, and a claim has no
         deadline, so a throw here would hold the conversation for the life
         of the process."""
         path = self.slots / name
@@ -209,57 +206,29 @@ class Store:
                 found.unlink(missing_ok=True)   # a dangling link
         return names
 
-    def read_pins(self):
-        """The pin rows the last run wrote."""
-        return self._rows(self.slots / "pins.json")
+    def read_conversations(self):
+        """The conversation rows the last run wrote."""
+        return maps.read_conversations(self.slots)
 
-    def write_pins(self, rows):
-        return self._write(self.slots / "pins.json", rows)
+    def write_conversations(self, rows):
+        return maps.write_rows(self.slots / maps.CONVERSATIONS, rows)
 
     def read_openings(self):
         """What the openings earned last run."""
-        return self._rows(self.slots / "openings.json")
+        return maps.read_rows(self.slots / maps.OPENINGS)
 
     def write_openings(self, rows):
-        return self._write(self.slots / "openings.json", rows)
-
-    @staticmethod
-    def _rows(path):
-        """The rows the last run wrote, or [] when there are none to trust."""
-        try:
-            kept = json.loads(path.read_bytes())
-        except Exception:
-            return []             # no file, or one we cannot trust
-        return kept if isinstance(kept, list) else []
-
-    @staticmethod
-    def _write(path, rows):
-        """Write beside the file and rename over it, so half of one can never
-        be read back. A half file reads as empty, and adopt then deletes
-        every file it vouched for."""
-        spare = path.with_suffix(".json.new")
-        try:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            # Written and forced down before the rename, or the rename can
-            # become durable while the bytes are not: an empty pins.json is a
-            # delete-everything order, and adopt would drop every copy on
-            # disk. The rename alone only rules out reading half of one.
-            with open(spare, "w") as handle:
-                handle.write(json.dumps(rows, indent=1))
-                handle.flush()
-                os.fsync(handle.fileno())
-            os.replace(spare, path)
-            return True
-        except OSError as err:
-            print(f"[router] could not write {path.name}: {err}", flush=True)
-            spare.unlink(missing_ok=True)
-            return False
+        return maps.write_rows(self.slots / maps.OPENINGS, rows)
 
     def log(self, name):
         """A backend's own log. The router reads it for the settings that
         backend started with. It also reads the cache lines that appear in no
         other file."""
         return self.run / f"{name}.log"
+
+    def pid(self, name):
+        """The file the launch writes a backend's pid into."""
+        return self.run / f"{name}.pid"
 
     def disks(self):
         """Free space on the disks the slot files land on. One row for each
@@ -296,8 +265,8 @@ def adopt_files(names, vouched=(), size=None, store=None, *, tuning,
                 deep=()):
     """Sort the files the last run left behind, oldest first. A saved
     opening is named after its contents. A conversation's copy is good only
-    if the pin file vouches for it. The pin file is asked first, because a
-    client can make a key look like an opening."""
+    if the map of conversations vouches for it. The map is asked first,
+    because a client can make a key look like an opening."""
     # Said here rather than deep in the loop: the old signature fell back to a
     # module function, and this one has nothing to fall back to. Called with
     # neither, it raised AttributeError on None one screen further down.

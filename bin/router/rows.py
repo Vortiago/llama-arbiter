@@ -2,8 +2,8 @@
 
     python3 -m router.rows             one "name port script [VAR=value ...]"
                                        line for each backend this machine starts
-    python3 -m router.rows card-model  the model whose backends start with
-                                       CARD_TURNS=1
+    python3 -m router.rows card-model  the model whose backends start: the
+                                       one on the card
 
 The table is the router's own (ROUTER_BACKENDS). A table the router refuses
 exits 1 with the router's message.

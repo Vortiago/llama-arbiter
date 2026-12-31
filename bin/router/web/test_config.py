@@ -149,7 +149,7 @@ class ClaudeGatewaySettings(unittest.TestCase):
         self.assertEqual(self.env()["CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS"], "1")
 
     def test_a_stream_of_only_pings_is_not_ended_by_the_event_watchdog(self):
-        """A turn that waits for a generator streams only pings. The event
+        """A turn that waits for a free slot streams only pings. The event
         watchdog ends such a stream at about 750 s, where clients left."""
         self.assertEqual(self.env()["CLAUDE_ENABLE_STREAM_WATCHDOG"], "0")
 

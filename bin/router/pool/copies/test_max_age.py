@@ -4,7 +4,7 @@ from dataclasses import replace
 from unittest import mock
 
 import router
-from router.testing import FakeLink, SANDBOX, linked, make_pool, pin
+from router.testing import FakeLink, SANDBOX, linked, make_pool, conversation
 from router.pool.copies.reservation import SWEEP
 
 DAY = 86400
@@ -21,18 +21,22 @@ class AWeekOfAge(unittest.TestCase):
         self.tuning = replace(SANDBOX.tuning, park_max_age=7 * DAY)
         self.pool = self.fresh()
         self.cpu = self.pool.backends[0]
-        self.cpu.update(up=True, slots=2, n_ctx=150000)
+        self.cpu.update(up=True, n_ctx=150000)
         self.kept = self.pool.copies.kept
 
     def fresh(self):
-        return make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0}],
+        return make_pool([{"name": "cpu", "url": "http://cpu"}],
                          tuning=self.tuning, watch=False)
 
-    def hold(self, conv, days, slot=None):
+    def hold(self, conv, days, **how):
         """A small copy of a conversation that last ran `days` ago."""
-        self.pool.pins[conv] = pin("cpu", slot=slot, last=NOW - days * DAY,
-                                   parked=conv + ".park")
-        self.pool.pins[conv]["bytes"] = 1
+        self.keep(conv, NOW - days * DAY, **how)
+
+    def keep(self, conv, last, size=1, at=None, parking=False):
+        """A copy of a conversation whose last turn was at `last`."""
+        self.pool.conversations.add(conv, conversation(
+            "cpu", last=last, parked=conv + ".park", copy_bytes=size,
+            copy_at=at, parking=parking))
 
     def marks(self):
         return {row["conv"] for row in self.pool.status()["disk"]["files"]
@@ -45,8 +49,8 @@ class TheRule(AWeekOfAge):
         self.hold("new", 6.9)
         self.assertEqual(self.marks(), {"old"})
         self.assertEqual(self.kept.trim(), ["old.park"])
-        self.assertIsNone(self.pool.pins["old"]["parked"])
-        self.assertEqual(self.pool.pins["new"]["parked"], "new.park")
+        self.assertIsNone(self.pool.conversations["old"].copy)
+        self.assertEqual(self.pool.conversations["new"].copy.name, "new.park")
 
     def test_zero_turns_it_off(self):
         self.pool.tuning = replace(self.tuning, park_max_age=0)
@@ -55,10 +59,8 @@ class TheRule(AWeekOfAge):
 
     def test_the_age_does_not_count_from_the_write(self):
         """A copy can be written again long after its conversation ran."""
-        self.hold("old", 8)
-        self.pool.pins["old"]["parked_at"] = NOW
-        self.hold("new", 1)
-        self.pool.pins["new"]["parked_at"] = NOW - 30 * DAY
+        self.hold("old", 8, at=NOW)
+        self.hold("new", 1, at=NOW - 30 * DAY)
         self.assertEqual(self.kept.trim(), ["old.park"])
 
     def test_the_copy_just_written_stays(self):
@@ -66,25 +68,22 @@ class TheRule(AWeekOfAge):
         self.assertEqual(self.kept.trim(keep="old"), [])
 
     def test_a_copy_being_written_stays(self):
-        self.hold("old", 8)
-        self.pool.pins["old"]["parking"] = True
+        self.hold("old", 8, parking=True)
         self.assertEqual((self.marks(), self.kept.trim()), (set(), []))
 
     def test_the_copy_of_an_open_turn_stays(self):
         self.hold("old", 8)
-        self.pool.waiting.claim_turn("old", 1)
+        turn = self.pool.waiting.begin("old", 10)
+        turn.claim()
         self.assertEqual((self.marks(), self.kept.trim()), (set(), []))
-        self.pool.waiting.finish_turn("old", 1)
+        turn.release()
         self.assertEqual(self.kept.trim(), ["old.park"])
 
     def test_a_time_that_says_nothing_deletes_nothing(self):
         for last in (None, 0, NOW + 30 * DAY):
             with self.subTest(last=last):
-                self.hold("odd", 0)
-                self.pool.pins["odd"].update(last=last, parked_at=1.0)
+                self.keep("odd", last, at=1.0)
                 self.assertEqual((self.marks(), self.kept.trim()), (set(), []))
-        del self.pool.pins["odd"]["last"]
-        self.assertEqual((self.marks(), self.kept.trim()), (set(), []))
 
 
 class WithABudget(AWeekOfAge):
@@ -94,31 +93,24 @@ class WithABudget(AWeekOfAge):
         super().setUp()
         self.pool.tuning = replace(self.tuning, park_budget=100)
 
-    def held(self, conv, days, size):
-        self.hold(conv, days)
-        self.pool.pins[conv]["bytes"] = size
-
     def test_an_old_copy_takes_no_room_from_the_next(self):
-        self.held("recent", 1, 10)
-        self.held("old", 8, 80)
-        self.held("odd", 0, 20)
-        self.pool.pins["odd"].update(last=None, parked_at=NOW - 9 * DAY)
+        self.hold("recent", 1, size=10)
+        self.hold("old", 8, size=80)
+        self.keep("odd", None, size=20, at=NOW - 9 * DAY)
         self.assertEqual(self.marks(), {"old"})
         self.assertEqual(self.kept.trim(), ["old.park"])
 
     def test_an_old_copy_that_stays_still_takes_room(self):
-        self.held("recent", 1, 10)
-        self.held("old", 8, 80)
-        self.pool.pins["old"]["parking"] = True
-        self.held("odd", 0, 20)
-        self.pool.pins["odd"].update(last=None, parked_at=NOW - 9 * DAY)
+        self.hold("recent", 1, size=10)
+        self.hold("old", 8, size=80, parking=True)
+        self.keep("odd", None, size=20, at=NOW - 9 * DAY)
         self.assertEqual(self.kept.trim(), ["odd.park"])
 
 
 class AtTheStart(AWeekOfAge):
     def adopt(self, *rows):
         SANDBOX.store.slots.mkdir(parents=True, exist_ok=True)
-        SANDBOX.store.write_pins([dict(row, file=row["conv"] + ".park", bytes=1)
+        SANDBOX.store.write_conversations([dict(row, file=row["conv"] + ".park", bytes=1)
                                   for row in rows])
         removed, pool = [], self.fresh()
         pool.adopt([row["conv"] + ".park" for row in rows], remove=removed.append)
@@ -128,7 +120,7 @@ class AtTheStart(AWeekOfAge):
         _, removed = self.adopt({"conv": "old", "last": NOW - 8 * DAY},
                                 {"conv": "new", "last": NOW - 6 * DAY})
         self.assertEqual(removed, ["old.park"])
-        self.assertEqual([row["conv"] for row in SANDBOX.store.read_pins()],
+        self.assertEqual([row["conv"] for row in SANDBOX.store.read_conversations()],
                          ["new"])
 
     def test_a_row_without_a_last_turn_is_not_aged_by_its_file(self):
@@ -136,8 +128,8 @@ class AtTheStart(AWeekOfAge):
             pool, removed = self.adopt({"conv": "odd"})
             self.assertEqual(removed, [])
             # Nor by what this run writes down for the next one.
-            pool.copies.kept.save_pins()
-            pool, removed = self.adopt(*SANDBOX.store.read_pins())
+            pool.copies.kept.save_conversations()
+            pool, removed = self.adopt(*SANDBOX.store.read_conversations())
         self.assertEqual(removed, [])
 
     def test_the_budget_still_orders_that_row_by_its_file(self):
@@ -153,15 +145,15 @@ class AnOldCacheInASlot(AWeekOfAge):
     on the backend, it would go again at each sweep."""
 
     def test_it_is_not_copied_again(self):
-        self.hold("old", 8, slot=0)
+        self.hold("old", 8)
         self.kept.trim()
-        link = linked(self.pool, FakeLink(written=SANDBOX.tuning.park_floor))
+        link = linked(self.pool, FakeLink(written=200_000_000))
         self.pool.copies.parks.ensure_parked(self.cpu, "other")
         self.assertEqual(self.pool.copies.parks.park_all(), 0)
         self.assertEqual(link.calls, [])
 
     def test_a_younger_one_is(self):
-        self.pool.pins["new"] = pin("cpu", slot=0, last=NOW - DAY)
+        self.pool.conversations.add("new", conversation("cpu", last=NOW - DAY))
         self.assertTrue(self.pool.copies.reserve("new", self.cpu, SWEEP))
 
 
@@ -179,7 +171,7 @@ class WhileNoTurnRuns(AWeekOfAge):
 
     def drop(self, name):
         self.assertFalse(self.pool.cv._is_owned(), "deleted under the lock")
-        vouched = [row["file"] for row in SANDBOX.store.read_pins()]
+        vouched = [row["file"] for row in SANDBOX.store.read_conversations()]
         self.assertNotIn(name, vouched, "deleted before the map forgot it")
         self.removed.append(name)
 
@@ -194,7 +186,7 @@ class WhileNoTurnRuns(AWeekOfAge):
 
     def test_a_copy_goes_when_its_time_comes(self):
         self.hold("a", 6.9)
-        self.kept.save_pins()
+        self.kept.save_conversations()
         self.poll_once()
         self.assertEqual(self.removed, [])
         self.clock.return_value = NOW + DAY
@@ -213,14 +205,13 @@ class WhileNoTurnRuns(AWeekOfAge):
     def test_it_leaves_the_budget_to_the_saves(self):
         """The copy just written stays though it is larger than the budget.
         Deleted here, it would be written again after each turn."""
-        self.hold("big", 0)
-        self.pool.pins["big"]["bytes"] = self.tuning.park_budget + 1
+        self.hold("big", 0, size=self.tuning.park_budget + 1)
         self.poll_once()
         self.assertEqual(self.removed, [])
 
     def test_it_writes_no_map_when_nothing_goes(self):
         """It runs before adopt has read the map of the last run."""
-        with mock.patch.object(SANDBOX.store, "write_pins") as write:
+        with mock.patch.object(SANDBOX.store, "write_conversations") as write:
             self.poll_once()
         write.assert_not_called()
 

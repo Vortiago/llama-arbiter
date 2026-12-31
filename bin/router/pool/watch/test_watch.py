@@ -1,5 +1,6 @@
 """A backend comes up or goes down, and the log says why."""
 import json
+import os
 import shutil
 import tempfile
 import unittest
@@ -35,20 +36,41 @@ class TheUpTransitionNamesTheBuild(unittest.TestCase):
 
     def test_the_build_and_settings_ride_on_the_up_event(self):
         self.store.log("cpu").write_text(self.HEAD)
-        pool = make_pool([backend("cpu", 0)], store=self.store,
+        pool = make_pool([backend("cpu")], store=self.store,
                          events=self.log, watch=False)
         be = pool.backends[0]
-        be.update(n_ctx=150000, node=1)
+        be.update(n_ctx=150000)
         pool.watch._note_up(be)
         up = [r for r in self.rows() if r["event"] == "up"][0]
         self.assertEqual(up["backend"], "cpu")
         self.assertEqual(up["build"], "11465 (971a0d3d1)")
         self.assertEqual(up["ctx"], 150000)
-        self.assertEqual(up["node"], 1)
         self.assertEqual(up["config"]["n_batch"], 2048)
 
+    def test_a_backend_that_comes_up_learns_its_nodes_from_its_process(self):
+        """This test's own process stands in for the backend's."""
+        pool = make_pool([dict(backend("cpu"), url="http://cpu")],
+                         store=self.store, events=self.log, watch=False)
+        pool.watch.machine.nodes = [{"id": 0, "cpus": set(os.sched_getaffinity(0))},
+                                    {"id": 1, "cpus": {100000}}]
+        (self.store.run / "cpu.pid").write_text(f"{os.getpid()}\n")
+        be = pool.backends[0]
+        pool.watch._note_up(be)
+        self.assertEqual(be["nodes"], [0])
+        up = [r for r in self.rows() if r["event"] == "up"][0]
+        self.assertEqual(up["nodes"], [0])
+        row = next(r for r in pool.status()["backends"] if r["name"] == "cpu")
+        self.assertEqual(row["nodes"], [0])
+
+    def test_a_backend_with_no_pid_file_has_no_nodes(self):
+        pool = make_pool([backend("cpu")], store=self.store,
+                         events=self.log, watch=False)
+        be = pool.backends[0]
+        pool.watch._note_up(be)
+        self.assertIsNone(be["nodes"])
+
     def test_a_down_backend_keeps_the_last_error_from_its_log(self):
-        pool = make_pool([dict(backend("cpu", 0), url="http://cpu")],
+        pool = make_pool([dict(backend("cpu"), url="http://cpu")],
                          store=self.store, events=self.log, watch=False)
         be = pool.backends[0]
         be["cache"] = {"last_error": "CUDA error: out of memory"}
@@ -58,20 +80,19 @@ class TheUpTransitionNamesTheBuild(unittest.TestCase):
         self.assertEqual(row["down_reason"], "CUDA error: out of memory")
 
     def test_going_down_writes_one_event_with_the_reason_and_the_start(self):
-        pool = make_pool([dict(backend("cpu", 0), url="http://cpu")],
+        pool = make_pool([dict(backend("cpu"), url="http://cpu")],
                          store=self.store, events=self.log, watch=False)
         be = pool.backends[0]
-        be.update(node=1, cache={"last_error": "CUDA error: out of memory"})
+        be.update(cache={"last_error": "CUDA error: out of memory"})
         pool.watch._note_down(be)
         down = [r for r in self.rows() if r["event"] == "down"][0]
         self.assertEqual(down["backend"], "cpu")
-        self.assertEqual(down["node"], 1)
         self.assertEqual(down["reason"], "CUDA error: out of memory")
         self.assertIsInstance(down["since"], float)
         self.assertEqual(be["down_since"], down["since"])
 
     def test_a_later_error_during_the_outage_replaces_the_reason(self):
-        pool = make_pool([dict(backend("cpu", 0), url="http://cpu")],
+        pool = make_pool([dict(backend("cpu"), url="http://cpu")],
                          store=self.store, events=self.log, watch=False)
         be = pool.backends[0]
         be["cache"] = {"last_error": "CUDA error: out of memory"}
@@ -98,7 +119,7 @@ class TheCheckpointLineIsCountedNotLogged(unittest.TestCase):
             "restored context checkpoint (pos_min = 9, pos_max = 9, "
             "n_tokens = 10, n_past = 10, size = 1.0 MiB)\n")
         events = router.EventLog(directory=logdir, on=True)
-        pool = make_pool([backend("cpu", 0)], store=store, events=events,
+        pool = make_pool([backend("cpu")], store=store, events=events,
                          watch=False)
         pool.watch._read_cache(pool.backends[0])
         events.flush()

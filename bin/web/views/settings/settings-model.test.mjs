@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { setLocale } from "../../lib/format.js";
 import { count } from "../../lib/units.js";
 import { feed } from "../../testing/feed.mjs";
-import { backendRow, rolesOf, settingsTable, threadsOf } from "./settings-model.js";
+import { backendRow, settingsTable, threadsOf } from "./settings-model.js";
 
 setLocale("en");
 const sample = feed();
@@ -40,12 +40,9 @@ test("a backend that never answered has dashes", () => {
   assert.deepEqual(batch?.cells, [{ says: "–", odd: false }]);
 });
 
-test("threads and roles", () => {
+test("threads", () => {
   assert.equal(threadsOf(config()), 8);
   assert.equal(threadsOf({}), null);
-  assert.equal(rolesOf(backend()), "prefill, generate");
-  assert.equal(rolesOf(backend({ prefill: false })), "generate");
-  assert.equal(rolesOf(backend({ generate: ["/v1/messages"] })), "prefill, generate /v1/messages");
 });
 
 test("the engine sits after the backend, and never stands out", () => {
@@ -77,4 +74,9 @@ test("a backend's state, and what its button does", () => {
   assert.deepEqual(row({ up: false }, null), ["Down", "down", "drain"]);
   assert.deepEqual(row({ up: false }, at("on", "Down", "down")), ["Down", "down", "drain"]);
   assert.deepEqual(row({ up: false, draining: true }), ["Drained", "drain", "resume"]);
+});
+
+test("the nodes are the ones the backend's process runs on, and none is not known", () => {
+  const rows = settingsTable([backend({ nodes: [0, 1] }), backend({ name: "b", nodes: null })], {});
+  assert.deepEqual(rows.find((r) => r.name === "Nodes")?.cells.map((c) => c.says), ["0, 1", count(null)]);
 });

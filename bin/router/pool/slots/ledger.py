@@ -1,34 +1,32 @@
-"""Every claim on the slots of a backend, and which slots are free."""
+"""Every claim on the slot of a backend, and whether it is free."""
 
 import time
-from collections import Counter
 from dataclasses import dataclass, field
+
+# A backend runs one slot, so every call to it names this one.
+ONE_SLOT = 0
 
 
 @dataclass
 class Claims:
-    """What holds the slots of one backend. Only the Ledger reads it."""
+    """What holds the slot of one backend. Only the Ledger reads it."""
 
-    # Turns counted against the backend's slots: reads, and carried turns.
+    # Turns counted against the backend's slot.
     busy: int = 0
-    # Conversation -> the slot its turn in flight holds here.
-    reading: dict = field(default_factory=dict)
-    # Slots a carried turn was handed before its restore lands.
-    handed: set = field(default_factory=set)
-    # Slot id -> how many saves read it. Two pins can name one slot, so two
-    # saves of it can overlap.
-    saving: Counter = field(default_factory=Counter)
-    # Bumped on every restart, so a save queued before one is skipped.
-    generation: int = 0
+    # The conversations whose turn in flight reads here.
+    reading: set = field(default_factory=set)
+    # The number of the turn that reads here, or None.
+    turn: int | None = None
+    # How many saves read the slot.
+    saving: int = 0
 
 
 class Ledger:
-    """Claim a slot for a read, a generate or a save, and release it.
+    """Claim a backend's slot for a turn or a save, and release it.
 
-    Four accounts hold a slot: a turn in flight (`reading`), a save that
-    reads it, a carried turn handed it before its restore lands, and the
-    last poll. Every free-slot answer reads all four. There is no lock
-    here: see Pool."""
+    A backend is one slot. Two accounts hold it: a turn in flight and a save
+    that reads it. Every free-slot answer reads both. There is no lock here:
+    see Pool."""
 
     def __init__(self, pool):
         self.pool = pool
@@ -37,61 +35,44 @@ class Ledger:
 
     @staticmethod
     def busy(be):
-        """How many turns count against this backend's slots."""
+        """How many turns count against this backend's slot."""
         return be["claims"].busy
 
     @staticmethod
     def copying(be):
-        """True while a save reads any slot of this backend."""
-        return bool(be["claims"].saving)
+        """True while a save reads this backend's slot."""
+        return be["claims"].saving > 0
 
     @staticmethod
-    def generation(be):
-        """The backend's restart count."""
-        return be["claims"].generation
-
-    def restarted(self, be):
-        """The backend lost every slot."""
-        be["claims"].generation += 1
+    def turn_in(be):
+        """The number of the turn that reads in this backend's slot, or
+        None."""
+        return be["claims"].turn
 
     def in_flight(self, conv):
         """True while a turn of this conversation holds a read claim."""
         return any(conv in be["claims"].reading for be in self.pool.backends)
 
-    def turns_in_flight(self):
-        """(backend, conversation, slot) for each turn in flight."""
-        return [(be, conv, slot) for be in self.pool.backends
-                for conv, slot in be["claims"].reading.items()]
-
     # Read claims.
 
-    def claim_read(self, be, slot, conv=None):
-        """A turn of `conv` reads in `slot`. With no conversation, this only
-        counts the turn: a lent claim taken back."""
+    def claim_read(self, be, conv=None, turn=None):
+        """Turn number `turn` of `conv` reads in this backend's slot. A turn
+        with no conversation is only counted."""
         be["claims"].busy += 1
+        be["claims"].turn = turn
         if conv:
-            be["claims"].reading[conv] = slot
-
-    def end_read(self, conv, keep_slot=False):
-        """The turn of `conv` no longer holds a slot. `keep_slot` leaves its
-        pin naming the slot its cache is still in."""
-        self._drop_read(conv)
-        record = self.pool.pins.get(conv) if conv else None
-        if not record:
-            return
-        if not keep_slot:
-            record["slot"] = None
-        record["last"] = time.time()
+            be["claims"].reading.add(conv)
 
     def release(self, be, conv=None):
-        """The turn on this backend has ended. With no conversation, this
-        only stops counting the turn: a lent claim."""
+        """The turn on this backend has ended. A turn with no conversation
+        is only counted."""
         be["claims"].busy -= 1
+        be["claims"].turn = None
         if conv:
             self._drop_read(conv)
-            record = self.pool.pins.get(conv)
+            record = self.pool.conversations.get(conv)
             if record:
-                record["last"] = time.time()
+                record.ran(time.time())
 
     def forget(self, conv):
         """The router keeps nothing of `conv`, so its turn holds no slot."""
@@ -99,108 +80,29 @@ class Ledger:
 
     def _drop_read(self, conv):
         for be in self.pool.backends:
-            be["claims"].reading.pop(conv, None)
-
-    # Generate claims.
-
-    def claim_generate(self, be, slot):
-        """A carried turn takes `slot` before its restore lands."""
-        be["claims"].busy += 1
-        be["claims"].handed.add(slot)
-
-    def land(self, be, slot, conv):
-        """The carried turn's restore landed. Its read claim holds the slot
-        now, and its pin says the cache is there."""
-        be["claims"].handed.discard(slot)
-        record = self.pool.pins.get(conv) if conv else None
-        if record:
-            self._drop_read(conv)
-            be["claims"].reading[conv] = slot
-            record.update(backend=be["name"], slot=slot)
-
-    def end_generate(self, be, slot):
-        """The restore into `slot` did not land. The carry gives it back."""
-        self.release(be)
-        be["claims"].handed.discard(slot)
+            be["claims"].reading.discard(conv)
 
     # Save claims.
 
     @staticmethod
-    def claim_save(be, slot):
-        be["claims"].saving[slot] += 1
+    def claim_save(be):
+        be["claims"].saving += 1
 
     @staticmethod
-    def release_save(be, slot):
-        saving = be["claims"].saving
-        saving[slot] -= 1
-        if saving[slot] <= 0:
-            del saving[slot]        # the last save of it lets it go
+    def release_save(be):
+        be["claims"].saving -= 1
 
-    # Which slots are free.
+    # Whether the slot is free.
 
-    def _free_slots(self, be, skip=None):
-        """The slots of this backend that no claim holds, those the last poll
-        saw idle, then those it saw working. `skip` leaves out one
-        conversation's own claim."""
+    @staticmethod
+    def free(be):
+        """True when no turn counts against this backend's slot and no save
+        reads it."""
         claims = be["claims"]
-        taken = self._turn_slots(be, skip) | set(claims.saving) | claims.handed
-        ids = self._ids(be)
-        working = self._working(be)
-        free = [i for i in ids if i not in taken]
-        return ([i for i in free if i not in working],
-                [i for i in free if i in working])
-
-    def pick_slot(self, be, conv):
-        """The slot a read of this conversation takes on this backend, or
-        None. A conversation holding a slot here keeps it, unless a save
-        reads it or a carried turn was handed it."""
-        pool = self.pool
-        with pool.cv:
-            record = pool.pins.get(conv) if conv else None
-            claims = be["claims"]
-            if (record and record["backend"] == be["name"]
-                    and record["slot"] is not None
-                    and record["slot"] not in claims.saving
-                    and record["slot"] not in claims.handed):
-                return record["slot"]
-            idle, working = self._free_slots(be, skip=conv)
-            free = idle or working
-            return free[0] if free else None
-
-    def free_to_generate(self, be):
-        """The slots a carried turn can take now, no more than `busy` leaves
-        room for. Only those the last poll saw idle."""
-        room = be["slots"] - be["claims"].busy
-        if room <= 0:
-            return []
-        idle, _ = self._free_slots(be)
-        return idle[:room]
+        return claims.busy <= 0 and claims.saving <= 0
 
     def usable(self, be, tokens):
-        """True if this backend is up, has a free slot, and is big enough. A
-        slot a save reads counts as busy, unless a turn already counts it."""
-        claims = be["claims"]
-        copying = 0
-        if claims.saving:
-            owned = self._turn_slots(be)
-            copying = sum(1 for slot in claims.saving if slot not in owned)
-        return (be["up"] and not be.get("draining")
-                and claims.busy + copying < be["slots"]
+        """True if this backend is up, its slot is free, and it is big
+        enough."""
+        return (be["up"] and not be.get("draining") and self.free(be)
                 and tokens <= be["n_ctx"])
-
-    @staticmethod
-    def _turn_slots(be, skip=None):
-        """The slots on this backend a turn in flight holds."""
-        held = {slot for conv, slot in be["claims"].reading.items()
-                if conv != skip}
-        held.discard(None)
-        return held
-
-    @staticmethod
-    def _ids(be):
-        detail = be.get("slots_detail") or []
-        return [s["id"] for s in detail] or list(range(max(1, be.get("slots", 1))))
-
-    @staticmethod
-    def _working(be):
-        return {s["id"] for s in be.get("slots_detail") or [] if s.get("busy")}

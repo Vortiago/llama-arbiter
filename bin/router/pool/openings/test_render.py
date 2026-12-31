@@ -21,7 +21,7 @@ class AnOpeningIsRenderedByItsOwnProtocol(unittest.TestCase):
                          "/apply-template")
 
     def test_the_builder_asks_the_route_the_request_came_in_on(self):
-        pool = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0}],
+        pool = make_pool([{"name": "cpu", "url": "http://cpu"}],
                            watch=False)
         asked = []
 
@@ -54,7 +54,7 @@ class AnOpeningIsWhatEveryNextTurnShares(unittest.TestCase):
         return fake_render(messages)
 
     def block(self, template, head):
-        pool = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0}],
+        pool = make_pool([{"name": "cpu", "url": "http://cpu"}],
                          watch=False)
 
         class Rendering(FakeLink):
@@ -109,7 +109,7 @@ class AnOpeningRendersWithTheRequestsTemplateOptions(unittest.TestCase):
     KWARGS = {"enable_thinking": False}
 
     def test_the_render_carries_them(self):
-        pool = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0}],
+        pool = make_pool([{"name": "cpu", "url": "http://cpu"}],
                            watch=False)
         sent = []
 

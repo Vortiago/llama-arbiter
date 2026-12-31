@@ -18,17 +18,17 @@ The modules, in the order a turn meets them:
     web.relay       a backend's reply, passed on to the client
     web.pages       the dashboard and the control endpoints
     web.config      the client configs the dashboard offers
-    pool.turn       the steps one turn follows, and the seam back to the client
+    pool.turn       what a turn asks, its wait, and its steps to the reply
     sizing          what the request costs in tokens
     identity        what names this conversation
     protocol.body   its cuts, its system prompt, its shape
-    pool.pool       the backends, the pins, and the parts below
+    pool.pool       the backends, the conversations, and the parts below
+    pool.conversations  each conversation's slot, hold and parked copy
     pool.waiting    who waits, and one turn of a conversation at a time
-    pool.readers    which backend reads the prompt
+    pool.readers    which backend takes the turn
     pool.slots      the slot it takes, and what each slot holds
     pool.copies     the park, the recall, and which copies are kept
     pool.openings   the opening a new conversation starts from
-    pool.handoff    the generate queue, and the move to a generator
     pool.dashboard  what all of it reports
     pool.watch      the poll that says which backend is up, and what the polls
                     add up to
@@ -37,20 +37,22 @@ The modules, in the order a turn meets them:
     transport       how any of it reaches a backend
 """
 
-from .backends import (DEFAULT_BACKENDS, by_place, engine, generates,
-                       prefills, models_in, read_backend_table, read_table)
+from .backends import (DEFAULT_BACKENDS, by_place, engine, models_in,
+                       read_backend_table, read_table)
 from .identity import (SHELF_MARKS, client_facts, client_kind, conversation_id,
-                       copy_is_current, file_safe, last_used, prompt_key,
-                       session_key, short_key, worth_keeping)
+                       file_safe, prompt_key, session_key, short_key)
 from .backend.poll import (RATE_FLOOR, accepted_positions, counters,
-                           per_second, read_rate, slot_state, stats)
+                           per_second, slot_state, stats)
 from .pool.machine import (GPU_CMD, Flow, History, Machine,
                            cpu_times, gpu_query, node_busy, node_meminfo,
                            parse_cpulist, read_nodes, resident_bytes)
 from .pool.dashboard import disk_summary
 from .pool.pool import Pool
 from .kinds import how_started
-from .pool.turn import (Ask, Turn, Wait, capture, name_conversation, timing_fields)
+from .pool.turn import Ask, Turn, Wait
+from .pool.turn.ask import name_conversation
+from .pool.turn.capture import capture
+from .pool.turn.timings import timing_fields
 from .protocol.body import (IGNORED_KEYS, SYSTEM_ROLES, closes,
                             common_prefix, content_size,
                             deepest_shared, fields_of, hoist_system,
@@ -61,7 +63,7 @@ from .protocol.body import (IGNORED_KEYS, SYSTEM_ROLES, closes,
                             wants_stream, without_ignored)
 from .protocol.splice import (AnthropicSplice, OaiUsageSplice, read_oai,
                               reply_facts, take_timings, wants_usage,
-                              with_cache_write, with_usage)
+                              with_usage)
 from .protocol.systemone import (SYSTEMONE, SYSTEMONE_LETTERS,
                                  SYSTEMONE_RUBRIC, SYSTEMONE_UP,
                                  Refused, answers, noul_criteria,
@@ -78,7 +80,7 @@ from .store.backendlog import CacheWatch, cache_event, read_config, read_vision
 from .store.events import EventLog
 from .store.files import (Store, adopt_files, opening_key, shelf_of,
                           trim_openings)
-from .transport import Gone, Overloaded, Rejected, http_post, http_post_watched, said, said_in
+from .transport import Gone, Rejected, http_post, http_post_watched, said, said_in
 from .web.config import CONFIG_FILES, client_config, default_provider, host_only
 from .web.handler import (DROP_HEADERS, INFERENCE, PASSED, Handler, own_names,
                           passed_paths)
@@ -86,25 +88,25 @@ from .web.pages import MIME, WEB, on_the_page
 from .web.port import PortSettings
 from .web.server import Server, Stamped
 from .models import Models, asked_model, build_models, store_for
-from .pool.turn import model_fields
+from .pool.turn.model_fields import model_fields
 
 __all__ = ["ANTHROPIC", "AnthropicSplice", "Ask", "CONFIG_FILES",
     "CacheWatch", "DEFAULT_BACKENDS", "DROP_HEADERS", "EventLog", "Flow",
     "GPU_CMD", "Gone", "HEADER_B64", "Handler", "History", "IGNORED_KEYS",
     "INFERENCE", "MIME", "Machine", "OaiUsageSplice", "OPENAI", "PASSED", "Reply",
-    "Overloaded", "Pool", "PortSettings", "RATE_FLOOR", "Refused", "Rejected", "SHELF_MARKS", "SYSTEMONE",
+    "Pool", "PortSettings", "RATE_FLOOR", "Refused", "Rejected", "SHELF_MARKS", "SYSTEMONE",
     "SYSTEMONE_LETTERS", "SYSTEMONE_RUBRIC", "SYSTEMONE_UP", "SYSTEM_ROLES",
     "Server", "Stamped", "Store", "Tuning", "Turn", "VISION", "WEB",
     "accepted_positions", "adopt_files", "answers", "by_place", "engine",
     "cache_event", "capture", "client_config", "client_facts", "client_kind", "closes",
-    "common_prefix", "content_size", "conversation_id", "copy_is_current",
+    "common_prefix", "content_size", "conversation_id",
     "counters", "cpu_times", "deepest_shared", "default_provider",
-    "disk_summary", "fields_of", "file_safe", "generates", "gpu_query", "hoist_system",
+    "disk_summary", "fields_of", "file_safe", "gpu_query", "hoist_system",
     "host_only", "how_started", "http_post", "http_post_watched", "image_size",
-    "image_tokens", "images_in", "last_used", "leading_system",
+    "image_tokens", "images_in", "leading_system",
     "message_shape", "name_conversation", "node_busy", "node_meminfo",
     "noul_criteria", "on_the_page", "opening_key",
-    "own_names", "parse_cpulist", "passed_paths", "per_second", "prefills", "dialect_of",
+    "own_names", "parse_cpulist", "passed_paths", "per_second", "dialect_of",
     "prompt_cuts", "prompt_key", "read_backend_table", "read_config",
     "read_table", "models_in", "model_tuning", "MODEL_SETTINGS",
     "read_event", "read_nodes", "read_oai", "read_only", "read_vision",
@@ -115,6 +117,6 @@ __all__ = ["ANTHROPIC", "AnthropicSplice", "Ask", "CONFIG_FILES",
     "stats", "systemone_body", "systemone_options", "systemone_plan",
     "systemone_read", "systemone_says", "text_of",
     "timing_fields", "token_estimate", "trim_openings", "wants_ping",
-    "wants_stream", "wants_usage", "with_cache_write", "with_usage", "without_ignored",
-    "worth_keeping", "Models", "asked_model", "build_models", "store_for",
+    "wants_stream", "wants_usage", "with_usage", "without_ignored",
+    "Models", "asked_model", "build_models", "store_for",
     "model_fields"]

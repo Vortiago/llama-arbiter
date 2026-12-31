@@ -12,8 +12,7 @@
 /** `model` names the model as `models` does.
  * @typedef {{ name: string, url: string, model: string, slots: number, n_ctx: number | null,
  *              busy: number, up: boolean, served: number, active: number, draining: boolean,
- *              down_reason: string | null, prefill: boolean | string[], generate: boolean | string[],
- *              node: number | null, engine?: string, stats?: { accept?: number }, slots_detail?: Slot[],
+ *              down_reason: string | null, nodes?: number[] | null, engine?: string, stats?: { accept?: number }, slots_detail?: Slot[],
  *              park_min_tokens?: number, park_min_new_tokens?: number }} Backend */
 /** Times are unix seconds on the router's clock. `hold_seconds` is the default card hold
  * length. `usual_swap` is the median swap to each model, in seconds.
@@ -24,8 +23,8 @@
  *              waiting: Record<string, number>, oldest_wait: Record<string, number> }} Card */
 /** Each part of a turn names `turn`, the router's number for it. The number is
  * unique while the router runs, and counts from 1 again after a restart.
- * @typedef {{ conv: string, turn: number, since: number, waited: number, tokens: number, waiting_on: string,
- *              backend: string | null }} Waiter */
+ * @typedef {{ conv: string, turn: number, since: number, waited: number, tokens: number,
+ *              waiting_on: string }} Waiter */
 /** `started` is on a live row alone: how its turn started, null until its cache is in its slot.
  * `conv` is null for a turn that names no conversation.
  * @typedef {{ conv: string | null, turn: number | null, stage: string, kind?: string | null,
@@ -38,7 +37,7 @@
  *              waiting_detail?: Waiter[] }} Now */
 /** @typedef {{ conv: string, turn: number | null, at: number, started: string, took: number, waited: number,
  *              read: number | null, reused: number | null, gen_n?: number, tg?: number,
- *              backend: string, serving?: string, slot?: number, model?: string }} Request */
+ *              backend: string, slot?: number, model?: string }} Request */
 /** @typedef {{ did: string, name: string, turn: number | null, at: number, backend: string, slot: number,
  *              bytes: number }} FileMove */
 /** @typedef {{ done: (number | null)[], cur: number | null }} Series */
@@ -133,7 +132,7 @@ export function stateOf(now, card) {
 /** @typedef {{ key: string, what: string, count: number, waited: number, tokens: number | null, why: string }} Waiting */
 
 /** @type {Record<string, string>} */
-const WHY = { turn: "previous turn", big: "too large", pinned: "slot busy", prefill: "slot busy" };
+const WHY = { turn: "previous turn", big: "too large", prefill: "slot busy", down: "backend down" };
 
 /** The turns with no slot yet, then the models with turns that wait for the card.
  * @param {Now} now @param {import("./card.js").Reading} card @returns {Waiting[]} */

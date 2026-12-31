@@ -24,7 +24,7 @@ a = ap.parse_args()
 # change here.
 FIELDS = ("took", "waited", "read_prompt_n", "ctx", "pre_ms", "tg",
           "first_token_s", "accept",
-          "recall_s", "handoff_s", "gen_steps", "gen_draft_per_step_ms",
+          "recall_s", "gen_steps", "gen_draft_per_step_ms",
           "gen_decode_per_step_ms", "gen_sync_per_step_ms",
           "gen_spec_per_step_ms", "gen_emit_per_step_ms")
 
@@ -90,18 +90,14 @@ if not requests:
     print("\nno request events")
     sys.exit(0)
 
-# Day x generating backend, as the router recorded them. `backend`/`build`
-# describe the reader and `serving`/`serving_build` the generator a carried
-# turn moved to, so grouping by the generator files a carried turn under the
-# backend that answered, not the one that read. A row from before either was
+# Day x backend, as the router recorded them. A row from before either was
 # written groups under "?".
 groups = defaultdict(list)
 for r in requests:
     day = time.strftime("%Y-%m-%d", time.localtime(r.get("ts", 0)))
-    groups[(day, r.get("serving_build") or r.get("build") or "?",
-            r.get("serving") or r.get("backend") or "?")].append(r)
+    groups[(day, r.get("build") or "?", r.get("backend") or "?")].append(r)
 
-print(f"\n== turns by day, generating backend and its build "
+print(f"\n== turns by day, backend and its build "
       f"({len(requests)} requests) ==")
 for (day, build, backend), group in sorted(groups.items()):
     print(f"\n{day}  build {build}  {backend}  n={len(group)}")

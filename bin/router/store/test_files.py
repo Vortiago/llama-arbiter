@@ -81,7 +81,7 @@ class SettlingAFile(unittest.TestCase):
                          self.inode(self.store.blocks / "base-k.park"))
 
     def test_the_caller_does_not_wait_for_the_disk(self):
-        """A hand-off and an opening build settle inside a turn. The write
+        """A park and an opening build settle inside a turn. The write
         down takes seconds for a gigabyte."""
         (self.store.slots / "c.park").write_bytes(b"x" * 4096)
         self.hold.clear()
@@ -158,7 +158,7 @@ class AdoptFiles(unittest.TestCase):
         self.assertEqual(openings, OrderedDict(k1="base-k1.park"))
         self.assertEqual(spent, ["deep-k2.park"])
 
-    def test_drops_a_copy_the_pin_file_does_not_vouch_for(self):
+    def test_drops_a_copy_the_map_does_not_vouch_for(self):
         openings, _, _, spent = self.sized(["abc123.park"])
         self.assertEqual(openings, OrderedDict())
         self.assertEqual(spent, ["abc123.park"])
@@ -181,7 +181,7 @@ class AdoptFiles(unittest.TestCase):
         self.assertEqual(set(sizes), {"b0", "b1"})
 
     def test_the_pool_takes_them_over(self):
-        pool = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0}],
+        pool = make_pool([{"name": "cpu", "url": "http://cpu"}],
                            watch=False)
         removed = []
         pool.adopt(["base-k1.park", "base-k2.park", "old.park"],
@@ -237,7 +237,7 @@ class BlockOnTheFasterDisk(unittest.TestCase):
 
     def test_a_link_with_nothing_behind_it_is_dropped(self):
         SANDBOX.store.link_block("base-k1.park")
-        pool = make_pool([{"name": "cpu", "url": "http://cpu", "pref": 0}],
+        pool = make_pool([{"name": "cpu", "url": "http://cpu"}],
                            watch=False)
         pool.adopt()
         self.assertEqual(pool.openings.shelf.files, OrderedDict())

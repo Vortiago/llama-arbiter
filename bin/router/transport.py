@@ -37,11 +37,6 @@ class Rejected(OSError):
     did not answer raises a plain OSError: it may be back soon."""
 
 
-class Overloaded(Rejected):
-    """No generator took the turn within generate_patience. The router did
-    not fail: the queue was long, and the client may send the turn again."""
-
-
 def connection(url, timeout):
     """A connection to this backend, not opened yet, and what its url puts
     in front of every path."""

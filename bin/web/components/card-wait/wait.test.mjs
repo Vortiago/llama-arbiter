@@ -12,7 +12,7 @@ const now = (over = {}) => /** @type {any} */ ({ ...sample,
 const wait = (/** @type {any} */ n, /** @type {string} */ model, /** @type {number} */ since, /** @type {number} */ at) =>
   waitOf(cardOf(n, at), model, since, at);
 
-test("a model on the card, or a router without card turns, waits for nothing", () => {
+test("a model on the card, or a router with one model, waits for nothing", () => {
   assert.equal(wait(now(), "a", 0, 200), null);
   assert.equal(wait(now({ held: "a" }), "a", 0, 200), null);
   assert.equal(wait({ ...sample, card: undefined }, "a", 0, 200), null);

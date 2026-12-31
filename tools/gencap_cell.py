@@ -68,7 +68,7 @@ class BackendSpec:
 
 @dataclass(frozen=True)
 class ReaderSpec:
-    """A reader beside the streams. It is strict, as bin/cpu-prefill.sh is."""
+    """A reader beside the streams. It is strict (--cpu-strict 1) on its cpus."""
     port: int
     cpus: str
     threads: int
@@ -211,7 +211,7 @@ def generate_backend(args, spec):
 
 
 def reader_backend(args, spec):
-    """The flags of bin/cpu-prefill.sh, on the reader's own threads and cpus."""
+    """One slot, strict on the reader's own threads and cpus, batch and ubatch 512."""
     flags = ["--parallel", "1", "--ctx-size", str(perf_ab.CTX),
              *core_flags(spec.threads, spec.cpus, True),
              *(batch_pin_flags(spec.cpus, True) if args.pin_batch else []),

@@ -40,7 +40,7 @@ class SANDBOX:
     whole file, under the temporary directory, and a case wanting its own
     builds another. Without this a case would reach the checkout's own
     run/slots, where a live router keeps parked copies worth hundreds of
-    gigabytes and a stray pins.json tells adopt() to delete every copy it does
+    gigabytes and a stray conversations.json tells adopt() to delete every copy it does
     not name.
     """
 
@@ -77,8 +77,6 @@ READ_MS = 150
 
 # The daemon loops a Pool starts, by the name each thread carries. `_builder`
 # was here until the opening builder went, and matched nothing after that.
-# The park worker is not in this list: it is stopped outright below, by
-# worker.stop, rather than left to a bomb it cannot meet.
 POOL_LOOPS = ("_watch",)
 
 
@@ -158,15 +156,11 @@ class EndToEnd(unittest.TestCase):
         SANDBOX.store = router.Store(self.root)
         # The stub answers at once, so polling fast is free. Every loop has to
         # come round quickly, because that is also how the cleanup stops it.
-        # A pin worth 20 seconds in production is worth a fraction of one
-        # here. handoff is on whatever the shipped default is, because these
-        # tests are about the move.
         # The prompts here are a few hundred bytes, so park_min_tokens would
         # refuse every copy and these cases would watch nothing happen. They
         # are about the machinery; TheFloorOnShortPrompts is about the floor.
         SANDBOX.tuning = replace(SANDBOX.tuning, poll=0.05,
-                                pin_patience=0.3, park_all_timeout=5.0,
-                                handoff=True, park_min_tokens=0)
+                                park_all_timeout=5.0, park_min_tokens=0)
 
         self.stubs = []
         self.pools = []
@@ -176,15 +170,13 @@ class EndToEnd(unittest.TestCase):
 
     # ---- setup helpers ----------------------------------------------------
 
-    def stub(self, name, pref, prefill=True, generate=True, **kw):
+    def stub(self, name, **kw):
         """Start one stub backend and return the spec the Pool takes."""
         kw.setdefault("store", SANDBOX.store)
-        kw.setdefault("park_floor", SANDBOX.tuning.park_floor)
         backend = FakeBackend(name=name, **kw)
         self.stubs.append(backend)
         setattr(self, name, backend)
-        return {"name": name, "url": backend.url, "pref": pref,
-                "prefill": prefill, "generate": generate}
+        return {"name": name, "url": backend.url}
 
     def pool(self, specs, watch=True, events=None):
         """Build a Pool and wait until it has seen every backend."""
@@ -294,11 +286,6 @@ class EndToEnd(unittest.TestCase):
         # A loop only meets its bomb when it comes round, so shorten the
         # wait whatever the test had set it to.
         for pool in self.pools:
-            # The park worker waits on its queue rather than on the condition,
-            # so the bomb below never reaches it. Ended here, past the turns
-            # that could start it again and past the backends it would write
-            # to, so what is left on its queue is dropped rather than saved.
-            pool.copies.worker.stop()
             # The pool took its tuning when it was built, so shortening the
             # sandbox's reaches no running loop. Shorten each pool's own, and
             # do it before the bombs go in.
@@ -314,48 +301,17 @@ class EndToEnd(unittest.TestCase):
         self.assertFalse(alive, f"pool threads outlived the test: {pool_threads()}")
 
 
-class NewConversationsAreNeverReadWhereReadsIsOff(EndToEnd):
-    """A backend with `reads` off does not prefill, whatever its hardware.
-
-    It does generate, which is the whole point of the handoff. So what stays
-    off it is the prompt, not the conversation. The fixture calls it "gpu"
-    because that is what this box happens to run there; the rule is the
-    setting."""
-
-    def setUp(self):
-        super().setUp()
-        self.trio = self.pool([self.stub("gpu", 0, prefill=False),
-                               self.stub("cpu", 1),
-                               self.stub("cpu2", 2)])
-        url = self.serve(self.trio)
-        for n in range(4):
-            self.turn(url, f"fresh-{n}")
-
-    def test_every_prompt_is_read_on_a_cpu_instance(self):
-        # The gpu has to be up, or this proves only that it was down.
-        self.assertTrue(self.backend(self.trio, "gpu")["up"])
-        self.assertEqual(self.gpu.probes, [], "a prompt was read on the gpu")
-        self.assertEqual(len(self.cpu.probes) + len(self.cpu2.probes), 4)
-
-    def test_it_generates_without_ever_being_given_a_prompt(self):
-        self.assertTrue(self.gpu.answers, "nothing generated there at all")
-        for answer in self.gpu.answers:
-            self.assertEqual(answer["read"], 0, "a prompt was read where "
-                                                "`reads` is off")
-            self.assertGreater(answer["cached"], 0, "it had nothing to extend")
-
-
 class RecallFires(EndToEnd):
     """A parked cache goes back on whichever backend ends up serving it."""
 
     def test_a_parked_cache_is_restored_onto_the_backend_that_serves_it(self):
-        pool = self.pool([self.stub("cpu", 1), self.stub("cpu2", 1)])
+        pool = self.pool([self.stub("cpu"), self.stub("cpu2")])
         url = self.serve(pool)
 
         self.turn(url, "early")
         # Nothing here generates anywhere but where it read: the two are
         # peers, so the cache ends where the prompt was read.
-        home = pool.pins["early"]["backend"]
+        home = pool.conversations["early"].slot
         mine = self.cpu if home == "cpu" else self.cpu2
         other = self.cpu2 if home == "cpu" else self.cpu
         self.assertEqual(len(mine.answers), 1)
@@ -368,9 +324,9 @@ class RecallFires(EndToEnd):
         self.start_turn(url, "filler")
         self.assertTrue(wait_for(lambda: pool.ledger.busy(self.backend(pool, home)) == 1),
                         "the filler never took early's backend")
-        self.assertTrue(wait_for(lambda: pool.pins["early"].get("parked")),
+        self.assertTrue(wait_for(lambda: pool.conversations["early"].copy),
                         "early's cache was never parked")
-        self.assertEqual(pool.pins["early"]["parked"], "early.park")
+        self.assertEqual(pool.conversations["early"].copy.name, "early.park")
 
         # early comes back. Its own backend is still held, so it takes the
         # other one and its cache has to follow it there.
@@ -388,7 +344,7 @@ class ParkBeforeTheNewcomer(EndToEnd):
     """A cache is copied out before anything can displace it."""
 
     def test_the_resident_cache_is_copied_out_before_the_newcomer_is_admitted(self):
-        pool = self.pool([self.stub("cpu", 1)])
+        pool = self.pool([self.stub("cpu")])
         url = self.serve(pool)
         self.turn(url, "resident")
         self.turn(url, "newcomer")
@@ -399,18 +355,19 @@ class ParkBeforeTheNewcomer(EndToEnd):
         self.assertEqual(len(chats), 2)
         self.assertLess(chats[0], save, "the save came before the first turn")
         self.assertLess(save, chats[1], "the newcomer went in before the save")
-        self.assertEqual(pool.pins["resident"]["parked"], "resident.park")
+        self.assertEqual(pool.conversations["resident"].copy.name, "resident.park")
         self.assertTrue((SANDBOX.store.slots / "resident.park").exists())
 
-    def test_nothing_is_parked_when_the_slot_had_already_changed_hands(self):
-        """A short file means the slot holds someone else. It is not a cache."""
-        pool = self.pool([self.stub("cpu", 1, save_bytes=1024)])
+    def test_nothing_is_parked_when_the_slot_lost_its_cache(self):
+        """The save says it saved no tokens. That is not a cache."""
+        pool = self.pool([self.stub("cpu")])
         url = self.serve(pool)
         self.turn(url, "resident")
+        self.cpu.erase(0)
         self.turn(url, "newcomer")
 
-        self.assertIsNone(pool.pins["resident"]["parked"])
-        self.assertIsNone(pool.pins["resident"]["slot"])
+        self.assertNotIn("resident", pool.conversations,
+                         "no slot and no copy holds it, so nothing is kept")
         self.assertFalse((SANDBOX.store.slots / "resident.park").exists())
 
 
@@ -424,20 +381,20 @@ class TheFloorOnShortPrompts(EndToEnd):
 
     def test_a_short_prompt_leaves_no_copy_behind(self):
         SANDBOX.tuning = replace(SANDBOX.tuning, park_min_tokens=1024)
-        pool = self.pool([self.stub("cpu", 1)])
+        pool = self.pool([self.stub("cpu")])
         url = self.serve(pool)
         self.turn(url, "brief")
         self.turn(url, "newcomer")
 
         paths = [row["path"] + row["query"] for row in self.cpu.requests]
         self.assertNotIn("/slots/0?action=save", paths)
-        self.assertIsNone(pool.pins["brief"]["parked"])
+        self.assertNotIn("brief", pool.conversations)
         self.assertFalse((SANDBOX.store.slots / "brief.park").exists())
 
     def test_a_long_prompt_is_copied_as_before(self):
         """The same two turns, with a prompt over the floor."""
         SANDBOX.tuning = replace(SANDBOX.tuning, park_min_tokens=1024)
-        pool = self.pool([self.stub("cpu", 1)])
+        pool = self.pool([self.stub("cpu")])
         url = self.serve(pool)
         # CHARS_PER_TOK is 4, so this clears the floor by the router's own
         # estimate without the stub having to tokenise anything.
@@ -445,7 +402,7 @@ class TheFloorOnShortPrompts(EndToEnd):
         self.turn(url, "wordy", text=long_enough)
         self.turn(url, "newcomer")
 
-        self.assertEqual(pool.pins["wordy"]["parked"], "wordy.park")
+        self.assertEqual(pool.conversations["wordy"].copy.name, "wordy.park")
         self.assertTrue((SANDBOX.store.slots / "wordy.park").exists())
 
 
@@ -453,10 +410,9 @@ class DrainUnderLoad(EndToEnd):
     """A drain waits for work already running, then copies the caches out."""
 
     def test_a_drain_waits_parks_and_sends_new_work_to_the_other_backend(self):
-        # Peers, so neither carries a turn to the other. Neither has read
-        # yet, so a prompt with no cache anywhere is read on the first in the
+        # Neither has read yet, so a prompt with no cache anywhere is read on the first in the
         # table, cpu2. That is the backend with work on it to drain.
-        pool = self.pool([self.stub("cpu2", 1), self.stub("cpu", 1)])
+        pool = self.pool([self.stub("cpu2"), self.stub("cpu")])
         url = self.serve(pool)
 
         self.cpu2.hold()
@@ -486,7 +442,7 @@ class DrainUnderLoad(EndToEnd):
         self.assertTrue((SANDBOX.store.slots / "inflight.park").exists())
 
     def test_resume_puts_the_backend_back_in_service(self):
-        pool = self.pool([self.stub("cpu", 1), self.stub("cpu2", 1)])
+        pool = self.pool([self.stub("cpu"), self.stub("cpu2")])
         url = self.serve(pool)
         pool.drain("cpu", deadline=PATIENCE)
         self.turn(url, "while-drained")
@@ -520,7 +476,7 @@ class ControlEndpointsNeedTheKey(EndToEnd):
             return err.code, err.read()
 
     def test_with_no_key_set_a_drain_is_served(self):
-        pool = self.pool([self.stub("cpu", 1), self.stub("cpu2", 1)])
+        pool = self.pool([self.stub("cpu"), self.stub("cpu2")])
         url = self.serve(pool)                  # no key set on the server
 
         code, body = self.post(url, "/router/drain/cpu")
@@ -529,7 +485,7 @@ class ControlEndpointsNeedTheKey(EndToEnd):
         self.assertTrue(self.backend(pool, "cpu")["draining"])
 
     def test_a_drain_without_a_key_is_refused_when_one_is_set(self):
-        pool = self.pool([self.stub("cpu", 1), self.stub("cpu2", 1)])
+        pool = self.pool([self.stub("cpu"), self.stub("cpu2")])
         url = self.serve(pool, control_key="secret")
 
         code, _ = self.post(url, "/router/drain/cpu")
@@ -539,7 +495,7 @@ class ControlEndpointsNeedTheKey(EndToEnd):
                          "an unauthenticated drain took the backend out")
 
     def test_a_drain_with_a_wrong_key_is_refused(self):
-        pool = self.pool([self.stub("cpu", 1)])
+        pool = self.pool([self.stub("cpu")])
         url = self.serve(pool, control_key="secret")
 
         code, _ = self.post(url, "/router/drain/cpu", key="nope")
@@ -548,7 +504,7 @@ class ControlEndpointsNeedTheKey(EndToEnd):
         self.assertFalse(self.backend(pool, "cpu")["draining"])
 
     def test_a_drain_with_the_key_is_served(self):
-        pool = self.pool([self.stub("cpu", 1)])
+        pool = self.pool([self.stub("cpu")])
         url = self.serve(pool, control_key="secret")
 
         code, body = self.post(url, "/router/drain/cpu", key="secret")
@@ -558,26 +514,26 @@ class ControlEndpointsNeedTheKey(EndToEnd):
 
 
 class ShutdownRoundTrip(EndToEnd):
-    """park_all, save_pins, and a fresh Pool that picks the copies up."""
+    """park_all, save_conversations, and a fresh Pool that picks the copies up."""
 
     def setUp(self):
         super().setUp()
-        self.spec = [self.stub("cpu", 1)]
+        self.spec = [self.stub("cpu")]
         self.first = self.pool(self.spec)
         self.url = self.serve(self.first)
         self.turn(self.url, "survivor")
         # The reply reaches the client before the handler has finished with the
         # turn, and park_all reads the bookkeeping the handler is still
-        # writing. Waiting for the pin to be free is waiting for the turn to be
+        # writing. Waiting for the record to be free is waiting for the turn to be
         # over, which is what a shutdown would be doing anyway.
         self.assertTrue(
             wait_for(lambda: not self.first.ledger.in_flight("survivor")),
             "the turn was never finished with")
-        # A file the pin map does not vouch for. Nothing knows whose cache it
+        # A file the map of copies does not vouch for. Nothing knows whose cache it
         # is, so the next run must throw it away.
         (SANDBOX.store.slots / "orphan.park").write_bytes(b"nobody claims this")
         self.parked = self.first.copies.parks.park_all()
-        self.kept_pins = self.first.copies.kept.save_pins()
+        self.kept_rows = self.first.copies.kept.save_conversations()
 
     def second_pool(self):
         """A fresh Pool over the same stubs, as a restart would build.
@@ -590,10 +546,10 @@ class ShutdownRoundTrip(EndToEnd):
             server.models = router.Models.of(pool)
         return pool
 
-    def test_the_copies_survive_and_the_pin_map_names_them(self):
-        self.assertEqual((self.parked, self.kept_pins), (1, 1))
+    def test_the_copies_survive_and_the_map_names_them(self):
+        self.assertEqual((self.parked, self.kept_rows), (1, 1))
         self.assertTrue((SANDBOX.store.slots / "survivor.park").exists())
-        kept = json.loads((SANDBOX.store.slots / "pins.json").read_text())
+        kept = json.loads((SANDBOX.store.slots / "conversations.json").read_text())
         self.assertEqual([row["conv"] for row in kept], ["survivor"])
         self.assertEqual(kept[0]["file"], "survivor.park")
 
@@ -604,8 +560,8 @@ class ShutdownRoundTrip(EndToEnd):
 
     def test_a_fresh_pool_restores_the_cache_on_the_next_turn(self):
         pool = self.second_pool()
-        self.assertEqual(pool.pins["survivor"]["backend"], "(before the restart)")
-        self.assertEqual(pool.pins["survivor"]["parked"], "survivor.park")
+        self.assertIsNone(pool.conversations["survivor"].slot)
+        self.assertEqual(pool.conversations["survivor"].copy.name, "survivor.park")
 
         before = len(self.cpu.answers)
         self.turn(self.url, "survivor")
@@ -613,7 +569,7 @@ class ShutdownRoundTrip(EndToEnd):
         self.assertEqual(len(self.cpu.answers), before + 1)
         self.assertGreater(self.cpu.answers[-1]["cached"], 0,
                            "the turn after the restart read its prompt again")
-        self.assertEqual(pool.pins["survivor"]["backend"], "cpu")
+        self.assertEqual(pool.conversations["survivor"].slot, "cpu")
 
 
 class TheFirstSessionSavesTheOpening(EndToEnd):
@@ -625,7 +581,7 @@ class TheFirstSessionSavesTheOpening(EndToEnd):
     tokens again."""
 
     def test_it_reads_the_opening_and_keeps_it(self):
-        pool = self.pool([self.stub("cpu", 1, slots=2)])
+        pool = self.pool([self.stub("cpu", slots=2)])
         url = self.serve(pool)
         self.turn(url, "asker", system=LONG_SYSTEM)
 
@@ -641,7 +597,7 @@ class TheFirstSessionSavesTheOpening(EndToEnd):
         self.assertTrue((SANDBOX.store.blocks / name).exists())
 
     def test_the_next_session_loads_it_rather_than_reading_it(self):
-        pool = self.pool([self.stub("cpu", 1, slots=2)])
+        pool = self.pool([self.stub("cpu", slots=2)])
         url = self.serve(pool)
         self.turn(url, "first", system=LONG_SYSTEM)
         name = next(iter(pool.openings.shelf.files.values()))
@@ -671,7 +627,7 @@ class AnOpenCodeSessionHasAnOpeningToo(EndToEnd):
                            "parameters": {"type": "object"}}}]
 
     def test_the_opening_is_kept(self):
-        pool = self.pool([self.stub("cpu", 1, slots=2)])
+        pool = self.pool([self.stub("cpu", slots=2)])
         url = self.serve(pool)
         self.turn(url, "opencode", system=LONG_SYSTEM, tools=self.TOOLS)
 
@@ -681,7 +637,7 @@ class AnOpenCodeSessionHasAnOpeningToo(EndToEnd):
         self.assertTrue((SANDBOX.store.slots / name).exists())
 
     def test_the_next_session_loads_it(self):
-        pool = self.pool([self.stub("cpu", 1, slots=2)])
+        pool = self.pool([self.stub("cpu", slots=2)])
         url = self.serve(pool)
         self.turn(url, "first", system=LONG_SYSTEM, tools=self.TOOLS)
         name = next(iter(pool.openings.shelf.files.values()))
@@ -701,7 +657,7 @@ class SessionsThatStartTogether(EndToEnd):
     first reads it and saves it, and the rest wait for that and load it."""
 
     def test_the_opening_is_read_once_for_all_of_them(self):
-        pool = self.pool([self.stub("cpu", 1, slots=4, busy_ms=READ_MS)])
+        pool = self.pool([self.stub("cpu", slots=4, busy_ms=READ_MS)])
         url = self.serve(pool)
 
         boxes = [self.start_turn(url, f"s{n}", system=LONG_SYSTEM,
@@ -721,7 +677,7 @@ class SessionsThatStartTogether(EndToEnd):
                                 "no session loaded what the first one saved")
 
     def test_none_of_them_is_refused_or_left_waiting_for_ever(self):
-        pool = self.pool([self.stub("cpu", 1, slots=2, busy_ms=READ_MS)])
+        pool = self.pool([self.stub("cpu", slots=2, busy_ms=READ_MS)])
         url = self.serve(pool)
         boxes = [self.start_turn(url, f"q{n}", system=LONG_SYSTEM,
                                  text=f"task {n}") for n in range(3)]
@@ -729,50 +685,6 @@ class SessionsThatStartTogether(EndToEnd):
                                              for b in boxes), patience=40),
                         f"a session never finished: {boxes}")
         self.assertEqual([b for b in boxes if "error" in b], [])
-
-
-class TheDeliberateCost(EndToEnd):
-    """Keeping an instance for generation costs a wait. This is that wait."""
-
-    def test_a_new_conversation_waits_rather_than_prefill_where_reads_is_off(self):
-        pool = self.pool([self.stub("gpu", 0, prefill=False),
-                          self.stub("cpu", 1),
-                          self.stub("cpu2", 2)])
-        url = self.serve(pool)
-        self.cpu.hold()
-        self.cpu2.hold()
-        # Which cpu takes which read follows the reading order, so wait for
-        # both to be held rather than naming them.
-        self.start_turn(url, "first")
-        self.start_turn(url, "second")
-        self.assertTrue(wait_for(
-            lambda: pool.ledger.busy(self.backend(pool, "cpu")) == 1
-            and pool.ledger.busy(self.backend(pool, "cpu2")) == 1),
-            "both cpu instances never filled")
-
-        box = self.start_turn(url, "third")
-        self.assertTrue(wait_for(lambda: len(pool.waiting.waiters) == 1),
-                        "the third conversation never queued")
-        time.sleep(0.5)
-        self.assertEqual(box, {}, "the third conversation was served anyway")
-        self.assertEqual(self.gpu.chats, [], "it went to the gpu")
-        gpu = self.backend(pool, "gpu")
-        self.assertTrue(gpu["up"])
-        self.assertEqual(pool.ledger.busy(gpu), 0, "the gpu was idle the whole time")
-
-        self.cpu.release()                # a cpu slot frees, and it goes there
-        self.assertTrue(wait_for(lambda: "reply" in box),
-                        "the waiting conversation was never served")
-        # Both conversations were read on the cpu that freed. Where they
-        # generate afterwards is the handoff's business, and the gpu is free
-        # to take them now that the reading is done.
-        self.assertEqual(self.gpu.probes, [], "a prompt was read on the gpu")
-        # Which cpu read which follows the reading order; what matters is that
-        # the third was read on a cpu once one freed, and never on the gpu.
-        read_third = [be.name for be in (self.cpu, self.cpu2)
-                      if "third" in [c["key"] for c in be.probes]]
-        self.assertEqual(len(read_third), 1, "the third was not read on a cpu")
-        self.cpu2.release()
 
 
 class TheWatcherReadsTheBackend(EndToEnd):
@@ -783,7 +695,7 @@ class TheWatcherReadsTheBackend(EndToEnd):
     the shape is worth one test of its own."""
 
     def test_props_metrics_and_slots_all_arrive(self):
-        pool = self.pool([self.stub("cpu", 1, slots=2)])
+        pool = self.pool([self.stub("cpu", slots=2)])
         url = self.serve(pool)
         self.turn(url, "counted")
         cpu = self.backend(pool, "cpu")
@@ -801,10 +713,10 @@ class MissingBackendLog(EndToEnd):
     """CacheWatch follows a log the test directory does not have."""
 
     def test_a_backend_with_no_log_file_still_reports_its_cache(self):
-        pool = self.pool([self.stub("cpu", 1)])
+        pool = self.pool([self.stub("cpu")])
         self.assertFalse((SANDBOX.store.run / "cpu.log").exists())
         self.assertTrue(wait_for(lambda: self.backend(pool, "cpu")["cache"]))
-        self.assertEqual(self.backend(pool, "cpu")["cache"]["evictions"], 0)
+        self.assertEqual(self.backend(pool, "cpu")["cache"]["rereads"], 0)
         self.assertEqual(self.backend(pool, "cpu")["up"], True)
 
 
@@ -817,7 +729,7 @@ class TheReplyTimingsReachTheTurnRecord(EndToEnd):
         where = tempfile.mkdtemp(prefix="router-events-")
         self.addCleanup(shutil.rmtree, where, ignore_errors=True)
         events = router.EventLog(directory=where, on=True)
-        pool = self.pool([self.stub("cpu", 1)], events=events)
+        pool = self.pool([self.stub("cpu")], events=events)
         url = self.serve(pool)
         self.turn(url, "timed")
         # The client has the last byte, but the turn's thread still runs its
@@ -831,7 +743,6 @@ class TheReplyTimingsReachTheTurnRecord(EndToEnd):
                 for line in path.read_text().splitlines()]
         request = [r for r in rows if r["event"] == "request"][-1]
         self.assertEqual(request["gen_n"], 1)        # the stub wrote one token
-        self.assertEqual(request["serving"], "cpu")
         self.assertEqual(request["backend"], "cpu")
         self.assertIsNotNone(request["ctx"])
 
@@ -841,29 +752,13 @@ class TheRelayParsesNothingAgain(EndToEnd):
     client's behalf, and reads and changes that same parse to do it."""
 
     def test_a_streamed_turn_is_parsed_once_by_the_router(self):
-        url = self.serve(self.pool([self.stub("gpu", 0)]))
+        url = self.serve(self.pool([self.stub("gpu")]))
         body = self.body("c1", "x" * 200_000, stream=True)
         with json_calls(least=len(body)) as calls:
             self.send(url, body)
         # The stub is in this process too. What it parses is longer: the
         # router asked for the usage chunk.
         self.assertEqual(calls.count(("loads", len(body))), 1)
-
-
-class TheReadPassGeneratesNothing(EndToEnd):
-    """Whatever name the client puts its token limit under, the pass that
-    reads the prompt asks for no tokens, and only the reply generates."""
-
-    def test_one_pass_reads_and_one_generates(self):
-        url = self.serve(self.pool([
-            self.stub("cpu", 1, generate=False),
-            self.stub("gpu", 0, prefill=False)]))
-        for limit in ("max_tokens", "max_completion_tokens"):
-            before = len(self.cpu.chats), len(self.gpu.chats)
-            self.send(url, self.body(f"conv-{limit}", **{limit: 900}))
-            self.assertEqual([[c["probe"] for c in be.chats[seen:]]
-                              for be, seen in zip((self.cpu, self.gpu), before)],
-                             [[True], [False]], limit)
 
 
 class TheStreamedReplyTimingsReachTheTurnRecord(EndToEnd):
@@ -876,7 +771,7 @@ class TheStreamedReplyTimingsReachTheTurnRecord(EndToEnd):
         where = tempfile.mkdtemp(prefix="router-events-")
         self.addCleanup(shutil.rmtree, where, ignore_errors=True)
         events = router.EventLog(directory=where, on=True)
-        pool = self.pool([self.stub("cpu", 1)], events=events)
+        pool = self.pool([self.stub("cpu")], events=events)
         url = self.serve(pool)
         request = urllib.request.Request(
             url + "/v1/chat/completions",
@@ -897,65 +792,7 @@ class TheStreamedReplyTimingsReachTheTurnRecord(EndToEnd):
         self.assertEqual(request["gen_n"], 1)        # the upstream's predicted_n
         self.assertEqual(request["gen_ms"], 100.0)
         self.assertEqual(request["fingerprint"], "fp-fake")
-        self.assertEqual(request["backend"], request["serving"])
-
-
-class TheHandoff(EndToEnd):
-    """One client request, two calls to the backends.
-
-    The read pass asks for a single token on a backend that reads. The slot it
-    leaves behind is carried to whichever backend should generate, and the real
-    request extends it there, on whichever instance is configured to
-    generate."""
-
-    def setUp(self):
-        super().setUp()
-        self.duo = self.pool([self.stub("gpu", 0, prefill=False),
-                              self.stub("cpu", 1)])
-        self.url = self.serve(self.duo)
-        self.turn(self.url, "talker")
-
-    def test_it_is_read_on_the_cpu_and_generates_on_the_gpu(self):
-        self.assertEqual([c["key"] for c in self.cpu.probes], ["talker"])
-        self.assertEqual(self.cpu.answers, [], "the cpu generated the answer")
-        self.assertEqual([c["key"] for c in self.gpu.answers], ["talker"])
-        self.assertEqual(self.gpu.probes, [], "the gpu was given a prompt")
-        self.assertEqual(self.duo.pins["talker"]["backend"], "gpu")
-        # One turn for the client, whatever the router did behind it.
-        self.assertTrue(wait_for(lambda: len(self.duo.dashboard.requests) == 1),
-                        "the client's one request was not one request")
-
-    def test_the_slot_is_carried_over_on_the_conversation_s_own_copy(self):
-        """The copy that carries it is the copy it would have parked anyway.
-
-        Handing the reader back before the wait means the conversation has to
-        be somewhere while it waits, and on disk under its own name is a state
-        the router already knows. So there is no separate carrier file: one
-        save, one restore, and what is left on disk is its park."""
-        self.assertEqual(self.cpu.saves, ["talker.park"])
-        self.assertEqual(self.gpu.restores, ["talker.park"])
-        self.assertFalse((SANDBOX.store.slots / "talker.kv").exists(),
-                         "a carrier file was written after all")
-
-    def test_the_gpu_is_given_no_prompt_to_read(self):
-        answer = self.gpu.answers[0]
-        self.assertEqual(answer["read"], 0, "the gpu read the prompt itself")
-        self.assertGreater(answer["cached"], 0, "it extended nothing")
-        # The state has to be in the slot before the request that extends it.
-        paths = [row["path"] + row["query"] for row in self.gpu.requests]
-        self.assertLess(paths.index("/slots/0?action=restore"),
-                        paths.index("/v1/chat/completions"))
-
-    def test_the_request_record_names_the_reader_and_the_generators_slot(self):
-        """A carried turn must not be filed under the reader with the
-        generator's build. `backend` is the reader, `serving` the generator,
-        and the slot is the one the generator answered in."""
-        self.assertTrue(wait_for(lambda: self.duo.dashboard.requests))
-        row = self.duo.dashboard.requests[0]
-        self.assertEqual(row["backend"], "cpu")     # the reader
-        self.assertEqual(row["serving"], "gpu")     # the generator
-        self.assertEqual(row["slot"], 0)            # from pin_slot, on the gpu
-        self.assertEqual(self.duo.pins["talker"]["slot"], 0)
+        self.assertEqual(request["backend"], "cpu")
 
 
 class ASubagentIsACaller_Too(EndToEnd):
@@ -967,9 +804,9 @@ class ASubagentIsACaller_Too(EndToEnd):
 
     def setUp(self):
         super().setUp()
-        self.duo = self.pool([self.stub("gpu", 0, prefill=False),
-                              self.stub("cpu", 1)])
-        self.url = self.serve(self.duo)
+        self.url = self.serve(self.pool([self.stub("cpu")]))
+        self.agent_turn(self.url, "s-1", "a-1")
+        self.turn(self.url, "newcomer")         # the one slot changes hands
         self.agent_turn(self.url, "s-1", "a-1")
 
     def agent_turn(self, url, session, agent, timeout=30):
@@ -986,211 +823,10 @@ class ASubagentIsACaller_Too(EndToEnd):
         with urllib.request.urlopen(request, timeout=timeout) as reply:
             return json.load(reply)
 
-    def test_the_subagent_generates_on_the_gpu(self):
-        self.assertEqual(self.gpu.answers and self.gpu.answers[0]["read"], 0,
-                         "the subagent never reached the gpu")
-        self.assertEqual(self.cpu.answers, [], "the cpu generated the answer")
-
     def test_its_slot_file_is_a_name_a_backend_accepts(self):
-        self.assertEqual(len(self.cpu.saves), 1,
+        self.assertEqual(self.cpu.saves[0], "s-1-a-1.park",
                          f"the save was refused: {self.cpu.saves}")
-        self.assertEqual(self.cpu.saves, self.gpu.restores)
-
-
-class TheGeneratorIsBusy(EndToEnd):
-    """A turn queues to generate rather than generate where it prefilled.
-
-    A prefiller that generates holds a slot that could be reading somebody
-    else's prompt for the whole of it: minutes of their prefill spent to save
-    seconds on this turn. So the turn waits, and the prefillers are left to
-    read."""
-
-    def test_it_waits_for_the_gpu_instead_of_answering_on_the_cpu(self):
-        pool = self.pool([self.stub("gpu", 0, prefill=False),
-                          self.stub("cpu", 1, busy_ms=READ_MS)])
-        url = self.serve(pool)
-
-        self.gpu.hold()               # the first conversation holds its one slot
-        self.start_turn(url, "first")
-        self.assertTrue(wait_for(lambda: pool.ledger.busy(self.backend(pool, "gpu")) == 1),
-                        "the first conversation never reached the gpu")
-
-        second = self.start_turn(url, "second")
-        self.assertTrue(
-            wait_for(lambda: "second" in [c["key"] for c in self.cpu.probes]),
-            "the second prompt was never read")
-        # Read, and now queued. A cpu answer here is the thing being ruled out,
-        # so give it every chance to appear before saying it did not.
-        self.assertFalse(
-            wait_for(lambda: [c["key"] for c in self.cpu.answers] == ["second"],
-                     patience=2.0),
-            "it answered on the cpu instead of waiting for the gpu")
-
-        self.gpu.release()            # the first turn ends, the slot frees
-        self.assertTrue(wait_for(lambda: "reply" in second or "error" in second,
-                                 patience=30), f"it never finished: {second}")
-        self.assertNotIn("error", second, f"{second.get('error')}")
-        self.assertIn("second", [c["key"] for c in self.gpu.answers],
-                      "it did not generate on the gpu once the slot freed")
-        self.assertEqual([c["key"] for c in self.cpu.answers], [],
-                         "the cpu generated after all")
-        self.assertEqual(pool.pins["second"]["backend"], "gpu")
-
-
-class TwoGeneratorsWriteTwoReplies(EndToEnd):
-    """gen0 and gen1 have one slot each. While gen0 writes one reply, the
-    next turn is carried to gen1 rather than queued behind gen0."""
-
-    def test_the_second_turn_generates_on_the_free_generator(self):
-        pool = self.pool([self.stub("gen0", 0, prefill=False),
-                          self.stub("gen1", 0, prefill=False),
-                          self.stub("cpu", 1, busy_ms=READ_MS,
-                                    generate=[router.SYSTEMONE])])
-        url = self.serve(pool)
-
-        self.gen0.hold()              # the first reply holds gen0's one slot
-        self.start_turn(url, "first")
-        self.assertTrue(wait_for(lambda: pool.ledger.busy(self.backend(pool, "gen0")) == 1),
-                        "the first conversation never reached gen0")
-        second = self.start_turn(url, "second")
-        self.assertTrue(wait_for(lambda: "reply" in second or "error" in second,
-                                 patience=30), f"it never finished: {second}")
-        self.assertNotIn("error", second, f"{second.get('error')}")
-        self.assertEqual([c["key"] for c in self.gen1.answers], ["second"])
-        self.gen0.release()
-
-
-class ANonTypedTurnNeverGeneratesOnACpu(EndToEnd):
-    """A cpu may read a chat prompt, but it may not answer one.
-
-    Both cpus here generate `/v1/systemone` and only that. While the gpu is
-    draining, a chat turn read on a cpu has to wait for the gpu rather than
-    spend a slot on a slow reply: the operator chose to wait while the gpu
-    restarts. A typed question still writes one token where it reads, because
-    carrying the state to write it costs a park and a recall."""
-
-    def setUp(self):
-        super().setUp()
-        self.duo = self.pool([
-            self.stub("gpu", 0, prefill=False),
-            self.stub("cpu", 1, generate=[router.SYSTEMONE])])
-        self.url = self.serve(self.duo)
-
-    def typed_call(self, conv="asker"):
-        """One typed question through the router. Returns the parsed reply."""
-        body = {"model": "fake-model", "prompt_cache_key": conv,
-                "state": "cpu1_0 read 150000 tokens",
-                "questions": {"ok": {"instructions": "Healthy?"}}}
-        request = urllib.request.Request(
-            self.url + router.SYSTEMONE, data=json.dumps(body).encode(),
-            headers={"Content-Type": "application/json"}, method="POST")
-        with urllib.request.urlopen(request, timeout=30) as reply:
-            return json.load(reply)
-
-    def test_a_chat_turn_waits_for_the_draining_gpu(self):
-        pool = self.duo
-        pool.drain("gpu", deadline=PATIENCE)
-        self.assertTrue(self.backend(pool, "gpu")["draining"])
-
-        box = self.start_turn(self.url, "waiter")
-        self.assertTrue(
-            wait_for(lambda: "waiter" in [c["key"] for c in self.cpu.probes]),
-            "the prompt was never read on the cpu")
-        # Read, and now waiting. A cpu answer is the thing being ruled out,
-        # so give it every chance to appear before saying it did not.
-        self.assertFalse(
-            wait_for(lambda: [c["key"] for c in self.cpu.answers] == ["waiter"],
-                     patience=2.0),
-            "it answered on the cpu instead of waiting for the gpu")
-
-        pool.resume("gpu")            # the gpu comes back, the turn is carried
-        self.assertTrue(wait_for(lambda: "reply" in box or "error" in box,
-                                 patience=30), f"it never finished: {box}")
-        self.assertNotIn("error", box, f"{box.get('error')}")
-        self.assertEqual([c["key"] for c in self.cpu.answers], [],
-                         "the cpu generated the answer")
-        self.assertIn("waiter", [c["key"] for c in self.gpu.answers],
-                      "it did not generate on the gpu once it was back")
-        self.assertEqual(pool.pins["waiter"]["backend"], "gpu")
-
-    def test_a_waiting_chat_gives_the_cpu_back_to_a_typed_turn(self):
-        """While the gpu is draining a chat read on a cpu parks and releases
-        its slot, so a second turn that needs no gpu - a typed question - reads
-        and answers on that same cpu. The chat still never answers on a cpu,
-        and on resume its parked read is restored onto the gpu and reused."""
-        pool = self.duo
-        pool.drain("gpu", deadline=PATIENCE)
-
-        box = self.start_turn(self.url, "waiter")
-        self.assertTrue(
-            wait_for(lambda: "waiter" in [c["key"] for c in self.cpu.probes]),
-            "the prompt was never read on the cpu")
-
-        # The cpu is free again: the typed turn reads and answers on it.
-        said = self.typed_call()
-        self.assertEqual(said["router"]["backend"], "cpu")
-        self.assertEqual([c["key"] for c in self.cpu.answers], ["asker"])
-        self.assertNotIn("waiter", [c["key"] for c in self.cpu.answers],
-                         "the chat answered on the cpu while it waited")
-
-        pool.resume("gpu")            # the gpu comes back, the turn is carried
-        self.assertTrue(wait_for(lambda: "reply" in box or "error" in box,
-                                 patience=30), f"it never finished: {box}")
-        self.assertNotIn("error", box, f"{box.get('error')}")
-        self.assertEqual([c["key"] for c in self.cpu.answers], ["asker"],
-                         "the cpu generated the chat answer")
-        self.assertIn("waiter", [c["key"] for c in self.gpu.answers],
-                      "it did not generate on the gpu once it was back")
-        self.assertEqual(pool.pins["waiter"]["backend"], "gpu")
-        # The copy parked on the way over is what the gpu generates from, so
-        # it did not read the prompt again.
-        self.assertEqual(self.gpu.restores, ["waiter.park"],
-                         "the parked read was not restored onto the gpu")
-        self.assertEqual(self.gpu.answers[-1]["read"], 0,
-                         "the gpu read the prompt again instead of reusing "
-                         "the parked read")
-
-    def test_a_conversation_less_chat_is_carried_to_the_gpu(self):
-        """No backend here both reads and generates chat, so a turn with no
-        conversation is read on the cpu under a once key and answered on the
-        gpu. The cpu does not answer it, and nothing stays under the key."""
-        request = urllib.request.Request(
-            self.url + "/v1/chat/completions",
-            data=json.dumps({"model": "fake-model", "messages": []}).encode(),
-            headers={"Content-Type": "application/json"}, method="POST")
-        with urllib.request.urlopen(request, timeout=30) as reply:
-            self.assertEqual(reply.status, 200)
-        self.assertEqual(len(self.cpu.probes), 1, "the cpu did not read it")
-        self.assertEqual(self.cpu.answers, [],
-                         "the cpu answered a conversation-less chat turn")
-        self.assertEqual(len(self.gpu.answers), 1, "the gpu did not answer it")
-        # The reply reaches the client before the turn's ending forgets it.
-        self.assertTrue(wait_for(lambda: not any(
-            key.startswith("once-") for key in list(self.duo.pins))),
-            "the once key outlived its turn")
-
-    def test_a_refused_carry_does_not_answer_chat_on_the_cpu(self):
-        """The save the carry needs is refused, so none of the read reaches
-        the gpu. The cpu must not answer the chat turn instead."""
-        self.cpu.fail_save = True
-        with self.assertRaises(urllib.error.HTTPError) as raised:
-            self.turn(self.url, "refused")
-        self.assertEqual(raised.exception.code, 502)
-        self.assertEqual([c["key"] for c in self.cpu.answers], [],
-                         "the cpu answered a chat turn")
-        self.assertEqual(self.gpu.answers, [],
-                         "the gpu answered without a cache")
-
-    def test_a_typed_turn_still_answers_on_the_cpu(self):
-        pool = self.duo
-        pool.drain("gpu", deadline=PATIENCE)
-        self.assertTrue(self.backend(pool, "gpu")["draining"])
-
-        said = self.typed_call()
-        self.assertEqual(said["router"]["backend"], "cpu")
-        self.assertEqual([c["key"] for c in self.cpu.answers], ["asker"])
-        self.assertEqual(self.gpu.chats, [], "the gpu served the typed turn")
-
+        self.assertEqual(self.cpu.restores, ["s-1-a-1.park"])
 
 
 class ASwapWaitsForTheNewBackend(EndToEnd):
@@ -1199,7 +835,7 @@ class ASwapWaitsForTheNewBackend(EndToEnd):
     (17 Dec 2026)."""
 
     def test_wait_up_sees_a_backend_that_answers_now(self):
-        pool = self.pool([self.stub("gpu", 0)], watch=False)
+        pool = self.pool([self.stub("gpu")], watch=False)
         be = self.backend(pool, "gpu")
         self.gpu.down = True
         pool.watch.poll(be)
@@ -1215,14 +851,14 @@ class TheFirstPoll(EndToEnd):
     backend up (the test machine, 11 Dec 2026)."""
 
     def test_after_the_first_poll_an_up_backend_is_up(self):
-        spec = self.stub("gpu", 0)
+        spec = self.stub("gpu")
         made = make_pool([spec], watch=True)
         self.pools.append(made)
         self.assertTrue(made.watch.wait_first_poll(PATIENCE))
         self.assertTrue(self.backend(made, "gpu")["up"])
 
     def test_without_a_watch_there_is_nothing_to_wait_for(self):
-        made = make_pool([self.stub("gpu", 0)], watch=False)
+        made = make_pool([self.stub("gpu")], watch=False)
         self.pools.append(made)
         self.assertTrue(made.watch.wait_first_poll(0.1))
 
@@ -1234,7 +870,7 @@ class ADrainedBackendThatRestarts(EndToEnd):
     (11 Dec 2026)."""
 
     def test_a_turn_waits_while_the_drained_backend_restarts(self):
-        pool = self.pool([self.stub("gpu", 0)])
+        pool = self.pool([self.stub("gpu")])
         url = self.serve(pool)
         pool.drain("gpu", deadline=PATIENCE)
         self.gpu.down = True
@@ -1257,7 +893,7 @@ class ADrainedBackendThatRestarts(EndToEnd):
         "no backend can serve this request" at the moment of the resume
         (the test machine, 17 Dec 2026). The polls here are run by hand, so the resume
         always comes before the next one."""
-        pool = self.pool([self.stub("gpu", 0)], watch=False)
+        pool = self.pool([self.stub("gpu")], watch=False)
         be = self.backend(pool, "gpu")
         pool.watch.poll(be)
         self.assertTrue(be["up"])
@@ -1278,7 +914,7 @@ class ADrainedBackendThatRestarts(EndToEnd):
         self.assertNotIn("error", box, f"{box.get('error')}")
 
     def test_a_backend_that_is_down_and_not_drained_still_fails_at_once(self):
-        pool = self.pool([self.stub("gpu", 0)])
+        pool = self.pool([self.stub("gpu")])
         url = self.serve(pool)
         self.gpu.down = True
         self.assertTrue(wait_for(lambda: not self.backend(pool, "gpu")["up"]))
@@ -1286,101 +922,8 @@ class ADrainedBackendThatRestarts(EndToEnd):
         self.assertTrue(wait_for(lambda: box, patience=5), "it waited for a dead backend")
         self.assertIn("error", box)
 
-class AConversationLessChatReadsOnTheGpu(EndToEnd):
-    """The cpu may read chat but not answer it. A chat turn with no
-    conversation cannot be carried off the cpu, so it is read and answered on
-    the gpu, though the cpu comes first in the read order."""
-
-    def test_it_is_answered_on_the_gpu(self):
-        pool = self.pool([
-            self.stub("cpu", 0, generate=[router.SYSTEMONE]),
-            self.stub("gpu", 1)])
-        url = self.serve(pool)
-        request = urllib.request.Request(
-            url + "/v1/chat/completions",
-            data=json.dumps({"model": "fake-model", "messages": []}).encode(),
-            headers={"Content-Type": "application/json"}, method="POST")
-        with urllib.request.urlopen(request, timeout=30) as reply:
-            self.assertEqual(reply.status, 200)
-        self.assertEqual(self.cpu.probes, [], "it was read on the cpu")
-        self.assertEqual(self.cpu.answers, [], "the cpu answered it")
-        self.assertEqual(len(self.gpu.answers), 1)
-
-
-class TheNextTurnComesBack(EndToEnd):
-    """Nothing reads on the gpu, so a cache left there is a cache lost.
-
-    It is copied out as the turn ends, and the next turn restores it onto a
-    cpu instance and reads there. That round trip is the whole arrangement."""
-
-    def test_the_cache_is_parked_and_the_next_turn_is_read_on_a_cpu(self):
-        pool = self.pool([self.stub("gpu", 0, prefill=False),
-                          self.stub("cpu", 1)])
-        url = self.serve(pool)
-
-        self.turn(url, "talker")
-        # Wait for the gpu's own copy, not just for the pin to say parked: the
-        # handoff parks it on the cpu on the way over, so the pin says parked
-        # from the moment the turn leaves the reader. That copy has the first
-        # name, so the gpu's has the second.
-        self.assertTrue(wait_for(lambda: self.gpu.saves == ["talker~2.park"]),
-                        f"the gpu kept the only copy of the cache: {self.gpu.saves}")
-        self.assertTrue(pool.pins["talker"].get("parked"))
-        self.assertTrue((SANDBOX.store.slots / "talker~2.park").exists())
-        self.assertTrue(wait_for(
-            lambda: not (SANDBOX.store.slots / "talker.park").exists()),
-            "the copy of the read outlived the copy of the reply")
-
-        self.turn(url, "talker")
-        self.assertEqual(self.cpu.restores, ["talker~2.park"])
-        self.assertEqual([c["key"] for c in self.cpu.probes],
-                         ["talker", "talker"])
-        self.assertEqual(self.gpu.probes, [], "the second turn read on the gpu")
-        back = self.cpu.probes[-1]
-        self.assertEqual(back["read"], 0, "it read the whole prompt again")
-        self.assertGreater(back["cached"], 0, "the copy was never used")
-
-
-class TheCarrierFails(EndToEnd):
-    """A handoff that does not work costs the attempt and nothing else.
-
-    The conversation generates where its prompt was read, which is what would
-    have happened without the handoff at all."""
-
-    def setUp(self):
-        super().setUp()
-        self.duo = self.pool([self.stub("gpu", 0, prefill=False),
-                              self.stub("cpu", 1)])
-        self.url = self.serve(self.duo)
-
-    def check_it_stayed_on_the_cpu(self):
-        self.assertEqual([c["key"] for c in self.cpu.answers], ["stuck"])
-        self.assertEqual(self.gpu.chats, [], "the gpu served it anyway")
-        self.assertEqual(self.duo.pins["stuck"]["backend"], "cpu")
-        self.assertEqual(self.duo.pins["stuck"]["slot"], 0)
-        # A held slot that nothing released would shut the backend out of
-        # every later request, so the counts matter more than the failure.
-        self.assertTrue(wait_for(lambda: [self.duo.ledger.busy(be) for be in self.duo.backends]
-                                 == [0, 0]),
-                        "a slot was counted busy after the turn ended")
-        self.assertFalse((SANDBOX.store.slots / "stuck.kv").exists(),
-                         "a carrier file was written after all")
-
-    def test_a_failed_save_leaves_it_where_it_was_read(self):
-        self.cpu.fail_save = True
-        self.turn(self.url, "stuck")
-        self.assertEqual(self.gpu.restores, [], "a state reached the gpu")
-        self.check_it_stayed_on_the_cpu()
-
-    def test_a_failed_restore_leaves_it_where_it_was_read(self):
-        self.gpu.fail_restore = True
-        self.turn(self.url, "stuck")
-        self.assertEqual(self.cpu.saves, ["stuck.park"], "nothing was even saved")
-        self.check_it_stayed_on_the_cpu()
-
-
 class OneTurnOfAConversationAtATime(EndToEnd):
-    """Two turns of one conversation move the same pin, slot and copy.
+    """Two turns of one conversation move the same record, slot and copy.
 
     Run at once, the second takes a reader of its own, clears the slot the
     first is reading in, and writes its own state over the first one's copy
@@ -1391,8 +934,8 @@ class OneTurnOfAConversationAtATime(EndToEnd):
 
     def setUp(self):
         super().setUp()
-        self.both = self.pool([self.stub("cpu0", 0, busy_ms=READ_MS),
-                               self.stub("cpu1", 1, busy_ms=READ_MS)])
+        self.both = self.pool([self.stub("cpu0", busy_ms=READ_MS),
+                               self.stub("cpu1", busy_ms=READ_MS)])
         self.url = self.serve(self.both)
 
     def busy(self):
@@ -1446,7 +989,7 @@ class AFullBoxMakesTheClientWait(EndToEnd):
     def setUp(self):
         super().setUp()
         SANDBOX.tuning = replace(SANDBOX.tuning, ping_every=0.05)
-        self.only = self.pool([self.stub("cpu", 0, busy_ms=READ_MS)])
+        self.only = self.pool([self.stub("cpu", busy_ms=READ_MS)])
         self.url = self.serve(self.only)
 
     def test_it_waits_for_the_slot_instead_of_refusing(self):
@@ -1499,14 +1042,12 @@ class WorkNobodyIsWaitingForIsStopped(EndToEnd):
     the read it replaced, so one abandoned turn costs the box two. Dropping
     the connection to the backend is also what tells it to cancel the task.
 
-    The read is a pass of its own here. AClientThatLeavesDuringTheOneCall, in
-    test_one_pass.py, is the turn that reads and answers in one."""
+    AClientThatLeavesDuringTheOneCall, in test_one_pass.py, is the same
+    turn on a stream."""
 
     def setUp(self):
         super().setUp()
-        self.only = self.pool([
-            self.stub("cpu", 1, generate=False, gate_wait=60),
-            self.stub("gpu", 0, prefill=False)])
+        self.only = self.pool([self.stub("cpu", gate_wait=60)])
         self.url = self.serve(self.only)
 
     def leave_mid_read(self):
@@ -1603,7 +1144,7 @@ class TheClientIsNeverLeftInSilence(EndToEnd):
         SANDBOX.tuning = replace(was, ping_every=0.2)
         self.addCleanup(lambda: setattr(SANDBOX, "tuning", was))
 
-        pool = self.pool([self.stub("cpu", 1)])
+        pool = self.pool([self.stub("cpu")])
         url = self.serve(pool)
         self.cpu.hold()                  # the read pass never finishes
 
@@ -1619,7 +1160,7 @@ class TheClientIsNeverLeftInSilence(EndToEnd):
             conn.close()
 
     def test_a_streamed_reply_says_so_from_the_start(self):
-        pool = self.pool([self.stub("cpu", 1)])
+        pool = self.pool([self.stub("cpu")])
         url = self.serve(pool)
         headers_at, _, _, reply, conn = self.stream_until(url, "quick", 10)
         try:
@@ -1643,7 +1184,7 @@ class AnAnthropicStreamIsAMessageFromTheStart(EndToEnd):
         was = SANDBOX.tuning
         SANDBOX.tuning = replace(was, ping_every=0.2)
         self.addCleanup(lambda: setattr(SANDBOX, "tuning", was))
-        self.only = self.pool([self.stub("cpu", 0)])
+        self.only = self.pool([self.stub("cpu")])
         self.url = self.serve(self.only)
 
     def open_stream(self, key="agent", path="/v1/messages", timeout=30):
@@ -1706,71 +1247,6 @@ class AnAnthropicStreamIsAMessageFromTheStart(EndToEnd):
         self.assertEqual(reply.read(len(ping)), ping)
 
 
-class SaidEvents:
-    """An event log that keeps what it was told, for a case to read."""
-
-    def __init__(self):
-        self.rows = []
-
-    def write(self, event, **fields):
-        self.rows.append(dict(fields, event=event))
-
-    def of(self, event):
-        return [row for row in self.rows if row["event"] == event]
-
-
-class TheReadPassIsReportedAsACacheWrite(EndToEnd):
-    """The reply finds the whole prompt cached, because the read pass wrote
-    it there. The client is told that write as cache_creation_input_tokens,
-    taken out of cache_read_input_tokens, and the log keeps it as
-    cache_write."""
-
-    def ask(self, stream):
-        self.said = SaidEvents()
-        pool = self.pool([self.stub("cpu", 1, generate=False),
-                          self.stub("gpu", 0, prefill=False)],
-                         events=self.said)
-        url = self.serve(pool)
-        parts = urllib.parse.urlsplit(url)
-        conn = http.client.HTTPConnection(parts.hostname, parts.port, timeout=30)
-        self.addCleanup(conn.close)
-        conn.request("POST", "/v1/messages", json.dumps(
-            {"model": "q", "stream": stream, "max_tokens": 16,
-             "system": LONG_SYSTEM,
-             "messages": [{"role": "user", "content": "hi"}]}),
-            {"content-type": "application/json",
-             "x-claude-code-session-id": "written"})
-        return conn.getresponse()
-
-    def check(self, usage):
-        self.assertGreater(usage.get("cache_creation_input_tokens", 0), 0,
-                           f"no cache write: {usage}")
-        # Written after the last byte reaches the client.
-        self.assertTrue(wait_for(lambda: self.said.of("usage")),
-                        "no usage event was written")
-        (logged,) = self.said.of("usage")
-        self.assertEqual(logged["cache_write"],
-                         usage["cache_creation_input_tokens"])
-
-    def test_a_stream_says_what_the_read_pass_wrote(self):
-        events = dict(sse_events(self.ask(stream=True)))
-        self.check(events["message_delta"]["usage"])
-
-    def test_the_request_event_says_why_the_reply_stopped(self):
-        events = dict(sse_events(self.ask(stream=True)))
-        self.assertIn("message_delta", events)
-        self.assertTrue(wait_for(lambda: self.said.of("request")),
-                        "no request event was written")
-        (request,) = self.said.of("request")
-        self.assertEqual((request["stop_reason"], request["tool_calls"]),
-                         ("end_turn", 0))
-
-    def test_a_whole_reply_says_it_too(self):
-        reply = self.ask(stream=False)
-        self.assertEqual(reply.status, 200)
-        self.check(json.load(reply)["usage"])
-
-
 class AnIdleClientIsNotAGoneOne(EndToEnd):
     """A live client that sends nothing must never be judged to have left.
 
@@ -1780,7 +1256,7 @@ class AnIdleClientIsNotAGoneOne(EndToEnd):
     assumed to be."""
 
     def test_a_client_that_sits_quiet_through_several_polls_keeps_its_read(self):
-        pool = self.pool([self.stub("cpu", 0, gate_wait=60)])
+        pool = self.pool([self.stub("cpu", gate_wait=60)])
         url = self.serve(pool)
         self.cpu.hold()
         held = self.start_turn(url, "quiet")
@@ -1807,7 +1283,7 @@ class ARefusalReachesAStreamAsAnEvent(EndToEnd):
     where an SSE frame should be."""
 
     def test_a_backend_refusal_arrives_as_an_error_event(self):
-        pool = self.pool([self.stub("cpu", 0)])
+        pool = self.pool([self.stub("cpu")])
         url = self.serve(pool)
         self.cpu.refuse = True
         parts = urllib.parse.urlsplit(url)
@@ -1831,7 +1307,7 @@ class OnlyTheRoutersOwnPageMayAsk(EndToEnd):
 
     def ask(self, origin=None, host=None, **extra):
         """A page asks. `host` is the name the browser knows the router by."""
-        url = self.serve(self.pool([self.stub("gpu", 0)]))
+        url = self.serve(self.pool([self.stub("gpu")]))
         here = url.replace("127.0.0.1", host) if host else url
         request = urllib.request.Request(url + "/v1/chat/completions", self.body("page", **extra), {
             "Content-Type": "application/json", "Origin": origin or here,
@@ -1874,53 +1350,6 @@ class OnlyTheRoutersOwnPageMayAsk(EndToEnd):
                 self.assertIn("Cross-origin", said)
 
 
-class AWaitTooLongForAGeneratorIsOverloaded(EndToEnd):
-    """A turn that waits out its patience for a generator is answered as
-    overloaded, which a client sends again after a backoff. A 502 said the
-    router had failed, though only the queue was long."""
-
-    def ask(self, url, stream, path="/v1/messages"):
-        parts = urllib.parse.urlsplit(url)
-        conn = http.client.HTTPConnection(parts.hostname, parts.port, timeout=30)
-        self.addCleanup(conn.close)
-        conn.request("POST", path, json.dumps(
-            {"model": "q", "stream": stream, "max_tokens": 16,
-             "messages": [{"role": "user", "content": "hi"}]}),
-            {"content-type": "application/json",
-             "x-claude-code-session-id": "waiting"})
-        return conn.getresponse()
-
-    def busy_generator(self):
-        SANDBOX.tuning = replace(SANDBOX.tuning, generate_patience=0.5)
-        pool = self.pool([self.stub("gpu", 0, prefill=False),
-                          self.stub("cpu", 1, generate=[router.SYSTEMONE])])
-        pool.ledger.claim_read(pool.backends[0], 0)   # another reply holds it
-        return self.serve(pool)
-
-    def test_a_stream_ends_in_an_overloaded_error_event(self):
-        reply = self.ask(self.busy_generator(), stream=True)
-        self.assertEqual(reply.status, 200, "the stream had already opened")
-        events = list(sse_events(reply))
-        self.assertEqual([name for name, _ in events],
-                         ["message_start", "error"])
-        self.assertEqual(events[-1][1]["error"]["type"], "overloaded_error")
-
-    def test_a_whole_reply_is_a_529(self):
-        reply = self.ask(self.busy_generator(), stream=False)
-        self.assertEqual(reply.status, 529)
-        said = json.load(reply)
-        self.assertEqual(said["type"], "error")
-        self.assertEqual(said["error"]["type"], "overloaded_error")
-
-    def test_an_openai_whole_reply_is_a_529_in_its_own_shape(self):
-        reply = self.ask(self.busy_generator(), stream=False,
-                         path="/v1/chat/completions")
-        self.assertEqual(reply.status, 529)
-        said = json.load(reply)
-        self.assertNotIn("type", said)
-        self.assertIn("message", said["error"])
-
-
 class ABodyIsBoundedInTimeAndInTotal(EndToEnd):
     """A request body is read into memory, and the read waits for it.
 
@@ -1936,7 +1365,7 @@ class ABodyIsBoundedInTimeAndInTotal(EndToEnd):
 
     def test_a_trickling_body_is_refused_and_closed(self):
         SANDBOX.tuning = replace(SANDBOX.tuning, body_timeout=0.5)
-        pool = self.pool([self.stub("cpu", 1)])
+        pool = self.pool([self.stub("cpu")])
         url = self.serve(pool)
 
         sock = socket.create_connection(self.addr(url), timeout=5)
@@ -1964,7 +1393,7 @@ class ABodyIsBoundedInTimeAndInTotal(EndToEnd):
     def test_a_second_body_over_the_total_is_refused(self):
         SANDBOX.tuning = replace(SANDBOX.tuning, body_total=1024,
                                   body_timeout=30.0)
-        pool = self.pool([self.stub("cpu", 1)])
+        pool = self.pool([self.stub("cpu")])
         url = self.serve(pool)
         server = self.servers[-1][0]
 
@@ -1989,7 +1418,7 @@ class ABodyIsBoundedInTimeAndInTotal(EndToEnd):
         """A client that promises Content-Length and then closes its end has
         sent a short body. `read1` returns what arrived and then b"", and
         `_read_body` answers 400 rather than handing a truncated body on."""
-        pool = self.pool([self.stub("cpu", 1)])
+        pool = self.pool([self.stub("cpu")])
         url = self.serve(pool)
 
         sock = socket.create_connection(self.addr(url), timeout=5)
@@ -2017,7 +1446,7 @@ class ABodyIsBoundedInTimeAndInTotal(EndToEnd):
         was = router.Handler.timeout
         router.Handler.timeout = 0.5
         self.addCleanup(setattr, router.Handler, "timeout", was)
-        pool = self.pool([self.stub("cpu", 1)])
+        pool = self.pool([self.stub("cpu")])
         url = self.serve(pool)
 
         sock = socket.create_connection(self.addr(url), timeout=5)
@@ -2041,7 +1470,7 @@ class AClientThatStopsReadingIsGone(EndToEnd):
                         router.Handler.timeout)
         router.Handler.timeout = 0.5
         SANDBOX.tuning = replace(SANDBOX.tuning, ping_every=0.05)
-        self.only = self.pool([self.stub("gpu", 0)])
+        self.only = self.pool([self.stub("gpu")])
         self.url = self.serve(self.only)
         # Accepted connections inherit it. A client that does not read fills
         # a small buffer at once.
@@ -2179,7 +1608,7 @@ class ABackendThatFailsMidReplyIsNamed(EndToEnd):
 
     def setUp(self):
         super().setUp()
-        self.only = self.pool([self.stub("gpu", 0)])
+        self.only = self.pool([self.stub("gpu")])
         self.url = self.serve(self.only)
         self.log = self.enterContext(contextlib.redirect_stdout(io.StringIO()))
 

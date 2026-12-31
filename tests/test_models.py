@@ -19,14 +19,14 @@ import urllib.error
 import urllib.request
 
 import router
+from router.card import Card
 import test_end_to_end
 from test_end_to_end import EndToEnd, wait_for
 
 
-def row(name, model=None, prefill=True, generate=True, pref=0):
+def row(name, model=None):
     """One row of a backend table, serving `model` when it names one."""
-    said = {"name": name, "url": f"http://{name}", "pref": pref,
-            "prefill": prefill, "generate": generate, "node": 0}
+    said = {"name": name, "url": f"http://{name}"}
     if model is not None:
         said["model"] = model
     return said
@@ -55,7 +55,7 @@ class ABackendBelongsToAModel(TableCase):
         self.assertEqual(router.models_in(rows, {}), ([None], None))
 
     def test_one_named_model_is_the_default(self):
-        rows, _, _ = self.read([row("a0", "alpha"), row("a1", "alpha", pref=1)])
+        rows, _, _ = self.read([row("a0", "alpha"), row("a1", "alpha")])
         self.assertEqual(router.models_in(rows, {}), (["alpha"], "alpha"))
 
     def test_two_models_need_a_default(self):
@@ -92,8 +92,8 @@ class ABackendBelongsToAModel(TableCase):
 
     def test_a_model_name_the_store_uses_for_a_file_is_refused(self):
         """The folder of a model sits beside the default model's files."""
-        for name in ("default-model", "pins.json", "openings.json",
-                     "base-x.park", "pins.json.new"):
+        for name in ("default-model", "conversations.json", "openings.json",
+                     "base-x.park", "conversations.json.new"):
             with self.subTest(name=name):
                 said = self.read([row("a0", "alpha"), row("b0", name)],
                                  DEFAULT_MODEL="alpha")
@@ -113,14 +113,12 @@ class ABackendBelongsToAModel(TableCase):
                          DEFAULT_MODEL="alpha")
         self.assertIn("twice", said)
 
-    def test_each_model_must_be_servable_on_its_own(self):
-        """A reader of one model cannot read for another, so the table
-        checks run on each model's rows."""
-        said = self.read([row("a0", "alpha"),
-                          row("b0", "beta", prefill=False)],
-                         DEFAULT_MODEL="alpha")
+    def test_a_bad_row_names_its_model(self):
+        """The table checks run on each model's rows."""
+        bad = {"name": "b0", "model": "beta"}
+        said = self.read([row("a0", "alpha"), bad], DEFAULT_MODEL="alpha")
         self.assertIn("for model beta", said)
-        self.assertIn("can prefill", said)
+        self.assertIn("has no url", said)
 
 
 class EachModelHasItsOwnSettings(TableCase):
@@ -158,22 +156,25 @@ class EachModelHasItsOwnSettings(TableCase):
         week = router.Tuning.from_env({})
         self.assertEqual(week.park_max_age, 7 * 86400)
         self.assertEqual(router.Tuning().park_max_age, 7 * 86400)
-        said = router.Tuning.from_env({"PARK_MAX_AGE_DAYS": "0.5"})
-        self.assertEqual(said.park_max_age, 43200)
-        off = router.Tuning.from_env({"PARK_MAX_AGE_DAYS": "0"})
+        mine = router.model_tuning(week, {"park_max_age_days": 0.5}, "beta")
+        self.assertEqual(mine.park_max_age, 43200)
+        off = router.model_tuning(week, {"park_max_age_days": 0}, "beta")
         self.assertEqual(off.park_max_age, 0)
-        mine = router.model_tuning(week, {"park_max_age_days": 2}, "beta")
-        self.assertEqual(mine.park_max_age, 2 * 86400)
 
     def test_a_model_sets_the_new_tokens_a_copy_is_written_again_for(self):
         always = router.Tuning.from_env({})
         self.assertEqual(always.park_min_new_tokens, 0)
         self.assertEqual(router.Tuning().park_min_new_tokens, 0)
-        said = router.Tuning.from_env({"PARK_MIN_NEW_TOKENS": "4096"})
-        self.assertEqual(said.park_min_new_tokens, 4096)
         mine = router.model_tuning(always, {"park_min_new_tokens": 2048},
                                    "beta")
         self.assertEqual(mine.park_min_new_tokens, 2048)
+
+    def test_the_table_settings_have_no_twin_in_the_environment(self):
+        """The table is the one place these are set."""
+        said = router.Tuning.from_env({
+            "EFFORT_MAP": "medium=high", "PARK_MIN_TOKENS": "1",
+            "PARK_MIN_NEW_TOKENS": "4096", "PARK_MAX_AGE_DAYS": "0.5"})
+        self.assertEqual(said, router.Tuning.from_env({}))
 
     def test_no_setting_keeps_the_global_one(self):
         tuning = router.Tuning(effort_map=(("low", "high"),))
@@ -189,6 +190,11 @@ class EachModelHasItsOwnSettings(TableCase):
             router.model_tuning(router.Tuning(), {"ctx": 4096}, "beta")
         self.assertIn("ctx", str(said.exception))
         self.assertIn("beta", str(said.exception))
+
+    def test_a_model_sets_no_floor_for_its_copies(self):
+        """The save says when it saved nothing. A file size does not."""
+        with self.assertRaises(SystemExit):
+            router.model_tuning(router.Tuning(), {"park_floor_mib": 96}, "beta")
 
 
 class Room:
@@ -342,10 +348,9 @@ class TheDefaultModelOwnsTheOldFiles(unittest.TestCase):
 
 
 class TwoModelsOverOldCopies(unittest.TestCase):
-    """Copies a router that named no model left carry no model. With two
-    models named, the router cannot tell whose they are, and a default
-    that did not make them refuses each one, which deletes it. So the
-    first such start stops until the operator says whose they are."""
+    """Copies a router that named no model left carry no model. They are
+    the default model's, with one model named or with two: the first start
+    that names models marks them, and deletes nothing."""
 
     TABLE = [row("a0", "alpha"), row("b0", "beta")]
 
@@ -358,16 +363,13 @@ class TwoModelsOverOldCopies(unittest.TestCase):
         (root / "slots").mkdir(parents=True)
         (root / "slots" / "old.park").write_bytes(b"x")
 
-    def test_the_first_start_stops_and_keeps_the_copies(self):
+    def test_the_first_start_marks_the_old_copies_as_the_defaults(self):
         root = Room.make(self)
         self.old_copy(root)
-        with self.assertRaises(SystemExit) as said:
-            self.start(root, default="beta")
-        message = str(said.exception)
-        self.assertIn(str(root / "slots" / "default-model"), message)
-        self.assertIn("beta", message)
+        self.assertEqual(self.start(root, default="beta").default, "beta")
+        self.assertEqual(
+            (root / "slots" / "default-model").read_text().strip(), "beta")
         self.assertTrue((root / "slots" / "old.park").exists())
-        self.assertFalse((root / "slots" / "default-model").exists())
 
     def test_a_mark_the_operator_wrote_lets_it_start(self):
         root = Room.make(self)
@@ -393,7 +395,8 @@ class TwoModelsOverOldCopies(unittest.TestCase):
 
 class SelectingAModel(unittest.TestCase):
     """The request's `model` field picks the pool. A name no pool serves goes
-    to the default, because clients send names of their own."""
+    to the model on the card, else to the default, because clients send
+    names of their own."""
 
     def models(self):
         root = Room.make(self)
@@ -414,6 +417,16 @@ class SelectingAModel(unittest.TestCase):
             with self.subTest(body=body):
                 self.assertEqual(models.select_for(
                     router.Ask("/tokenize", body)).model, "alpha")
+
+    def test_any_other_name_selects_the_model_on_the_card(self):
+        models = self.models()
+        models.card = Card(models.names, "beta", lambda old, new: None)
+        for body in (b'{"model": "a-client-name"}', b"{}", b"not json"):
+            with self.subTest(body=body):
+                self.assertEqual(models.select_for(
+                    router.Ask("/tokenize", body)).model, "beta")
+        self.assertEqual(models.select_for(
+            router.Ask("/tokenize", b'{"model": "alpha"}')).model, "alpha")
 
     def test_a_typed_question_selects_by_its_plan(self):
         models = self.models()
@@ -552,9 +565,9 @@ class TwoModelsBehindOnePort(EndToEnd):
         tuning = test_end_to_end.SANDBOX.tuning
         self.alpha_store = router.store_for("alpha", "alpha", self.root)
         self.beta_store = router.store_for("beta", "alpha", self.root)
-        table = [dict(self.stub("a0", 0, model="alpha",
+        table = [dict(self.stub("a0", model="alpha",
                                 store=self.alpha_store), model="alpha"),
-                 dict(self.stub("b0", 0, model="beta",
+                 dict(self.stub("b0", model="beta",
                                 store=self.beta_store), model="beta")]
         self.models = router.build_models(table, self.SETTINGS, "alpha",
                                           tuning=tuning, run=self.root,
@@ -606,14 +619,14 @@ class TwoModelsBehindOnePort(EndToEnd):
         self.assertNotIn("asked_model", said)
 
     def test_one_conversation_under_two_models_keeps_two_copies(self):
-        """One session id can name two models. Each model's pool pins it on
+        """One session id can name two models. Each model's pool keeps it on
         its own, and each copy lands in its own model's folder."""
         self.ask("alpha", conv="shared")
         self.ask("beta", conv="shared")
         wait_for(lambda: all(not pool.waiting.turns
                              for pool in self.models.pools.values()))
-        self.models.park_all(timeout=5, budget=10)
-        self.assertTrue(self.models.drain_parks(10))
+        self.models.park_all(budget=10)
+        self.assertTrue(self.models.wait_for_saves(10))
         self.assertTrue((self.alpha_store.slots / "shared.park").exists())
         self.assertTrue((self.beta_store.slots / "shared.park").exists())
         self.assertEqual(self.a0.restores + self.b0.restores, [])
@@ -625,8 +638,8 @@ class TwoModelsBehindOnePort(EndToEnd):
         self.ask("beta", conv="shared")
         wait_for(lambda: all(not pool.waiting.turns
                              for pool in self.models.pools.values()))
-        self.models.park_all(timeout=5, budget=10)
-        self.assertTrue(self.models.drain_parks(10))
+        self.models.park_all(budget=10)
+        self.assertTrue(self.models.wait_for_saves(10))
         beta = self.models.pools["beta"]
         with beta.cv:
             beta.slots.forget_slots("b0")       # as after a restart of b0
@@ -634,7 +647,7 @@ class TwoModelsBehindOnePort(EndToEnd):
         self.ask("beta", conv="shared")
         self.assertFalse((self.beta_store.slots / "shared.park").exists())
         self.assertTrue((self.alpha_store.slots / "shared.park").exists())
-        self.assertEqual(self.models.pools["alpha"].pins["shared"]["parked"],
+        self.assertEqual(self.models.pools["alpha"].conversations["shared"].copy.name,
                          "shared.park")
 
     def test_each_model_maps_the_effort_with_its_own_map(self):

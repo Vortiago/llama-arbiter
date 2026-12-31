@@ -2,15 +2,14 @@
 them."""
 
 import threading, time
-from collections import OrderedDict
 from ..settings import Tuning
 from ..store.events import EventLog
 from ..store.files import adopt_files, shelf_of
 from ..backend.link import Link
-from .turn import Turn
+from .turn import Runner
+from .conversations import Conversations
 from .copies import Copies
 from .dashboard import Dashboard
-from .handoff import GenerateQueue
 from .openings import Openings
 from .readers import Readers
 from .slots import Claims, Holds, Ledger, Slots
@@ -19,11 +18,11 @@ from .watch import Watch
 
 
 class Pool:
-    """Track free slots. Keep each conversation on one backend.
+    """Track free slots, and what each conversation's cache is in.
 
-    The Pool holds what its parts share: the backends, and `pins`, one record
-    for each conversation. A job with state of its own is a part, in its own
-    folder.
+    The Pool holds what its parts share: the backends, and `conversations`,
+    one record for each conversation. A job with state of its own is a part,
+    in its own folder.
 
     A part is handed this Pool and has no lock: `cv` is the one lock, and one
     hold of it may cross from one part to another and back. A part looks up
@@ -58,16 +57,11 @@ class Pool:
                               stats={}, slots_detail=[], slot_prev={}, misses=0,
                               cache={}, draining=False, down_reason=None,
                               # Read and written by the Ledger alone.
-                              claims=Claims(),
-                              # When it last refused a restore that a peer
-                              # then took, or None. See
-                              # GenerateQueue._refused_lately.
-                              refused_at=None)
+                              claims=Claims())
                          for b in backends]
-        self.pins = OrderedDict()     # conversation -> its record, oldest use first
+        self.conversations = Conversations(self)
         self.openings = Openings(self)
         self.copies = Copies(self)
-        self.generate_queue = GenerateQueue(self)
         self.slots = Slots(self)
         self.ledger = Ledger(self)
         self.holds = Holds(self)
@@ -81,8 +75,8 @@ class Pool:
             self.watch.first_poll.set()
 
     def turn(self, ask, client):
-        """Run one turn of one conversation. See pool/turn.py."""
-        return Turn(self).run(ask, client)
+        """Run one turn of one conversation. See pool/turn/run.py."""
+        return Runner(self).run(ask, client)
 
     def adopt(self, names=None, remove=None):
         """Take over what the last run left in the slot directory."""
@@ -101,13 +95,13 @@ class Pool:
             # After the trim, not `parked`, which counts what the last run
             # left rather than what this one is keeping: the line read
             # "131 conversation(s)" on a start that kept 19.
-            keeping = sum(1 for p in self.pins.values() if p.get("parked"))
+            keeping = len(self.conversations.parked())
         self.copies.kept.delete(spent, remove)
         self.openings.shelf.save()      # trimmed, so write it
         if spent:
             # Or the map still vouches for files this start has deleted,
             # until whenever the next turn happens to park.
-            self.copies.kept.save_pins()
+            self.copies.kept.save_conversations()
         if openings or keeping or spent:
             kinds = [shelf_of(name) for name in openings.values()]
             print(f"[router] kept {kinds.count('base')} system prompt(s), "

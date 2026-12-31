@@ -1,8 +1,7 @@
-"""One call reads and answers when the turn has nowhere else to generate.
+"""One call reads and answers a chat turn.
 
-The router reads a prompt in a pass of its own so that it can choose the
-generator afterwards. A model with one backend has nothing to choose, and the
-second call renders and tokenizes the whole prompt again.
+A turn never leaves the backend that reads it, so it needs no pass of its
+own: a second call would render and tokenize the whole prompt again.
 """
 import http.client
 import json
@@ -24,7 +23,7 @@ class OneBackend(_EndToEnd):
     def setUp(self):
         super().setUp()
         SANDBOX.tuning = replace(SANDBOX.tuning, ping_every=0.05)
-        self.the_pool = self.pool([self.stub("gpu", 0)])
+        self.the_pool = self.pool([self.stub("gpu")])
         self.url = self.serve(self.the_pool)
 
     def ask(self, conv, text="hello", path=CHAT, **extra):
@@ -123,10 +122,10 @@ class TheReplyBeginsWithItsFirstEvent(OneBackend):
     def test_the_stage_and_the_slot_wait_for_it(self):
         self.begin()
         self.assertFalse(wait_for(lambda: self.stage() != "prefill", patience=0.5))
-        self.assertIsNone(self.the_pool.pins["c1"]["slot"])
+        self.assertIsNone(self.the_pool.conversations["c1"].slot)
         self.reads.set()
         self.assertTrue(wait_for(lambda: self.stage() == "generate"))
-        self.assertEqual(self.the_pool.pins["c1"]["slot"], 0)
+        self.assertEqual(self.the_pool.conversations["c1"].slot, "gpu")
 
     def test_a_client_that_leaves_after_it_has_nothing_to_save(self):
         """The whole prompt is in the slot, and the next turn finds it there."""
@@ -136,7 +135,7 @@ class TheReplyBeginsWithItsFirstEvent(OneBackend):
         client.close()
         self.finished()
         self.assertEqual(self.gpu.saves, [])
-        self.assertEqual(self.the_pool.pins["c1"]["slot"], 0)
+        self.assertEqual(self.the_pool.conversations["c1"].slot, "gpu")
         self.assertEqual(self.the_pool.ledger.busy(self.backend(self.the_pool, "gpu")), 0)
 
 
@@ -176,17 +175,17 @@ class AClientThatLeavesDuringTheOneCall(OneBackend):
         self.leave_mid_read(stream=False)
 
 
-class ATurnWithSomewhereElseToGoIsReadFirst(_EndToEnd):
-    """The better generator may be down now and up when the read ends, so a
-    turn that could move there still reads in a pass of its own."""
+class ATurnOnTwoBackendsIsOneCall(_EndToEnd):
+    """The first backend is down, so the second takes the turn, and reads
+    and answers it in one call."""
 
-    def test_a_generator_that_is_down_still_counts(self):
-        pool = self.pool([self.stub("gpu", 0), self.stub("cpu", 1)])
+    def test_the_backend_that_takes_it_answers_it(self):
+        pool = self.pool([self.stub("gpu"), self.stub("cpu")])
         url = self.serve(pool)
         self.gpu.down = True
         self.assertTrue(wait_for(lambda: not self.backend(pool, "gpu")["up"]))
         self.turn(url, "c1")
-        self.assertEqual([c["probe"] for c in self.cpu.chats], [True, False])
+        self.assertEqual([c["probe"] for c in self.cpu.chats], [False])
 
 
 if __name__ == "__main__":

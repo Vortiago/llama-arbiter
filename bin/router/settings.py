@@ -3,22 +3,12 @@
 import os
 from dataclasses import dataclass, replace
 
-def handoff_on(env=None):
-    """Whether a turn may move to another backend.
-
-    One reader, so every spelling that turns the handoff off also trips the
-    startup guard in backends.py. That guard catches a table with nothing
-    left to generate on."""
-    env = os.environ if env is None else env
-    return env.get("HANDOFF", "1") == "1"
-
-
 EFFORT_MAP_FORM = "level=level pairs, comma separated, as medium=high"
 
 
 def parse_effort_map(text):
-    """EFFORT_MAP as pairs: an effort level a client asks for, and the level
-    the template gets for it. Nothing set is no map.
+    """A model's effort_map as pairs: an effort level a client asks for, and
+    the level the template gets for it. Nothing set is no map.
 
     A value this cannot read stops the router at start. Skipped, the level
     it meant to map reaches a template that refuses it on every turn."""
@@ -28,7 +18,7 @@ def parse_effort_map(text):
     for item in text.split(","):
         asked, sign, given = (part.strip() for part in item.partition("="))
         if not (sign and asked and given) or "=" in given or asked in pairs:
-            raise SystemExit(f"[router] EFFORT_MAP expects {EFFORT_MAP_FORM}, "
+            raise SystemExit(f"[router] effort_map expects {EFFORT_MAP_FORM}, "
                              f"found {item.strip()!r} in {text!r}")
         pairs[asked] = given
     return tuple(pairs.items())
@@ -43,16 +33,9 @@ class Tuning:
     another set builds another Tuning; nothing reads these from the module.
     """
 
-    # -- pins and slots
-    max_pins: int = 512               # conversations to remember
-    pin_patience: float = 20.0        # seconds a conversation waits for the
-                                      # backend that holds its cache before
-                                      # taking a free one
+    # -- the backends
     poll: float = 2.0                 # seconds between backend checks
     rate_window: float = 10.0         # seconds a per-slot rate is measured over
-    stall_rate: float = 0.5           # tokens/s. Under this a generating slot
-                                      # is stalled behind another slot's read.
-                                      # Measured 0.02 to 0.06 against 6.3 solo.
 
     # -- what a turn may take
     forward_timeout: float = 7200.0   # longest a backend may take to answer
@@ -76,16 +59,11 @@ class Tuning:
 
     # -- stopping and draining
     drain_deadline: float = 1800.0    # seconds a drain waits for running work
-    park_all_timeout: float = 75.0    # longest one save may take at shutdown.
-                                      # Measured: median 11 s, p90 19 s, 77 of
-                                      # 952 saves over 20 s.
-    park_all_budget: float = 80.0     # wall-clock cap over all shutdown saves.
-                                      # stop-all.sh gives the router 90 s.
+    park_all_timeout: float = 80.0    # seconds a stop spends parking, over
+                                      # every save. stop-all.sh gives the
+                                      # router 90 s.
 
     # -- the disk
-    park_floor: int = 64 * 1024 * 1024  # a real state file is about 112 MiB.
-                                      # A smaller file means the slot changed
-                                      # hands.
     # Disk for the conversation copies, in bytes. A copy is about 115 MiB plus
     # 36.6 KiB a token: 0.2 to 5.4 GiB at ctx 150000. Size it to the disk RUN
     # is on. Too low displaces a copy still in use, which costs a full re-read.
@@ -119,17 +97,6 @@ class Tuning:
     build_patience: float = 1800.0    # longest a request waits for another to
                                       # save the opening they share
 
-    # -- moving a turn
-    # A restored slot needs its context checkpoints in the state file, which
-    # needs patches/slot-state-carries-checkpoints.patch. Without the patch a
-    # move is followed by a full re-read: turn this off.
-    handoff: bool = True
-    # Longest a read turn waits for a generator, then it is answered as
-    # overloaded and sent again. Ten minutes ended 38 turns whose clients were
-    # still there. Thirty is the cap Claude Code puts on its byte watchdog,
-    # the longest quiet any of its settings allows.
-    generate_patience: float = 1800.0
-
     # -- what the dashboard is shown
     history_step: float = 10.0        # seconds per history bucket
     history_keep: int = 60            # buckets kept: ten minutes
@@ -160,12 +127,7 @@ class Tuning:
         env = os.environ if env is None else env
         return cls(
             park_budget=int(float(env.get("PARK_BUDGET_GB") or 256) * 1024 ** 3),
-            park_max_age=float(env.get("PARK_MAX_AGE_DAYS") or 7) * 86400,
-            park_min_tokens=int(env.get("PARK_MIN_TOKENS") or 1024),
-            park_min_new_tokens=int(env.get("PARK_MIN_NEW_TOKENS") or 0),
             block_budget=int(float(env.get("BLOCK_BUDGET_GB") or 64) * 1024 ** 3),
-            handoff=handoff_on(env),
-            effort_map=parse_effort_map(env.get("EFFORT_MAP")),
             cache_log=env.get("CACHE_LOG", "1") == "1")
 
 
@@ -180,7 +142,6 @@ MODEL_SETTINGS = {
     "park_min_new_tokens": ("park_min_new_tokens", int),
     "prefix_min_chars": ("prefix_min_chars", int),
     "system_min_chars": ("system_min_chars", int),
-    "park_floor_mib": ("park_floor", lambda mib: int(float(mib) * 1024 ** 2)),
 }
 
 

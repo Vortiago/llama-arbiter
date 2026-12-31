@@ -13,7 +13,7 @@ class RatesCanBeReset(unittest.TestCase):
 
     def setUp(self):
         self.pool = make_pool(
-            [{"name": "cpu1_1", "url": "http://cpu", "pref": 1, "prefill": True, "generate": True}],
+            [{"name": "cpu1_1", "url": "http://cpu"}],
             watch=False)
         self.cpu = self.pool.backends[0]
 

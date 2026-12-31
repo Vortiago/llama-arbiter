@@ -8,40 +8,18 @@ import router
 
 
 class CacheEvents(unittest.TestCase):
-    """Read what the backend says about its prompt cache.
+    """Read what the backend says about its cache."""
 
-    These lines decide whether a disk tier is worth building: an eviction is a
-    conversation that will have to prefill from scratch when it returns."""
-
-    def test_reads_a_size_limit_eviction(self):
-        line = ("5.01.002.003 W srv        update:  - cache size limit reached, "
-                "removing oldest entry (size = 342.632 MiB)")
-        self.assertEqual(router.cache_event(line), ("evicted", 342.632))
-
-    def test_reads_a_token_limit_eviction(self):
-        line = ("5.01.002.003 W srv        update:  - cache token limit (450048, "
-                "est: 450048) reached, removing oldest entry (size = 226.077 MiB)")
-        self.assertEqual(router.cache_event(line), ("evicted", 226.077))
-
-    def test_reads_a_make_room_eviction(self):
-        line = ("5.01.002.003 W srv        update:  - making room for prompt cache "
-                "entry, removing oldest entry (size = 115.265 MiB)")
-        self.assertEqual(router.cache_event(line), ("evicted", 115.265))
-
-    def test_reads_a_prompt_too_big_to_cache(self):
-        line = ("5.01.002.003 W srv        update:  - prompt state size 20480.000 MiB "
-                "exceeds cache size limit 16384.000 MiB, skipping")
-        self.assertEqual(router.cache_event(line), ("skipped", 20480.0))
-
-    def test_reads_the_cache_state_line(self):
-        line = ("5.01.002.003 I srv        update:  - cache state: 3 prompts, "
-                "566.070 MiB (limits: 16384.000 MiB, 450048 tokens, 450048 est)")
-        self.assertEqual(router.cache_event(line), ("state", (3, 566.070, 16384.0)))
-
-    def test_reads_the_limit_the_backend_starts_with(self):
-        line = ("0.11.107.926 I srv    load_model: prompt cache is enabled, "
-                "size limit: 8192 MiB")
-        self.assertEqual(router.cache_event(line), ("limit", 8192.0))
+    def test_the_host_prompt_cache_and_the_fit_are_not_read(self):
+        """The launch turns both off: --cache-ram 0 and --fit off."""
+        for line in ("W srv update:  - cache size limit reached, removing oldest "
+                     "entry (size = 342.632 MiB)",
+                     "I srv update:  - cache state: 3 prompts, 566.070 MiB "
+                     "(limits: 16384.000 MiB, 450048 tokens, 450048 est)",
+                     "I srv load_model: prompt cache is enabled, size limit: 8192 MiB",
+                     "I common_params_fit_impl: projected to use 13361 MiB of "
+                     "device memory vs. 15018 MiB of free device memory"):
+            self.assertIsNone(router.cache_event(line), line)
 
     def test_reads_what_arbiter_says(self):
         """Its context goes back to marks, which are its checkpoints."""
@@ -65,15 +43,8 @@ class CacheEvents(unittest.TestCase):
         self.assertIsNone(router.cache_event(""))
 
 
-EVICT = ("W srv update:  - cache size limit reached, removing oldest entry "
-         "(size = 100.000 MiB)\n")
-
-
-STATE = ("I srv update:  - cache state: 2 prompts, 500.000 MiB "
-         "(limits: 16384.000 MiB, 450048 tokens, 450048 est)\n")
-
-
-LIMIT = "I srv load_model: prompt cache is enabled, size limit: 8192 MiB\n"
+REREAD = ("I slot operator(): id  0 | task 1 | forcing full prompt "
+          "re-processing due to lack of cache data\n")
 
 
 class CacheWatching(unittest.TestCase):
@@ -91,57 +62,37 @@ class CacheWatching(unittest.TestCase):
         return router.CacheWatch(self.path)
 
     def test_counts_what_is_already_in_the_file(self):
-        self.path.write_text(EVICT + EVICT)
+        self.path.write_text(REREAD + REREAD)
         watch = self.watch()
         watch.poll()
-        self.assertEqual(watch.stats["evictions"], 2)
-        self.assertAlmostEqual(watch.stats["evicted_mib"], 200.0)
-
-    def test_a_restart_clears_the_state_it_had_before(self):
-        """The old size describes a cache that no longer exists.
-
-        cpu0_0 came back at 8192 MiB and the dashboard showed the 16384 it had
-        before, because a state line only arrives once traffic touches the
-        cache."""
-        self.path.write_text(STATE)
-        watch = self.watch()
-        watch.poll()
-        self.path.write_text(LIMIT)            # shorter, so it restarted
-        watch.poll()
-        self.assertEqual(watch.stats["prompts"], 0)
-        self.assertAlmostEqual(watch.stats["used_mib"], 0.0)
-        self.assertAlmostEqual(watch.stats["limit_mib"], 8192.0)
-
-    def test_keeps_the_latest_cache_state(self):
-        self.path.write_text(STATE)
-        watch = self.watch()
-        watch.poll()
-        self.assertEqual(watch.stats["prompts"], 2)
-        self.assertAlmostEqual(watch.stats["used_mib"], 500.0)
-        self.assertAlmostEqual(watch.stats["limit_mib"], 16384.0)
+        self.assertEqual(watch.stats["rereads"], 2)
 
     def test_reads_only_the_new_lines_next_time(self):
         watch = self.watch()
-        self.path.write_text(EVICT)
+        self.path.write_text(REREAD)
         watch.poll()
         with self.path.open("a") as handle:
-            handle.write(EVICT)
+            handle.write(REREAD)
         watch.poll()
-        self.assertEqual(watch.stats["evictions"], 2)
+        self.assertEqual(watch.stats["rereads"], 2)
 
     def test_starts_over_when_the_backend_restarts(self):
         """A restart truncates the log, so the old offset is past the end."""
-        self.path.write_text(EVICT + EVICT)
+        self.path.write_text(REREAD + REREAD)
         watch = self.watch()
         watch.poll()
-        self.path.write_text(EVICT)          # shorter: the backend restarted
+        self.path.write_text(REREAD)          # shorter: the backend restarted
         watch.poll()
-        self.assertEqual(watch.stats["evictions"], 1)
+        self.assertEqual(watch.stats["rereads"], 1)
 
     def test_a_missing_file_is_not_an_error(self):
         watch = router.CacheWatch(Path(self.dir) / "gone.log")
         watch.poll()
-        self.assertEqual(watch.stats["evictions"], 0)
+        self.assertEqual(watch.stats["rereads"], 0)
+
+    def test_the_totals_are_what_a_view_reads(self):
+        self.assertEqual(set(self.watch().stats),
+                         {"rereads", "checkpoints", "mapped_mib", "lazy_mib", "last_error"})
 
 
 class CacheRereads(unittest.TestCase):
@@ -159,11 +110,10 @@ class CacheRereads(unittest.TestCase):
         d = tempfile.mkdtemp()
         try:
             path = Path(d) / "gpu.log"
-            path.write_text(self.REREAD + EVICT + self.REREAD)
+            path.write_text(self.REREAD + self.REREAD)
             watch = router.CacheWatch(path)
             watch.poll()
             self.assertEqual(watch.stats["rereads"], 2)
-            self.assertEqual(watch.stats["evictions"], 1)
         finally:
             shutil.rmtree(d, ignore_errors=True)
 

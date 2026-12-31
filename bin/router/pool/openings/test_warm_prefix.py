@@ -2,7 +2,7 @@
 import unittest
 
 import router
-from router.testing import FakeLink, SANDBOX, Said, in_flight, linked, make_pool, pin
+from router.testing import FakeLink, SANDBOX, Said, in_flight, linked, make_pool, conversation
 from .prefix_case import PrefixCase
 
 
@@ -103,23 +103,28 @@ class WarmPrefix(PrefixCase, unittest.TestCase):
         for slot in self.cpu["slots_detail"]:
             slot["busy"] = True
         for slot in range(3):
-            self.pool.ledger.claim_read(self.cpu, slot)
+            self.pool.ledger.claim_read(self.cpu)
         post = linked(self.pool, self.talker())
         self.assertTrue(self.warm(post, system="rules"))
         self.assertIn("k1", self.pool.openings.shelf.files)
 
-    def test_a_file_too_small_to_be_a_state_is_not_kept(self):
-        """The slot changed hands between the read and the save."""
-        post = linked(self.pool, self.talker(written=1))
+    def test_a_save_of_nothing_is_not_kept(self):
+        post = linked(self.pool, self.talker(saved=0))
         self.assertFalse(self.warm(post, system="rules"))
         self.assertNotIn("k1", self.pool.openings.shelf.files)
+
+    def test_a_small_file_is_kept(self):
+        """A small model's state file is small. Its size says nothing."""
+        post = linked(self.pool, self.talker(written=1))
+        self.assertTrue(self.warm(post, system="rules"))
+        self.assertIn("k1", self.pool.openings.shelf.files)
 
     def test_it_measures_the_deeper_cut_and_reads_only_the_opening(self):
         """A deeper cut was built 0 times and loaded 0 times in 51 hours of
         real traffic. It is still found, because it is what the choice event
         measures the fork question with, but nothing reads it."""
         self.pool.openings.shelf.files["k1"] = "base-k1.park"
-        self.pool.holds.slots[("cpu", 0)] = {"k1", "k2"}
+        self.pool.holds.slots["cpu"] = {"k1", "k2"}
         post = linked(self.pool, self.talker())
         self.warm(post, cuts=self.CUTS)
         self.assertEqual(self.paths(post), ["restore"])
@@ -130,16 +135,15 @@ class WarmPrefix(PrefixCase, unittest.TestCase):
         """The one a slot cannot see. `shared` needs the parent resident, and
         this box has four slots against forty-four copies - so without this
         the logged fork rate is a floor of zero that means nothing."""
-        self.pool.pins["parent"] = pin("cpu", slot=None, parked="parent.park")
-        self.pool.pins["parent"]["holds"] = {"k1", "k2", "k3"}
+        self.pool.conversations.add("parent", conversation(
+            None, parked="parent.park", copy_cuts={"k1", "k2", "k3"}))
         self.warm(self.talker(), cuts=self.CUTS)
         self.assertIsNone(self.pool.holds.choices["new"]["shared"],
                           "no slot holds it, which is the point")
         self.assertEqual(self.pool.holds.choices["new"]["copied"], 2)
 
     def test_a_conversation_is_not_measured_against_its_own_copy(self):
-        self.pool.pins["new"]["parked"] = None
-        self.pool.pins["new"]["holds"] = {"k1", "k2", "k3"}
+        self.pool.conversations.add("new", conversation(None, cuts={"k1", "k2", "k3"}))
         self.warm(self.talker(), cuts=self.CUTS)
         self.assertIsNone(self.pool.holds.choices["new"]["copied"])
 
@@ -149,13 +153,13 @@ class WarmPrefix(PrefixCase, unittest.TestCase):
         self.assertEqual(post.calls, [])
 
     def test_leaves_a_conversation_that_has_its_own_cache(self):
-        self.pool.pins["new"]["parked"] = "new.park"
+        self.pool.conversations.add("new", conversation(None, parked="new.park"))
         post = linked(self.pool, self.talker())
         self.assertFalse(self.warm(post))
         self.assertEqual(post.calls, [])
 
     def test_leaves_a_conversation_that_already_holds_a_slot(self):
-        self.pool.pins["new"]["slot"] = 2
+        self.pool.conversations.add("new", conversation("cpu"))
         post = linked(self.pool, self.talker())
         self.assertFalse(self.warm(post))
         self.assertEqual(post.calls, [])
@@ -195,17 +199,17 @@ class WhatTheCachesDecided(unittest.TestCase):
 
     def setUp(self):
         self.pool = make_pool(
-            [{"name": "cpu1_1", "url": "http://cpu", "pref": 1, "prefill": True, "generate": True}],
+            [{"name": "cpu1_1", "url": "http://cpu"}],
             watch=False)
         self.cpu = self.pool.backends[0]
         self.cpu.update(up=True, slots=1, n_ctx=150000,
                         slots_detail=[{"id": 0, "busy": False, "phase": "idle"}])
 
     def test_it_reports_what_each_slot_holds(self):
-        self.pool.pins["a"] = pin("cpu1_1", slot=0)
+        self.pool.conversations.add("a", conversation("cpu1_1"))
         self.pool.holds.note("a", self.cpu, [(0, "k1"), (1, "k2"), (2, "k3")])
         held = self.pool.status()["slots_hold"]
-        self.assertEqual(held, [{"backend": "cpu1_1", "slot": 0, "cuts": 3, "through": 2}])
+        self.assertEqual(held, [{"backend": "cpu1_1", "cuts": 3, "through": 2}])
 
     def test_it_reports_nothing_for_a_slot_that_holds_nothing(self):
         self.assertEqual(self.pool.status()["slots_hold"], [])
@@ -213,7 +217,7 @@ class WhatTheCachesDecided(unittest.TestCase):
     def test_it_records_why_an_opening_was_not_cut_deeper(self):
         """The interesting case: a request shares only the system prompt."""
         self.pool.openings.shelf.files["k1"] = "base-k1.park"
-        self.pool.pins["new"] = pin("cpu1_1", slot=None)
+        self.pool.conversations.add("new", conversation(None))
         in_flight(self.pool, "new")
         post = linked(self.pool, FakeLink())
         self.pool.openings.warm_prefix("new", [(0, "k1"), (1, "k2")], [], "", [],
@@ -225,8 +229,8 @@ class WhatTheCachesDecided(unittest.TestCase):
 
     def test_it_records_a_deeper_cut_when_a_slot_holds_one(self):
         self.pool.openings.shelf.files["k1"] = "base-k1.park"
-        self.pool.holds.slots[("cpu1_1", 0)] = {"k1", "k2"}
-        self.pool.pins["new"] = pin("cpu1_1", slot=None)
+        self.pool.holds.slots["cpu1_1"] = {"k1", "k2"}
+        self.pool.conversations.add("new", conversation(None))
         in_flight(self.pool, "new")
         # The plan here is "load", which restores through the link. Without a
         # stand-in that is a real POST to http://cpu, swallowed by
@@ -240,8 +244,8 @@ class WhatTheCachesDecided(unittest.TestCase):
     def test_a_fork_is_logged_once_a_depth(self):
         """The same request comes each turn, and is the same fork."""
         self.pool.events = Said()
-        self.pool.pins["parent"] = pin("cpu1_1", slot=0)
-        self.pool.holds.slots[("cpu1_1", 0)] = {"k1", "k2", "k3"}
+        self.pool.conversations.add("parent", conversation("cpu1_1"))
+        self.pool.holds.slots["cpu1_1"] = {"k1", "k2", "k3"}
         for cuts in (["k1", "k2"], ["k1", "k2"], ["k1", "k2", "k3"]):
             self.pool.holds.note_choice("new", list(enumerate(cuts)), None,
                                         None, "read")

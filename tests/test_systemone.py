@@ -1,8 +1,8 @@
 """Tests for /v1/systemone, the typed question endpoint.
 
-A typed question is an ordinary turn: the same pin, the same slot, the same
-queue, the same park. Two things are its own. It generates where it was read,
-because carrying a slot in order to write one token costs a park and a recall.
+A typed question is an ordinary turn: the same record, the same slot, the same
+queue, the same park, on the backend that reads it. Two things are its own. It
+reads its state in a pass of its own and asks each question against that slot.
 And it answers with a letter, which the router maps back to the answer's name.
 
 These run against the stub backend and reuse test_end_to_end.py's fixture. The
@@ -44,7 +44,7 @@ class TypedCall(EndToEnd):
 
     def setUp(self):
         super().setUp()
-        self.one = self.pool([self.stub("solo", 0)])
+        self.one = self.pool([self.stub("solo")])
         self.url = self.serve(self.one)
 
     def ask(self, questions, state="the turn read 150000 tokens", conv=None):
@@ -148,10 +148,10 @@ class TheThreeTypes(TypedCall):
 class AnOrdinaryTurn(TypedCall):
     """Everything the router does for a chat turn, it does for this one."""
 
-    def test_it_is_pinned_under_the_name_the_client_chose(self):
+    def test_it_is_kept_under_the_name_the_client_chose(self):
         self.ask(CHOICE, conv="asker")
-        self.assertIn("asker", self.one.pins)
-        self.assertEqual(self.one.pins["asker"]["backend"], "solo")
+        self.assertIn("asker", self.one.conversations)
+        self.assertEqual(self.one.conversations["asker"].slot, "solo")
 
     def test_the_dashboard_lists_it_under_its_own_path(self):
         self.ask(CHOICE, conv="asker")
@@ -274,15 +274,12 @@ class TheSameCaseAskedAgain(TypedCall):
 
 
 class ItStaysWhereItRead(EndToEnd):
-    """A gpu that only generates, and a cpu that only reads.
-
-    Every ordinary turn migrates to the gpu. A typed question does not: one
-    token is not worth a park and a recall of the whole slot."""
+    """Two backends. A typed question reads and answers on the one that takes
+    it, and the other is never asked."""
 
     def setUp(self):
         super().setUp()
-        self.duo = self.pool([self.stub("gpu", 0, prefill=False),
-                              self.stub("cpu", 1)])
+        self.duo = self.pool([self.stub("gpu"), self.stub("cpu")])
         self.url = self.serve(self.duo)
 
     def ask(self, conv="asker"):
@@ -293,88 +290,17 @@ class ItStaysWhereItRead(EndToEnd):
 
     def test_it_reads_and_answers_on_the_same_backend(self):
         reply = self.ask()
-        self.assertEqual(reply["router"]["backend"], "cpu")
-        self.assertEqual([c["key"] for c in self.cpu.probes], ["asker"])
-        self.assertEqual(len(self.cpu.answers), 1,
-                         "the question did not run where the state was read")
-        self.assertEqual(self.gpu.chats, [], "the turn was handed to the gpu")
-
-    def test_nothing_is_carried(self):
-        self.ask()
-        self.assertEqual(self.gpu.restores, [], "the slot was carried over")
-
-    def test_an_ordinary_turn_still_migrates(self):
-        """The same pool and the same router, on the chat endpoint."""
-        self.turn(self.url, "talker")
-        self.assertEqual([c["key"] for c in self.gpu.answers], ["talker"])
-
-
-class AReaderForSomePathsOnly(EndToEnd):
-    """`prefill` may name the paths a backend reads for.
-
-    A gpu that reads only typed questions is still where a chat turn read
-    on a cpu generates. A typed question writes one token, so it answers
-    where it was read."""
-
-    def setUp(self):
-        super().setUp()
-        self.duo = self.pool([self.stub("gpu", 0, prefill=[router.SYSTEMONE]),
-                              self.stub("cpu", 1)])
-        self.url = self.serve(self.duo)
-
-    def test_a_typed_question_reads_and_answers_there(self):
-        """Here the cpu is busy reading a chat turn. Neither has a measured
-        rate, so nothing holds the gpu back for that turn."""
-        self.cpu.hold()
-        self.start_turn(self.url, "talker")
-        self.assertTrue(wait_for(lambda: self.duo.ledger.busy(self.backend(self.duo, "cpu")) == 1),
-                        "the chat turn never reached the cpu")
-        try:
-            said = typed_call(self.url, {
-                "model": "fake-model", "prompt_cache_key": "asker",
-                "state": "cpu1_0 read 150000 tokens",
-                "questions": {"ok": {"instructions": "Healthy?"}}})
-        finally:
-            self.cpu.release()
-        self.assertEqual(said["router"]["backend"], "gpu")
+        self.assertEqual(reply["router"]["backend"], "gpu")
         self.assertEqual([c["key"] for c in self.gpu.probes], ["asker"])
+        self.assertEqual(len(self.gpu.answers), 1,
+                         "the question did not run where the state was read")
+        self.assertEqual((self.cpu.probes, self.cpu.chats), ([], []),
+                         "the turn went to the other backend")
 
-    def test_a_chat_turn_reads_elsewhere_and_still_generates_there(self):
-        self.turn(self.url, "talker")
-        self.assertEqual([c["key"] for c in self.cpu.probes], ["talker"])
-        self.assertEqual(self.gpu.probes, [], "the gpu read a chat prompt")
-        self.assertEqual([c["key"] for c in self.gpu.answers], ["talker"],
-                         "the gpu is no longer the chat generator")
-
-
-class UnlessTheReaderMayNotAnswer(EndToEnd):
-    """A reader set `generate: false` is not overruled by this endpoint.
-
-    Saving a park is worth having. It is not worth answering on an instance
-    the operator said must only read."""
-
-    def setUp(self):
-        super().setUp()
-        self.duo = self.pool([self.stub("gpu", 0, prefill=False),
-                              self.stub("cpu", 1, generate=False)])
-        self.url = self.serve(self.duo)
-
-    def test_it_is_carried_to_the_generator_after_all(self):
-        said = typed_call(self.url, {
-            "model": "fake-model", "prompt_cache_key": "asker",
-            "state": "cpu1_0 read 150000 tokens",
-            "questions": {"ok": {"instructions": "Healthy?"}}})
-        self.assertEqual(said["router"]["backend"], "gpu")
-        self.assertEqual(len(self.cpu.probes), 1, "the cpu did not read it")
-        self.assertEqual(self.cpu.answers, [], "the cpu answered anyway")
-        self.assertEqual(len(self.gpu.answers), 1, "the gpu did not answer")
-
-    def test_the_question_names_no_slot_on_a_backend_it_did_not_read_on(self):
-        """The slot the state landed in is the target's to choose. Naming the
-        reader's slot number there would name a slot holding something else."""
-        self.test_it_is_carried_to_the_generator_after_all()
-        self.assertFalse(any(chat["named"] for chat in self.gpu.answers),
-                         "the question named a slot on the wrong backend")
+    def test_nothing_is_restored(self):
+        self.ask()
+        self.assertEqual((self.gpu.restores, self.cpu.restores), ([], []),
+                         "a slot was restored")
 
 
 class Refusals(TypedCall):

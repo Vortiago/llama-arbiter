@@ -14,7 +14,8 @@ This router gives a cache to every conversation, not only to the ones that fit:
 
 - It copies each cache to disk before anything can displace it.
 - It restores that cache when the conversation comes back.
-- It sends each turn to the slot that already holds its cache.
+- It sends each turn to the slot that already holds its cache, when that
+  slot is free. Else any free backend recalls the copy.
 - It saves the system prompt that every new session starts from.
 
 On the machine these defaults came from, 4 slots serve 47 conversations. The
@@ -138,8 +139,9 @@ The router writes the level into the model template's `reasoning_effort`:
 | `none` (openai routes) | thinking off |
 
 A template that refuses a level answers every turn that asks for it with
-HTTP 400. `EFFORT_MAP` gives such a template another level, as
-`level=level` pairs, comma separated: `EFFORT_MAP="medium=high"`. The
+HTTP 400. A model's `effort_map` in the table gives such a template another
+level, as `level=level` pairs, comma separated:
+`{"models": {"alpha": {"effort_map": "medium=high"}}, ...}`. The
 router writes the level the map gives as it stands, and leaves a level the
 map does not name to the table above. Each pair applies once, to the level
 the client asked: with `medium=high,high=xhigh`, `medium` becomes `high`
@@ -248,14 +250,13 @@ Check `CTX` first. The default of 150000 fits 16 GiB of VRAM at f16 KV. Every
 backend of one model must use the same number, because a conversation that
 outgrows one backend can never move back to it.
 
-By default the router starts one `llama-server` on :8080. That instance both
-prefills and generates. A single instance needs no further configuration.
+By default the router starts one `llama-server` on :8080. A single instance
+needs no further configuration.
 
 For more than one instance, set one table. `ROUTER_BACKENDS` in
 `config.local.sh` names a JSON file with a row for each instance:
 
-- `name`, `url`, `prefill`, `generate` and `pref` tell the router where to
-  send a turn. `pref` orders where a turn generates, lowest first.
+- `name` and `url` name the instance and the address of its server.
 - `launch` tells `start-all.sh` and `bin/restart-backend.sh` how to start the
   instance: its script, then `VAR=value` words. A row with no `launch` runs
   on another machine. The port is the url's, so a launch does not set
@@ -268,31 +269,20 @@ refuses. Before you change the program of a row, hold the card for its model,
 drain the row, stop the backend, and move the folders of that model under
 `run/slots` and `run/blocks` away.
 
-To prefill is to read a prompt. That work is compute bound, and it runs for
-tens of minutes. To generate is to write the reply. That work is memory bound,
-and it runs for seconds. The two are separate settings, because an instance can
-be good at one, at the other, or at both. Each is a boolean, or a list of
-request paths: a list means the instance reads, or generates, only those paths.
-No path asks whether the instance does that job at all.
+Every backend reads the prompt of a turn and writes the reply in the same
+slot. A turn never moves to another backend. A turn goes to the backend whose
+free slot holds its conversation. Else it goes to the backend with the fewest
+busy turns, and on a tie to the first one in the table. There the router
+recalls the parked copy of the conversation, if it has one.
 
-| `prefill` | `generate` | what the instance is |
-|---|---|---|
-| true | true | It reads and answers in the same slot. One instance wants this. |
-| false | true | A **generator**. Turns migrate here after another instance reads the prompt. Several generators of one `pref` share the turns that wait for them. |
-| true | false | It reads for the pool. It hands on every turn, and never spends a slot on a reply. |
-| true | `["/v1/systemone"]` | It reads every prompt, but answers only a typed question. A chat turn it reads waits for a generator rather than spending a slot on a slow reply. |
+The router ignores the keys of an older table: `pref`, `prefill`, `generate`,
+`reads` and `node`. It refuses a row without `name` or `url` at startup,
+rather than at the turn that first needs it.
 
-Hardware does not decide this. For example, the machine these defaults came
-from sets `prefill: false` on the instance that holds the GPU. That card
-prefilled no faster than a cpu socket, but it generated five times faster. A
-machine whose card is also its fastest prefiller leaves both settings on.
-
-The router refuses three tables at startup, rather than at the turn that first
-needs them:
-
-- a table where nothing prefills
-- a table where nothing generates
-- a table that holds an instance which does neither
+`NODE` in a launch binds the backend to its NUMA nodes. When the backend
+comes up, the router reads the nodes from the cpus its process may run on
+(`RUN/<name>.pid`). The settings page shows them. A backend that runs on
+another machine has none.
 
 At startup the router prints which table it loaded, and where it read it from.
 
@@ -352,9 +342,9 @@ only.
 ## Two models
 
 The router can serve two models or more from one checkout. Each model has its
-own pool: its own backends, conversations, openings, generate queue and
-store. A turn, a parked copy or an opening never moves from one model to
-another. A router with one model needs none of this, and behaves as before.
+own pool: its own backends, conversations, openings and store. A turn, a
+parked copy or an opening never moves from one model to another. A router
+with one model needs none of this, and behaves as before.
 
 - Each row names its `model`. The backend starts with that name as its
   `ALIAS`, so a launch does not set `ALIAS`. The router keeps a backend out
@@ -367,13 +357,14 @@ another. A router with one model needs none of this, and behaves as before.
 - A launch value wins over the same name in `config.local.sh`. The start
   and restart scripts print each one that wins over a different value in
   the config.
-- `DEFAULT_MODEL` names the model that a request goes to when its `model`
-  field names no model the router serves. Clients send names of their own,
-  so most requests go there.
+- `DEFAULT_MODEL` names the model the router serves first. A request whose
+  `model` field names no model the router serves goes to the model on the
+  card. Clients send names of their own, so most requests go there.
 - A request for a model whose backends are all down gets the same answer as
   today. The router never sends it to another model.
 - `/v1/models` lists every model. `/tokenize`, `/apply-template` and
-  `/v1/messages/count_tokens` go to a backend of the model the body names.
+  `/v1/messages/count_tokens` go to a backend of the model the body names,
+  and by the same rule as a chat when it names none.
 - `config.local.example.sh` shows a table for two models, and the settings
   that each model may set for itself.
 
@@ -381,11 +372,10 @@ The default model owns the files in `RUN/slots`, and the file
 `RUN/slots/default-model` names it. A backend of another model refuses a
 copy, and the router deletes each copy a backend refuses. So:
 
-- The first start that names two models over copies with no mark stops. No
-  file says which model made them. If the default model made them, write its
-  name into `RUN/slots/default-model` and start again. Otherwise set
-  `DEFAULT_MODEL` to the model that made them, or move the copies away.
-- The first start that names one model, or finds no copies, writes the mark.
+- The first start that names a model writes the mark. The copies with no
+  mark that are there become the default model's. If another model made
+  them, move them away first: a backend of the default model refuses them,
+  and each refusal deletes one.
 - A later start with another `DEFAULT_MODEL` stops and says how to go on: set
   the old default back, or move the files away.
 - A router with one unnamed model writes no mark.
@@ -403,18 +393,17 @@ Two models at once cost memory. These rules hold on any machine:
   weights.
 - When both sets do not fit in RAM, the kernel's page cache decides which
   weights stay. The model that is used less loses its pages first, and its
-  next turn reads them from disk again. Without `CARD_TURNS=1` (below),
-  nothing in the router starts or stops
-  a model on demand.
+  next turn reads them from disk again. The models take turns on the card
+  (below), so only the model on the card has backends that run.
 - Each model spends its own disk budgets, so the disk must hold the sum.
-- The rule that keeps two reads off one socket counts the readers of one
-  model only. Readers of two models on one socket can slow each other.
+- Backends of two models on one socket can slow each other. The router does
+  not count the work of another model.
 
 ## Two models on one card
 
-When the card holds one model at a time, set `CARD_TURNS=1`. The models then
-take turns on the card. Everything in "Two models" still holds: one table,
-one pool per model, the default model's files in `RUN/slots`.
+When the table names two models or more, the models take turns on the card.
+The card holds one model at a time. Everything in "Two models" still holds:
+one table, one pool per model, the default model's files in `RUN/slots`.
 
 - The file `RUN/card-loaded` names the model on the card. Without it, or
   when no row serves the model it names, the model is `DEFAULT_MODEL`.
@@ -483,17 +472,21 @@ lists what those tests found.
 
 ## How it behaves
 
-- A conversation has one pin, one slot and one copy on disk. One turn runs at a
-  time, and the next turn waits, because two turns move the same three things.
+- A conversation has one record, one slot and one copy on disk. One turn runs
+  at a time, and the next turn waits, because two turns move the same three
+  things.
+- A turn waits for a free slot, never for one backend. The conversation's
+  slot comes first when it is free. Else the best free backend recalls the
+  parked copy: the backends of one model share one folder of copies.
 - A save goes to a new file. The last copy is deleted after the save succeeds.
   A save that fails leaves the last copy as it was.
 - The write of a saved copy to the disk waits until no copy is being loaded.
   The two use one disk, and a turn waits for the load.
-- A prompt under `PARK_MIN_TOKENS` is read again rather than copied. A copy
+- A prompt under `park_min_tokens` (1024 by default) is read again rather than copied. A copy
   costs about the same however little it holds, so a short one buys seconds
   and spends hundreds of megabytes. A copy still carries a turn to the
   instance that generates it, whatever its size: that copy is transport.
-- A copy fewer than `PARK_MIN_NEW_TOKENS` tokens behind its conversation is
+- A copy fewer than `park_min_new_tokens` tokens behind its conversation is
   kept, not written again. A prompt that went back is always written again.
   0 by default: always write it again.
 - The copies share one budget. When it is full, the ones that go are the ones
@@ -501,8 +494,8 @@ lists what those tests found.
   have asked for them, over its size. A question asked once and never returned
   to goes before a conversation in daily use, however recently it was written.
   The copy just written is never the one dropped.
-- A copy is deleted when its conversation has not run for `PARK_MAX_AGE_DAYS`,
-  7 by default. The copy just written, a copy being written and the copy of an
+- A copy is deleted when its conversation has not run for
+  `park_max_age_days`, 7 by default. The copy just written, a copy being written and the copy of an
   open turn stay. 0 turns this off.
 - Requests that wait for a slot get it oldest first. Two rules come before
   that. A conversation whose cache is still in the slot goes first, because
@@ -511,10 +504,6 @@ lists what those tests found.
 - A read sends nothing for tens of minutes. The router holds the stream open
   with the keep-alive of that protocol: a comment for OpenAI, a `ping` event
   for anthropic.
-- A turn read on a backend that may not answer it waits for a generator. It
-  holds no slot on the reader while it waits, and the turns that wait get a
-  generator slot first come, first served. After 30 minutes the turn gets a
-  529 `overloaded_error`, which Claude Code sends again.
 - The router names a conversation from `x-claude-code-session-id` or
   `prompt_cache_key`. If a request carries neither, it hashes the start of the
   prompt.

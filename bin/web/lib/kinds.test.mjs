@@ -1,7 +1,7 @@
 // @ts-check
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { MOVES, NOT_PLAYED, STARTS, moveOf } from "./kinds.js";
+import { MOVES, NOT_PLAYED, OLD_MOVES, STARTS, moveOf, toCard } from "./kinds.js";
 import { feed } from "../testing/feed.mjs";
 
 test("the feed sample has each start of the table, and each move the table plays or does not play", () => {
@@ -16,6 +16,12 @@ test("a move to the card names a start of the table", () => {
 });
 
 test("a word the table does not hold is no move", () => {
-  assert.equal(moveOf("handoff"), undefined);
   assert.equal(moveOf("constructor"), undefined);
+});
+
+test("a move an older router sent is not played", () => {
+  for (const did of OLD_MOVES) {
+    assert.equal(moveOf(did), undefined);
+    assert.equal(toCard(did), false);
+  }
 });

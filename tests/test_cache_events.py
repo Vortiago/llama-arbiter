@@ -20,6 +20,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "bin"))
 import pathlib
 import router
 from router.pool.copies import PARTIAL
+from router.testing import conversation
+
 
 class SANDBOX:
     """What this test run is wired to.
@@ -29,7 +31,7 @@ class SANDBOX:
     whole file, under the temporary directory, and a case wanting its own
     builds another. Without this a case would reach the checkout's own
     run/slots, where a live router keeps parked copies worth hundreds of
-    gigabytes and a stray pins.json tells adopt() to delete every copy it does
+    gigabytes and a stray conversations.json tells adopt() to delete every copy it does
     not name.
     """
 
@@ -44,13 +46,13 @@ atexit.register(shutil.rmtree, SANDBOX.store.run, ignore_errors=True)
 
 class QuietLink:
     """A link that answers every operation without a socket. `written` is what
-    a save reports, because the router judges a real copy by that number."""
+    a save reports it wrote."""
 
     def __init__(self, written=0):
         self.written = written
 
     def save(self, be, slot, name, timeout=None):
-        return {"n_written": self.written}
+        return {"n_saved": 3, "n_written": self.written}
 
     def restore(self, be, slot, name, timeout=None):
         return {}
@@ -148,22 +150,16 @@ class TheBackendSaysWhatHappened(unittest.TestCase):
         log_file.write_text(
             "restored context checkpoint (pos_min = 9, pos_max = 9, "
             "n_tokens = 10, n_past = 10, size = 1.0 MiB)\n"
-            "removing oldest entry (size = 3.0 MiB)\n")
+            "forcing full prompt re-processing due to lack of cache data\n")
         watch.poll()
         self.assertNotIn(("checkpoint", 10.0), seen)
-        self.assertIn(("evicted", 3.0), seen)
+        self.assertIn(("reread", 0.0), seen)
         self.assertEqual(watch.stats["checkpoints"], 1)
-        self.assertEqual(watch.stats["evictions"], 1)
+        self.assertEqual(watch.stats["rereads"], 1)
 
 
-class TheStartupFitAndACrashAreRead(unittest.TestCase):
-    """Two lines that appear in no other file: what the backend projected it
-    would need, and why it died."""
-
-    def test_the_fit_line_is_memory_against_free_memory(self):
-        line = ("0.03.586 I common_params_fit_impl: projected to use 13361 MiB "
-                "of device memory vs. 15018 MiB of free device memory")
-        self.assertEqual(router.cache_event(line), ("fit", (13361.0, 15018.0)))
+class ACrashIsRead(unittest.TestCase):
+    """Why a backend died appears in no other file."""
 
     def test_a_crash_is_kept_as_the_last_error(self):
         self.assertEqual(router.cache_event("CUDA error: out of memory"),
@@ -171,16 +167,11 @@ class TheStartupFitAndACrashAreRead(unittest.TestCase):
         self.assertEqual(router.cache_event("failed to allocate a buffer"),
                          ("error", "failed to allocate a buffer"))
 
-    def test_a_watch_keeps_the_fit_and_the_error(self):
+    def test_a_watch_keeps_the_error(self):
         log_file = Path(tempfile.mkdtemp()) / "gpu.log"
         watch = router.CacheWatch(log_file)
-        log_file.write_text(
-            "projected to use 100 MiB of device memory vs. 40 MiB of free "
-            "device memory\n"
-            "CUDA error: out of memory\n")
+        log_file.write_text("CUDA error: out of memory\n")
         watch.poll()
-        self.assertEqual((watch.stats["fit_used_mib"],
-                          watch.stats["fit_free_mib"]), (100.0, 40.0))
         self.assertEqual(watch.stats["last_error"], "CUDA error: out of memory")
 
 
@@ -206,14 +197,13 @@ class TheLogFollowsWhatThePoolDecided(unittest.TestCase):
         SANDBOX.store = router.Store(self.dir)
         self.addCleanup(setattr, SANDBOX, "store", self.old_store)
         SANDBOX.store.slots.mkdir(parents=True, exist_ok=True)
-        self.pool = make_pool([{"name": "cpu", "url": "http://cpu",
-                                  "pref": 0}],
+        self.pool = make_pool([{"name": "cpu", "url": "http://cpu"}],
                                 store=SANDBOX.store, watch=False)
 
     def test_an_unshared_deep_cut_is_written_as_a_fork_of_its_holder(self):
         self.pool.openings.shelf.files["k1"] = "base-k1.park"
-        self.pool.holds.slots[("cpu", 0)] = {"k2"}
-        self.pool.pins["parent"] = {"backend": "cpu", "slot": 0}
+        self.pool.holds.slots["cpu"] = {"k2"}
+        self.pool.conversations.add("parent", conversation("cpu"))
         self.pool.openings.shelf.load = lambda *a, **k: True
         self.pool.link = QuietLink()
         self.pool.openings.warm_prefix("child", [(0, "k1"), (3, "k2")],
@@ -240,13 +230,12 @@ class TheLogFollowsWhatThePoolDecided(unittest.TestCase):
         self.assertEqual(load["loads"], 1)
 
     def test_a_park_and_a_recall_record_the_copy_moving(self):
-        self.pool.pins["conv1"] = {"backend": "cpu", "slot": 0,
-                                   "parked": None}
-        self.pool.link = QuietLink(SANDBOX.tuning.park_floor + 1)
+        self.pool.conversations.add("conv1", conversation("cpu"))
+        self.pool.link = QuietLink(200_000_000)
         self.assertTrue(self.pool.copies.reserve_and_park(
-            "conv1", self.pool.backends[0], PARTIAL, 0, remove=lambda n: None))
-        self.pool.pins["conv1"]["slot"] = None
-        self.pool.copies.recall("conv1", self.pool.backends[0], 1)
+            "conv1", self.pool.backends[0], PARTIAL, remove=lambda n: None))
+        self.pool.slots.forget_slots("cpu")             # the backend restarted
+        self.pool.copies.recall("conv1", self.pool.backends[0])
         self.log.flush()
         park = [r for r in rows_of(self.dir) if r["event"] == "park"][-1]
         recall = [r for r in rows_of(self.dir) if r["event"] == "recall"][-1]
@@ -395,10 +384,10 @@ class TheTurnReportReadsTheLogBack(unittest.TestCase):
         rows = [
             {"ts": 1700000000.0, "event": "request", "build": "b1",
              "backend": "cpu", "took": 10.0, "waited": 1.0, "pre_ms": 5.0,
-             "tg": 20.0, "accept": 50.0, "recall_s": 2.0, "handoff_s": 3.0},
+             "tg": 20.0, "accept": 50.0, "recall_s": 2.0},
             {"ts": 1700000100.0, "event": "request", "build": "b1",
              "backend": "cpu", "took": 30.0, "waited": 3.0, "pre_ms": 15.0,
-             "tg": 40.0, "accept": 70.0, "recall_s": 4.0, "handoff_s": 5.0},
+             "tg": 40.0, "accept": 70.0, "recall_s": 4.0},
             {"ts": 1700000200.0, "event": "request", "build": "b2",
              "backend": "gpu", "took": 20.0, "first_token_s": 0.5},
             {"ts": 1700000300.0, "event": "park", "ok": False,
@@ -427,17 +416,16 @@ class TheTurnReportReadsTheLogBack(unittest.TestCase):
         return subprocess.run([sys.executable, str(tool), "--dir", where],
                               capture_output=True, text=True, check=True).stdout
 
-    def test_a_carried_turn_is_filed_under_its_generator(self):
-        """`backend`/`build` describe the reader and `serving`/`serving_build`
-        the generator, so a carried turn must not be filed under the reader
-        with the generator's build."""
+    def test_a_turn_is_filed_under_the_backend_that_took_it(self):
+        """An older row also names a backend it was carried to. The backend
+        that took the turn files it."""
         out = self.run_tool([
             json.dumps({"ts": 1700000000.0, "event": "request",
-                        "backend": "cpu", "build": "reader-1",
+                        "backend": "cpu", "build": "b1",
                         "serving": "gpu", "serving_build": "gen-9",
                         "took": 10.0, "waited": 1.0})])
-        self.assertIn("build gen-9  gpu", out)
-        self.assertNotIn("build reader-1", out)
+        self.assertIn("build b1  cpu", out)
+        self.assertNotIn("gen-9", out)
 
     def test_a_non_dict_line_is_skipped(self):
         """A line that parses to a list or a scalar is not an event."""

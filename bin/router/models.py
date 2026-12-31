@@ -22,8 +22,6 @@ def build_models(table, settings, default, *, tuning, run, block_dir=None,
     for model in models:
         store = store_for(model, default, run, block_dir)
         if model is not None and model == default:
-            if len(models) > 1:
-                refuse_unmarked_copies(store, model)
             store.claim(model)
         elif model is not None:
             # The launch scripts make it too. Either may start first, and a
@@ -38,20 +36,6 @@ def build_models(table, settings, default, *, tuning, run, block_dir=None,
     return Models(pools, name_of(default))
 
 
-def refuse_unmarked_copies(store, default):
-    """Stop when copies with no mark lie where the default model reads. A
-    router that named no model left them, and nothing says which model made
-    them. A default model that did not make them refuses each one, and the
-    router deletes each copy a backend refuses."""
-    if store.marked() is None and store.holds_copies():
-        raise SystemExit(
-            f"[router] {store.slots} holds copies from a router that named "
-            f"no model, and the table names several. If {default} made "
-            f"them, write {default} into {store.mark}. Otherwise set "
-            f"DEFAULT_MODEL to the model that made them, or move the copies "
-            f"away. Then start again")
-
-
 def name_of(model):
     """A model's name as the status gives it."""
     return UNNAMED if model is None else model
@@ -61,8 +45,9 @@ class Models:
     """One pool for each model, and the default model.
 
     Nothing crosses from one pool to another: each has its own backends,
-    pins, openings, queue and store. So a copy of one model is never offered
-    to a backend of another, and never deleted because another refused it.
+    conversations, openings, queue and store. So a copy of one model is
+    never offered to a backend of another, and never deleted because
+    another refused it.
     One model that the table does not name is keyed by the name "model". Its
     pool's own model is None: its backends may serve any model.
     """
@@ -71,8 +56,7 @@ class Models:
         """`pools` maps each model's name to its pool, the default first."""
         self.pools = dict(pools)
         self.default = default
-        # The Card when the models take turns on one card (CARD_TURNS=1),
-        # else None: every model's backends serve at once.
+        # The Card the models take turns on. None with one model.
         self.card = None
 
     @classmethod
@@ -96,10 +80,16 @@ class Models:
 
     def select(self, asked):
         """The pool of the model a request asked for. A name no pool serves
-        goes to the default model: clients send names of their own, and
-        must keep working. A served model whose backends are all down is
-        still its own pool, so the request gets that pool's answer."""
-        return self.pools.get(asked) or self.default_pool
+        goes to the model on the card, else to the default model: clients
+        send names of their own, and must keep working. A served model whose
+        backends are all down is still its own pool, so the request gets
+        that pool's answer."""
+        return self.pools.get(asked) or self.pools[self.unnamed_goes_to()]
+
+    def unnamed_goes_to(self):
+        """The model a request goes to when it names no served model: the
+        one on the card, else the default."""
+        return self.card.loaded if self.card else self.default
 
     def select_for(self, ask):
         """The pool a request selects. With one model nothing is parsed: a
@@ -182,16 +172,17 @@ class Models:
         for pool in self.pools.values():
             pool.adopt()
 
-    def drain_parks(self, timeout):
-        """Wait for the copies each pool's worker holds, under one clock.
-        True when every one landed."""
+    def wait_for_saves(self, timeout):
+        """Wait for the saves each pool is writing, under one clock. True
+        when every one landed."""
         stop = time.time() + timeout
-        return all([pool.copies.worker.drain(max(0.0, stop - time.time()))
+        return all([pool.copies.wait_for_saves(max(0.0, stop - time.time()))
                     for pool in self.pools.values()])
 
-    def park_all(self, timeout, budget):
+    def park_all(self, budget):
         """Copy every live cache to disk at shutdown. `budget` is one wall
-        clock over every model: the stop script waits for the router once."""
+        clock over every model and every save: the stop script waits for the
+        router once."""
         stop = time.time() + budget
         parked = 0
         for pool in self.pools.values():
@@ -200,12 +191,12 @@ class Models:
                 print(f"[router] out of time before model {pool.model}",
                       flush=True)
                 break
-            parked += pool.copies.parks.park_all(timeout=timeout, budget=left)
+            parked += pool.copies.parks.park_all(budget=left)
         return parked
 
-    def save_pins(self):
-        """Write each model's pin map. Returns the pins written."""
-        return sum(pool.copies.kept.save_pins() or 0
+    def save_conversations(self):
+        """Write each model's map of conversations. Returns the rows written."""
+        return sum(pool.copies.kept.save_conversations() or 0
                    for pool in self.pools.values())
 
     def budgets(self):
@@ -229,15 +220,20 @@ class Models:
 
     def client_model(self):
         """The model name and context a client config offers: the default
-        model's. A client that names it reaches it, and a name no model
-        serves goes there too."""
+        model's. A client that names it reaches it. The context is the
+        smallest last known n_ctx of its backends: what the backend said
+        while it was up, else what its log says. A model off the card keeps
+        its size."""
         pool = self.default_pool
+        # Before the lock: read_settings reads a backend's log.
+        logged = {be["name"]: pool.watch.read_settings(be).get("n_ctx")
+                  for be in pool.backends}
         with pool.cv:
-            up = [be for be in pool.backends if be["up"]]
-            model = pool.model or next((be["model"] for be in up if be["model"]),
-                                       "qwen")
-            n_ctx = min([be["n_ctx"] for be in up if be["n_ctx"]], default=150000)
-        return model, n_ctx
+            model = pool.model or next((be["model"] for be in pool.backends
+                                        if be["model"]), "qwen")
+            known = [be["n_ctx"] or logged[be["name"]] for be in pool.backends]
+        return model, min([n for n in known if isinstance(n, int) and n > 0],
+                          default=150000)
 
     def reset_rates(self):
         """Start every model's averages again. Returns when, as the default
@@ -317,8 +313,7 @@ MERGED_LISTS = ("backends", "slots_hold", "cache_choices", "waiting_detail",
 NEWEST_FIRST = ("recent_files", "recent_requests")
 
 # The status counts that add up over the models.
-MERGED_COUNTS = ("waiting", "waiting_to_generate", "pinned_conversations",
-                 "saved_prompts")
+MERGED_COUNTS = ("waiting", "conversations", "saved_prompts")
 
 
 def asked_model(ask):

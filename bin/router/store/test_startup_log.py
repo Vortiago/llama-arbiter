@@ -43,15 +43,15 @@ class TheVisionGeometryComesFromTheBackend(unittest.TestCase):
         """Sizing an image by only the first backend's mmproj underweights
         every picture the dearest of the rest would serve."""
         pool = make_pool(
-            [{"name": "mix0", "url": "http://mix0", "pref": 0},
-             {"name": "mix1", "url": "http://mix1", "pref": 1}], watch=False)
+            [{"name": "mix0", "url": "http://mix0"},
+             {"name": "mix1", "url": "http://mix1"}], watch=False)
         coarse = dict(router.VISION, patch_size=32)
         pool.backends[0]["vision"] = dict(router.VISION)
         pool.backends[1]["vision"] = coarse
         self.assertEqual(pool.watch.vision(), [dict(router.VISION), coarse])
 
     def test_a_fleet_with_no_mmproj_falls_back_to_the_shipped_one(self):
-        pool = make_pool([{"name": "mixnone", "url": "http://mixnone", "pref": 0}],
+        pool = make_pool([{"name": "mixnone", "url": "http://mixnone"}],
                          watch=False)
         self.assertEqual(pool.watch.vision(), [router.VISION])
 
@@ -126,8 +126,7 @@ class WhatEachBackendWasStartedWith(unittest.TestCase):
                 # _watch and _builder threads and never stopped them, so any
                 # run that put another module after this one failed in
                 # test_end_to_end's "pool threads outlived the test" check.
-                pool = make_pool([{"name": "cpu", "url": "http://cpu",
-                                     "pref": 0}], watch=False)
+                pool = make_pool([{"name": "cpu", "url": "http://cpu"}], watch=False)
                 be = pool.backends[0]
                 self.assertEqual(pool.watch.read_settings(be)["n_batch"], 2048)
 

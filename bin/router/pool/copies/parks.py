@@ -19,12 +19,11 @@ class Parks:
         self.copies = copies
 
     def unparked(self, be):
-        """The conversations whose cache is only in a slot on this backend
-        and is worth a copy, each with its pin. One mid-turn or being copied
+        """The conversations whose cache is only in this backend's slot and
+        is worth a copy, each with its record. One mid-turn or being copied
         is left out. Held under the lock."""
-        return [(conv, p) for conv, p in self.pool.pins.items()
-                if p["slot"] is not None
-                and allowed(self.pool, conv, p, be, SWEEP)]
+        return [(conv, record) for conv, record in self.pool.conversations.items()
+                if allowed(self.pool, conv, record, be, SWEEP)]
 
     def wait_for_copy(self, conv, alive=None):
         """Wait while another turn's save of this conversation runs: a recall
@@ -53,19 +52,19 @@ class Parks:
                            if conv != skip_conv and conv not in tried]
                 if not at_risk:
                     return
-                conv, _ = min(at_risk, key=lambda item: item[1]["last"])
+                conv, _ = min(at_risk, key=lambda item: item[1].last_used())
                 reservation = self.copies.reserve(conv, be, SWEEP)
                 tried.add(conv)
             if reservation:
                 self.copies.park(reservation, remove)
 
-    def park_partial(self, conv, be, slot, remove=None):
+    def park_partial(self, conv, be, remove=None):
         """Keep what an abandoned read got through, so the retry starts there.
         Thrown away, a prompt too long for the client's patience is never
         read: every attempt gives up in the same place. Measured once at a
         114,354 token turn, abandoned twice after an hour, two thirds read
         each time."""
-        return self.copies.reserve_and_park(conv, be, PARTIAL, slot, remove)
+        return self.copies.reserve_and_park(conv, be, PARTIAL, remove)
 
     def park_all(self, timeout=None, only=None, budget=None):
         """Copy live caches to disk, so a stop does not throw them away. `only`

@@ -392,8 +392,8 @@ TOKEN_LIMITS = ("n_predict", "max_completion_tokens", "max_tokens",
 
 
 def read_only(fields):
-    """The same request, asking for zero tokens. The read happens on a
-    prefiller. The router chooses where to generate after the read."""
+    """The same request, asking for zero tokens. A typed turn reads its
+    state with it, and then asks its questions against the slot."""
     if not isinstance(fields, dict):
         return None
     fields = dict(fields)

@@ -2,7 +2,7 @@
 
 import json, re
 from .reply import Reply
-from .sse import read_event, sse_data, sse_event
+from .sse import read_event, sse_event
 
 # SSE ends an event with a blank line. sse.py reads \r\n as well, so the
 # framer has to: on \n\n alone a CRLF stream is never split at all.
@@ -39,50 +39,6 @@ class Splice:
         return last
 
 
-def as_cache_write(usage, prefilled):
-    """The usage with what the read pass prefilled reported as a cache
-    write. The generator restores the read and finds it in the cache, so its
-    own count calls it a cache read. The tokens move from
-    cache_read_input_tokens, so the three input counts keep their sum:
-    Claude Code sizes its context from that sum, and a larger one can start
-    a compaction early.
-
-    An openai usage has no field for a write. There the tokens leave
-    prompt_tokens_details.cached_tokens, and prompt_tokens stays the whole
-    prompt."""
-    details = usage.get("prompt_tokens_details")
-    if isinstance(details, dict):
-        moved = min(prefilled or 0, details.get("cached_tokens") or 0)
-        if moved <= 0:
-            return usage
-        return dict(usage, prompt_tokens_details=dict(
-            details, cached_tokens=details["cached_tokens"] - moved))
-    moved = min(prefilled or 0, usage.get("cache_read_input_tokens") or 0)
-    if moved <= 0:
-        return usage
-    return dict(usage,
-                cache_read_input_tokens=usage["cache_read_input_tokens"] - moved,
-                cache_creation_input_tokens=(
-                    usage.get("cache_creation_input_tokens") or 0) + moved)
-
-
-def with_cache_write(body, prefilled):
-    """A whole reply with its usage as_cache_write, or the body as it came
-    when that changes nothing or it is not one."""
-    try:
-        reply = json.loads(body)
-    except ValueError:
-        return body
-    usage = reply.get("usage") if isinstance(reply, dict) else None
-    if not isinstance(usage, dict):
-        return body
-    written = as_cache_write(usage, prefilled)
-    if written is usage:
-        return body
-    reply["usage"] = written
-    return json.dumps(reply).encode()
-
-
 def reply_facts(body):
     """What a whole anthropic reply did, as AnthropicSplice.facts says it
     for a stream, or None when the body is not a reply."""
@@ -107,25 +63,21 @@ def facts_of(reply):
             "thinking_tokens": details.get("thinking_tokens")}
 
 
-def read_anthropic(body, prefilled):
-    """A whole anthropic reply as the client gets it, with its usage
-    as_cache_write and without `timings`, and the Reply. Parsed once."""
+def read_anthropic(body):
+    """A whole anthropic reply as the client gets it, without `timings`,
+    and the Reply. Parsed once."""
     try:
         reply = json.loads(body)
     except ValueError:
         return body, Reply()
     if not isinstance(reply, dict):
         return body, Reply()
-    changed = "timings" in reply
-    timings = reply.pop("timings", None)
-    usage = reply.get("usage")
-    if isinstance(usage, dict):
-        written = as_cache_write(usage, prefilled)
-        if written is not usage:
-            reply["usage"] = usage = written
-            changed = True
-    if changed:
+    if "timings" in reply:
+        timings = reply.pop("timings")
         body = json.dumps(reply).encode()
+    else:
+        timings = None
+    usage = reply.get("usage")
     return body, Reply.of(timings, usage, facts=facts_of(reply))
 
 
@@ -148,13 +100,11 @@ class AnthropicSplice(Splice):
     """Join a backend's stream onto one the router has already opened.
 
     The backend's message_start must come out: two in one stream break every
-    parser. Its prompt token count moves onto the closing message_delta,
-    with what the read pass `prefilled` reported as a cache write."""
+    parser. Its prompt token count moves onto the closing message_delta."""
 
-    def __init__(self, prefilled=None):
+    def __init__(self):
         super().__init__()
         self.usage = None
-        self.prefilled = prefilled
         # What the client ends up seeing.
         self.reported = {}
         self.tool_calls = 0
@@ -205,8 +155,7 @@ class AnthropicSplice(Splice):
         self._count_output(data.get("usage"))
         if self.usage is not None:
             # The backend's own generation figures win.
-            merged = as_cache_write(
-                dict(self.usage, **(data.get("usage") or {})), self.prefilled)
+            merged = dict(self.usage, **(data.get("usage") or {}))
             self.usage = {}
             # Only when there is something to say. An empty `usage` written
             # onto a delta that carried none is not what an anthropic parser
@@ -264,18 +213,15 @@ def read_oai(body):
 
 class OaiUsageSplice(Splice):
     """Read the usage figures out of an openai stream as they pass. The
-    chunk carrying them has no choices, so it can be removed. What the read
-    pass `prefilled` leaves its cached_tokens (as_cache_write), in the chunk
-    the client gets too.
+    chunk carrying them has no choices, so it can be removed.
 
     The final chunk also carries `timings`, the reply's own per-request
     numbers, and every chunk carries the backend's `system_fingerprint`. Both
     are kept for the turn record."""
 
-    def __init__(self, strip=False, prefilled=None):
+    def __init__(self, strip=False):
         super().__init__()
         self.strip = strip
-        self.prefilled = prefilled
         self.usage = {}
         self.timings = {}
         self.system_fingerprint = None
@@ -300,14 +246,10 @@ class OaiUsageSplice(Splice):
             if obj.get("system_fingerprint"):
                 self.system_fingerprint = obj["system_fingerprint"]
             if obj.get("choices") == [] and obj.get("usage"):
-                usage = obj["usage"]
-                self.usage = (as_cache_write(usage, self.prefilled)
-                              if isinstance(usage, dict) else usage)
+                self.usage = obj["usage"]
                 timings = obj.get("timings")
                 if isinstance(timings, dict) and timings:
                     self.timings = timings
                 if self.strip:
                     return b""
-                if self.usage is not usage:
-                    return sse_data(dict(obj, usage=self.usage))
         return raw

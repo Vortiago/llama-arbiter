@@ -1,5 +1,5 @@
-"""What the router's tests share: a sandbox, a Pool wired to it, pins, a stand-in
-for the link to a backend, and a chat template.
+"""What the router's tests share: a sandbox, a Pool wired to it, the records of
+conversations, a stand-in for the link to a backend, and a chat template.
 """
 import atexit
 import shutil
@@ -7,6 +7,12 @@ import tempfile
 import threading
 
 import router
+from router.pool.conversations import Conversation, Hold, ParkedCopy
+from router.pool.copies.reservation import OwnerPark
+
+# A park that refuses nothing but a copy already running, for a test that
+# needs a record held still or a save written.
+ANY_PARK = OwnerPark("test", fresh=False)
 
 
 class SANDBOX:
@@ -17,7 +23,7 @@ class SANDBOX:
     every file that imports it, under the temporary directory, and a case
     wanting its own builds another. Without this a case would reach the
     checkout's own run/slots, where a live router keeps parked copies worth
-    hundreds of gigabytes and a stray pins.json tells adopt() to delete every
+    hundreds of gigabytes and a stray conversations.json tells adopt() to delete every
     copy it does not name.
     """
 
@@ -41,32 +47,42 @@ def make_pool(backends, **kw):
     return router.Pool(backends, **kw)
 
 
-def backend(name, pref, slots=1, n_ctx=150000, up=True):
-    return {"name": name, "pref": pref, "slots": slots,
+def backend(name, slots=1, n_ctx=150000, up=True):
+    return {"name": name, "slots": slots,
             "n_ctx": n_ctx, "up": up}
 
 
-def pin(backend_name, slot=0, tokens=SANDBOX.tuning.reply_tokens + 8192,
-        last=0.0, turns=1,
-        moved=None, parked=None, parked_turn=None):
-    # `tokens` clears PARK_MIN_TOKENS by default, or no test about parking
-    # would park anything. A test about the floor names its own number.
-    # A copy is of one turn. `parked_turn` defaults to the turn this pin is on,
-    # so `parked=` alone means the copy is current; pass an earlier number for
-    # a copy the slot has run past.
-    return {"backend": backend_name, "slot": slot, "tokens": tokens,
-            "last": last, "parking": False,
-            "moved": moved, "parked": parked,
-            "turns": turns,
-            "parked_turn": turns if parked and parked_turn is None else parked_turn}
+def conversation(slot=None, *, tokens=SANDBOX.tuning.reply_tokens + 8192,
+                 turns=1, last=0.0, cuts=None, opening=None, turn=None,
+                 parked=None, copy_bytes=0, copy_at=None, copy_turns=None,
+                 copy_tokens=None, copy_cuts=None, copy_opening=None,
+                 parking=False):
+    """A Conversation record. `slot` names the backend whose slot holds its
+    cache. `parked` names the file of its copy, and the copy_ fields say what
+    the copy holds. A copy holds the conversation's turns and tokens unless
+    a test says otherwise, so `parked=` alone is a current copy.
+
+    `tokens` clears park_min_tokens by default, or no test about parking
+    would park anything. A test about the floor names its own number."""
+    hold = Hold(tokens=tokens, turns=turns,
+                cuts=None if cuts is None else frozenset(cuts),
+                turn=turn, opening=opening)
+    copy = None
+    if parked:
+        copy = ParkedCopy(parked, copy_bytes, copy_at, Hold(
+            tokens=tokens if copy_tokens is None else copy_tokens,
+            turns=turns if copy_turns is None else copy_turns,
+            cuts=None if copy_cuts is None else frozenset(copy_cuts),
+            turn=turn, opening=copy_opening))
+    return Conversation(slot=slot, hold=hold, copy=copy, last=last,
+                        parking=parking)
 
 
-def in_flight(pool, conv, slot=None):
-    """Put a turn of `conv` in flight on its pin's backend, holding `slot`,
-    with no count against the slots: a turn lent while it waits."""
-    record = pool.pins[conv]
-    be = next(b for b in pool.backends if b["name"] == record["backend"])
-    pool.ledger.claim_read(be, slot, conv)
+def in_flight(pool, conv):
+    """Put a turn of `conv` in flight, with no count against a slot, so a
+    test can still take one."""
+    be = pool.backends[0]
+    pool.ledger.claim_read(be, conv)
     pool.ledger.release(be)
 
 
@@ -78,17 +94,19 @@ class FakeLink:
     longer builds those URLs; the Link does, and a test that asserted on one
     would be asserting on the thing the Link exists to own.
 
-    `written` is what a save reports it wrote. The router spends park_floor
-    and park_budget against that number, so a test about either says it here.
+    `written` is what a save reports it wrote. The router spends park_budget
+    against that number, so a test about it says it here. `saved` is the
+    tokens a save reports: 0 says the slot held nothing.
 
     `block` holds every call until release(), for the cases about a copy that
     is still being written: `started` says one has arrived and is waiting.
     """
 
-    def __init__(self, fail_on=None, written=0, block=False):
+    def __init__(self, fail_on=None, written=0, block=False, saved=3):
         self.calls = []
         self.fail_on = fail_on          # an operation that should fail
         self.written = written
+        self.saved = saved
         self.started = threading.Event()
         self.go = threading.Event()
         if not block:
@@ -115,7 +133,7 @@ class FakeLink:
         self.go.wait(10.0)
         if self.fail_on and self.fail_on == op:
             raise OSError("backend said no")
-        return {"id_slot": 0, "n_saved": 3, "n_written": self.written}
+        return {"id_slot": 0, "n_saved": self.saved, "n_written": self.written}
 
     def save(self, be, slot, name, timeout=None):
         return self._note("save", be, slot, name)
@@ -160,12 +178,6 @@ def linked(pool, link):
     a poster to each method."""
     pool.link = link
     return link
-
-
-def reads_at(be, rate):
-    """Give a backend a lifetime prompt rate, as its /metrics would."""
-    be["counters"] = {"prompt_tokens_total": rate * 100.0,
-                      "prompt_seconds_total": 100.0}
 
 
 class Said:

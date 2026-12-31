@@ -23,7 +23,7 @@ survival, not throughput:
 | more concurrent conversations than slots | LRU evicts a slot |
 | a conversation moved to another backend | reprocess everything |
 
-Pinning prevents the last two. That table is why this router exists.
+Parked copies prevent the last two. That table is why this router exists.
 
 **A slot that reads a long prompt stops every other slot on its instance.**
 Those slots run at 0.02 to 0.06 tokens a second, for the 55 to 65 seconds that
@@ -100,23 +100,25 @@ awk '/file/ && /N[01]=/ { for (i=1;i<=NF;i++) {
            n0*4/1048576, 100*n0/t, n1*4/1048576, 100*n1/t }' /proc/$P/numa_maps
 ```
 
-## Several generators on one machine
+## Several CPU backends on one machine
 
-These hold on a cpu-only machine that runs readers and generators side by
-side. Measure the values for your own machine.
+These hold on a cpu-only machine that runs several backends side by side.
+Measure the values for your own machine.
 
 - **One slot per process scales better than two slots in one process.** Two
-  one-slot generators write more at once than one generator with two slots,
-  for about the same memory.
-- **Give each generator its own cores, and pin both thread pools.** Set
-  `STRICT=1` and `PIN_BATCH=1` on its row. Without `PIN_BATCH=1`, the batch
-  pool runs every prefill batch and every MTP verify step, and it is not held
-  to `CPUSET`.
-- **A reader on the same cores costs generation.** `NICE=10` on the reader
-  lowers the cost, but cores of its own lower it more.
-- **Readers can take the remaining cores and their SMT siblings.** A reader
-  with more threads reads faster and takes more from the generators beside it.
-  That is the trade-off to measure.
+  one-slot backends write more at once than one backend with two slots, for
+  about the same memory.
+- **Give each backend its own cores, and pin both thread pools.** The launch
+  scripts set no cpu range: a row binds its backend to a `NODE`.
+  `--cpu-range` and `--cpu-strict` pin only the single-token pool. Given
+  `--threads-batch`, the batch pool runs every prefill batch and every MTP
+  verify step, and it is not pinned. `--cpu-range-batch` and
+  `--cpu-strict-batch` pin it too.
+- **A long read on the same cores costs the others generation.** `NICE=10` on
+  the backend that reads lowers the cost, but cores of its own lower it more.
+- **A backend that reads long prompts can take the remaining cores and their
+  SMT siblings.** With more threads it reads faster and takes more from the
+  backends beside it. That is the trade-off to measure.
 
 `tools/perf-ab.py gencap` measures one layout, and `gencap-list` measures a
 list of layouts interleaved (`tools/gencap-example.cells` shows the syntax).
@@ -181,6 +183,6 @@ prompt, changing only the thinking flag: 0.000000 with thinking on, 0.999618
 with it off. Both wrote the same letter. This is why the router sends
 `enable_thinking: false`, and why `mass` is worth reading.
 
-**A typed turn answers where it read.** One token is not worth a park and a
-recall of the whole slot. Measured against the same question on
-`/v1/chat/completions`, which still migrates: 0.8 s against 2.3 s warm.
+**A turn answers where it read.** One token is not worth a park and a recall
+of the whole slot. Measured when a chat turn still moved to another backend:
+0.8 s on the backend that read, against 2.3 s warm after the move.

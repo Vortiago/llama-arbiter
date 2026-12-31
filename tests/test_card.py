@@ -493,6 +493,7 @@ class Hold(Scheduler):
         self.assertEqual(self.card.running, 1, "the alpha turn still runs")
         hold.set()
         held.join(5)
+        slow.join(5)
         self.assertNotIn("result", held_out, "a released hold does not take the card")
         self.assertEqual(self.card.running, 0)
         self.assertIsNone(self.card.status()["held"])

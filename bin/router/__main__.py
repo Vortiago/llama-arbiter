@@ -35,20 +35,19 @@ def park_everything(models, tuning):
     """Copy every live cache of these models before their backends go away:
     at shutdown, and before a swap stops a model. A cache only exists in a
     slot."""
-    # The worker's copy first. park_all skips a record being copied.
-    began = time.time()
-    if not models.drain_parks(tuning.park_all_timeout):
-        print("[router] a copy on the worker did not land in time", flush=True)
-    parked = models.park_all(timeout=tuning.park_all_timeout,
-                             budget=max(1.0, tuning.park_all_budget
-                                        - (time.time() - began)))
-    kept = models.save_pins()
-    print(f"[router] parked {parked} conversation(s), wrote {kept} pin(s)",
+    # The saves already running first. park_all skips a record being copied.
+    # Both share park_all_timeout.
+    stop = time.time() + tuning.park_all_timeout
+    if not models.wait_for_saves(tuning.park_all_timeout):
+        print("[router] a copy being written did not land in time", flush=True)
+    parked = models.park_all(budget=max(1.0, stop - time.time()))
+    kept = models.save_conversations()
+    print(f"[router] parked {parked} conversation(s), kept {kept} copy row(s)",
           flush=True)
 
 
 def card_for(models, env, events, stats=None):
-    """The Card when CARD_TURNS=1, else None.
+    """The Card when the router serves two models or more, else None.
 
     The models take turns on one card. The router starts with the model
     named in RUN/card-loaded, which start-all.sh starts too, or else the
@@ -57,7 +56,7 @@ def card_for(models, env, events, stats=None):
     model's), and waits until the new model's pool sees them up. The usual
     swap times come from `stats` (store/stats.py), at the start and after
     each swap."""
-    if env.get("CARD_TURNS") != "1":
+    if len(models.pools) < 2:
         return None
     state = run_dir(env) / "card-loaded"
     loaded = card_loaded(run_dir(env), list(models.pools), models.default)
@@ -114,7 +113,7 @@ if __name__ == "__main__":
             sys.exit(1)           # a second signal means stop arguing
         stopping.set()
         print("[router] stopping, parking caches", flush=True)
-        # sys.exit kills the daemon worker mid-copy, so park first.
+        # sys.exit ends a daemon thread mid-copy, so park first.
         park_everything(MODELS, POOL.tuning)
         # sys.exit drops what the daemon writer still holds.
         POOL.events.flush()

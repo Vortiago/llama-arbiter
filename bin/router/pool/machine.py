@@ -5,41 +5,35 @@ from pathlib import Path
 from collections import deque
 from ..identity import short_key
 from .disks import Disks
+from .slot_seconds import charge, empty
 
 class History:
     """Slot-seconds by phase, per history bucket. Between two polls a slot
     stays in the phase the earlier poll reported. A bucket edge inside the
     gap splits it."""
 
-    def __init__(self, keep=60, step=10.0, stall_rate=0.5):
+    def __init__(self, keep=60, step=10.0):
         self.keep, self.step = keep, step
-        self.stall_rate = stall_rate
         self.at = None
         self.since = None
         self.rows = {}        # backend name -> {"done": [...], "cur": {...}}
-        self.state = {}       # backend name -> [(phase, tg_rate)] last seen
+        self.state = {}       # backend name -> [phase] last seen
         # Machine load shares the buckets.
         # key -> {"done": [mean per bucket], "cur": [sum, count]}
         self.load = {}
 
     @staticmethod
     def _empty():
-        return {"read": 0.0, "gen": 0.0, "stalled": 0.0, "secs": 0.0}
+        return {**empty(), "secs": 0.0}
 
     def _row(self, name):
         return self.rows.setdefault(name, {"done": [], "cur": self._empty()})
 
     def _charge(self, dt):
-        for name, slots in self.state.items():
+        for name, phases in self.state.items():
             cur = self._row(name)["cur"]
             cur["secs"] += dt
-            for phase, tg_rate in slots:
-                if phase == "reading":
-                    cur["read"] += dt
-                elif phase == "generating":
-                    # No rate yet is not a stall.
-                    cur["gen" if tg_rate is None
-                        else ("stalled" if tg_rate < self.stall_rate else "gen")] += dt
+            charge(cur, phases, dt)
 
     def _roll(self):
         for row in self.rows.values():
@@ -73,8 +67,7 @@ class History:
             self.at = stop
             if stop == edge:
                 self._roll()
-        self.state = {be["name"]: [(s["phase"], s["tg_rate"])
-                                   for s in be.get("slots_detail") or []]
+        self.state = {be["name"]: [s["phase"] for s in be.get("slots_detail") or []]
                       for be in backends if be.get("up")}
         for name in self.state:
             self._row(name)
@@ -251,12 +244,14 @@ class Machine:
 
     def gauges(self, backends=None):
         """The series the history keeps: one number per key, or None.
-        `short` is page cache a node is missing for the backends that live on
-        it: `resident_bytes` less what FilePages already holds. It needs the
-        backends, so a caller without them gets None there."""
+        `short` is page cache a node is missing for the backends whose
+        weights it holds: `resident_bytes` less what FilePages already holds.
+        The weights are on the first node a backend runs on: prime puts them
+        there. It needs the backends, so a caller without them gets None
+        there."""
         need = {}
         for be in backends or ():
-            node = be.get("node")
+            node = (be.get("nodes") or [None])[0]
             need[node] = max(need.get(node, 0), resident_bytes(be))
         out = {}
         for node in self.nodes:
@@ -281,7 +276,7 @@ class Machine:
         backend on the node needs: they map the same files."""
         nodes = []
         for node in self.nodes:
-            here = [be for be in backends if be.get("node") == node["id"]]
+            here = [be for be in backends if node["id"] in (be.get("nodes") or ())]
             mem = self.mem.get(node["id"]) or {}
             nodes.append({"id": node["id"], "cpus": len(node["cpus"]),
                           "cpu": self.cpu.get(node["id"]),
@@ -297,57 +292,42 @@ class Flow:
     """Every turn in flight and the stages it walks, for the flow dashboard.
     Each request's own thread notes its transitions. The log outlives the
     live row, so the animation can replay a stage it never saw. A live row
-    is keyed by its conversation, or by its number for a turn with none.
-    Held under Pool.cv."""
+    is keyed by its turn's number, and shows the turn's conversation. Held
+    under Pool.cv."""
 
     def __init__(self, flow_log=150):
-        self.live = {}                        # key -> current stage and where
+        self.live = {}                        # number -> current stage and where
         self.log = deque(maxlen=flow_log)     # newest first, for the animation
 
-    def note(self, conv, stage, backend=None, slot=None, kind=None, turn=None):
-        """Move a turn to its next stage. Held under the lock.
-
-        `kind` is a word for the work, or None for an ordinary turn. This
-        class does not read it. `turn` is the turn's number. The turn keeps
-        both once one stage says them, so a stage noted from inside the pool
-        does not drop them. The live row keeps its start (note_start)."""
-        key = conv or turn
-        if key is None:
-            return
+    def note(self, turn, stage, backend=None, slot=None):
+        """Move a turn to its next stage. `turn` is its record. Held under the
+        lock. The live row keeps its start (note_start)."""
         now = time.time()
-        row = self.live.get(key)
-        kind = kind or (row or {}).get("kind")
-        turn = turn or (row or {}).get("turn")
+        row = self.live.get(turn.number)
         if stage == "done":
             if row is None:
                 return
             self.log.appendleft(dict(row, stage="done", at=now,
                                      since=None, changed=None))
-            del self.live[key]
+            del self.live[turn.number]
             return
-        if (row and row["stage"] == stage and row["kind"] == kind
-                and row["backend"] == backend and row["slot"] == slot
-                and row["turn"] == turn):
+        if (row and row["stage"] == stage and row["backend"] == backend
+                and row["slot"] == slot):
             return
-        entry = {"conv": short_key(conv) if conv else None, "turn": turn, "stage": stage,
-                 "kind": kind, "backend": backend, "slot": slot}
-        same = row is not None and row["turn"] == turn
-        self.live[key] = dict(entry, changed=now, since=row["since"] if same else now,
-                               started=row["started"] if same else None)
+        entry = {"conv": short_key(turn.conv) if turn.conv else None,
+                 "turn": turn.number, "stage": stage, "kind": turn.kind,
+                 "backend": backend, "slot": slot}
+        self.live[turn.number] = dict(
+            entry, changed=now, since=row["since"] if row else now,
+            started=row["started"] if row else None)
         self.log.appendleft(dict(entry, at=now))
 
-    def note_start(self, conv, started, turn=None):
-        """Say how the live turn of `conv`, or turn number `turn`, started
-        (kinds.how_started). Held under the lock."""
-        row = self.live.get(conv or turn)
+    def note_start(self, turn, started):
+        """Say how a live turn started (kinds.how_started). Held under the
+        lock."""
+        row = self.live.get(turn.number)
         if row is not None:
             row["started"] = started
-
-    def turn_at(self, backend, slot):
-        """The number of the turn in this slot now, or None. Held under the
-        lock."""
-        return next((row["turn"] for row in self.live.values()
-                     if row["backend"] == backend and row["slot"] == slot), None)
 
     def report(self):
         """What the dashboard animates. Held under the lock."""

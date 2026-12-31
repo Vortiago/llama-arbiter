@@ -4,7 +4,7 @@ import tempfile
 from pathlib import Path
 
 import router
-from router.testing import FakeLink, SANDBOX, in_flight, make_pool, pin
+from router.testing import FakeLink, SANDBOX, in_flight, make_pool, conversation
 
 
 class PrefixCase:
@@ -27,20 +27,20 @@ class PrefixCase:
         self.addCleanup(shutil.rmtree, root)
         self.addCleanup(self.put_back)
         self.pool = make_pool(
-            [{"name": "cpu", "url": "http://cpu", "pref": 0}],
+            [{"name": "cpu", "url": "http://cpu"}],
             store=SANDBOX.store, watch=False)
         self.cpu = self.pool.backends[0]
         self.cpu.update(up=True, slots=3, n_ctx=150000,
                         slots_detail=[{"id": 0, "busy": True},
                                       {"id": 1, "busy": False},
                                       {"id": 2, "busy": False}])
-        self.pool.pins["new"] = pin("cpu", slot=None)
+        self.pool.conversations.add("new", conversation(None))
         in_flight(self.pool, "new")
 
     def put_back(self):
         SANDBOX.store = self.was
 
-    def talker(self, written=700_000_000, fail_on=None):
+    def talker(self, written=700_000_000, fail_on=None, saved=1):
         block = self.BLOCK
 
         class Talk(FakeLink):
@@ -59,7 +59,7 @@ class PrefixCase:
 
             def save(inner, be, slot, name, timeout=None):
                 inner._note("save", be, slot, name)
-                return {"n_saved": 1, "n_written": written}
+                return {"n_saved": saved, "n_written": written}
 
         return Talk(fail_on=fail_on)
 
