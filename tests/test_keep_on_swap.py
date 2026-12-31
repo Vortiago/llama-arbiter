@@ -9,14 +9,14 @@ loads.
 import os
 import subprocess
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ports import free_ports  # noqa: E402
-from test_card_scripts import alive, fake_backend  # noqa: E402
+from test_card_scripts import alive, fake_backend, fake_root, root_env  # noqa: E402
 from test_end_to_end import wait_for  # noqa: E402
+from test_launch_scripts import write_meminfo  # noqa: E402
 
 BIN = Path(__file__).resolve().parent.parent / "bin"
 
@@ -57,37 +57,23 @@ GIB = 2 ** 20                       # kB
 class Keep(unittest.TestCase):
 
     def setUp(self):
-        self.root = Path(tempfile.mkdtemp(prefix="keep-"))
-        self.addCleanup(subprocess.run, ["rm", "-rf", str(self.root)])
+        self.root = fake_root(self)
         self.run_dir = self.root / "run"
-        for d in ("bin", "run", "fake"):
-            (self.root / d).mkdir()
-        lives = self.root / "bin" / "lives.sh"
-        lives.write_text("#!/bin/bash\nexec -a llama-server sleep 60\n")
-        curl = self.root / "fake" / "curl"
-        curl.write_text(FAKE_CURL)
-        holder = self.root / "holder.sh"
-        holder.write_text(HOLDER)
-        for f in (lives, curl, holder):
-            f.chmod(0o755)
-        self.addCleanup(lambda: [subprocess.run(["kill", "-9", f.read_text().strip()],
-                                                capture_output=True)
-                                 for f in self.run_dir.glob("*.pid")])
+        (self.root / "fake" / "curl").write_text(FAKE_CURL)
+        (self.root / "holder.sh").write_text(HOLDER)
         self.meminfo = self.root / "meminfo"
         self.free(500)
         self.port = free_ports(4)
 
     def free(self, gib):
-        self.meminfo.write_text(f"MemTotal: {600 * GIB} kB\nMemAvailable: {gib * GIB} kB\n")
+        write_meminfo(self.meminfo, gib)
 
     def lib(self, script, rows="", **env):
         """Source run-lib.sh with `rows` as the table, then run `script`."""
         return subprocess.run(
             ["bash", "-c", f'source "{BIN}/run-lib.sh"; '
              'backend_rows() { printf "%s\\n" "$ROWS" | sed "/^$/d"; }; ' + script],
-            env={"PATH": f"{self.root / 'fake'}:{os.environ['PATH']}", "HOME": str(self.root),
-                 "ROOT": str(self.root), "RUN": str(self.run_dir), "ROWS": rows,
-                 "CURL_LOG": str(self.root / "curl.log"), "MEMINFO": str(self.meminfo), **env},
+            env=root_env(self.root, ROWS=rows, MEMINFO=str(self.meminfo), **env),
             capture_output=True, text=True, timeout=60)
 
     def asked(self):
