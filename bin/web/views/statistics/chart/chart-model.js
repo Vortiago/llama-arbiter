@@ -7,6 +7,7 @@ import { markAt } from "../../../lib/model-mark.js";
 const WIDE = 1000, HIGH = 300;
 
 /** @typedef {[number, number]} Point a place from 0 to 1 across, and a value */
+/** @typedef {import("../../../lib/model-mark.js").Shape} Shape */
 
 /** The value at the nearest rank. @param {number[]} sorted @param {number} p */
 export const quantile = (sorted, p) => (sorted.length ? sorted[Math.round((sorted.length - 1) * p)] : null);
@@ -29,8 +30,26 @@ export function scaleOf(max) {
 /** A point in the graph's units. @param {number} u @param {number} v @param {number} top */
 export const place = (u, v, top) => `${(u * WIDE).toFixed(1)} ${(HIGH - (Math.min(v, top) / top) * HIGH).toFixed(1)}`;
 
-/** A round dot for each point. Its size is the stroke's. @param {Point[]} points @param {number} top */
-export const dotPath = (points, top) => points.map(([u, v]) => `M${place(u, v, top)}h0.01`).join("");
+/** Each point in the graph's units, to a tenth. @param {Point[]} points @param {number} top
+ * @returns {[number, number][]} */
+export const dotsOf = (points, top) => points.map(([u, v]) =>
+  [Number((u * WIDE).toFixed(1)), Number((HIGH - (Math.min(v, top) / top) * HIGH).toFixed(1))]);
+
+/** @param {number} v */
+const tenth = (v) => v.toFixed(1);
+
+/** Each about 6 px across. @type {Record<Shape, (x: number, y: number) => string>} */
+const SHAPES = {
+  circle: (x, y) => `M${tenth(x - 3)} ${tenth(y)}a3 3 0 1 0 6 0a3 3 0 1 0 -6 0Z`,
+  square: (x, y) => `M${tenth(x - 3)} ${tenth(y - 3)}h6v6h-6Z`,
+  triangle: (x, y) => `M${tenth(x)} ${tenth(y - 3.6)}l3.6 6.3h-7.2Z`,
+  diamond: (x, y) => `M${tenth(x)} ${tenth(y - 3.9)}l3.9 3.9l-3.9 3.9l-3.9 -3.9Z`,
+};
+
+/** The dots as one path in px, each in the model's shape, so a wide graph stretches none.
+ * @param {Shape} shape @param {[number, number][]} dots in the graph's units @param {number} width px @param {number} height px */
+export const shapePath = (shape, dots, width, height) =>
+  dots.map(([x, y]) => SHAPES[shape]((x * width) / WIDE, (y * height) / HIGH)).join("");
 
 /** One line through the points, broken at each null; a lone point is a dot. @param {(Point | null)[]} points @param {number} top */
 export function linePath(points, top) {
@@ -44,7 +63,7 @@ export function linePath(points, top) {
 /** A model's colour, from its place in the router's list. @param {number} index */
 export const colourOf = (index) => markAt(index)?.colour ?? "var(--ink)";
 
-/** @param {number} index @returns {import("../../../lib/model-mark.js").Shape} */
+/** @param {number} index @returns {Shape} */
 export const shapeOf = (index) => markAt(index)?.shape ?? "circle";
 
 /** @param {number} v */

@@ -26,7 +26,7 @@
   .middle { inset-block: 0; inset-inline-start: calc(var(--middle) - 2px); width: 4px; background: var(--ink); }
 
   .dots { position: relative; height: 34px; border-block-end: 1px solid var(--line); }
-  .dots i { position: absolute; inset-inline-start: calc(var(--at) - 5px); inset-block-start: calc(2px + 7px * var(--row)); width: 10px; height: 10px; border-radius: 50%; background: var(--gate); opacity: .6; }
+  .dots i { position: absolute; inset-inline-start: calc(var(--at) - 5px); inset-block-start: calc(2px + 7px * var(--row)); width: 10px; height: 10px; background: var(--colour, var(--gate)); opacity: .6; }
   .dots .middle { inset-block: 0; inset-inline-start: calc(var(--at) - 2px); width: 4px; height: auto; border-radius: 0; background: var(--ink); opacity: 1; }
   .failed { gap: 4px; }
   .failed:empty { display: none; }

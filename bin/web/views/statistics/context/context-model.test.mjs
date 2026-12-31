@@ -38,8 +38,9 @@ test("a turn's dot is at its context on a linear axis, and a median per bucket i
   const [a, b] = ctx.models;
   assert.deepEqual([a.ns[0], a.meds[0], a.n], [5, 30, 5]);
   assert.equal(a.line, "M17.9 187.5h0.01");
-  assert.ok(a.dots.startsWith("M26.2 262.5h0.01M26.2 225.0h0.01"));
-  assert.equal(a.dots.split("M").length - 1, 5);
+  assert.deepEqual(a.dots.slice(0, 2), [[26.2, 262.5], [26.2, 225]]);
+  assert.equal(a.dots.length, 5);
+  assert.deepEqual([a.shape, b.shape], ["circle", "square"]);
   assert.deepEqual([b.ns[24], b.line], [4, ""]);
 });
 
@@ -49,15 +50,15 @@ test("a turn's bucket is its own context, and the largest one is in the last buc
   const edge = contextOf([series("model-a", 0, [131072, 0], [10, 20])]);
   assert.equal(edge.columns.length, 16);
   assert.deepEqual([edge.models[0].ns[15], edge.models[0].ns[0]], [1, 1]);
-  assert.ok(edge.models[0].dots.startsWith("M1000.0 "));
+  assert.equal(edge.models[0].dots[0][0], 1000);
 });
 
 test("a bucket's tooltip names its span of context and each model with turns in the range", () => {
   const ctx = contextOf(models);
   assert.deepEqual(tipOf(ctx, 0), { label: "0–4k context",
-    rows: [{ name: "model-a", colour: "var(--model-1)", value: "median 30.0 · 5 turns" },
-      { name: "model-b", colour: "var(--model-2)", value: "–" }],
-    marks: [{ x: 0.5 / 28, y: 0.375, colour: "var(--model-1)" }] });
+    rows: [{ name: "model-a", colour: "var(--model-1)", shape: "circle", value: "median 30.0 · 5 turns" },
+      { name: "model-b", colour: "var(--model-2)", shape: "square", value: "–" }],
+    marks: [{ x: 0.5 / 28, y: 0.375, colour: "var(--model-1)", shape: "circle" }] });
   assert.equal(tipOf(ctx, 24).label, "96k–100k context");
   assert.deepEqual(tipOf(ctx, 24).marks, []);
   assert.equal(tipOf(contextOf([series("model-a", 0, [409600], [10])]), 16).label, "256k–272k context");

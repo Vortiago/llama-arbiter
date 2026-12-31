@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { setLocale } from "../../../lib/format.js";
-import { colourOf, dotPath, linePath, p99, quantile, scaleOf, secondsText, shapeOf, tickText } from "./chart-model.js";
+import { colourOf, dotsOf, linePath, p99, quantile, scaleOf, secondsText, shapeOf, shapePath, tickText } from "./chart-model.js";
 
 setLocale("en");
 
@@ -22,9 +22,18 @@ test("the top of a scale is p99 and a twentieth more, on a nice step", () => {
   assert.equal(p99([]), null);
 });
 
-test("every turn is a dot, cut at the top", () => {
-  assert.equal(dotPath([[0, 0], [0.5, 50], [1, 200]], 100), "M0.0 300.0h0.01M500.0 150.0h0.01M1000.0 0.0h0.01");
-  assert.equal(dotPath([], 100), "");
+test("every turn is a dot in the graph's units, cut at the top", () => {
+  assert.deepEqual(dotsOf([[0, 0], [0.5, 50], [1, 200]], 100), [[0, 300], [500, 150], [1000, 0]]);
+  assert.deepEqual(dotsOf([], 100), []);
+});
+
+test("each dot in its model's shape, in pixels, so a wide graph does not stretch it", () => {
+  const at = /** @type {[number, number][]} */ ([[500, 150]]);
+  assert.equal(shapePath("square", at, 2000, 300), "M997.0 147.0h6v6h-6Z");
+  assert.equal(shapePath("circle", at, 1000, 600), "M497.0 300.0a3 3 0 1 0 6 0a3 3 0 1 0 -6 0Z");
+  assert.equal(shapePath("triangle", at, 1000, 300), "M500.0 146.4l3.6 6.3h-7.2Z");
+  assert.equal(shapePath("diamond", at, 1000, 300), "M500.0 146.1l3.9 3.9l-3.9 3.9l-3.9 -3.9Z");
+  assert.equal(shapePath("circle", [], 1000, 300), "");
 });
 
 test("a line breaks where a point is missing, and a lone point is a dot", () => {
