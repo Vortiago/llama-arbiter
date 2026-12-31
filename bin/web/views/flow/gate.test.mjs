@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { slotGate } from "./gate.js";
 
-const card = (over = {}) => /** @type {import("../../components/gate/gate.js").GateView} */ ({ mode: "idle", model: "a",
+const card = (over = {}) => /** @type {import("../../components/gate/gate.js").GateView} */ ({ mode: "idle", model: "a", colour: null,
   figure: "0", unit: "tok/s", arc: 0, turn: 0, rain: 0, lit: 7, locked: 7, spin: 0.8, swapping: false, ...over });
 const shown = (over = {}) => /** @type {any} */ ({ phase: "read", read: 40, toRead: 100, written: 0, limit: 50, ...over });
 const move = (k = 0.5) => /** @type {any} */ ({ did: "recall", name: "c1", k });

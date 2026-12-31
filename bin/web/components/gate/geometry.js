@@ -15,6 +15,9 @@ function turned([x, y], degrees) {
   return [MIDDLE + x * Math.cos(a) - y * Math.sin(a), MIDDLE + x * Math.sin(a) + y * Math.cos(a)];
 }
 
+/** How many chevrons the gate has. */
+export const CHEVRONS = ORDER.length;
+
 /** Some of the chevrons as one path. @param {number} from @param {number} [to] */
 export const chevrons = (from, to = ORDER.length) => ORDER.slice(from, to).map((degrees) =>
   `M${CHEVRON.map((p) => turned(p, degrees).map((v) => v.toFixed(1)).join(" ")).join("L")}Z`).join("");
@@ -42,4 +45,14 @@ export function dial(share) {
   if (share === null) return { lit: 7, locked: 7 };
   const lit = Math.min(6, Math.floor(share * 7));
   return { lit, locked: lit + 1 };
+}
+
+/** The chevrons that sparkle, as chevrons() takes them: the ones that just locked,
+ * or every lit one when a swap ends. A down card has none.
+ * @param {{ lit: number, swapping: boolean }} was
+ * @param {{ lit: number, swapping: boolean, down: boolean }} now @returns {[number, number] | null} */
+export function sparkOf(was, now) {
+  if (now.down) return null;
+  if (was.swapping && !now.swapping) return [0, now.lit];
+  return now.lit > was.lit ? [was.lit, now.lit] : null;
 }

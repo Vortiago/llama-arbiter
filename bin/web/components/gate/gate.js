@@ -3,7 +3,8 @@
 import { loadParts } from "../../lib/load.js";
 import { pick, tpl } from "../../lib/templates.js";
 import { addressOf } from "../../lib/address.js";
-import { chevrons, ringAngle, ringPath } from "./geometry.js";
+import { el as svg } from "../../lib/svg.js";
+import { CHEVRONS, chevrons, ringAngle, ringPath, sparkOf } from "./geometry.js";
 import { createRain } from "./rain.js";
 
 /** `move` is a turn whose cache goes to or from the disk.
@@ -11,8 +12,9 @@ import { createRain } from "./rain.js";
 /** What one gate draws. `arc` is how much of the outer line is drawn, 0 to 1. `turn` is
  * how far the ring stands from its place, in degrees. `rain` is in marks a second.
  * `lit`: chevrons lit. `locked`: glyphs of the address locked on the ring. `spin`:
- * seconds the ring takes to the next glyph. `swapping`: a swap runs.
- * @typedef {{ mode: GateMode, model: string, figure: string, unit: string, arc: number,
+ * seconds the ring takes to the next glyph. `swapping`: a swap runs. `colour`: the
+ * chevrons', null for the gate's own.
+ * @typedef {{ mode: GateMode, model: string, colour: string | null, figure: string, unit: string, arc: number,
  *             turn: number, rain: number, lit: number, locked: number, spin: number,
  *             swapping: boolean }} GateView */
 
@@ -28,12 +30,20 @@ export async function loadGate(signal) {
  * @param {AbortSignal} signal @param {{ tilted?: boolean }} [options] */
 export function createGate(signal, { tilted = false } = {}) {
   const el = /** @type {HTMLElement} */ (tpl("tpl-gate").firstElementChild);
-  const [ring, lit, unlit, big, unit, name, burst] =
-    ["ring", "lit", "unlit", "figure", "unit", "name", "burst"].map((s) => pick(el, s));
+  const [ring, lit, glow, unlit, glints, spark, big, unit, name, burst] =
+    ["ring", "lit", "glow", "unlit", "glints", "spark", "figure", "unit", "name", "burst"].map((s) => pick(el, s));
   const rain = createRain(/** @type {HTMLCanvasElement} */ (pick(el, "rain")), signal);
   ring.setAttribute("d", ringPath());
   burst.addEventListener("animationend", () => { burst.hidden = true; }, { signal });
-  let swapping = false;
+  spark.addEventListener("animationend", () => spark.toggleAttribute("hidden", true), { signal });
+  // One glint for each chevron, made once. CSS takes turns among the lit ones.
+  const shines = Array.from({ length: CHEVRONS }, (_, i) => {
+    const shine = svg("path", { class: "glint", fill: "url(#gate-glint)", d: chevrons(i, i + 1) });
+    /** @type {SVGElement} */ (shine).style.setProperty("--i", String(i));
+    return shine;
+  });
+  glints.append(...shines);
+  let swapping = false, wasLit = -1;     // -1 until the first update: a page that opens does not sparkle
   el.classList.toggle("tilted", tilted);
   if (tilted) {
     el.prepend(...RIM.map((z) => {
@@ -45,12 +55,21 @@ export function createGate(signal, { tilted = false } = {}) {
 
   return { el,
     /** @param {GateView} view */
-    update({ mode, model, figure, unit: per, arc, turn, rain: marks, lit: on, locked, spin, swapping: swaps }) {
+    update({ mode, model, colour, figure, unit: per, arc, turn, rain: marks, lit: on, locked, spin, swapping: swaps }) {
       el.dataset.mode = mode;
+      if (colour) el.style.setProperty("--chevron", colour); else el.style.removeProperty("--chevron");
       el.style.setProperty("--arc", (100 * arc).toFixed(1));
       el.style.setProperty("--ring", `${(ringAngle(addressOf(model), locked) + turn).toFixed(1)}deg`);
       el.style.setProperty("--spin", `${spin.toFixed(1)}s`);
       lit.setAttribute("d", chevrons(0, on));
+      glow.setAttribute("d", chevrons(0, on));
+      shines.forEach((shine, i) => shine.toggleAttribute("hidden", i >= on));
+      const sparks = wasLit < 0 ? null : sparkOf({ lit: wasLit, swapping }, { lit: on, swapping: swaps, down: mode === "down" });
+      if (sparks) {
+        spark.setAttribute("d", chevrons(...sparks));
+        spark.toggleAttribute("hidden", false);
+      }
+      wasLit = on;
       unlit.setAttribute("d", chevrons(on));
       big.textContent = figure;
       unit.textContent = per;
