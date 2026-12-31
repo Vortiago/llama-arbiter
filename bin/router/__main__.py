@@ -8,6 +8,7 @@ from .models import Models, build_models
 from .settings import Tuning
 from .store.events import EventLog
 from .store.stats import ModelStats
+from .textlog import TextLog
 from .web.handler import Handler, own_names, passed_paths
 from .web.port import PortSettings
 from .web.server import Server, Stamped
@@ -27,7 +28,8 @@ def build(env=None):
     models = build_models(table, settings, default, tuning=tuning, run=run,
                           block_dir=env.get("BLOCK_DIR"), events=events,
                           capture_dir=Path(env["CAPTURE"]) if env.get("CAPTURE")
-                          else None)
+                          else None,
+                          texts=TextLog.from_env(env))
     return models, whence, PortSettings.of(tuning)
 
 
@@ -122,6 +124,7 @@ if __name__ == "__main__":
         park_everything(MODELS, POOL.tuning)
         # sys.exit drops what the daemon writer still holds.
         POOL.events.flush()
+        POOL.texts.flush(10)
         sys.exit(0)
 
     signal.signal(signal.SIGTERM, shut_down)

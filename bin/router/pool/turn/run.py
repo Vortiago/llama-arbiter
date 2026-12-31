@@ -6,6 +6,7 @@ handler is the only real client; a test writes its own, which is what lets a
 whole turn run with no socket.
 
     kind                   which client program asked, for the event log
+    agent                  its User-Agent, for the text log's one rule
     facts                  what it says about itself in its headers: its
                            timeout, retry and version, for the event log
     went                   why the client stopped waiting, once alive() is False
@@ -14,14 +15,15 @@ whole turn run with no socket.
     alive()                False once the client has gone
     open(opening)          start the stream, with its protocol's opening event
     settle()               stop the keep-alive. Twice is safe
-    relay(link, be, fields, body, begun)
+    relay(link, be, fields, body, begun, tap)
                            ask this backend, through its pool's link, for the
                            reply and send it to the client.
                            `body` is the bytes the client sent, or None when
                            `fields` is not what they say. `begun` is called
-                           when the reply begins. Returns the Reply: what the
-                           reply said of itself. Raises Gone when the client
-                           has left
+                           when the reply begins. `tap` is told what the
+                           client gets (web/relay.py), or is None. Returns the
+                           Reply: what the reply said of itself. Raises Gone
+                           when the client has left
     answer(payload)        send one whole reply the router composed. Raises
                            Gone when the client has left
     fail(code, message)    say the turn cannot be served. Once a stream has
@@ -87,6 +89,8 @@ class Runner:
             return client.fail(503, "no backend is up yet")
 
         conv, conv_source = ask.naming
+        # The text log's ear on this turn, or None (textlog/).
+        heard = pool.texts.listen(ask, client)
         # The backend has never heard of the router's typed path.
         up_path = SYSTEMONE_UP if ask.plan else ask.path
         # What came in, not what the router rebuilt from it: a capture of the
@@ -191,7 +195,8 @@ class Runner:
                     self.say_answers(ask.plan, be, slot, client, start, timing)
                 else:
                     reply = client.relay(pool.link, be, fields, body,
-                                         begun if one_call else None)
+                                         begun if one_call else None,
+                                         tap=heard)
             except Gone as gone:
                 # Nobody to answer. What the read got through is parked below.
                 print(f"[router] {short} left {gone}, {time.time() - start:.0f}s "
@@ -250,6 +255,14 @@ class Runner:
                                   **client.wait.fields(),
                                   tool_errors=errors, **client.facts,
                                   **(reply.facts or {}))
+                if heard:
+                    try:
+                        pool.texts.keep(heard.record(
+                            at=start, conv=conv, model=pool.model,
+                            build=record["build"], effort=effort, left=left))
+                    except Exception as err:   # the text log never fails a turn
+                        print(f"[router] text log: left out a turn: {err}",
+                              flush=True)
                 # Only POST reaches a turn: the handler refuses every other method
                 # on an inference path.
                 print(f"[router] POST {ask.path} on {be['name']}"

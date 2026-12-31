@@ -16,7 +16,7 @@ UNNAMED = "model"
 
 
 def build_models(table, settings, default, *, tuning, run, block_dir=None,
-                 events=None, capture_dir=None, watch=True):
+                 events=None, capture_dir=None, texts=None, watch=True):
     """One pool for each model of a checked table, each with its own store
     and tuning. The default model keeps the store's own directories."""
     models = list(dict.fromkeys([default] + [be.get("model") for be in table]))
@@ -34,6 +34,7 @@ def build_models(table, settings, default, *, tuning, run, block_dir=None,
                             tuning=model_tuning(tuning, settings.get(model) or {},
                                                 model),
                             events=events, capture_dir=capture_dir,
+                            texts=texts,
                             watch=watch, model=model)
     check_colours({name: pool.tuning.colour for name, pool in pools.items()})
     return Models(pools, name_of(default))

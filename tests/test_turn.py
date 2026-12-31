@@ -73,7 +73,7 @@ class FakeClient:
 
     fails = None                       # what relay raises, if anything
 
-    def relay(self, link, be, fields, body=None, begun=None):
+    def relay(self, link, be, fields, body=None, begun=None, tap=None):
         self.relayed.append(be["name"])
         self.link = link
         self.did.append("relay")

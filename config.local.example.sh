@@ -292,5 +292,13 @@
 # offline. Off unless this names a directory.
 # export CAPTURE=$ROOT/run/captures
 
+# Keep the text of each request and its answer, as training data for draft
+# models. Off unless this names a folder. The router makes the folder. To turn
+# it off, unset it and restart the router. To delete all of it, remove the
+# folder. TEXT_LOG_LIMIT_GB is the most the folder holds; the oldest day goes
+# first. README.md, "Text log", says what a line holds.
+# export TEXT_LOG_DIR=$ROOT/run/texts
+# export TEXT_LOG_LIMIT_GB=50
+
 # The small models tests/live downloads. Default: under ~/.cache.
 # export LIVE_MODEL_DIR=/mnt/nvme/live-e2e-models
