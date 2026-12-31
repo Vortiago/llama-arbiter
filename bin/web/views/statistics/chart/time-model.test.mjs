@@ -2,6 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { bucketOf, columnsOf, middleOf, seriesOf, timeTicks, windowOf } from "./time-model.js";
+import { MARKS, marksOf } from "../../../lib/model-mark.js";
 
 process.env.TZ = "Asia/Kolkata";
 
@@ -54,14 +55,16 @@ test("the turns of each model in the range", () => {
     column({ name: "model-c", t: [DAY + 9], write: [9], read: [9], ctx: [9], wait: [9] }),
   ] };
   const series = seriesOf(stats({}), turns);
-  assert.deepEqual(series.map((s) => [s.name, s.index]), [["model-a", 0], ["model-b", 1]]);
+  const marks = marksOf(stats({}).models);
+  assert.deepEqual(series.map((s) => [s.name, s.mark]), [["model-a", marks.get("model-a")], ["model-b", marks.get("model-b")]]);
   assert.deepEqual(series[0].at, []);
-  assert.deepEqual(series[1], { name: "model-b", index: 1, at: [10 * DAY, 10 * DAY + 5],
+  assert.deepEqual(series[1], { name: "model-b", mark: marks.get("model-b"), at: [10 * DAY, 10 * DAY + 5],
     write: [2, null], read: [4, 5], ctx: [20, 30], wait: [1, 2], k: [1, 2] });
 });
 
-test("the models by name, and each one's place in the router's list, which gives its mark", () => {
+test("the models by name, each with its mark", () => {
   const turns = { start: 9 * DAY, now: 11 * DAY - 600, models: [] };
-  const series = seriesOf(stats({ models: [{ name: "model-c" }, { name: "model-a" }, { name: "Model-B" }] }), turns);
-  assert.deepEqual(series.map((s) => [s.name, s.index]), [["model-a", 1], ["Model-B", 2], ["model-c", 0]]);
+  const models = [{ name: "model-c", colour: "red" }, { name: "model-a", colour: null }, { name: "Model-B", colour: null }];
+  const series = seriesOf(stats({ models }), turns), marks = marksOf(models);
+  assert.deepEqual(series.map((s) => [s.name, s.mark]), [["model-a", marks.get("model-a")], ["Model-B", marks.get("Model-B")], ["model-c", MARKS[7]]]);
 });

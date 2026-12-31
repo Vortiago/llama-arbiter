@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ctxOf, modelsOf, stateOf as stateWith, waitingOf as waitingWith, workOf } from "./status.js";
 import { cardOf } from "./card.js";
-import { markAt } from "./model-mark.js";
+import { MARKS, marksOf } from "./model-mark.js";
 import { feed } from "../testing/feed.mjs";
 
 const sample = feed().now;
@@ -116,15 +116,21 @@ test("the models by name, whatever order the router gives them in", () => {
   assert.deepEqual(cardOf(n, 0).models.map((m) => m.name), ["a", "b"]);
 });
 
-test("each model keeps the mark of its place in the router's list, in any order on screen", () => {
+test("each model keeps the mark of its name among the router's models, in any order on screen", () => {
+  const marks = marksOf(sample.models);
   const n = now({ models: [...sample.models].reverse() });
-  assert.deepEqual(modelsOf(n).map((m) => [m.name, m.mark?.colour]), [["a", "var(--model-2)"], ["b", "var(--model-1)"]]);
+  assert.deepEqual(modelsOf(n).map((m) => [m.name, m.mark]), [["a", marks.get("a")], ["b", marks.get("b")]]);
+});
+
+test("a model takes the colour the router's table sets for it", () => {
+  const n = now({ models: sample.models.map((m) => (m.name === "a" ? { ...m, colour: "red" } : m)) });
+  assert.equal(modelsOf(n).find((m) => m.name === "a")?.mark, MARKS[7]);
 });
 
 test("a model that waits carries its mark, and a turn that waits has none", () => {
   const rows = waitingOf(now({ waiting_detail: [{ conv: "c", turn: 4, since: 1, waited: 3, tokens: 9, waiting_on: "prefill" }],
     card: card({ waiting: { a: 0, b: 2 }, oldest_wait: { a: 0, b: 78 } }) }));
-  assert.deepEqual(rows.map((r) => r.mark), [null, markAt(1)]);
+  assert.deepEqual(rows.map((r) => r.mark), [null, marksOf(sample.models).get("b")]);
 });
 
 test("the models that wait for the card, by name", () => {

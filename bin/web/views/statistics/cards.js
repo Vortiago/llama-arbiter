@@ -48,7 +48,7 @@ export function createCards(host, signal) {
     const { word, mode } = live ?? { word: "", mode: "idle" };
     card.dataset.mode = mode;
     pick(card, "state").textContent = word;
-    const mark = markOf(model.name, all.models.map((m) => m.name));
+    const mark = markOf(model.name, all.models);
     paintMark(pick(card, "mark"), mark);
     markCard(card, mark, live ? live.place : null);
   }

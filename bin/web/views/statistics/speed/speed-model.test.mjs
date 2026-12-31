@@ -4,12 +4,13 @@ import assert from "node:assert/strict";
 import { setLocale } from "../../../lib/format.js";
 import { windowOf } from "../chart/time-model.js";
 import { legendOf, speedOf, tipOf } from "./speed-model.js";
+import { MARKS } from "../../../lib/model-mark.js";
 
 process.env.TZ = "UTC";
 setLocale("en-GB");
 const win = windowOf(/** @type {any} */ ({ range: "hour", start: 0, now: 900 }));
 const series = (/** @type {string} */ name, /** @type {number} */ index, /** @type {number[]} */ at, /** @type {(number | null)[]} */ write) =>
-  ({ name, index, at, write, read: write.map((v) => (v == null ? null : 10 * v)), ctx: [], wait: [], k: [] });
+  ({ name, mark: MARKS[index], at, write, read: write.map((v) => (v == null ? null : 10 * v)), ctx: [], wait: [], k: [] });
 const models = [series("model-a", 0, [10, 20, 30, 310, 320, 610, 620, 630], [10, 20, 30, 40, 50, 60, null, 0]),
   series("model-b", 1, [305, 306, 307], [30, 30, 30])];
 

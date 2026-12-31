@@ -3,10 +3,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { setLocale } from "../../../lib/format.js";
 import { axisOf, contextOf, tipOf } from "./context-model.js";
+import { MARKS } from "../../../lib/model-mark.js";
 
 setLocale("en");
 const series = (/** @type {string} */ name, /** @type {number} */ index, /** @type {(number | null)[]} */ ctx, /** @type {(number | null)[]} */ write) =>
-  ({ name, index, at: ctx.map(() => 0), write, read: [], ctx, wait: [], k: ctx.map((_, k) => k) });
+  ({ name, mark: MARKS[index], at: ctx.map(() => 0), write, read: [], ctx, wait: [], k: ctx.map((_, k) => k) });
 const models = [series("model-a", 0, [3000, 3000, 3000, 3000, 3000, null, 3000], [10, 20, 30, 40, 50, 99, null]),
   series("model-b", 1, [100000, 100000, 100000, 100000], [60, 60, 60, 60]), series("model-c", 2, [], [])];
 const steps = (/** @type {number} */ step, /** @type {number} */ top) =>

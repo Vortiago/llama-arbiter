@@ -33,7 +33,7 @@ export function contextOf(series) {
     /** @type {number[][]} */ const buckets = Array.from({ length: n }, () => []);
     shown[i].forEach(({ k, v }) => buckets[Math.min(n - 1, Math.floor(k / axis.width))].push(v));
     const meds = buckets.map(median), ns = buckets.map((b) => b.length);
-    return { name: s.name, colour: colourOf(s.index), shape: shapeOf(s.index), meds, ns, n: shown[i].length,
+    return { name: s.name, colour: colourOf(s.mark), shape: shapeOf(s.mark), meds, ns, n: shown[i].length,
       dots: dotsOf(shown[i].map(({ k, v }) => /** @type {[number, number]} */ ([k / axis.top, v])), top),
       line: linePath(meds.map((m, j) => (m != null && ns[j] >= LINE_TURNS ? [(j + 0.5) / n, m] : null)), top) };
   });

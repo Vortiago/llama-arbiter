@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { setLocale } from "../../lib/format.js";
 import { cardOf, speedOf, summaryOf, swapsOf } from "./stats-model.js";
-import { markAt } from "../../lib/model-mark.js";
+import { marksOf } from "../../lib/model-mark.js";
 
 setLocale("en");
 const model = (/** @type {string} */ name, over = {}) => ({ name, last_used: null,
@@ -39,9 +39,11 @@ test("the swaps to each model in the order of the models, the failed ones apart"
   assert.deepEqual(failed.map((f) => [f.to, f.error]), [["b", "exited with 1"]]);
 });
 
-test("each swap row carries the mark of its model's place in the router's list", () => {
-  const { rows } = swapsOf(stats({ models: [model("b"), model("a")], swaps: [] }));
-  assert.deepEqual(rows.map((r) => [r.name, r.mark]), [["a", markAt(1)], ["b", markAt(0)]]);
+test("each swap row carries its model's mark", () => {
+  const models = [model("b", { colour: "green" }), model("a")], marks = marksOf(models);
+  const { rows } = swapsOf(stats({ models, swaps: [] }));
+  assert.deepEqual(rows.map((r) => [r.name, r.mark]), [["a", marks.get("a")], ["b", marks.get("b")]]);
+  assert.equal(marks.get("b")?.name, "green");
 });
 
 test("the swaps of each model, by name", () => {

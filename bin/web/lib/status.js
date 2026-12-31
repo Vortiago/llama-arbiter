@@ -4,7 +4,7 @@
  * are bin/router/web/live.py's. Every function is pure.
  */
 import { inModelOrder } from "./model-order.js";
-import { markOf } from "./model-mark.js";
+import { marksOf } from "./model-mark.js";
 
 /** `turn` is the router's number for the turn in the slot, or null.
  * @typedef {{ id: number, busy: boolean, phase: "idle" | "reading" | "generating", turn?: number | null,
@@ -33,7 +33,7 @@ import { markOf } from "./model-mark.js";
  *              backend: string | null, slot: number | null, started?: string | null }} FlowRow */
 /** @typedef {FlowRow & { at: number }} FlowEvent */
 /** `backends` names the model's backends.
- * @typedef {{ name: string, default: boolean, backends: string[], up: boolean }} ModelEntry */
+ * @typedef {{ name: string, default: boolean, colour?: string | null, backends: string[], up: boolean }} ModelEntry */
 /** @typedef {{ backends: Backend[], models: ModelEntry[], card?: Card,
  *              flow?: { live: FlowRow[], log: FlowEvent[] }, waiting?: number,
  *              waiting_detail?: Waiter[] }} Now */
@@ -53,7 +53,7 @@ import { markOf } from "./model-mark.js";
 /** @typedef {{ name: string, kind: string, bytes: number, loads?: number, conv?: string,
  *              used?: number | null, parked_at?: number | null }} CacheFile */
 /** @typedef {{ count: number, bytes: number, budget: number }} Budget */
-/** @typedef {{ name: string, disk?: { copies: Budget, openings: Budget, files: CacheFile[] } }} Kept */
+/** @typedef {{ name: string, colour?: string | null, disk?: { copies: Budget, openings: Budget, files: CacheFile[] } }} Kept */
 /** @typedef {{ models: Kept[] }} Caches */
 /** @typedef {{ build?: string, system_info?: string, n_ctx?: number, n_batch?: number,
  *              n_ubatch?: number, n_slots?: number }} Config */
@@ -64,14 +64,14 @@ import { markOf } from "./model-mark.js";
 
 /** @typedef {{ name: string, backends: Backend[], ctx: number | null, mark: import("./model-mark.js").Mark | null }} Model */
 
-/** The models by name, their backends, and the mark of each one's place in the router's list.
+/** The models by name, their backends, and each one's mark (lib/model-mark.js).
  * Where each model is on the card is lib/card.js's.
  * @param {Now} now @returns {Model[]} */
 export function modelsOf({ models, backends }) {
-  const served = models.map((m) => m.name);
+  const marks = marksOf(models);
   return inModelOrder(models, (m) => m.name).map(({ name, backends: names }) => {
     const own = backends.filter((be) => names.includes(be.name));
-    return { name, backends: own, ctx: ctxOf(own), mark: markOf(name, served) };
+    return { name, backends: own, ctx: ctxOf(own), mark: marks.get(name) ?? null };
   });
 }
 

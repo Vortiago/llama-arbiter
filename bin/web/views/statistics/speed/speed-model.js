@@ -26,7 +26,7 @@ export function speedOf(series, win, measure) {
   const { top, ticks } = scaleOf(p99(turns.flatMap((t) => t.points.map((p) => p[1]))) || 1);
   const models = turns.map(({ s, points, buckets }) => {
     const meds = buckets.map(median), ns = buckets.map((b) => b.length);
-    return { name: s.name, colour: colourOf(s.index), shape: shapeOf(s.index), dots: dotsOf(points, top), meds, ns,
+    return { name: s.name, colour: colourOf(s.mark), shape: shapeOf(s.mark), dots: dotsOf(points, top), meds, ns,
       line: linePath(meds.map((m, j) => (m != null && ns[j] >= LINE_TURNS ? [middleOf(win, j), m] : null)), top),
       median: median(points.map((p) => p[1])), n: points.length };
   });

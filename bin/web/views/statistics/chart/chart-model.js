@@ -2,12 +2,12 @@
 // What every graph of the Stats view shares: its scale, its paths and its
 // colours. No DOM. A graph is 1000 by 300 in its own units.
 import { num } from "../../../lib/format.js";
-import { markAt } from "../../../lib/model-mark.js";
 
 const WIDE = 1000, HIGH = 300;
 
 /** @typedef {[number, number]} Point a place from 0 to 1 across, and a value */
 /** @typedef {import("../../../lib/model-mark.js").Shape} Shape */
+/** @typedef {import("../../../lib/model-mark.js").Mark} Mark */
 
 /** The value at the nearest rank. @param {number[]} sorted @param {number} p */
 export const quantile = (sorted, p) => (sorted.length ? sorted[Math.round((sorted.length - 1) * p)] : null);
@@ -64,11 +64,11 @@ export function linePath(points, top) {
   }).join("");
 }
 
-/** A model's colour, from its place in the router's list. @param {number} index */
-export const colourOf = (index) => markAt(index)?.colour ?? "var(--ink)";
+/** A model's colour in a graph: its mark's, else ink. @param {Mark | null} mark */
+export const colourOf = (mark) => mark?.colour ?? "var(--ink)";
 
-/** @param {number} index @returns {Shape} */
-export const shapeOf = (index) => markAt(index)?.shape ?? "circle";
+/** @param {Mark | null} mark @returns {Shape} */
+export const shapeOf = (mark) => mark?.shape ?? "circle";
 
 /** @param {number} v */
 export const tickText = (v) => num(v, { maximumFractionDigits: 1 });
