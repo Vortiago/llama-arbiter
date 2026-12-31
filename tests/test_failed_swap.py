@@ -7,7 +7,9 @@ passes where the script ends. The real common.sh reads a table of fake
 backends. No model loads.
 """
 import json
+import os
 import subprocess
+import tempfile
 import sys
 import unittest
 from pathlib import Path
@@ -101,6 +103,26 @@ class FailedSwap(unittest.TestCase):
         done = self.swap("alpha", "beta", table, RELEASE_CODE="500")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertTrue(wait_for(lambda: not alive(a0)))
+        self.assertTrue(alive(self.pid("b0")))
+
+    @unittest.skipUnless(os.path.isdir("/dev/shm") and os.geteuid() != 0,
+                         "needs a tmpfs at /dev/shm, and a user rm can be refused")
+    def test_a_ram_copy_that_will_not_go_does_not_stop_the_swap(self):
+        ram = Path(tempfile.mkdtemp(prefix="ram-copies-", dir="/dev/shm"))
+        locked = ram / "locked"
+        locked.mkdir()
+        (locked / "shard.gguf").write_text("w")
+        locked.chmod(0o500)
+        self.addCleanup(subprocess.run, ["rm", "-rf", str(ram)])
+        self.addCleanup(locked.chmod, 0o700)
+        port = free_ports(2)
+        a0 = fake_backend(self)
+        (self.run_dir / "a0.pid").write_text(f"{a0}\n")
+        (self.run_dir / "a0.ram").write_text(f"{ram}\n")
+        table = self.table(row("a0", port, "alpha", "lives.sh"),
+                           row("b0", port + 1, "beta", "lives.sh"))
+        done = self.swap("alpha", "beta", table)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertTrue(alive(self.pid("b0")))
 
 

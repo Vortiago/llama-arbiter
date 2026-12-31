@@ -47,7 +47,7 @@ pid_on_port() {
 wait_for() {
   local port=$1 name=$2 limit=$3 path=${4:-/health} answer=${5-} end=$((SECONDS + $3)) pid= said
   # The caller wrote the pid file just before. Read it once: no fork a poll.
-  { read -r pid < "$RUN/$name.pid"; } 2>/dev/null
+  { read -r pid < "$RUN/$name.pid"; } 2>/dev/null || :
   # A swap waits here: check 4 times a second, not every 3 s.
   while (( SECONDS < end )); do
     kill -0 "$pid" 2>/dev/null || { echo "$name stopped. See $RUN/$name.log" >&2; return 1; }
@@ -252,7 +252,7 @@ drop_ram_dir() {
   local dir=${1%/}
   [[ -n $dir && -d $dir && $(stat -f -c %T "$dir") == tmpfs ]] || return 0
   [[ $(stat -c %m "$dir") != "$dir" ]] || return 0
-  rm -rf -- "$dir"
+  rm -rf -- "$dir" || echo "$dir: some of the RAM copies could not be removed" >&2
 }
 
 # drop_recorded_ram_copies <name>: the folders start_backend recorded.
