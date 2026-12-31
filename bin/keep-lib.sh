@@ -43,7 +43,7 @@ release_backend() {
     echo "$name: the release answered $code, so it stops" >&2
     return 1
   fi
-  echo "$(date +%s) $3" > "$RUN/$name.released"
+  mark_released "$name" "$3"
   echo "    released in $((SECONDS - began))s"
 }
 
@@ -87,6 +87,9 @@ on_card() {
 mem_available_gib() {
   awk '/^MemAvailable:/ {print int($2 / 1048576)}' "${MEMINFO:-/proc/meminfo}" 2>/dev/null
 }
+
+# mark_released <name> <model>: the backend gave the card back now.
+mark_released() { echo "$(date +%s) $2" > "$RUN/$1.released"; }
 
 # released_oldest_first [model to spare]: the released backends that run, the
 # one released longest ago first. A mark whose process ended goes.

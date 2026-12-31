@@ -124,7 +124,7 @@ launch_backend() { # launch_backend <card|ram> <name> <port> <script> [VAR=value
   fi
   echo "    took $((SECONDS - began))s"
   if [[ $where == ram ]]; then
-    echo "$(date +%s) $(row_model "$@")" > "$RUN/$name.released"
+    mark_released "$name" "$(row_model "$@")"
     return 0
   fi
   # A backend that turns the prefill split on pays a one-time expert pin on
