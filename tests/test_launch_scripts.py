@@ -373,6 +373,26 @@ class Arbiter(unittest.TestCase):
         self.assertEqual(flag(out, "--vk-chunk"), "1024")
         self.assertEqual(read_config(err.splitlines()), {"n_ubatch": 1024})
 
+    def meminfo(self, gib):
+        """A /proc/meminfo with `gib` GiB available."""
+        path = Path(tempfile.mkdtemp(prefix="meminfo-")) / "meminfo"
+        path.write_text(f"MemTotal: {400 * 2**20} kB\nMemAvailable: {gib * 2**20} kB\n")
+        return str(path)
+
+    def test_a_row_that_needs_more_memory_than_is_free_does_not_start(self):
+        code, out, err = launch("arbiter-nano.sh", **self.ROW, NEED_GIB="230",
+                                MEMINFO=self.meminfo(100))
+        self.assertNotEqual(code, 0)
+        self.assertNotIn(" serve ", out)
+        self.assertIn("needs 230 GiB of memory", err)
+        self.assertIn("100 GiB are available", err)
+
+    def test_a_row_starts_when_the_memory_it_needs_is_free(self):
+        code, out, err = launch("arbiter-nano.sh", **self.ROW, NEED_GIB="230",
+                                MEMINFO=self.meminfo(300))
+        self.assertEqual(code, 0, err)
+        self.assertIn(" serve ", out)
+
     def test_a_row_without_a_ubatch_leaves_the_part_to_arbiter(self):
         code, out, err = launch("arbiter-nano.sh", **self.ROW)
         self.assertEqual(code, 0, err)
