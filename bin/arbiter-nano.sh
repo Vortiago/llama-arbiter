@@ -2,7 +2,8 @@
 # Backend with `arbiter serve` in place of llama-server. One slot.
 # A row launches it with SERVER_ARBITER, MODEL (the first shard), DRAFT (the
 # file of the draft block, or none), DRAFT_HEAD, DRAFT_N_MAX, CTX, UBATCH, EFFORT,
-# NEED_GIB and the sampling.
+# NEED_GIB, KEEP, START_RELEASED and the sampling. KEEP and START_RELEASED are
+# for bin/keep-lib.sh.
 set -euo pipefail
 source "$(dirname "$0")/common.sh"
 
@@ -33,6 +34,9 @@ if [[ $DRAFT_TYPE != none && ${DRAFT:-none} != none ]]; then
 fi
 # EFFORT is how long the model thinks where a request does not say it.
 [[ -n ${EFFORT:-} ]] && args+=(--effort "$EFFORT")
+# The model loads into RAM and leaves the card free. Its first take puts it
+# on the card. Only a start off the card passes it (start_released_backend).
+[[ ${START_RELEASED:-0} == 1 ]] && args+=(--released)
 # UBATCH is how many tokens of a prompt one pass reads, as for llama-server. The
 # line has llama.cpp's name, so the config page shows it.
 if [[ -n ${UBATCH:-} ]]; then

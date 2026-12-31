@@ -414,6 +414,14 @@ class Arbiter(unittest.TestCase):
             self.assertEqual(flag(out, "--slot-save-path"), str(slots))
             self.assertTrue(slots.is_dir())
 
+    def test_start_released_starts_the_model_in_ram_without_the_card(self):
+        code, out, err = launch("arbiter-nano.sh", **self.ROW, START_RELEASED="1")
+        self.assertEqual(code, 0, err)
+        self.assertIn("--released", flags_of(out))
+        for unset in ({}, {"START_RELEASED": "0"}):
+            _, out, _ = launch("arbiter-nano.sh", **self.ROW, **unset)
+            self.assertNotIn("--released", flags_of(out))
+
     def test_only_a_row_that_allows_the_card_starts_it(self):
         code, out, err = launch("arbiter-nano.sh",
                                 **{**self.ROW, "ARBITER_VK_ALLOW": ""})
