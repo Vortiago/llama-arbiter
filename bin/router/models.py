@@ -2,10 +2,12 @@
 goes to."""
 
 import time
+from functools import cached_property
 from .card import ClientGone
 from .protocol.body import wants_stream
 from .pool.pool import Pool
-from .settings import check_colours, model_tuning
+from .colours import check_colours, colours_of
+from .settings import model_tuning
 from .store.files import Store, store_for
 
 GIB = 1024 ** 3
@@ -79,10 +81,10 @@ class Models:
         """True when the table names the models it serves."""
         return self.default_pool.model is not None
 
-    @property
+    @cached_property
     def colours(self):
-        """Each model's colour on the dashboard, None for one it picks."""
-        return {name: pool.tuning.colour for name, pool in self.pools.items()}
+        """Each model's colour on the dashboard, or None past the eighth."""
+        return colours_of({name: pool.tuning.colour for name, pool in self.pools.items()})
 
     def select(self, asked):
         """The pool of the model a request asked for. A name no pool serves
@@ -168,7 +170,7 @@ class Models:
     def _entries(self, parts):
         """One entry for each model, from {name: its pool's status}."""
         return [{"name": name, "default": name == self.default,
-                 "colour": self.pools[name].tuning.colour,
+                 "colour": self.colours[name],
                  "backends": [row["name"] for row in part["backends"]],
                  "up": any(row["up"] for row in part["backends"]),
                  "disk": part["disk"], "openings": part["openings"]}

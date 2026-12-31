@@ -69,15 +69,14 @@ def percentiles(values):
 
 
 class ModelStats:
-    def __init__(self, events, models, default, utc_offset=None, colours=None):
+    def __init__(self, events, models, default, utc_offset=None):
         """events: the router's EventLog, whose files this reads. models: the
         served models in the router's order. default: the model of a row that
-        names none. colours: {model: the colour it sets, or None}."""
+        names none."""
         self.directory = Path(events.directory) if events.directory else None
         self.name = events.name
         self.models = list(models)
         self.default = default
-        self.colours = dict(colours or {})
         # Buckets of an hour or more start at local midnight, not UTC's.
         self.utc_offset = (time.localtime().tm_gmtoff if utc_offset is None
                            else utc_offset)
@@ -184,8 +183,7 @@ class ModelStats:
         start = end - step * count
         with self.lock:
             self._read(now)
-            models = [dict(self._model(m, start, step, count),
-                           colour=self.colours.get(m)) for m in self.models]
+            models = [self._model(m, start, step, count) for m in self.models]
             first = bisect.bisect_left(self.swaps, (start,))
             swaps = [dict(row, ts=ts) for ts, row in self.swaps[first:] if ts < end]
         return {"range": range_name, "step": step, "start": start, "end": end,

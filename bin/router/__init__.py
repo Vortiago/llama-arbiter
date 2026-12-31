@@ -73,7 +73,8 @@ from .protocol.systemone import (SYSTEMONE, SYSTEMONE_LETTERS,
 from .protocol.dialect import ANTHROPIC, OPENAI, dialect_of
 from .protocol.reply import Reply
 from .protocol.sse import read_event, sse_event, wants_ping
-from .settings import COLOURS, MODEL_SETTINGS, Tuning, model_tuning
+from .colours import COLOURS
+from .settings import MODEL_SETTINGS, Tuning, model_tuning
 from .sizing import (HEADER_B64, VISION, image_size, image_tokens, images_in,
                      request_cost, token_estimate)
 from .store.backendlog import CacheWatch, cache_event, read_config, read_vision

@@ -3,6 +3,8 @@
 import os
 from dataclasses import dataclass, replace
 
+from .colours import parse_colour
+
 EFFORT_MAP_FORM = "level=level pairs, comma separated, as medium=high"
 
 
@@ -22,30 +24,6 @@ def parse_effort_map(text):
                              f"found {item.strip()!r} in {text!r}")
         pairs[asked] = given
     return tuple(pairs.items())
-
-
-# The colours the dashboard shows a model in, in the order it gives them out
-# (bin/web/lib/model-mark.js). A model's entry in the table may set one; a
-# model that sets none gets one from its name.
-COLOURS = ("blue", "orange", "aqua", "yellow", "magenta", "green", "violet", "red")
-
-
-def parse_colour(name):
-    """A model's colour, one of COLOURS."""
-    if not isinstance(name, str) or name not in COLOURS:
-        raise ValueError(f"colour {name!r} is none of {', '.join(COLOURS)}")
-    return name
-
-
-def check_colours(colours):
-    """{model: the colour it sets, or None}. Two models that set one colour
-    stop the router at start: the dashboard would show them alike."""
-    taken = {}
-    for model, colour in colours.items():
-        if colour is not None and colour in taken:
-            raise SystemExit(f"[router] models {taken[colour]} and {model} "
-                             f"both set colour {colour}")
-        taken.setdefault(colour, model)
 
 
 @dataclass(frozen=True)
@@ -132,9 +110,8 @@ class Tuning:
                                       # boundary can write three in one push.
     flow_log: int = 150               # stage transitions the flow view replays
     capture_keep: int = 24            # bodies kept per conversation
-    colour: str | None = None         # the model's colour, one of COLOURS.
-                                      # None: the dashboard picks one from
-                                      # the model's name.
+    colour: str | None = None         # the model's colour (router/colours.py).
+                                      # None: its name picks one.
 
     # -- the template
     # Pairs of an effort level a client asks for and the level the template

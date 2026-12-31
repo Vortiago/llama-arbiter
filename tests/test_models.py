@@ -216,11 +216,6 @@ class EachModelHasItsOwnSettings(TableCase):
             for word in ("beta", str(value), ", ".join(router.COLOURS)):
                 self.assertIn(word, str(said.exception))
 
-    def test_the_colours_are_the_dashboards_in_its_order(self):
-        """bin/web/lib/model-mark.js gives them out in this order."""
-        self.assertEqual(router.COLOURS, ("blue", "orange", "aqua", "yellow",
-                                          "magenta", "green", "violet", "red"))
-
     def test_two_models_of_one_colour_are_refused(self):
         with self.assertRaises(SystemExit) as said:
             router.build_models([row("a0", "alpha"), row("b0", "beta")],
@@ -479,15 +474,14 @@ class SelectingAModel(unittest.TestCase):
                          (("medium", "high"),))
 
     def test_each_model_in_the_status_names_its_colour(self):
-        """The dashboard picks a colour for a model that sets none."""
+        """One that sets none has the colour its name picks."""
         root = Room.make(self)
         models = router.build_models([row("a0", "alpha"), row("b0", "beta")],
                                      {"beta": {"colour": "violet"}},
                                      "alpha", tuning=router.Tuning(), run=root,
                                      watch=False)
         self.assertEqual([(m["name"], m["colour"]) for m in models.status()["models"]],
-                         [("alpha", None), ("beta", "violet")])
-        self.assertEqual(models.colours, {"alpha": None, "beta": "violet"})
+                         [("alpha", "yellow"), ("beta", "violet")])
         self.assertEqual(models.pools["alpha"].tuning.effort_map, ())
 
     def test_a_backend_name_finds_its_model(self):

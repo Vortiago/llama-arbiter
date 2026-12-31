@@ -77,15 +77,6 @@ class Stats(unittest.TestCase):
     def hour(self, name):
         return self.model(self.stats.summary("hour", now=NOW), name)
 
-    def test_each_model_names_its_colour(self):
-        """The stats view gives each model the colour the status does."""
-        stats = ModelStats(self.log, ["alpha", "beta"], "alpha", utc_offset=0,
-                           colours={"alpha": None, "beta": "green"})
-        self.assertEqual([(m["name"], m["colour"]) for m in
-                          stats.summary("hour", now=NOW)["models"]],
-                         [("alpha", None), ("beta", "green")])
-        self.assertIsNone(self.hour("beta")["colour"])
-
     def test_ranges_end_at_the_bucket_that_holds_now(self):
         s = self.stats.summary("hour", now=NOW)
         self.assertEqual(s["step"], 60)

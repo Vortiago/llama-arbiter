@@ -139,8 +139,8 @@
 # the system prompt (2000), and a deeper one (8000). Raise both for a model that reads fast: it
 # gains little from a short opening, and each one is a write to the disk.
 # colour is the model's colour on the dashboard: blue, orange, aqua, yellow,
-# magenta, green, violet or red. Without it the dashboard picks one from the
-# model's name. Two models may not set one colour.
+# magenta, green, violet or red. Without it the model's name picks one.
+# Two models may not set one colour.
 #
 #   {"models": {"beta": {"effort_map": "medium=high", "park_budget_gb": 64,
 #                        "colour": "yellow"}},

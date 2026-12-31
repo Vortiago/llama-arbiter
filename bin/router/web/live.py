@@ -30,8 +30,7 @@ def parts_of(status):
     now = _without(status, *TURNS, *FILES, "machine", "history", "models", "backends")
     now["backends"] = [_without(be, "config") for be in backends]
     now["models"] = [_without(m, *FILES) for m in models]
-    caches = {"models": [dict(_files_of(m), name=m["name"], colour=m.get("colour"))
-                         for m in models]}
+    caches = {"models": [dict(_files_of(m), name=m["name"]) for m in models]}
     mounts = {m["name"]: (m.get("disk") or {}).get("mounts") or [] for m in models}
     return {"now": now,
             "turns": {k: status[k] for k in TURNS if k in status},
