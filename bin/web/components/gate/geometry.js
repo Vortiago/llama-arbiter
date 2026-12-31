@@ -19,7 +19,7 @@ function turned([x, y], degrees) {
 export const CHEVRONS = ORDER.length;
 
 /** Some of the chevrons as one path. @param {number} from @param {number} [to] */
-export const chevrons = (from, to = ORDER.length) => ORDER.slice(from, to).map((degrees) =>
+export const chevrons = (from, to = CHEVRONS) => ORDER.slice(from, to).map((degrees) =>
   `M${CHEVRON.map((p) => turned(p, degrees).map((v) => v.toFixed(1)).join(" ")).join("L")}Z`).join("");
 
 /** Every glyph in its place on the ring. */

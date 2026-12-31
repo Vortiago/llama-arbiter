@@ -39,7 +39,7 @@ export function createGate(signal, { tilted = false } = {}) {
   ring.setAttribute("d", ringPath());
   burst.addEventListener("animationend", () => { burst.hidden = true; }, { signal });
   spark.addEventListener("animationend", () => spark.toggleAttribute("hidden", true), { signal });
-  // One glint for each chevron, made once. A timer lights one lit chevron's glint at a time.
+  // One glint for each chevron, made once. While a chevron is lit, a timer lights one lit chevron's glint at a time.
   const shines = Array.from({ length: CHEVRONS }, (_, i) => svg("path", { class: "glint", fill: "url(#gate-glint)", d: chevrons(i, i + 1) }));
   glints.append(...shines);
   let swapping = false, wasLit = -1;     // -1 until the first update: a page that opens does not sparkle
@@ -49,7 +49,7 @@ export function createGate(signal, { tilted = false } = {}) {
   const still = matchMedia("(prefers-reduced-motion: reduce)");
   const wait = () => {
     clearTimeout(timer);
-    if (!signal.aborted && !document.hidden && !still.matches) timer = setTimeout(glint, GLINT_EVERY_MS);
+    if (!signal.aborted && !document.hidden && !still.matches && wasLit > 0) timer = setTimeout(glint, GLINT_EVERY_MS);
   };
   function glint() {
     const next = nextGlint(lastGlint, Math.max(0, wasLit));
@@ -80,15 +80,20 @@ export function createGate(signal, { tilted = false } = {}) {
       el.style.setProperty("--arc", (100 * arc).toFixed(1));
       el.style.setProperty("--ring", `${(ringAngle(addressOf(model), locked) + turn).toFixed(1)}deg`);
       el.style.setProperty("--spin", `${spin.toFixed(1)}s`);
-      lit.setAttribute("d", chevrons(0, on));
-      glow.setAttribute("d", chevrons(0, on));
       const sparks = wasLit < 0 ? null : sparkOf({ lit: wasLit, swapping }, { lit: on, swapping: swaps, down: mode === "down" });
       if (sparks) {
         spark.setAttribute("d", chevrons(...sparks));
         spark.toggleAttribute("hidden", false);
       }
-      wasLit = on;
-      unlit.setAttribute("d", chevrons(on));
+      if (on !== wasLit) {
+        const shown = chevrons(0, on);
+        lit.setAttribute("d", shown);
+        glow.setAttribute("d", shown);
+        unlit.setAttribute("d", chevrons(on));
+        const woke = on > 0 && wasLit <= 0;
+        wasLit = on;
+        if (woke) wait();
+      }
       big.textContent = figure;
       unit.textContent = per;
       name.textContent = model;
