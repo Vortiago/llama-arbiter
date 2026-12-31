@@ -22,10 +22,11 @@
     --prompt:  light-dark(#0b6fa8, #3fa9e8);
     --reply: light-dark(#177a3c, #3ec676);
     --fault:   light-dark(#b3261e, #ff8170);
-    /* The models, by name. */
+    /* The models, by their place in the router's list (lib/model-mark.js). */
     --model-1: light-dark(#257de0, #338ced);
     --model-2: light-dark(#f47230, #e76624);
     --model-3: light-dark(#00b894, #00a888);
+    --model-4: light-dark(#e0b000, #e6b000);
     --on-gate: light-dark(#ffffff, #10222a);
     --flash: #ffffff;
     --head: "Chakra Petch", Bahnschrift, "DIN Alternate", sans-serif;
@@ -68,6 +69,13 @@
 
   .address { display: block; width: 154px; max-width: 100%; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
   .amber { color: var(--gate); }
+
+  /* A model's mark: its colour, in its shape. */
+  .mark { display: inline-block; flex: none; width: 10px; height: 10px; margin-inline-end: 8px; vertical-align: baseline; background: var(--colour, var(--ink)); }
+  [data-shape="circle"] { border-radius: 50%; }
+  [data-shape="square"] { border-radius: 1px; }
+  [data-shape="triangle"] { clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+  [data-shape="diamond"] { clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); }
 
   button, .btn { font: 600 15px/1.2 var(--head); color: var(--ink); cursor: pointer; }
   .btn { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 18px; border: 1px solid var(--line); border-radius: 0 12px 0 12px; corner-shape: bevel; background: transparent; text-decoration: none; }
