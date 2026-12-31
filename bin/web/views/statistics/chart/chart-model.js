@@ -32,14 +32,13 @@ export const place = (u, v, top) => `${(u * WIDE).toFixed(1)} ${(HIGH - (Math.mi
 /** A round dot for each point. Its size is the stroke's. @param {Point[]} points @param {number} top */
 export const dotPath = (points, top) => points.map(([u, v]) => `M${place(u, v, top)}h0.01`).join("");
 
-/** One line through the points, broken at each null. @param {(Point | null)[]} points @param {number} top */
+/** One line through the points, broken at each null; a lone point is a dot. @param {(Point | null)[]} points @param {number} top */
 export function linePath(points, top) {
-  let d = "", pen = false;
-  for (const p of points) {
-    if (p) d += `${pen ? "L" : "M"}${place(p[0], p[1], top)}`;
-    pen = p != null;
-  }
-  return d;
+  return points.map((p, i) => {
+    if (!p) return "";
+    const move = points[i - 1] ? "L" : "M", alone = !points[i - 1] && !points[i + 1];
+    return `${move}${place(p[0], p[1], top)}${alone ? "h0.01" : ""}`;
+  }).join("");
 }
 
 /** A model's colour is its place in the router's models. @param {number} index */

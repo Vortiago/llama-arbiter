@@ -20,11 +20,11 @@ test("each bucket over all models: median, p90, longest and turns", () => {
   assert.deepEqual(wait.all, { p50: 6, p90: 10, n: 11 });
 });
 
-test("a band from median to p90, broken where a bucket has no turns", () => {
+test("a band from median to p90, broken where a bucket has no turns, and a lone bucket is a dot", () => {
   const wait = waitOf(models, win);
   assert.equal(wait.band, "M166.7 192.0L166.7 228.0ZM833.3 60.0L833.3 60.0Z");
-  assert.equal(wait.p50, "M166.7 228.0M833.3 60.0");
-  assert.equal(wait.p90, "M166.7 192.0M833.3 60.0");
+  assert.equal(wait.p50, "M166.7 228.0h0.01M833.3 60.0h0.01");
+  assert.equal(wait.p90, "M166.7 192.0h0.01M833.3 60.0h0.01");
 });
 
 test("short waits still have a scale of ten seconds", () => {

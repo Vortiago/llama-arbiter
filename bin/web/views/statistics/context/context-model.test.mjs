@@ -26,7 +26,7 @@ test("a median per log2 bucket, drawn from five turns", () => {
   assert.equal(ctx.top, 80);
   const [a, b] = ctx.models;
   assert.deepEqual([a.ns[2], a.meds[2], a.n], [5, 30, 5]);
-  assert.equal(a.line, "M250.0 187.5");
+  assert.equal(a.line, "M250.0 187.5h0.01");
   assert.deepEqual([b.ns[7], b.line], [4, ""]);
   assert.equal(a.dots.split("M").length - 1, 5);
   assert.deepEqual(ctx.xticks.map((t) => [t.x, t.label]), [[0.1, "1k"], [0.3, "4k"], [0.5, "16k"], [0.7, "64k"], [0.9, "256k"]]);

@@ -29,8 +29,8 @@ test("every turn with a rate is a dot", () => {
 test("a median for each bucket, and a bucket of fewer than three turns breaks the line", () => {
   const [a, b] = speedOf(models, win, "write").models;
   assert.deepEqual([a.meds, a.ns], [[20, 50, 60], [3, 2, 1]]);
-  assert.equal(a.line, "M166.7 225.0");
-  assert.equal(b.line, "M500.0 187.5");
+  assert.equal(a.line, "M166.7 225.0h0.01");
+  assert.equal(b.line, "M500.0 187.5h0.01");
   assert.deepEqual([a.median, a.n, b.median, b.n], [40, 6, 30, 3]);
 });
 

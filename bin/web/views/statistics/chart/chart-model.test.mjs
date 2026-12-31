@@ -27,8 +27,9 @@ test("every turn is a dot, cut at the top", () => {
   assert.equal(dotPath([], 100), "");
 });
 
-test("a line breaks where a point is missing", () => {
-  assert.equal(linePath([[0, 10], [0.1, 20], null, [0.3, 0]], 20), "M0.0 150.0L100.0 0.0M300.0 300.0");
+test("a line breaks where a point is missing, and a lone point is a dot", () => {
+  assert.equal(linePath([[0, 10], [0.1, 20], null, [0.3, 0]], 20), "M0.0 150.0L100.0 0.0M300.0 300.0h0.01");
+  assert.equal(linePath([null, [0.2, 10], null], 20), "M200.0 150.0h0.01");
   assert.equal(linePath([null], 20), "");
 });
 

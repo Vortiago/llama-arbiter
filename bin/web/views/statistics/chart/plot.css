@@ -13,7 +13,7 @@
   .layers .under { stroke: var(--panel); stroke-width: 6; }
   .layers .line { stroke-width: 2.5; }
   .layers .band { fill: color-mix(in oklab, var(--gate) 22%, transparent); stroke: none; }
-  .layers .p90 { stroke: var(--p90); stroke-width: 2; stroke-dasharray: 5 4; stroke-linecap: butt; }
+  .layers .p90 { stroke: var(--p90); stroke-width: 2; stroke-dasharray: 3 6; }
   .marks i { position: absolute; inset-inline-start: var(--x); inset-block-end: var(--y); width: 10px; height: 10px; translate: -50% 50%; border-radius: 50%; background: var(--colour); box-shadow: 0 0 0 2px var(--panel); }
   .bubble { position: absolute; z-index: 2; inset-block-start: 8px; inset-inline-start: calc(var(--x) + 14px); display: flex; flex-direction: column; gap: 6px; min-width: 200px; padding: 10px 12px; background: var(--deep); border: 1px solid var(--line); border-radius: 6px; font-size: 13px; pointer-events: none; box-shadow: 0 6px 18px color-mix(in oklab, var(--deep) 60%, transparent); }
   .bubble.flip { inset-inline-start: auto; inset-inline-end: calc(100% - var(--x) + 14px); }
