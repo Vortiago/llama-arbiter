@@ -49,8 +49,9 @@ class Card:
     def __init__(self, models, loaded, swap, card_time=900.0, idle=60.0, events=None,
                  hold_seconds=1800.0, usual=None):
         """`models` in the router's order. swap(old, new) loads the new model
-        and raises if it did not come up. usual() returns the usual swap
-        time of each model (learn_usual_swap)."""
+        and raises if it did not come up. It returns the seconds it parked,
+        or None. usual() returns the usual swap time of each model
+        (learn_usual_swap)."""
         if loaded not in models:
             raise ValueError(f"loaded model {loaded!r} is not one of {list(models)}")
         self.models = list(models)
@@ -219,9 +220,9 @@ class Card:
         self.swap_to = new
         self.swap_began, self.swap_since = started, time.time()
         self.cv.release()
-        error = None
+        error = parked = None
         try:
-            self.swap(old, new)
+            parked = self.swap(old, new)
         except Exception as e:   # noqa: BLE001 - any failure goes to the waiters
             error = f"loading {new} failed: {e}"
             try:
@@ -240,9 +241,12 @@ class Card:
             self.failed.pop(new, None)
         else:
             self.failed[new] = (ended, error)
-        seconds = round(took, 2)
+        # The park is normal operation: the swap seconds count only what
+        # the swap adds. The swap clock above counts both.
+        seconds = round(took - (parked or 0.0), 2)
         self.events.write("swap", **{"from": old}, to=new, ok=error is None,
                           seconds=seconds, waiters=waiters, oldest_wait=oldest,
+                          park_seconds=None if parked is None else round(parked, 2),
                           error=error)
         print(f"[router] swap {old} -> {new}: "
               + ("done" if error is None else error) + f" in {seconds} s", flush=True)

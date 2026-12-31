@@ -296,8 +296,9 @@ class CardWiring(TwoModels):
         self.models.card = card = self.card()
         self.ask("alpha")
         wait_for(lambda: not self.models.pools["alpha"].waiting.turns)
-        card.swap("alpha", "beta")
+        parked = card.swap("alpha", "beta")
         self.assertEqual(self.calls.read_text(), "alpha beta\n")
+        self.assertIsInstance(parked, float, "the seconds the park took, for the event")
         self.assertEqual((self.root / "card-loaded").read_text(), "beta\n")
         alpha = self.models.pools["alpha"]
         self.assertTrue(alpha.conversations, "the turn left no record")

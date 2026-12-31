@@ -34,7 +34,8 @@ SAMPLE = re.compile(r'^\{"ts":\s*([0-9.]+),\s*"event":\s*"sample",'
 KIND = re.compile(r'"event":\s*"(sample|request|swap)"')
 
 # What the view shows of a swap.
-SWAP_FIELDS = ("from", "to", "ok", "seconds", "waiters", "oldest_wait", "error")
+SWAP_FIELDS = ("from", "to", "ok", "seconds", "park_seconds", "waiters", "oldest_wait",
+               "error")
 
 # The usual swap time looks this many days back. KEEP holds them all.
 USUAL_DAYS = 30

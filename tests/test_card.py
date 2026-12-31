@@ -149,6 +149,28 @@ class Scheduler(unittest.TestCase):
                          ("alpha", "beta", True, 1))
         self.assertGreaterEqual(swap["seconds"], 0.05)
 
+    def test_the_park_is_apart_from_the_swap_seconds(self):
+        """The park is normal operation, not a cost of the swap. The swap
+        says how long it parked, and the event counts it apart."""
+        parked = {}
+
+        def swap(old, new):
+            began = time.monotonic()
+            time.sleep(0.2)
+            parked["seconds"] = time.monotonic() - began
+            time.sleep(0.05)
+            return parked["seconds"]
+
+        self.card.swap = swap
+        t, _ = self.work("beta")
+        t.join(5)
+        row = [r for r in self.events.rows if r["event"] == "swap"][-1]
+        self.assertEqual(row["park_seconds"], round(parked["seconds"], 2))
+        self.assertGreaterEqual(row["seconds"], 0.05)
+        # A request waited for both, so the swap clock counts both.
+        self.assertAlmostEqual(row["seconds"] + row["park_seconds"],
+                               self.card.swap_seconds(), delta=0.02)
+
     def test_the_swap_clock_counts_seconds_spent_swapping(self):
         """A request's swap wait is the clock's growth while it waited."""
         self.assertEqual(self.card.swap_seconds(), 0.0)

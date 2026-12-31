@@ -64,7 +64,9 @@ def card_for(models, env, events, stats=None):
     ready = float(env.get("SWAP_UP_TIMEOUT") or 600)
 
     def swap(old, new):
+        began = time.monotonic()
         park_everything(Models.of(models.pools[old]), models.pools[old].tuning)
+        parked = time.monotonic() - began
         done = subprocess.run([command, old, new])
         if done.returncode != 0:
             raise RuntimeError(f"{command} {old} {new} exited with {done.returncode}")
@@ -73,6 +75,7 @@ def card_for(models, env, events, stats=None):
         if not models.pools[new].wait_up(ready):
             raise RuntimeError(f"the {new} backends did not come up in {ready:.0f} s")
         state.write_text(new + "\n")
+        return parked
 
     def usual():
         events.flush()                  # the swap just made is in the log
