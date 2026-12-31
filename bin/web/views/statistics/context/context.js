@@ -4,6 +4,7 @@ import { loadParts } from "../../../lib/load.js";
 import { pick, tpl } from "../../../lib/templates.js";
 import { count } from "../../../lib/units.js";
 import { tickText } from "../chart/chart-model.js";
+import { paintSwatch } from "../../../lib/model-mark.js";
 import { createPlot, list } from "../chart/plot.js";
 import { contextOf, tipOf } from "./context-model.js";
 
