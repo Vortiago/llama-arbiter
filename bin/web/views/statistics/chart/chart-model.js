@@ -41,7 +41,7 @@ export function linePath(points, top) {
   }).join("");
 }
 
-/** A model's colour is its place in the router's models. @param {number} index */
+/** A model's colour is its place among all models by name, so a filter never repaints one. @param {number} index */
 export const colourOf = (index) => MODEL_COLOURS[index] ?? "var(--dim)";
 
 /** @param {number} v */

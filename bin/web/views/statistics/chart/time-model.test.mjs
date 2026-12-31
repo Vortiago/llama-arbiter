@@ -48,7 +48,7 @@ test("ticks fall on round local times", () => {
   assert.deepEqual(hour.map((t) => (t.at - 10 * DAY + EAST) / 60), [15, 30, 45, 60]);
 });
 
-test("the turns of each model in the range, in the order and by the place of the models", () => {
+test("the turns of each model in the range", () => {
   const turns = { start: 9 * DAY, now: 11 * DAY - 600, models: [
     column({ name: "model-b", t: [0, DAY, DAY + 5], write: [1, 2, null], read: [3, 4, 5], ctx: [10, 20, 30], wait: [0, 1, 2] }),
     column({ name: "model-c", t: [DAY + 9], write: [9], read: [9], ctx: [9], wait: [9] }),
@@ -58,4 +58,10 @@ test("the turns of each model in the range, in the order and by the place of the
   assert.deepEqual(series[0].at, []);
   assert.deepEqual(series[1], { name: "model-b", index: 1, at: [10 * DAY, 10 * DAY + 5],
     write: [2, null], read: [4, 5], ctx: [20, 30], wait: [1, 2], k: [1, 2] });
+});
+
+test("the models by name, and each one's place among all of them by name, which gives its colour", () => {
+  const turns = { start: 9 * DAY, now: 11 * DAY - 600, models: [] };
+  const series = seriesOf(stats({ models: [{ name: "model-c" }, { name: "model-a" }, { name: "Model-B" }] }), turns);
+  assert.deepEqual(series.map((s) => [s.name, s.index]), [["model-a", 0], ["Model-B", 1], ["model-c", 2]]);
 });

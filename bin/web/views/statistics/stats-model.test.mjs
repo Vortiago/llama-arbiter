@@ -37,3 +37,8 @@ test("the swaps to each model in the order of the models, the failed ones apart"
   assert.deepEqual(rows.map((r) => [r.name, r.seconds, r.middle]), [["a", [80, 90, 100], 90], ["b", [], null]]);
   assert.deepEqual(failed.map((f) => [f.to, f.error]), [["b", "exited with 1"]]);
 });
+
+test("the swaps of each model, by name", () => {
+  const { rows } = swapsOf(stats({ models: [model("qwen"), model("Bonsai"), model("nano")], swaps: [] }));
+  assert.deepEqual(rows.map((r) => r.name), ["Bonsai", "nano", "qwen"]);
+});
