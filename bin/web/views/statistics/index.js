@@ -10,6 +10,8 @@ import { localOffset, seriesOf, windowOf } from "./chart/time-model.js";
 import { createCards } from "./cards.js";
 import { drawSwaps } from "./swaps.js";
 import { createSpeed } from "./speed/speed.js";
+import { createContext } from "./context/context.js";
+import { createWait } from "./wait/wait.js";
 
 /** @typedef {import("../../lib/stats.js").Stats} Stats */
 /** @typedef {import("../../lib/stats.js").Turns} Turns */
@@ -26,9 +28,10 @@ export default {
     await loadParts(import.meta.url, "./statistics.html", "./style.css", signal);
     const root = /** @type {HTMLElement} */ (tpl("tpl-stats").firstElementChild);
     const drawCards = createCards(pick(root, "models"), signal);
-    const speed = await createSpeed(signal);
+    const [speed, context, wait] = await Promise.all([createSpeed(signal), createContext(signal), createWait(signal)]);
     const graphs = pick(root, "graphs"), error = pick(root, "error");
-    graphs.append(speed.el);
+    pick(root, "pair").append(context.el, wait.el);
+    graphs.prepend(speed.el);
     let range = "week";
     /** @type {Turns | null} */ let turns = null;
 
@@ -37,6 +40,8 @@ export default {
       const offset = localOffset(stats.now), win = windowOf(stats, offset), series = seriesOf(stats, all);
       graphs.hidden = false;
       speed.draw(series, win, offset);
+      context.draw(series);
+      wait.draw(series, win, offset);
     }
 
     /** @param {boolean} fresh read the turns again too */

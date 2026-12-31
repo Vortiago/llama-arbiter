@@ -1,6 +1,6 @@
 @layer components;
 @scope (.plot) {
-  :scope { --high: 240px; --gutter: 44px; --p90: color-mix(in oklab, var(--gate) 55%, var(--ink)); display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+  :scope { --high: 240px; --gutter: 44px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
   .area { position: relative; height: var(--high); margin-inline-start: var(--gutter); touch-action: pan-y; }
   .area:focus-visible { outline-offset: 6px; }
   .tick { position: absolute; inset-inline: 0; inset-block-end: var(--y); border-block-start: 1px solid color-mix(in oklab, var(--line) 60%, var(--panel)); }
@@ -23,4 +23,9 @@
   .swatch { width: 8px; height: 8px; border-radius: 50%; background: var(--colour); }
   .xaxis { position: relative; height: 18px; margin-inline-start: var(--gutter); font-size: 12px; color: var(--dim); }
   .xaxis span { position: absolute; inset-inline-start: var(--x); translate: -50% 0; white-space: nowrap; }
+}
+
+@scope (.keys) {
+  :scope { display: flex; flex-wrap: wrap; gap: 6px 16px; min-height: 18px; font-size: 13px; color: var(--dim); }
+  .key { display: inline-flex; align-items: center; gap: 6px; }
 }

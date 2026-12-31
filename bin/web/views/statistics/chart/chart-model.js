@@ -3,7 +3,7 @@
 // colours. No DOM. A graph is 1000 by 300 in its own units.
 import { num } from "../../../lib/format.js";
 
-export const WIDE = 1000, HIGH = 300;
+const WIDE = 1000, HIGH = 300;
 const MODEL_COLOURS = ["var(--model-1)", "var(--model-2)", "var(--model-3)"];
 
 /** @typedef {[number, number]} Point a place from 0 to 1 across, and a value */
@@ -26,17 +26,17 @@ export function scaleOf(max) {
   return { top: round(steps * step), ticks: Array.from({ length: steps + 1 }, (_, i) => round(i * step)) };
 }
 
-/** @param {number} u @param {number} v @param {number} top */
-const at = (u, v, top) => `${(u * WIDE).toFixed(1)} ${(HIGH - (Math.min(v, top) / top) * HIGH).toFixed(1)}`;
+/** A point in the graph's units. @param {number} u @param {number} v @param {number} top */
+export const place = (u, v, top) => `${(u * WIDE).toFixed(1)} ${(HIGH - (Math.min(v, top) / top) * HIGH).toFixed(1)}`;
 
 /** A round dot for each point. Its size is the stroke's. @param {Point[]} points @param {number} top */
-export const dotPath = (points, top) => points.map(([u, v]) => `M${at(u, v, top)}h0.01`).join("");
+export const dotPath = (points, top) => points.map(([u, v]) => `M${place(u, v, top)}h0.01`).join("");
 
 /** One line through the points, broken at each null. @param {(Point | null)[]} points @param {number} top */
 export function linePath(points, top) {
   let d = "", pen = false;
   for (const p of points) {
-    if (p) d += `${pen ? "L" : "M"}${at(p[0], p[1], top)}`;
+    if (p) d += `${pen ? "L" : "M"}${place(p[0], p[1], top)}`;
     pen = p != null;
   }
   return d;
