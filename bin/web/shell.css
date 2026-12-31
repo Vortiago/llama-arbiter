@@ -22,7 +22,7 @@
     --prompt:  light-dark(#0b6fa8, #3fa9e8);
     --reply: light-dark(#177a3c, #3ec676);
     --fault:   light-dark(#b3261e, #ff8170);
-    /* The models, in the router's order. */
+    /* The models, by name. */
     --model-1: light-dark(#257de0, #338ced);
     --model-2: light-dark(#f47230, #e76624);
     --model-3: light-dark(#00b894, #00a888);
