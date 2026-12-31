@@ -84,6 +84,14 @@ No served model may have this name. A name the router does not serve works
 the same way, but current is the one to use.
 _Avoid_: pin, auto, any
 
+**Model colour**:
+The colour the dashboard shows a model in, with its own shape in the charts:
+one of blue, orange, aqua, yellow, magenta, green, violet and red. A model's
+entry under `models` in the backend table may set it as `colour`. A model
+that sets none gets one from its name, so it keeps it after other models
+come or go. No two models share one, and a model past the eighth has none.
+_Avoid_: model colour by place, accent, grey
+
 **Pool**:
 The backends of one model, and what the router keeps for them: the
 conversations, the openings and the store. A turn, a copy or an opening

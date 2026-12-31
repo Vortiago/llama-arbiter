@@ -3,6 +3,8 @@
  * What the router says of itself, and what the page reads out of it. The parts
  * are bin/router/web/live.py's. Every function is pure.
  */
+import { inModelOrder } from "./model-order.js";
+import { marksOf } from "./model-mark.js";
 
 /** `turn` is the router's number for the turn in the slot, or null.
  * @typedef {{ id: number, busy: boolean, phase: "idle" | "reading" | "generating", turn?: number | null,
@@ -31,7 +33,7 @@
  *              backend: string | null, slot: number | null, started?: string | null }} FlowRow */
 /** @typedef {FlowRow & { at: number }} FlowEvent */
 /** `backends` names the model's backends.
- * @typedef {{ name: string, default: boolean, backends: string[], up: boolean }} ModelEntry */
+ * @typedef {{ name: string, default: boolean, colour?: string | null, backends: string[], up: boolean }} ModelEntry */
 /** @typedef {{ backends: Backend[], models: ModelEntry[], card?: Card,
  *              flow?: { live: FlowRow[], log: FlowEvent[] }, waiting?: number,
  *              waiting_detail?: Waiter[] }} Now */
@@ -51,7 +53,7 @@
 /** @typedef {{ name: string, kind: string, bytes: number, loads?: number, conv?: string,
  *              used?: number | null, parked_at?: number | null }} CacheFile */
 /** @typedef {{ count: number, bytes: number, budget: number }} Budget */
-/** @typedef {{ name: string, disk?: { copies: Budget, openings: Budget, files: CacheFile[] } }} Kept */
+/** @typedef {{ name: string, colour?: string | null, disk?: { copies: Budget, openings: Budget, files: CacheFile[] } }} Kept */
 /** @typedef {{ models: Kept[] }} Caches */
 /** @typedef {{ build?: string, system_info?: string, n_ctx?: number, n_batch?: number,
  *              n_ubatch?: number, n_slots?: number }} Config */
@@ -60,14 +62,16 @@
  * @typedef {{ link: boolean, clock: number, now: Now, turns: { recent_requests?: Request[], recent_files?: FileMove[] }, machine: Machine,
  *             history: History, caches: Caches, settings: Record<string, Config> }} Said */
 
-/** @typedef {{ name: string, backends: Backend[], ctx: number | null }} Model */
+/** @typedef {{ name: string, backends: Backend[], ctx: number | null, mark: import("./model-mark.js").Mark | null }} Model */
 
-/** The models and their backends. Where each model is on the card is lib/card.js's.
+/** The models by name, their backends, and each one's mark (lib/model-mark.js).
+ * Where each model is on the card is lib/card.js's.
  * @param {Now} now @returns {Model[]} */
 export function modelsOf({ models, backends }) {
-  return models.map(({ name, backends: names }) => {
+  const marks = marksOf(models);
+  return inModelOrder(models, (m) => m.name).map(({ name, backends: names }) => {
     const own = backends.filter((be) => names.includes(be.name));
-    return { name, backends: own, ctx: ctxOf(own) };
+    return { name, backends: own, ctx: ctxOf(own), mark: marks.get(name) ?? null };
   });
 }
 
@@ -129,17 +133,19 @@ export function stateOf(now, card) {
     reason: mode === "down" ? own?.backends.find((be) => be.down_reason)?.down_reason ?? null : null };
 }
 
-/** @typedef {{ key: string, what: string, count: number, waited: number, tokens: number | null, why: string }} Waiting */
+/** `mark` is the model's, and null for a turn.
+ * @typedef {{ key: string, what: string, count: number, waited: number, tokens: number | null, why: string,
+ *             mark: import("./model-mark.js").Mark | null }} Waiting */
 
 /** @type {Record<string, string>} */
 const WHY = { turn: "previous turn", big: "too large", prefill: "slot busy", down: "backend down" };
 
-/** The turns with no slot yet, then the models with turns that wait for the card.
+/** The turns with no slot yet, then the models, by name, with turns that wait for the card.
  * @param {Now} now @param {import("./card.js").Reading} card @returns {Waiting[]} */
 export function waitingOf({ waiting_detail = [] }, card) {
   const turns = waiting_detail.map((w) => ({ key: `turn ${w.turn}`, what: w.conv, count: 1,
-    waited: w.waited, tokens: w.tokens, why: WHY[w.waiting_on] ?? w.waiting_on }));
+    waited: w.waited, tokens: w.tokens, why: WHY[w.waiting_on] ?? w.waiting_on, mark: null }));
   const models = card.models.filter((m) => m.waiting).map((m) => ({ key: m.name, what: m.name,
-    count: m.waiting, waited: m.waited, tokens: null, why: m.why ?? "" }));
+    count: m.waiting, waited: m.waited, tokens: null, why: m.why ?? "", mark: m.mark }));
   return [...turns, ...models];
 }

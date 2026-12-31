@@ -73,7 +73,7 @@ from .protocol.systemone import (SYSTEMONE, SYSTEMONE_LETTERS,
 from .protocol.dialect import ANTHROPIC, OPENAI, dialect_of
 from .protocol.reply import Reply
 from .protocol.sse import read_event, sse_event, wants_ping
-from .settings import MODEL_SETTINGS, Tuning, model_tuning
+from .settings import COLOURS, MODEL_SETTINGS, Tuning, model_tuning
 from .sizing import (HEADER_B64, VISION, image_size, image_tokens, images_in,
                      request_cost, token_estimate)
 from .store.backendlog import CacheWatch, cache_event, read_config, read_vision
@@ -108,7 +108,7 @@ __all__ = ["ANTHROPIC", "AnthropicSplice", "Ask", "CONFIG_FILES",
     "noul_criteria", "on_the_page", "opening_key",
     "own_names", "parse_cpulist", "passed_paths", "per_second", "dialect_of",
     "prompt_cuts", "prompt_key", "read_backend_table", "read_config",
-    "read_table", "models_in", "model_tuning", "MODEL_SETTINGS",
+    "read_table", "models_in", "model_tuning", "MODEL_SETTINGS", "COLOURS",
     "read_event", "read_nodes", "read_oai", "read_only", "read_vision",
     "tool_errors", "reply_facts", "with_template_effort",
     "take_timings",

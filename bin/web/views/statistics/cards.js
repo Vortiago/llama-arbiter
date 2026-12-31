@@ -4,6 +4,8 @@ import { pick, tpl } from "../../lib/templates.js";
 import { reconcileList } from "../../lib/render.js";
 import { listen, routerNow } from "../../lib/feed.js";
 import { drawAddress } from "../../lib/address.js";
+import { inModelOrder } from "../../lib/model-order.js";
+import { markCard, markOf, paintMark } from "../../lib/model-mark.js";
 import { relTime } from "../../lib/format.js";
 import { cardOf as readCard } from "../../lib/card.js";
 import { cardOf, fastest, speedOf } from "./stats-model.js";
@@ -46,6 +48,9 @@ export function createCards(host, signal) {
     const { word, mode } = live ?? { word: "", mode: "idle" };
     card.dataset.mode = mode;
     pick(card, "state").textContent = word;
+    const mark = markOf(model.name, all.models);
+    paintMark(pick(card, "mark"), mark);
+    markCard(card, mark, live ? live.place : null);
   }
 
   /** @param {ModelStats} model */
@@ -57,7 +62,7 @@ export function createCards(host, signal) {
     return card;
   }
 
-  const draw = () => { if (stats) reconcileList(host, stats.models, (m) => m.name, build, fill); };
+  const draw = () => { if (stats) reconcileList(host, inModelOrder(stats.models, (m) => m.name), (m) => m.name, build, fill); };
   listen(["now"], (said) => { now = said.now; draw(); }, signal);
   return (next) => { stats = next; draw(); };
 }

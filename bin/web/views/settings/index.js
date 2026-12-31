@@ -9,7 +9,8 @@ import { cardOf } from "../../lib/card.js";
 import { drawAddress } from "../../lib/address.js";
 import { gib, secs } from "../../lib/units.js";
 import { control } from "../../lib/control.js";
-import { backendRow, settingsTable } from "./settings-model.js";
+import { paintMark } from "../../lib/model-mark.js";
+import { backendRow, backendsInOrder, settingsTable } from "./settings-model.js";
 
 /** @typedef {import("../../lib/status.js").Backend} Backend */
 /** @typedef {import("../../lib/status.js").Said} Said */
@@ -19,19 +20,21 @@ const clone = (id) => /** @type {HTMLElement} */ (tpl(id).firstElementChild);
 
 /** @param {HTMLElement} root @param {Said["now"]} now @param {Said["settings"]} settings */
 function drawTable(root, now, settings) {
-  const backends = modelsOf(now).flatMap((m) => m.backends.map((be) => ({ be, model: m.name })));
-  const rows = settingsTable(backends.map((b) => b.be), settings);
-  const names = backends.map((b) => b.model);
+  const models = modelsOf(now), backends = backendsInOrder(models.flatMap((m) => m.backends));
+  const rows = settingsTable(backends, settings);
+  const names = backends.map((be) => be.model);
+  const markOf = (/** @type {string} */ name) => models.find((m) => m.name === name)?.mark ?? null;
   renderRegion(pick(root, "names"), () => {
     const all = new DocumentFragment();
     all.append(clone("tpl-settings-corner"), ...names.map((name) => {
       const head = clone("tpl-settings-model");
       pick(head, "name").textContent = name;
+      paintMark(pick(head, "mark"), markOf(name));
       pick(head, "address").append(drawAddress(name));
       return head;
     }));
     return all;
-  }, { sig: names.join() });
+  }, { sig: JSON.stringify(names.map((name) => [name, markOf(name)?.colour])) });
   renderRegion(pick(root, "rows"), () => {
     const all = new DocumentFragment();
     for (const { name, cells } of rows) {
@@ -87,11 +90,12 @@ function wireBackends(host, signal) {
     button.textContent = action;
     button.value = action;
     button.ariaLabel = `${action} ${be.name}`;
+    paintMark(pick(row, "mark"), m?.mark ?? null);
   };
   listen(["now"], ({ now }) => {
     const card = cardOf(now, routerNow());
     const modelOf = (/** @type {Backend} */ be) => card.models.find((m) => m.name === be.model) ?? null;
-    reconcileList(host, now.backends.map((be) => ({ be, m: modelOf(be) })), ({ be }) => be.name, (item) => {
+    reconcileList(host, backendsInOrder(now.backends).map((be) => ({ be, m: modelOf(be) })), ({ be }) => be.name, (item) => {
       const row = clone("tpl-settings-backend");
       const button = /** @type {HTMLButtonElement} */ (pick(row, "action"));
       pick(row, "name").textContent = item.be.name;

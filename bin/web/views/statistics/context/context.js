@@ -25,11 +25,12 @@ export async function createContext(signal) {
     list(pick(root, "legend"), live, (m) => m.name, key, (span, m) => {
       pick(span, "name").textContent = m.name;
       pick(span, "swatch").style.setProperty("--colour", m.colour);
+      pick(span, "swatch").dataset.shape = m.shape;
     });
     plot.draw({
       ticks: ctx.ticks.map((v) => ({ y: v / ctx.top, label: tickText(v) })),
       xticks: ctx.xticks, columns: ctx.columns,
-      layers: [...live.map((m) => ({ key: `dots ${m.name}`, kind: "dots", d: m.dots, colour: m.colour })),
+      layers: [...live.map((m) => ({ key: `dots ${m.name}`, kind: "dots", dots: m.dots, shape: m.shape, colour: m.colour })),
         ...live.flatMap((m) => [{ key: `under ${m.name}`, kind: "under", d: m.line },
           { key: `line ${m.name}`, kind: "line", d: m.line, colour: m.colour }])],
       summary: `${TITLE}: ${live.map((m) => `${m.name}, ${count(m.n)} turns`).join("; ")}`,

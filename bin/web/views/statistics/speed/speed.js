@@ -40,13 +40,14 @@ export async function createSpeed(signal) {
       pick(button, "median").textContent = k.median;
       pick(button, "turns").textContent = k.turns;
       pick(button, "swatch").style.setProperty("--colour", k.colour);
+      pick(button, "swatch").dataset.shape = k.shape;
       /** @type {HTMLElement} */ (button).dataset.name = k.name;
     });
     const shown = speed.models.filter((m) => !hidden.has(m.name));
     plot.draw({
       ticks: speed.ticks.map((v) => ({ y: v / speed.top, label: tickText(v) })),
       xticks: timeTicks(win), columns: speed.columns,
-      layers: [...shown.map((m) => ({ key: `dots ${m.name}`, kind: "dots", d: m.dots, colour: m.colour })),
+      layers: [...shown.map((m) => ({ key: `dots ${m.name}`, kind: "dots", dots: m.dots, shape: m.shape, colour: m.colour })),
         ...shown.flatMap((m) => [{ key: `under ${m.name}`, kind: "under", d: m.line },
           { key: `line ${m.name}`, kind: "line", d: m.line, colour: m.colour }])],
       summary: `${TITLES[measure]}: ${keys.map((k) => `${k.name} ${k.median}, ${k.turns}`).join("; ")}`,

@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { setLocale } from "../../lib/format.js";
 import { count } from "../../lib/units.js";
 import { feed } from "../../testing/feed.mjs";
-import { backendRow, settingsTable, threadsOf } from "./settings-model.js";
+import { backendRow, backendsInOrder, settingsTable, threadsOf } from "./settings-model.js";
 
 setLocale("en");
 const sample = feed();
@@ -79,4 +79,10 @@ test("a backend's state, and what its button does", () => {
 test("the nodes are the ones the backend's process runs on, and none is not known", () => {
   const rows = settingsTable([backend({ nodes: [0, 1] }), backend({ name: "b", nodes: null })], {});
   assert.deepEqual(rows.find((r) => r.name === "Nodes")?.cells.map((c) => c.says), ["0, 1", count(null)]);
+});
+
+test("the backends by their model's name, then by their own", () => {
+  const backends = [backend({ name: "gpu_b", model: "qwen" }), backend({ name: "cpu", model: "Bonsai" }),
+    backend({ name: "gpu_a", model: "qwen" }), backend({ name: "gpu_c", model: "nano" })];
+  assert.deepEqual(backendsInOrder(backends).map((be) => be.name), ["cpu", "gpu_c", "gpu_a", "gpu_b"]);
 });

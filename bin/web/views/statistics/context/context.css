@@ -1,4 +1,4 @@
 @layer components;
 @scope (.context) {
-  .swatch { width: 10px; height: 10px; border-radius: 50%; background: var(--colour); }
+  .swatch { width: 10px; height: 10px; background: var(--colour); }
 }

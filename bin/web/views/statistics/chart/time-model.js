@@ -2,13 +2,15 @@
 // The range of a graph over time: its buckets, its ticks, and the turns in it.
 // No DOM. Times are unix seconds. Days and hours are the local clock's at each time.
 import { time } from "../../../lib/format.js";
+import { inModelOrder } from "../../../lib/model-order.js";
+import { marksOf } from "../../../lib/model-mark.js";
 
 /** @typedef {import("../../../lib/stats.js").Stats} Stats */
 /** @typedef {import("../../../lib/stats.js").Turns} Turns */
 /** `edges` holds where each bucket starts, and then where the last one ends.
  * @typedef {{ range: string, start: number, end: number, step: number, edges: number[], count: number }} Window */
-/** `k` is each turn's place among all of the model's turns.
- * @typedef {{ name: string, index: number, at: number[], write: (number | null)[], read: (number | null)[],
+/** `mark` is the model's colour and shape (lib/model-mark.js). `k` is each turn's place among all of the model's turns.
+ * @typedef {{ name: string, mark: import("../../../lib/model-mark.js").Mark | null, at: number[], write: (number | null)[], read: (number | null)[],
  *             ctx: (number | null)[], wait: (number | null)[], k: number[] }} Series */
 
 const MINUTE = 60, HOUR = 3600, DAY = 86400;
@@ -103,12 +105,13 @@ export function spanText(win, j) {
   return `${time(a * 1000, { ...DATE, ...CLOCK })}–${time(b * 1000, CLOCK)}`;
 }
 
-/** The turns of each model in the stats, in its order, from the start of the range to now.
+/** The turns of each model in the stats, by name, from the start of the range to now.
  * @param {Stats} stats @param {Turns} turns @returns {Series[]} */
 export function seriesOf(stats, turns) {
-  return stats.models.map(({ name }, index) => {
+  const marks = marksOf(stats.models);
+  return inModelOrder(stats.models, (m) => m.name).map(({ name }) => {
     /** @type {Series} */
-    const s = { name, index, at: [], write: [], read: [], ctx: [], wait: [], k: [] };
+    const s = { name, mark: marks.get(name) ?? null, at: [], write: [], read: [], ctx: [], wait: [], k: [] };
     const model = turns.models.find((m) => m.name === name);
     model?.t.forEach((t, k) => {
       const at = turns.start + t;

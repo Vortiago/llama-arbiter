@@ -14,8 +14,20 @@
     <path class="ring" data-slot="ring"/>
   </svg>
   <svg class="locks" viewBox="0 0 480 480" aria-hidden="true">
+    <defs>
+      <radialGradient id="gate-lit" gradientUnits="userSpaceOnUse" cx="240" cy="240" r="240">
+        <stop class="deep" offset="0.8"/><stop class="deep" offset="0.9"/><stop class="tint" offset="0.985"/>
+      </radialGradient>
+      <linearGradient id="gate-glint" x1="0" y1="0" x2="1" y2="1">
+        <stop class="dark" offset="0.3"/><stop class="shine" offset="0.5"/><stop class="dark" offset="0.7"/>
+      </linearGradient>
+      <filter id="gate-glow" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="6"/></filter>
+    </defs>
     <path class="unlit" data-slot="unlit"/>
-    <path class="lit" data-slot="lit"/>
+    <path class="glow" filter="url(#gate-glow)" data-slot="glow"/>
+    <path class="lit" fill="url(#gate-lit)" data-slot="lit"/>
+    <g class="glints" data-slot="glints"></g>
+    <path class="spark" data-slot="spark" hidden/>
   </svg>
   <div class="face">
     <span class="figure num" data-slot="figure"></span>
