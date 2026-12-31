@@ -47,9 +47,9 @@ export async function createSpeed(signal) {
     plot.draw({
       ticks: speed.ticks.map((v) => ({ y: v / speed.top, label: tickText(v) })),
       xticks: timeTicks(win), columns: speed.columns,
-      layers: [...shown.map((m) => ({ key: `dots ${m.name}`, kind: "dots", dots: m.dots, mark: m.mark })),
-        ...shown.flatMap((m) => [{ key: `under ${m.name}`, kind: "under", d: m.line },
-          { key: `line ${m.name}`, kind: "line", d: m.line, mark: m.mark }])],
+      points: shown.map((m) => ({ key: m.name, dots: m.dots, mark: m.mark })),
+      layers: shown.flatMap((m) => [{ key: `under ${m.name}`, kind: "under", d: m.line },
+        { key: `line ${m.name}`, kind: "line", d: m.line, mark: m.mark }]),
       summary: `${TITLES[measure]}: ${keys.map((k) => `${k.name} ${k.median}, ${k.turns}`).join("; ")}`,
       tipAt: (j) => tipOf(speed, win, j, hidden),
     });

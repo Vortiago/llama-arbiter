@@ -9,15 +9,17 @@ import { shapePath } from "./chart-model.js";
 import { colourOf, paintSwatch, shapeOf } from "../../../lib/model-mark.js";
 
 /** @typedef {import("../../../lib/model-mark.js").Paint} Paint */
-/** A layer of kind "dots" has `dots` in the graph's units, in the shape of its `mark`; the others a path `d`.
- * A layer with no `mark` is in the colour its kind has.
- * @typedef {{ key: string, kind: string, d?: string, dots?: [number, number][], mark?: Paint | null }} Layer */
+/** A path in the graph's units. One with no `mark` is in the colour its kind has.
+ * @typedef {{ key: string, kind: string, d: string, mark?: Paint | null }} Layer */
+/** A model's dots in the graph's units, in the colour and shape of its mark.
+ * @typedef {{ key: string, dots: [number, number][], mark: Paint | null }} Points */
 /** A row with no `mark` has no swatch. @typedef {{ name: string, mark?: Paint | null, value: string }} TipRow */
 /** @typedef {{ x: number, y: number, mark: Paint | null }} Dot */
 /** @typedef {{ label: string, rows: TipRow[], marks: Dot[] }} Tip */
 /** y and x are from 0 to 1.
  * @typedef {{ ticks: { y: number, label: string }[], xticks: { x: number, label: string }[],
- *             columns: [number, number][], layers: Layer[], summary: string, tipAt: (j: number) => Tip }} Frame */
+ *             columns: [number, number][], layers: Layer[], points: Points[], summary: string,
+ *             tipAt: (j: number) => Tip }} Frame */
 
 const FLIP_AT = 0.55;
 /** @param {number} u */
@@ -77,11 +79,10 @@ export async function createPlot(title, signal) {
 
   // The dots are drawn in px, so the graph's stretch does not bend their shapes.
   function drawDots() {
-    const dots = frame?.layers.filter((l) => l.kind === "dots") ?? [];
     const { width, height } = area.getBoundingClientRect();
-    list(points, dots, (l) => l.key, () => el("path", {}), (path, l) => {
-      path.setAttribute("d", shapePath(shapeOf(l.mark ?? null), l.dots ?? [], width, height));
-      style(path).setProperty("--colour", colourOf(l.mark ?? null));
+    list(points, frame?.points ?? [], (p) => p.key, () => el("path", {}), (path, p) => {
+      path.setAttribute("d", shapePath(shapeOf(p.mark), p.dots, width, height));
+      style(path).setProperty("--colour", colourOf(p.mark));
     });
   }
   const resized = new ResizeObserver(drawDots);
@@ -123,9 +124,9 @@ export async function createPlot(title, signal) {
       span.textContent = t.label;
       style(span).setProperty("--x", pct(t.x));
     });
-    list(layers, next.layers.filter((l) => l.kind !== "dots"), (l) => l.key, () => el("path", {}), (path, l) => {
+    list(layers, next.layers, (l) => l.key, () => el("path", {}), (path, l) => {
       path.setAttribute("class", l.kind);
-      path.setAttribute("d", l.d ?? "");
+      path.setAttribute("d", l.d);
       if (l.mark !== undefined) style(path).setProperty("--colour", colourOf(l.mark));
     });
     drawDots();

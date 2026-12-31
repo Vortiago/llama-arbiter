@@ -29,9 +29,9 @@ export async function createContext(signal) {
     plot.draw({
       ticks: ctx.ticks.map((v) => ({ y: v / ctx.top, label: tickText(v) })),
       xticks: ctx.xticks, columns: ctx.columns,
-      layers: [...live.map((m) => ({ key: `dots ${m.name}`, kind: "dots", dots: m.dots, mark: m.mark })),
-        ...live.flatMap((m) => [{ key: `under ${m.name}`, kind: "under", d: m.line },
-          { key: `line ${m.name}`, kind: "line", d: m.line, mark: m.mark }])],
+      points: live.map((m) => ({ key: m.name, dots: m.dots, mark: m.mark })),
+      layers: live.flatMap((m) => [{ key: `under ${m.name}`, kind: "under", d: m.line },
+        { key: `line ${m.name}`, kind: "line", d: m.line, mark: m.mark }]),
       summary: `${TITLE}: ${live.map((m) => `${m.name}, ${count(m.n)} turns`).join("; ")}`,
       tipAt: (j) => tipOf(ctx, j),
     });

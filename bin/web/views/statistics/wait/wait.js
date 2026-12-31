@@ -25,7 +25,7 @@ export async function createWait(signal) {
     const wait = waitOf(series, win), { p50, p90, n } = wait.all;
     plot.draw({
       ticks: wait.ticks.map((v) => ({ y: v / wait.top, label: `${tickText(v)} s` })),
-      xticks: timeTicks(win), columns: wait.columns,
+      xticks: timeTicks(win), columns: wait.columns, points: [],
       layers: [{ key: "band", kind: "band", d: wait.band }, { key: "p90", kind: "p90", d: wait.p90 },
         { key: "p50", kind: "line", d: wait.p50, mark: P50 }],
       summary: `${TITLE}: median ${secondsText(p50)}, p90 ${secondsText(p90)}, ${count(n)} turns`,
