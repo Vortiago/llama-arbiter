@@ -316,6 +316,25 @@ class CardWiring(TwoModels):
         card.swap("alpha", "beta")
         self.assertTrue(all(record.slot is None for record in alpha.conversations.values()))
 
+    def test_the_old_models_backends_leave_service_when_its_swap_begins(self):
+        """A released backend keeps its port and answers 503 to every
+        request. Two misses before down kept it in service for one more
+        poll, and a request that passes through to it, as /tokenize does,
+        got that 503 from the backend."""
+        alpha = self.models.pools["alpha"]
+        alpha.tuning = replace(alpha.tuning, poll=3.0)
+        time.sleep(0.3)                       # the watch is in its long sleep now
+        self.a0.down = True                   # as a released backend answers
+        self.card().swap("alpha", "beta")
+        self.assertFalse(alpha.backends[0]["up"])
+        request = urllib.request.Request(
+            self.url + "/tokenize", data=json.dumps({"model": "alpha", "content": "hi"}).encode(),
+            headers={"Content-Type": "application/json"}, method="POST")
+        with self.assertRaises(urllib.error.HTTPError) as said:
+            urllib.request.urlopen(request, timeout=10)
+        self.assertEqual(said.exception.code, 503)
+        self.assertIn("no backend is up for model alpha", said.exception.read().decode())
+
     def test_a_swap_fails_when_the_new_model_does_not_come_up(self):
         self.b0.down = True
         beta = self.models.pools["beta"]
