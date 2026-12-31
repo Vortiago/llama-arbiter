@@ -22,7 +22,7 @@ unset PRIME
 source "$ROOT/bin/common.sh"
 source "$ROOT/bin/run-lib.sh"
 old=$1 new=$2
-echo "[$(date +%T)] stopping $old"
+echo "[$(date +%T)] taking $old off the card"
 stop_backends "$old"
 echo "[$(date +%T)] starting $new"
 start_backends "$new"
