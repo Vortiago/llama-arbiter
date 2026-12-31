@@ -3,6 +3,7 @@
  * What the router says of itself, and what the page reads out of it. The parts
  * are bin/router/web/live.py's. Every function is pure.
  */
+import { inModelOrder } from "./model-order.js";
 
 /** `turn` is the router's number for the turn in the slot, or null.
  * @typedef {{ id: number, busy: boolean, phase: "idle" | "reading" | "generating", turn?: number | null,
@@ -62,10 +63,10 @@
 
 /** @typedef {{ name: string, backends: Backend[], ctx: number | null }} Model */
 
-/** The models and their backends. Where each model is on the card is lib/card.js's.
+/** The models by name, and their backends. Where each model is on the card is lib/card.js's.
  * @param {Now} now @returns {Model[]} */
 export function modelsOf({ models, backends }) {
-  return models.map(({ name, backends: names }) => {
+  return inModelOrder(models, (m) => m.name).map(({ name, backends: names }) => {
     const own = backends.filter((be) => names.includes(be.name));
     return { name, backends: own, ctx: ctxOf(own) };
   });
@@ -134,7 +135,7 @@ export function stateOf(now, card) {
 /** @type {Record<string, string>} */
 const WHY = { turn: "previous turn", big: "too large", prefill: "slot busy", down: "backend down" };
 
-/** The turns with no slot yet, then the models with turns that wait for the card.
+/** The turns with no slot yet, then the models, by name, with turns that wait for the card.
  * @param {Now} now @param {import("./card.js").Reading} card @returns {Waiting[]} */
 export function waitingOf({ waiting_detail = [] }, card) {
   const turns = waiting_detail.map((w) => ({ key: `turn ${w.turn}`, what: w.conv, count: 1,

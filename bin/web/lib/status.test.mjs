@@ -109,6 +109,18 @@ test("one model the table does not name, and no card", () => {
   assert.equal(stateOf(n).mode, "idle");
 });
 
+test("the models by name, whatever order the router gives them in", () => {
+  const n = now({ models: [...sample.models].reverse() });
+  assert.deepEqual(modelsOf(n).map((m) => m.name), ["a", "b"]);
+  assert.deepEqual(cardOf(n, 0).models.map((m) => m.name), ["a", "b"]);
+});
+
+test("the models that wait for the card, by name", () => {
+  const n = now({ models: [...sample.models, { name: "B2", default: false, backends: [], up: false }].reverse(),
+    card: card({ models: ["b", "a", "B2"], waiting: { a: 1, b: 1, B2: 1 }, oldest_wait: { a: 9, b: 5, B2: 7 } }) });
+  assert.deepEqual(waitingOf(n).map((r) => r.what), ["a", "b", "B2"]);
+});
+
 test("a model off the card keeps the context its backends last ran with", () => {
   const be = (/** @type {any} */ over) => ({ name: "gpu_a", n_ctx: 0, ...over });
   assert.equal(ctxOf([be({})], { gpu_a: { n_ctx: 133120 } }), 133120);
