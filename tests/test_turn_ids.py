@@ -80,7 +80,7 @@ class ATurnWithNoConversationIsATurn(unittest.TestCase):
         seen = {}
 
         class Watching(FakeClient):
-            def relay(self, link, be, fields, body=None, begun=None):
+            def relay(self, link, be, fields, body=None, begun=None, tap=None):
                 if begun:
                     begun()
                 be["slots_detail"] = [{"id": s, "busy": True} for s in range(be["slots"])]

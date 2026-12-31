@@ -15,6 +15,7 @@ from unittest import mock
 from router.pool.turn import Ask
 from router.textlog import TextLog
 from router.textlog.files import DayFiles
+from router.testing import make_pool
 
 BODY = json.dumps({"model": "m", "messages": [
     {"role": "user", "content": "hi"}]}).encode()
@@ -54,6 +55,10 @@ class OffByDefault(TextLogCase):
         self.assertTrue(log.flush(1))
         self.assertNotIn("text-log", {t.name for t in threading.enumerate()}
                          - before)
+
+    def test_a_pool_keeps_no_text_unless_it_is_given_a_log(self):
+        pool = make_pool([{"name": "cpu", "url": "http://cpu"}], watch=False)
+        self.assertFalse(pool.texts.on)
 
     def test_set_names_the_folder_and_the_limit(self):
         log = TextLog.from_env({"TEXT_LOG_DIR": str(self.dir / "t"),

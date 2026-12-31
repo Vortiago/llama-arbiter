@@ -5,6 +5,7 @@ import threading, time
 from ..settings import Tuning
 from ..store.events import EventLog
 from ..store.files import adopt_files, shelf_of
+from ..textlog import TextLog
 from ..backend.link import Link
 from .turn import Runner
 from .conversations import Conversations
@@ -30,7 +31,8 @@ class Pool:
     any of them can be replaced on a live Pool."""
 
     def __init__(self, backends, *, store, tuning=None, events=None,
-                 link=None, capture_dir=None, watch=True, model=None):
+                 link=None, capture_dir=None, texts=None, watch=True,
+                 model=None):
         """`store` is where this run keeps its copies, `tuning` the numbers it
         was tuned to, `events` the log of what the cache decided. There is no
         default store on purpose: a Pool that made its own would make the one
@@ -46,6 +48,9 @@ class Pool:
         # Where a turn writes down what the client sent, or None.
         # build() sets it from CAPTURE.
         self.capture_dir = capture_dir
+        # Where a turn keeps its text and its answer. Off unless build()
+        # hands in one that TEXT_LOG_DIR turned on.
+        self.texts = texts or TextLog()
         self.tuning = tuning or Tuning()
         # Off unless a caller hands in a live one, so that building a Pool
         # starts no writer thread.

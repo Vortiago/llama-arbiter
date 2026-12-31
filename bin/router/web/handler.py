@@ -144,6 +144,7 @@ class Handler(RouterPages, http.server.BaseHTTPRequestHandler):
         self.counted = None                    # the head went out: with a length, or chunked
         self.went = "closed its end"           # why the client stopped waiting
         self.kind = client_kind(self.headers)  # which client program asked
+        self.agent = self.headers.get("User-Agent") or ""
         self.facts = client_facts(self.headers)   # what it says about itself
         self.wait = None                       # a Wait once _route has read the body
         self.ask = None                        # the Ask, once _route made one
@@ -335,6 +336,7 @@ class Handler(RouterPages, http.server.BaseHTTPRequestHandler):
     stop_ping = None                           # how to stop watching the client
     line = None
     counted = None
+    agent = ""                                 # the User-Agent
     gone = False                               # nothing more can reach it
 
     def lost(self, err):
@@ -387,7 +389,7 @@ class Handler(RouterPages, http.server.BaseHTTPRequestHandler):
             self.line.close()
             self.line = None
 
-    def relay(self, link, be, fields, body=None, begun=None):
+    def relay(self, link, be, fields, body=None, begun=None, tap=None):
         waited = self.wait.fields()
         if not self.streaming:
             self._attend()
@@ -401,7 +403,7 @@ class Handler(RouterPages, http.server.BaseHTTPRequestHandler):
                 fields, body = asked, None
         if body is None:
             body = json.dumps(fields).encode()
-        return self._forward(link, be, body, begun, splice)
+        return self._forward(link, be, body, begun, splice, tap)
 
     def fail(self, code, message):
         """Say the turn cannot be served, in the protocol of its Ask. Once a
@@ -482,7 +484,7 @@ class Handler(RouterPages, http.server.BaseHTTPRequestHandler):
         except Exception:
             pass                               # the client left
 
-    def _forward(self, link, be, body, begun=None, splice=None):
+    def _forward(self, link, be, body, begun=None, splice=None, tap=None):
         """Ask the backend and send its answer on to the client (web/relay.py).
         Returns the Reply. Raises Gone when the client has left. The caller
         settles."""
@@ -506,7 +508,7 @@ class Handler(RouterPages, http.server.BaseHTTPRequestHandler):
                   flush=True)
         return relay(self, upstream, dialect=self.ask.dialect, name=be["name"],
                      splice=splice, begun=begun,
-                     whole=path in INFERENCE)
+                     whole=path in INFERENCE, tap=tap)
 
     def _connected(self, sock):
         # A descriptor of its own. The reply's own is closed when the reply

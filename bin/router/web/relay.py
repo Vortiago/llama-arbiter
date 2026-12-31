@@ -13,6 +13,9 @@ offers these:
     keep_alive()       keep a quiet stream alive from now on
     end()              the reply is whole: stop the keep-alive, close the body
     broke(message)     end the reply with an error, in the way still open
+
+A `tap` gets a copy of what the sink is given: whole(body) for a reply read
+whole, and feed(data) for each piece of any other. It must not raise.
 """
 
 import http.client
@@ -37,13 +40,14 @@ def left(begun):
 
 
 def relay(sink, upstream, *, dialect, name, splice=None, begun=None,
-          whole=False):
+          whole=False, tap=None):
     """Pass the backend's reply on to the sink, and return its Reply.
 
     `name` is the backend's. `splice` is what dialect.for_stream chose for
     a stream the router opened. `begun` is called once, when the reply
-    begins. `whole` lets a json reply be read whole and rewritten. Raises
-    Gone when the client has left."""
+    begins. `whole` lets a json reply be read whole and rewritten. `tap`
+    is told what the client gets, or None. Raises Gone when the client has
+    left."""
     opened = sink.streaming
 
     def begins():
@@ -70,6 +74,8 @@ def relay(sink, upstream, *, dialect, name, splice=None, begun=None,
             body, reply = dialect.read_whole(upstream.read())
             sink.head(upstream.status, upstream.headers, len(body))
             sink.put(body)
+        if tap:
+            tap.whole(body)
         return reply
 
     with upstream:
@@ -96,9 +102,13 @@ def relay(sink, upstream, *, dialect, name, splice=None, begun=None,
                     if not chunk:
                         continue               # partial, or a dropped one
                 sink.put(chunk)
+                if tap:
+                    tap.feed(chunk)
             last = rewrite.tail() if rewrite else b""
             if last:
                 sink.put(last)
+                if tap:
+                    tap.feed(last)
             reply = rewrite.reply() if rewrite else Reply()
             sink.end()
             return reply
