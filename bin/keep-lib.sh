@@ -91,9 +91,9 @@ mem_available_gib() {
 # mark_released <name> <model>: the backend gave the card back now.
 mark_released() { echo "$(date +%s) $2" > "$RUN/$1.released"; }
 
-# released_oldest_first [model to spare]: the released backends that run, the
-# one released longest ago first. A mark whose process ended goes.
-released_oldest_first() {
+# released_oldest [model to spare]: the released backend that runs and was
+# released longest ago. A mark whose process ended goes.
+released_oldest() {
   local file name since model
   for file in "$RUN"/*.released; do
     [[ -f $file ]] || continue
@@ -102,7 +102,7 @@ released_oldest_first() {
     { read -r since model < "$file"; } 2>/dev/null || :
     [[ -n ${1-} && $model == "$1" ]] && continue
     echo "${since:-0} $name"
-  done | sort -n | cut -d' ' -f2
+  done | sort -n | awk 'NR == 1 {print $2}'
 }
 
 # make_room <GiB> [model to spare]: stop released backends, the one released
@@ -112,8 +112,7 @@ make_room() {
   local need=$1 spare=${2-} free name
   [[ -r ${MEMINFO:-/proc/meminfo} ]] || return 0
   while free=$(mem_available_gib) && (( ${free:-0} < need )); do
-    name=$(released_oldest_first "$spare")
-    name=${name%%$'\n'*}
+    name=$(released_oldest "$spare")
     [[ -n $name ]] || return 0
     echo "$name gives its RAM back: $need GiB needed, $free GiB available"
     stop_backend "$name"
