@@ -4,6 +4,7 @@
   .title { gap: 8px; flex: 1 1 420px; font-size: 17px; }
   .axis { font-size: 13px; }
 
+  .graphs { display: grid; gap: 22px; grid-template-columns: minmax(0, 1fr); }
   .cards { display: grid; gap: 22px; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
   .card { display: flex; flex-direction: column; gap: 14px; }
   .card h3 { font-size: 17px; line-height: 1.3; }

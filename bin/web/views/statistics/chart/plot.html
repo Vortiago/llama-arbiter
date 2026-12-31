@@ -1,0 +1,15 @@
+<template id="tpl-plot">
+<div class="plot">
+  <div class="area" tabindex="0" role="group" data-slot="area">
+    <div class="grid" aria-hidden="true" data-slot="grid"></div>
+    <i class="column" data-slot="column" hidden></i>
+    <svg class="layers" viewBox="0 0 1000 300" preserveAspectRatio="none" role="img" data-slot="layers"></svg>
+    <div class="marks" aria-hidden="true" data-slot="marks"></div>
+    <output class="bubble" data-slot="tip" hidden><strong data-slot="when"></strong><span class="rows" data-slot="rows"></span></output>
+  </div>
+  <div class="xaxis" aria-hidden="true" data-slot="xaxis"></div>
+</div>
+</template>
+<template id="tpl-plot-tick"><div class="tick"><span data-slot="label"></span></div></template>
+<template id="tpl-plot-row"><span class="row"><span class="name"><i class="swatch" data-slot="swatch"></i><span data-slot="name"></span></span><span data-slot="value"></span></span></template>
+<template id="tpl-plot-text"><span></span></template>
