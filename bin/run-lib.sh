@@ -44,7 +44,7 @@ pid_on_port() {
 # wait_for <port> <name> <seconds> [path] [answer]: wait until the path
 # answers 200, or with `answer`, until its body holds that text.
 wait_for() {
-  local port=$1 name=$2 limit=$3 path=${4:-/health} answer=${5-} end=$((SECONDS + $3)) pid=
+  local port=$1 name=$2 limit=$3 path=${4:-/health} answer=${5-} end=$((SECONDS + $3)) pid= said
   # The caller wrote the pid file just before. Read it once: no fork a poll.
   { read -r pid < "$RUN/$name.pid"; } 2>/dev/null
   # A swap waits here: check 4 times a second, not every 3 s.
@@ -53,8 +53,9 @@ wait_for() {
     # -m: a server that takes the connection and never answers must not hang
     # the wait.
     if [[ -n $answer ]]; then
-      curl -s -m 3 "http://127.0.0.1:$port$path" 2>/dev/null | grep -qF "$answer" &&
-        { echo "  $name ready on :$port"; return 0; }
+      # No pipe to grep -q: with pipefail, curl cut off by it fails the check.
+      said=$(curl -s -m 3 "http://127.0.0.1:$port$path" 2>/dev/null) || :
+      [[ $said == *"$answer"* ]] && { echo "  $name ready on :$port"; return 0; }
     else
       curl -sf -m 3 "http://127.0.0.1:$port$path" >/dev/null 2>&1 && { echo "  $name ready on :$port"; return 0; }
     fi
