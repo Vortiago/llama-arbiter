@@ -60,8 +60,8 @@ test("the turns of each model in the range", () => {
     write: [2, null], read: [4, 5], ctx: [20, 30], wait: [1, 2], k: [1, 2] });
 });
 
-test("the models by name, and each one's place among all of them by name, which gives its colour", () => {
+test("the models by name, and each one's place in the router's list, which gives its mark", () => {
   const turns = { start: 9 * DAY, now: 11 * DAY - 600, models: [] };
   const series = seriesOf(stats({ models: [{ name: "model-c" }, { name: "model-a" }, { name: "Model-B" }] }), turns);
-  assert.deepEqual(series.map((s) => [s.name, s.index]), [["model-a", 0], ["Model-B", 1], ["model-c", 2]]);
+  assert.deepEqual(series.map((s) => [s.name, s.index]), [["model-a", 1], ["Model-B", 2], ["model-c", 0]]);
 });

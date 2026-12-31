@@ -2,9 +2,9 @@
 // What every graph of the Stats view shares: its scale, its paths and its
 // colours. No DOM. A graph is 1000 by 300 in its own units.
 import { num } from "../../../lib/format.js";
+import { markAt } from "../../../lib/model-mark.js";
 
 const WIDE = 1000, HIGH = 300;
-const MODEL_COLOURS = ["var(--model-1)", "var(--model-2)", "var(--model-3)"];
 
 /** @typedef {[number, number]} Point a place from 0 to 1 across, and a value */
 
@@ -41,8 +41,11 @@ export function linePath(points, top) {
   }).join("");
 }
 
-/** A model's colour is its place among all models by name, so a filter never repaints one. @param {number} index */
-export const colourOf = (index) => MODEL_COLOURS[index] ?? "var(--dim)";
+/** A model's colour, from its place in the router's list. @param {number} index */
+export const colourOf = (index) => markAt(index)?.colour ?? "var(--ink)";
+
+/** @param {number} index @returns {import("../../../lib/model-mark.js").Shape} */
+export const shapeOf = (index) => markAt(index)?.shape ?? "circle";
 
 /** @param {number} v */
 export const tickText = (v) => num(v, { maximumFractionDigits: 1 });

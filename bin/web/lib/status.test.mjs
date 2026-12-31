@@ -115,6 +115,11 @@ test("the models by name, whatever order the router gives them in", () => {
   assert.deepEqual(cardOf(n, 0).models.map((m) => m.name), ["a", "b"]);
 });
 
+test("each model keeps the mark of its place in the router's list, in any order on screen", () => {
+  const n = now({ models: [...sample.models].reverse() });
+  assert.deepEqual(modelsOf(n).map((m) => [m.name, m.mark?.colour]), [["a", "var(--model-2)"], ["b", "var(--model-1)"]]);
+});
+
 test("the models that wait for the card, by name", () => {
   const n = now({ models: [...sample.models, { name: "B2", default: false, backends: [], up: false }].reverse(),
     card: card({ models: ["b", "a", "B2"], waiting: { a: 1, b: 1, B2: 1 }, oldest_wait: { a: 9, b: 5, B2: 7 } }) });

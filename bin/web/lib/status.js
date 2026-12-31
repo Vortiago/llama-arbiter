@@ -4,6 +4,7 @@
  * are bin/router/web/live.py's. Every function is pure.
  */
 import { inModelOrder } from "./model-order.js";
+import { markOf } from "./model-mark.js";
 
 /** `turn` is the router's number for the turn in the slot, or null.
  * @typedef {{ id: number, busy: boolean, phase: "idle" | "reading" | "generating", turn?: number | null,
@@ -61,14 +62,16 @@ import { inModelOrder } from "./model-order.js";
  * @typedef {{ link: boolean, clock: number, now: Now, turns: { recent_requests?: Request[], recent_files?: FileMove[] }, machine: Machine,
  *             history: History, caches: Caches, settings: Record<string, Config> }} Said */
 
-/** @typedef {{ name: string, backends: Backend[], ctx: number | null }} Model */
+/** @typedef {{ name: string, backends: Backend[], ctx: number | null, mark: import("./model-mark.js").Mark | null }} Model */
 
-/** The models by name, and their backends. Where each model is on the card is lib/card.js's.
+/** The models by name, their backends, and the mark of each one's place in the router's list.
+ * Where each model is on the card is lib/card.js's.
  * @param {Now} now @returns {Model[]} */
 export function modelsOf({ models, backends }) {
+  const served = models.map((m) => m.name);
   return inModelOrder(models, (m) => m.name).map(({ name, backends: names }) => {
     const own = backends.filter((be) => names.includes(be.name));
-    return { name, backends: own, ctx: ctxOf(own) };
+    return { name, backends: own, ctx: ctxOf(own), mark: markOf(name, served) };
   });
 }
 

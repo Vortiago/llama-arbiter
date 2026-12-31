@@ -8,7 +8,7 @@ import { inModelOrder } from "../../../lib/model-order.js";
 /** @typedef {import("../../../lib/stats.js").Turns} Turns */
 /** `edges` holds where each bucket starts, and then where the last one ends.
  * @typedef {{ range: string, start: number, end: number, step: number, edges: number[], count: number }} Window */
-/** `index` is the model's place among all models by name. `k` is each turn's place among all of the model's turns.
+/** `index` is the model's place in the router's list, which fixes its mark. `k` is each turn's place among all of the model's turns.
  * @typedef {{ name: string, index: number, at: number[], write: (number | null)[], read: (number | null)[],
  *             ctx: (number | null)[], wait: (number | null)[], k: number[] }} Series */
 
@@ -107,9 +107,10 @@ export function spanText(win, j) {
 /** The turns of each model in the stats, by name, from the start of the range to now.
  * @param {Stats} stats @param {Turns} turns @returns {Series[]} */
 export function seriesOf(stats, turns) {
-  return inModelOrder(stats.models, (m) => m.name).map(({ name }, index) => {
+  const served = stats.models.map((m) => m.name);
+  return inModelOrder(stats.models, (m) => m.name).map(({ name }) => {
     /** @type {Series} */
-    const s = { name, index, at: [], write: [], read: [], ctx: [], wait: [], k: [] };
+    const s = { name, index: served.indexOf(name), at: [], write: [], read: [], ctx: [], wait: [], k: [] };
     const model = turns.models.find((m) => m.name === name);
     model?.t.forEach((t, k) => {
       const at = turns.start + t;
