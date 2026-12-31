@@ -75,6 +75,19 @@ class TurnPoints(unittest.TestCase):
         alpha = self.model("alpha")
         self.assertEqual((alpha["ctx"], alpha["wait"]), ([None], [None]))
 
+    def test_the_wait_is_the_whole_wait_card_and_swap_included(self):
+        # waited is only the wait for a backend; wait_ms adds the card and swaps.
+        self.write(request(NOW - 1, gen_n=1, waited=0.5, wait_ms=42_340))
+        self.assertEqual(self.model("alpha")["wait"], [42.3])
+
+    def test_a_row_without_the_whole_wait_has_the_backend_wait(self):
+        self.write(request(NOW - 1, gen_n=1, waited=1.26))
+        self.assertEqual(self.model("alpha")["wait"], [1.3])
+
+    def test_a_row_of_no_wait_at_all_shows_none(self):
+        self.write(request(NOW - 1, gen_n=1, ctx=100))
+        self.assertEqual(self.model("alpha")["wait"], [None])
+
     def test_a_row_of_a_model_no_longer_served_is_dropped(self):
         self.write(request(NOW - 2, "gone", gen_n=1), request(NOW - 1, "beta", gen_n=1))
         turns = self.stats.turns(now=NOW)

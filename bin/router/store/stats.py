@@ -19,7 +19,7 @@ reads only what was appended.
 import bisect, json, re, statistics, threading, time
 from pathlib import Path
 from ..kinds import start_of
-from .turn_points import columns, read_rate, write_rate
+from .turn_points import columns, read_rate, wait_of, write_rate
 
 # range -> (bucket seconds, buckets)
 RANGES = {"hour": (60, 60), "day": (1800, 48), "week": (10800, 56), "month": (86400, 30)}
@@ -84,7 +84,7 @@ class ModelStats:
         # Each list in time order. The files are read in date order and each
         # is written about in time order, so a row goes at the end but for
         # the few that two threads wrote out of order (add).
-        # (ts, read, cached, out, tg, pre_ms, client, started, ctx, waited)
+        # (ts, read, cached, out, tg, pre_ms, client, started, ctx, wait)
         self.requests = {m: [] for m in self.models}
         self.samples = {m: [] for m in self.models}   # (ts, seconds)
         self.swaps = []                                # (ts, {field: value})
@@ -143,7 +143,7 @@ class ModelStats:
                     row["ts"], row.get("read_prompt_n") or 0, row.get("read_cache_n") or 0,
                     row.get("gen_n") or 0, row.get("tg"), row.get("pre_ms"),
                     row.get("client") or "other", start_of(row.get("started")) or "other",
-                    row.get("ctx"), row.get("waited")))
+                    row.get("ctx"), wait_of(row)))
 
     def _of(self, model, rows):
         """The list a row of `model` goes in. A model no longer served is
