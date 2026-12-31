@@ -148,8 +148,11 @@ class Card:
                         self._swap_to(want)
                         continue
                     # A notify comes with every change but two: the clock
-                    # reaching the deadline, and the client leaving.
-                    waits = [w for w in (deadline - now if open_ and deadline else None,
+                    # reaching the deadline, and the client leaving. A hold
+                    # keeps the card open past its deadline: a wait for that
+                    # deadline then returns at once, and the loop spins.
+                    waits = [w for w in (deadline - now if open_ and deadline
+                                         and deadline > now else None,
                                          handover - now if self.running == 0 and handover
                                          and handover > now else None,
                                          ALIVE_EVERY if alive is not None else None)

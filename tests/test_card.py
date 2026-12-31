@@ -511,6 +511,32 @@ class Hold(Scheduler):
         self.assertEqual(other_out["result"], (None, "alpha"))
         self.assertIsNone(self.card.status()["held"])
 
+    def test_a_request_waits_without_spinning_past_the_held_models_time(self):
+        """31 Dec 2026: during card tests the router used more than a core.
+        The card was held for the loaded model, whose card time was over, so
+        each request for another model waited for a negative time, which
+        returns at once, and asked its client if it was still there in a
+        loop."""
+        self.card.card_time_began = time.monotonic() - 10 * self.card_time
+        self.assertEqual(self.card.hold("alpha"), "alpha")
+        asked = []
+
+        def alive():
+            asked.append(1)
+            return True
+
+        def run():
+            self.card.enter("beta", alive=alive)
+            self.card.leave()
+
+        waiter = threading.Thread(target=run, daemon=True)
+        waiter.start()
+        time.sleep(0.5)
+        spun = len(asked)
+        self.assertTrue(self.card.release())
+        waiter.join(5)
+        self.assertLessEqual(spun, 3, "a wait asks its client about once a second")
+
     def test_a_hold_ends_by_itself_after_its_time(self):
         """A benchmark that dies must not keep the other models waiting."""
         self.card.hold("beta", seconds=0.3)
