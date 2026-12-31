@@ -20,9 +20,9 @@ function dot(klass, at, row) {
   return el;
 }
 
-/** @param {ParentNode} root @param {Stats} stats */
-export function drawSwaps(root, stats) {
-  const { rows, failed } = swapsOf(stats);
+/** @param {ParentNode} root @param {Stats} stats @param {import("../../lib/model-mark.js").Marked[]} models */
+export function drawSwaps(root, stats, models) {
+  const { rows, failed } = swapsOf(stats, models);
   pick(root, "swapPanel").hidden = !stats.swaps.length;
   const top = MINUTE * Math.max(1, Math.ceil(Math.max(0, ...rows.flatMap((r) => r.seconds)) / MINUTE));
   pick(root, "swapHalf").textContent = secs(top / 2);

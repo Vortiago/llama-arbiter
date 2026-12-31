@@ -4,7 +4,7 @@
  * are bin/router/web/live.py's. Every function is pure.
  */
 import { inModelOrder } from "./model-order.js";
-import { marksOf } from "./model-mark.js";
+import { markFor } from "./model-mark.js";
 
 /** `turn` is the router's number for the turn in the slot, or null.
  * @typedef {{ id: number, busy: boolean, phase: "idle" | "reading" | "generating", turn?: number | null,
@@ -32,11 +32,14 @@ import { marksOf } from "./model-mark.js";
  * @typedef {{ conv: string | null, turn: number | null, stage: string, kind?: string | null,
  *              backend: string | null, slot: number | null, started?: string | null }} FlowRow */
 /** @typedef {FlowRow & { at: number }} FlowEvent */
-/** `backends` names the model's backends.
- * @typedef {{ name: string, default: boolean, colour?: string | null, backends: string[], up: boolean }} ModelEntry */
-/** @typedef {{ backends: Backend[], models: ModelEntry[], card?: Card,
- *              flow?: { live: FlowRow[], log: FlowEvent[] }, waiting?: number,
- *              waiting_detail?: Waiter[] }} Now */
+/** `backends` names the model's backends. `colour` is the router's name for it, null past the eighth model.
+ * @typedef {{ name: string, default: boolean, colour: string | null, backends: string[], up: boolean }} SentModel */
+/** As the page keeps it: with the mark of its colour (lib/model-mark.js).
+ * @typedef {SentModel & { mark: import("./model-mark.js").Mark | null }} ModelEntry */
+/** @typedef {{ backends: Backend[], card?: Card, flow?: { live: FlowRow[], log: FlowEvent[] }, waiting?: number,
+ *              waiting_detail?: Waiter[] }} NowFields */
+/** @typedef {NowFields & { models: SentModel[] }} SentNow */
+/** The models are by name, each with its mark. @typedef {NowFields & { models: ModelEntry[] }} Now */
 /** @typedef {{ conv: string, turn: number | null, at: number, started: string, took: number, waited: number,
  *              read: number | null, reused: number | null, gen_n?: number, tg?: number,
  *              backend: string, slot?: number, model?: string }} Request */
@@ -53,7 +56,7 @@ import { marksOf } from "./model-mark.js";
 /** @typedef {{ name: string, kind: string, bytes: number, loads?: number, conv?: string,
  *              used?: number | null, parked_at?: number | null }} CacheFile */
 /** @typedef {{ count: number, bytes: number, budget: number }} Budget */
-/** @typedef {{ name: string, colour?: string | null, disk?: { copies: Budget, openings: Budget, files: CacheFile[] } }} Kept */
+/** @typedef {{ name: string, disk?: { copies: Budget, openings: Budget, files: CacheFile[] } }} Kept */
 /** @typedef {{ models: Kept[] }} Caches */
 /** @typedef {{ build?: string, system_info?: string, n_ctx?: number, n_batch?: number,
  *              n_ubatch?: number, n_slots?: number }} Config */
@@ -64,14 +67,17 @@ import { marksOf } from "./model-mark.js";
 
 /** @typedef {{ name: string, backends: Backend[], ctx: number | null, mark: import("./model-mark.js").Mark | null }} Model */
 
-/** The models by name, their backends, and each one's mark (lib/model-mark.js).
- * Where each model is on the card is lib/card.js's.
+/** `now` as the page keeps it, read once as it comes: its models by name, each with its mark.
+ * @param {SentNow} now @returns {Now} */
+export const nowOf = (now) => ({ ...now,
+  models: inModelOrder(now.models, (m) => m.name).map((m) => ({ ...m, mark: markFor(m.colour) })) });
+
+/** The models, their backends and marks. Where each model is on the card is lib/card.js's.
  * @param {Now} now @returns {Model[]} */
 export function modelsOf({ models, backends }) {
-  const marks = marksOf(models);
-  return inModelOrder(models, (m) => m.name).map(({ name, backends: names }) => {
+  return models.map(({ name, backends: names, mark }) => {
     const own = backends.filter((be) => names.includes(be.name));
-    return { name, backends: own, ctx: ctxOf(own), mark: marks.get(name) ?? null };
+    return { name, backends: own, ctx: ctxOf(own), mark };
   });
 }
 

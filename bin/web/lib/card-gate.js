@@ -4,6 +4,7 @@ import { stateOf } from "./status.js";
 import { cardOf } from "./card.js";
 import { progressParts, rate } from "./units.js";
 import { dial } from "../components/gate/geometry.js";
+import { markIn } from "./model-mark.js";
 
 /** @typedef {import("./status.js").Now} Now */
 /** @typedef {import("./status.js").State} State */
@@ -43,7 +44,7 @@ export function cardGate({ state, card }) {
   const [figure, unit] = swap ? progressParts(swap.sofar, swap.usual)
     : down ? ["–", ""] : [moving ? rate(state.rate) : "0", "tok/s"];
   const { lit, locked } = down ? { lit: 0, locked: 0 } : dial(swap ? swap.share : null);
-  const colour = card.models.find((m) => m.name === state.model)?.mark?.colour ?? null;
+  const colour = markIn(card.models, state.model)?.colour ?? null;
   return { mode: state.mode, model: state.model, colour, figure, unit, turn: 0,
     arc: down ? 0 : arcOf({ state, card }),
     rain: state.mode === "write" ? state.rate ?? 0 : 0,

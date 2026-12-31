@@ -1,9 +1,9 @@
 // @ts-check
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ctxOf, modelsOf, stateOf as stateWith, waitingOf as waitingWith, workOf } from "./status.js";
+import { ctxOf, modelsOf, nowOf, stateOf as stateWith, waitingOf as waitingWith, workOf } from "./status.js";
 import { cardOf } from "./card.js";
-import { MARKS, marksOf } from "./model-mark.js";
+import { MARKS } from "./model-mark.js";
 import { feed } from "../testing/feed.mjs";
 
 const sample = feed().now;
@@ -111,31 +111,25 @@ test("one model the table does not name, and no card", () => {
 });
 
 test("the models by name, whatever order the router gives them in", () => {
-  const n = now({ models: [...sample.models].reverse() });
+  const n = nowOf(now({ models: [...sample.models].reverse() }));
   assert.deepEqual(modelsOf(n).map((m) => m.name), ["a", "b"]);
   assert.deepEqual(cardOf(n, 0).models.map((m) => m.name), ["a", "b"]);
 });
 
-test("each model keeps the mark of its name among the router's models, in any order on screen", () => {
-  const marks = marksOf(sample.models);
-  const n = now({ models: [...sample.models].reverse() });
-  assert.deepEqual(modelsOf(n).map((m) => [m.name, m.mark]), [["a", marks.get("a")], ["b", marks.get("b")]]);
-});
-
-test("a model takes the colour the router's table sets for it", () => {
-  const n = now({ models: sample.models.map((m) => (m.name === "a" ? { ...m, colour: "red" } : m)) });
-  assert.equal(modelsOf(n).find((m) => m.name === "a")?.mark, MARKS[7]);
+test("each model has the mark of the colour the router gives it, and none past the eighth", () => {
+  const n = nowOf(now({ models: sample.models.map((m) => ({ ...m, colour: m.name === "a" ? "red" : null })) }));
+  assert.deepEqual(modelsOf(n).map((m) => [m.name, m.mark]), [["a", MARKS[7]], ["b", null]]);
 });
 
 test("a model that waits carries its mark, and a turn that waits has none", () => {
   const rows = waitingOf(now({ waiting_detail: [{ conv: "c", turn: 4, since: 1, waited: 3, tokens: 9, waiting_on: "prefill" }],
     card: card({ waiting: { a: 0, b: 2 }, oldest_wait: { a: 0, b: 78 } }) }));
-  assert.deepEqual(rows.map((r) => r.mark), [null, marksOf(sample.models).get("b")]);
+  assert.deepEqual(rows.map((r) => r.mark), [null, MARKS[5]]);
 });
 
 test("the models that wait for the card, by name", () => {
-  const n = now({ models: [...sample.models, { name: "B2", default: false, backends: [], up: false }].reverse(),
-    card: card({ models: ["b", "a", "B2"], waiting: { a: 1, b: 1, B2: 1 }, oldest_wait: { a: 9, b: 5, B2: 7 } }) });
+  const n = nowOf(now({ models: [...sample.models, { name: "B2", default: false, colour: null, backends: [], up: false }].reverse(),
+    card: card({ models: ["b", "a", "B2"], waiting: { a: 1, b: 1, B2: 1 }, oldest_wait: { a: 9, b: 5, B2: 7 } }) }));
   assert.deepEqual(waitingOf(n).map((r) => r.what), ["a", "b", "B2"]);
 });
 

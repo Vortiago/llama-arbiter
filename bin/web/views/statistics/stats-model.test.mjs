@@ -3,13 +3,15 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { setLocale } from "../../lib/format.js";
 import { cardOf, speedOf, summaryOf, swapsOf } from "./stats-model.js";
-import { marksOf } from "../../lib/model-mark.js";
+import { MARKS } from "../../lib/model-mark.js";
 
 setLocale("en");
 const model = (/** @type {string} */ name, over = {}) => ({ name, last_used: null,
   buckets: { t: [0, 60], requests: [3, 1], tokens_read: [0, 0], tokens_cached: [0, 0], tokens_out: [20000, 500], card_s: [60, 15], gen_tps: [null, null], pre_tps: [null, null] },
   totals: { requests: 4, tokens_read: 100, tokens_cached: 900, tokens_out: 20500, card_s: 75, gen_tps: [20, 30, 40], pre_tps: null, clients: {}, starts: { cold: 1, recalled: 3 } }, ...over });
 const swap = (/** @type {string} */ to, /** @type {number} */ seconds, over = {}) => ({ from: "x", to, ok: true, seconds, ts: 5, error: null, ...over });
+/** The page's models. @returns {any[]} */
+const served = (/** @type {string[]} */ ...names) => names.map((name, i) => ({ name, mark: MARKS[i] }));
 const stats = (over = {}) => ({ range: "hour", step: 60, start: 0, end: 120, now: 100, models: [model("a"), model("b")], swaps: [swap("a", 90), swap("a", 100), swap("a", 80), swap("b", 7, { ok: false, error: "exited with 1" })], ...over });
 
 test("the range in one line", () => {
@@ -34,19 +36,12 @@ test("a speed is its middle and where eight of ten turns lie", () => {
 });
 
 test("the swaps to each model in the order of the models, the failed ones apart", () => {
-  const { rows, failed } = swapsOf(stats());
+  const { rows, failed } = swapsOf(stats(), served("a", "b"));
   assert.deepEqual(rows.map((r) => [r.name, r.seconds, r.middle]), [["a", [80, 90, 100], 90], ["b", [], null]]);
   assert.deepEqual(failed.map((f) => [f.to, f.error]), [["b", "exited with 1"]]);
 });
 
 test("each swap row carries its model's mark", () => {
-  const models = [model("b", { colour: "green" }), model("a")], marks = marksOf(models);
-  const { rows } = swapsOf(stats({ models, swaps: [] }));
-  assert.deepEqual(rows.map((r) => [r.name, r.mark]), [["a", marks.get("a")], ["b", marks.get("b")]]);
-  assert.equal(marks.get("b")?.name, "green");
-});
-
-test("the swaps of each model, by name", () => {
-  const { rows } = swapsOf(stats({ models: [model("qwen"), model("Bonsai"), model("nano")], swaps: [] }));
-  assert.deepEqual(rows.map((r) => r.name), ["Bonsai", "nano", "qwen"]);
+  const { rows } = swapsOf(stats({ swaps: [] }), served("a", "b"));
+  assert.deepEqual(rows.map((r) => [r.name, r.mark]), [["a", MARKS[0]], ["b", MARKS[1]]]);
 });

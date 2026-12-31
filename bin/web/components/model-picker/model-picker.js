@@ -6,7 +6,7 @@ import { reconcileList } from "../../lib/render.js";
 import { listen, routerNow } from "../../lib/feed.js";
 import { cardOf } from "../../lib/card.js";
 import { secs } from "../../lib/units.js";
-import { paintMark } from "../../lib/model-mark.js";
+import { markIn, paintMark } from "../../lib/model-mark.js";
 
 /** @typedef {import("../../lib/card.js").CardModel} Model */
 
@@ -24,7 +24,7 @@ export async function createModelPicker(signal) {
   const select = /** @type {HTMLSelectElement} */ (pick(el, "select"));
   let picked = false;
   /** @type {Model[]} */ let models = [];
-  const paint = () => paintMark(pick(el, "mark"), models.find((m) => m.name === select.value)?.mark ?? null);
+  const paint = () => paintMark(pick(el, "mark"), markIn(models, select.value));
   select.addEventListener("change", () => { picked = true; paint(); }, { signal });
   listen(["now"], ({ now }) => {
     const card = cardOf(now, routerNow()), chosen = select.value;

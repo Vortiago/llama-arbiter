@@ -2,8 +2,6 @@
 // The range of a graph over time: its buckets, its ticks, and the turns in it.
 // No DOM. Times are unix seconds. Days and hours are the local clock's at each time.
 import { time } from "../../../lib/format.js";
-import { inModelOrder } from "../../../lib/model-order.js";
-import { marksOf } from "../../../lib/model-mark.js";
 
 /** @typedef {import("../../../lib/stats.js").Stats} Stats */
 /** @typedef {import("../../../lib/stats.js").Turns} Turns */
@@ -105,13 +103,12 @@ export function spanText(win, j) {
   return `${time(a * 1000, { ...DATE, ...CLOCK })}–${time(b * 1000, CLOCK)}`;
 }
 
-/** The turns of each model in the stats, by name, from the start of the range to now.
- * @param {Stats} stats @param {Turns} turns @returns {Series[]} */
-export function seriesOf(stats, turns) {
-  const marks = marksOf(stats.models);
-  return inModelOrder(stats.models, (m) => m.name).map(({ name }) => {
+/** The turns of each model, from the start of the range to now.
+ * @param {Stats} stats @param {Turns} turns @param {import("../../../lib/model-mark.js").Marked[]} models @returns {Series[]} */
+export function seriesOf(stats, turns, models) {
+  return models.map(({ name, mark }) => {
     /** @type {Series} */
-    const s = { name, mark: marks.get(name) ?? null, at: [], write: [], read: [], ctx: [], wait: [], k: [] };
+    const s = { name, mark, at: [], write: [], read: [], ctx: [], wait: [], k: [] };
     const model = turns.models.find((m) => m.name === name);
     model?.t.forEach((t, k) => {
       const at = turns.start + t;

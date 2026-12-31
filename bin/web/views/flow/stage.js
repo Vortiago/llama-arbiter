@@ -12,7 +12,7 @@ import { createPainter } from "./paint.js";
 import { createShelf } from "./shelf.js";
 import { stepsOf, wordOf } from "./steps.js";
 import { routerNow } from "../../lib/feed.js";
-import { paintMark } from "../../lib/model-mark.js";
+import { markIn, paintMark } from "../../lib/model-mark.js";
 import { cardGate, readCard } from "../../lib/card-gate.js";
 import { slotGate } from "./gate.js";
 
@@ -73,7 +73,7 @@ export function createStage(place, signal) {
     reconcileList(steps, rows, (s) => s.name, buildStep, fillStep);
     gate.update(view);
     say(model, place.model);
-    paintMark(mark, read.card.models.find((m) => m.name === place.model)?.mark ?? null);
+    paintMark(mark, markIn(read.card.models, place.model));
     say(conv, swap ? progress(swap.sofar, swap.usual) : shown?.conv ?? "");
     say(scale, each && view.mode === "read" ? `1 mark = ${count(each)} ${each === 1 ? "token" : "tokens"}` : "");
     shelf.light(shown?.conv ?? "", move);
@@ -120,7 +120,7 @@ export function createStage(place, signal) {
       said = next;
       heard = performance.now();
       const name = place.model;
-      shelf.update(shelvesOf(next.caches).find((s) => s.name === name));
+      shelf.update(shelvesOf(next.caches, next.now.models).find((s) => s.name === name));
       start();
     },
     /** What changes with the clock alone: a swap, and a move that plays. */

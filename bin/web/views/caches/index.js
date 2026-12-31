@@ -104,8 +104,8 @@ export default {
       if (file) picked.textContent = describe(file);
     }, signal);
 
-    listen(["caches"], ({ caches }) => {
-      const shelves = shelvesOf(caches);
+    listen(["now", "caches"], ({ now, caches }) => {
+      const shelves = shelvesOf(caches, now.models);
       const all = (/** @type {"copies" | "openings"} */ key) => shelves.reduce((n, s) => n + s[key].length, 0);
       pick(root, "title").textContent = `${count(all("copies"))} copies, ${count(all("openings"))} openings`;
       if (shelves[0]) {
@@ -116,10 +116,10 @@ export default {
       renderRegion(pick(root, "copies"), () => {
         picked.textContent = "";
         return together(shelves.map((s) => buildCopies(s, files)));
-      }, { sig: JSON.stringify(shelves.map((s) => [s.name, s.copies.map((f) => [f.conv, f.bytes, f.used])])) });
+      }, { sig: JSON.stringify(shelves.map((s) => [s.name, s.mark?.name, s.copies.map((f) => [f.conv, f.bytes, f.used])])) });
       const largest = Math.max(1, ...shelves.flatMap((s) => s.openings.map((o) => o.bytes)));
       renderRegion(pick(root, "racks"), () => together(shelves.map((s) => buildRack(s, largest))),
-        { sig: JSON.stringify(shelves.map((s) => [s.name, s.openings])) });
+        { sig: JSON.stringify(shelves.map((s) => [s.name, s.mark?.name, s.openings])) });
     }, signal);
 
     listen(["machine"], ({ machine }) => {

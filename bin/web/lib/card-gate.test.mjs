@@ -3,7 +3,6 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { cardGate, readCard } from "./card-gate.js";
 import { feed } from "../testing/feed.mjs";
-import { marksOf } from "./model-mark.js";
 
 const sample = feed().now;
 /** The sample's idle slot and its backend, with one slot. */
@@ -15,7 +14,7 @@ const now = (over = {}) => /** @type {any} */ ({ ...sample, backends: [backend()
 const slots = (/** @type {any[]} */ detail) => ({ backends: [backend({ slots_detail: detail })] });
 const gateOf = (/** @type {any} */ n, link = true, at = 0) => cardGate(readCard(n, link, at));
 /** The colour the sample's model has on the dashboard. */
-const colourOf = (/** @type {string} */ name) => marksOf(sample.models).get(name)?.colour;
+const colourOf = (/** @type {string} */ name) => sample.models.find((/** @type {any} */ m) => m.name === name).mark.colour;
 
 test("an idle card shows its model and no work", () => {
   assert.deepEqual(gateOf(now()),
@@ -61,6 +60,6 @@ test("the chevrons take the colour of the model on the card, and in a swap of th
 });
 
 test("a model with no colour of its own leaves the chevrons in the gate's colour", () => {
-  const models = [...sample.models, ..."cdefghi".split("").map((name) => ({ name, default: false, backends: [], up: false }))];
+  const models = [...sample.models, { name: "i", default: false, colour: null, mark: null, backends: [], up: false }];
   assert.equal(gateOf(now({ models, card: card({ swap_to: "i", swap_since: 10 }) }), true, 35).colour, null);
 });
