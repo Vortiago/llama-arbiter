@@ -32,6 +32,11 @@ test("a median per log2 bucket, drawn from five turns", () => {
   assert.deepEqual(ctx.xticks.map((t) => [t.x, t.label]), [[0.1, "1k"], [0.3, "4k"], [0.5, "16k"], [0.7, "64k"], [0.9, "256k"]]);
 });
 
+test("a turn's bucket is its own context, not its jittered dot", () => {
+  const [a] = contextOf([series("model-a", 0, [4096, 4096, 4096, 4096, 4096], [10, 20, 30, 40, 50])]).models;
+  assert.deepEqual([a.ns[2], a.ns[3], a.meds[3]], [0, 5, 30]);
+});
+
 test("a bucket's tooltip names its context and each model with turns in the range", () => {
   const ctx = contextOf(models);
   assert.deepEqual(tipOf(ctx, 2), { label: "2k–4k context",

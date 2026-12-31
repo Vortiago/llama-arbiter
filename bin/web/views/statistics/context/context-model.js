@@ -25,9 +25,8 @@ export function contextOf(series) {
     s.write.forEach((v, i) => {
       const ctx = s.ctx[i];
       if (v == null || v <= 0 || ctx == null) return;
-      const x = logX(Math.max(LOW, ctx / K + jitter(s.k[i])));
-      points.push([x, v]);
-      buckets[Math.min(BUCKETS - 1, Math.floor(x * BUCKETS))].push(v);
+      points.push([logX(Math.max(LOW, ctx / K + jitter(s.k[i]))), v]);
+      buckets[Math.min(BUCKETS - 1, Math.floor(logX(ctx / K) * BUCKETS))].push(v);
     });
     return { s, points, buckets };
   });
