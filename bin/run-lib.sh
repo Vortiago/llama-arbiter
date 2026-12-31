@@ -82,21 +82,18 @@ port_free() {
 
 # start_backend <name> <port> <script> [VAR=value ...]: start a backend for
 # the card. The trailing arguments are the VAR=value words of its row's
-# launch line in the table (python3 -m router.rows). START_RELEASED is for a
-# start in RAM (launch_backend ram): on the card the backend would never
-# answer /health with 200.
-start_backend() {
-  local word words=()
-  for word in "${@:4}"; do [[ $word == START_RELEASED=* ]] || words+=("$word"); done
-  launch_backend card "$1" "$2" "$3" ${words[@]+"${words[@]}"}
-}
+# launch line in the table (python3 -m router.rows).
+start_backend() { launch_backend card "$@"; }
 
 # The one place a backend starts: for the card, or in RAM without it. A row
 # with NEED_GIB first makes room (make_room).
 launch_backend() { # launch_backend <card|ram> <name> <port> <script> [VAR=value ...]
-  local where=$1 name=$2 port=$3 script=$4 need said= limit=2400 answer=; shift 4
+  local where=$1 name=$2 port=$3 script=$4 need said= limit=2400 answer= released=0; shift 4
   # In RAM the backend is ready when /health says it is released.
-  [[ $where == ram ]] && said=" in RAM" limit=$RELEASED_START_LIMIT answer=$CARD_RELEASED
+  [[ $where == ram ]] && said=" in RAM" limit=$RELEASED_START_LIMIT answer=$CARD_RELEASED released=1
+  # The row's own START_RELEASED says where start-all.sh starts it. This
+  # start says where it goes: the last word wins.
+  set -- "$@" "START_RELEASED=$released"
   port_free "$name" "$port" || return 1
   need=$(row_word NEED_GIB "$@")
   [[ -z $need ]] || make_room "$need" "$(row_model "$@")"

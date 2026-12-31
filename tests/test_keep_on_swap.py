@@ -300,7 +300,7 @@ class StartReleased(Keep):
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual((self.run_dir / "said").read_text().split("|")[0], "1")
 
-    def test_a_start_for_the_card_drops_start_released(self):
+    def test_a_start_for_the_card_turns_start_released_off(self):
         """Started released on the card, the backend would never say /health
         200, and the start would wait for it."""
         probe = self.root / "bin" / "probe.sh"
@@ -309,7 +309,8 @@ class StartReleased(Keep):
         probe.chmod(0o755)
         done = self.lib(f"start_backend b0 {self.port} probe.sh ALIAS=beta KEEP=1 START_RELEASED=1")
         self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertEqual((self.run_dir / "said").read_text().strip(), "unset|ALIAS=beta KEEP=1")
+        self.assertEqual((self.run_dir / "said").read_text().strip(),
+                         "0|ALIAS=beta KEEP=1 START_RELEASED=1 START_RELEASED=0")
 
     def test_a_start_released_that_never_says_released_fails(self):
         done = self.lib("launch_backend ram b0 {0} lives.sh ALIAS=beta KEEP=1 "

@@ -470,7 +470,8 @@ class TheRowWinsOverTheConfigFile(unittest.TestCase):
         self.assertEqual(flag(out, "--alias"), "beta")
 
     def test_start_backend_hands_the_row_over(self):
-        """start-all.sh starts every row through start_backend."""
+        """start-all.sh starts every row through start_backend. The start
+        says it is for the card last."""
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "bin").mkdir()
@@ -483,7 +484,7 @@ class TheRowWinsOverTheConfigFile(unittest.TestCase):
                             'start_backend b0 1 probe.sh CTX=32768 ALIAS=beta'],
                            env=env, capture_output=True, text=True, timeout=30)
             self.assertEqual((root / "row").read_text().strip(),
-                             "CTX=32768 ALIAS=beta")
+                             "CTX=32768 ALIAS=beta START_RELEASED=0")
 
     @unittest.skipUnless(os.path.isdir("/dev/shm"), "needs a tmpfs at /dev/shm")
     def test_start_backend_records_the_rows_ram_copies(self):
