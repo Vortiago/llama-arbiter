@@ -85,6 +85,16 @@ class Watch:
         with self.polling:
             self._poll_once(be)
 
+    def off_card(self, be):
+        """The backend's model leaves the card: out of service at once. A
+        released backend keeps its port and answers 503, and two misses
+        before down kept it in service one poll more. A poll puts it back
+        once it answers."""
+        with self.polling:
+            if be["up"]:
+                self._note_down(be, "off the card")
+            self._put_in_service(be, False)
+
     def _poll_once(self, be):
         answered = self._ask(be)
         # The log is read even while the backend is down: that is where a
@@ -253,11 +263,11 @@ class Watch:
         pool's, or else the last error its log showed."""
         return be.get("wrong_model") or (be.get("cache") or {}).get("last_error")
 
-    def _note_down(self, be):
+    def _note_down(self, be, reason=None):
         """Remember why a backend went down, from the last error its log
         showed, and write one `down` event for the outage. Downtime is
         otherwise invisible except by inference from the next `up`."""
-        reason = self._why_down(be)
+        reason = reason or self._why_down(be)
         be["down_reason"] = reason
         be["down_since"] = time.time()
         self.pool.events.write("down", backend=be["name"], reason=reason, since=be["down_since"])

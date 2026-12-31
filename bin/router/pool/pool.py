@@ -163,13 +163,9 @@ class Pool:
 
     def off_card(self):
         """This model leaves the card: every backend of the pool is out of
-        service at once. A released backend keeps its port and answers 503,
-        and two misses before down kept it in service one poll more. A poll
-        puts a backend that answers back in service."""
-        with self.cv:
-            for be in self.backends:
-                be["up"] = False
-            self.cv.notify_all()
+        service at once. See Watch.off_card."""
+        for be in self.backends:
+            self.watch.off_card(be)
 
     def wait_up(self, timeout):
         """Wait until every backend of this pool is up. False when the
