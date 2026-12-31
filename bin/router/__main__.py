@@ -100,7 +100,8 @@ if __name__ == "__main__":
     MODELS.adopt()
     stats = None
     if POOL.events.on:
-        stats = ModelStats(POOL.events, MODELS.names, MODELS.default)
+        stats = ModelStats(POOL.events, MODELS.names, MODELS.default,
+                           colours=MODELS.colours)
         stats.read_in_background()
     MODELS.card = card_for(MODELS, os.environ, POOL.events, stats)
 
