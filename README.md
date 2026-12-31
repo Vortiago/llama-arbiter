@@ -454,7 +454,8 @@ one table, one pool per model, the default model's files in `RUN/slots`.
     without the card when its model is not on the card. Its first swap
     takes the card.
   - `stop-all.sh` stops released backends too.
-- A swap that fails swaps back. The requests that waited for it get 503.
+- A swap that fails swaps back, and tries the swap back a second time when
+  it fails too. The requests that waited for it get 503.
 - `/v1/models` gives each model `status.value`: `loaded` or `unloaded`.
 - The dashboard's **Now** view shows the model on the card, the requests that
   wait for another one, and how far a swap is. **Reserve** there is `POST
