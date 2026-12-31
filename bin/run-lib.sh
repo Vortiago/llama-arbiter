@@ -94,11 +94,12 @@ start_backend() {
 # The one place a backend starts: for the card, or in RAM without it. A row
 # with NEED_GIB first makes room (make_room).
 launch_backend() { # launch_backend <card|ram> <name> <port> <script> [VAR=value ...]
-  local where=$1 name=$2 port=$3 script=$4 need said=; shift 4
+  local where=$1 name=$2 port=$3 script=$4 need said= limit=2400 answer=; shift 4
+  # In RAM the backend is ready when /health says it is released.
+  [[ $where == ram ]] && said=" in RAM" limit=$RELEASED_START_LIMIT answer=$CARD_RELEASED
   port_free "$name" "$port" || return 1
   need=$(row_word NEED_GIB "$@")
   [[ -z $need ]] || make_room "$need" "$(row_model "$@")"
-  [[ $where == ram ]] && said=" in RAM"
   echo "starting $name$said..."
   local began=$SECONDS
   keep_log "$name"
@@ -112,11 +113,7 @@ launch_backend() { # launch_backend <card|ram> <name> <port> <script> [VAR=value
   env PORT="$port" BACKEND_ROW="$*" "$@" nohup "$ROOT/bin/$script" > "$RUN/$name.log" 2>&1 &
   echo $! > "$RUN/$name.pid"
   local ready=0
-  if [[ $where == ram ]]; then
-    wait_for "$port" "$name" "$RELEASED_START_LIMIT" /health "$CARD_RELEASED" && ready=1
-  else
-    wait_for "$port" "$name" 2400 && ready=1
-  fi
+  wait_for "$port" "$name" "$limit" /health "$answer" && ready=1
   row_wins "$name"
   if (( ! ready )); then
     [[ $where == card ]] || stop_backend "$name"
