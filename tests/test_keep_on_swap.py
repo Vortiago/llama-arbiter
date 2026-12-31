@@ -22,16 +22,18 @@ BIN = Path(__file__).resolve().parent.parent / "bin"
 
 # Answers by path. RELEASE_CODE and TAKE_CODE are the status of the card
 # routes, 000 for no answer. HEALTH is the state /health says: ok is 200,
-# any other state is 503 with that state in the body.
+# any other state is 503 with that state in the body. arbiter answers 411
+# to a POST without a Content-Length, and curl sends one only with data:
+# `-X POST` alone made the first live release and take fail (31 Dec 2026).
 FAKE_CURL = r"""#!/bin/bash
-url=; fail=0; said=0
+url=; fail=0; said=0; data=0
 for a; do
-  case $a in http*) url=$a ;; -w) said=1 ;; -*f*) [[ $a == -* && $a != --* ]] && fail=1 ;; esac
+  case $a in http*) url=$a ;; -w) said=1 ;; -d|--data*) data=1 ;; -*f*) [[ $a == -* && $a != --* ]] && fail=1 ;; esac
 done
 echo "$url" >> "$CURL_LOG"
 case $url in
-  */card/release) code=${RELEASE_CODE:-200} ;;
-  */card/take) code=${TAKE_CODE:-200} ;;
+  */card/release) code=${RELEASE_CODE:-200}; (( data )) || code=411 ;;
+  */card/take) code=${TAKE_CODE:-200}; (( data )) || code=411 ;;
   */health)
     state=${HEALTH:-ok}
     echo "{\"status\":\"$state\"}"

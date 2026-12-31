@@ -26,10 +26,11 @@ row_word() {
 row_keeps() { [[ $(row_word KEEP "$@") == 1 ]]; }
 
 # card_call <port> <route> <seconds>: POST a card route. Prints the status,
-# 000 for no answer in time.
+# 000 for no answer in time. The empty body makes curl send a Content-Length:
+# arbiter answers 411 to a POST without one.
 card_call() {
   local code
-  code=$(curl -s -o /dev/null -w '%{http_code}' -m "$3" -X POST "http://127.0.0.1:$1$2" 2>/dev/null) || :
+  code=$(curl -s -o /dev/null -w '%{http_code}' -m "$3" -X POST -d '' "http://127.0.0.1:$1$2" 2>/dev/null) || :
   echo "${code:-000}"
 }
 
