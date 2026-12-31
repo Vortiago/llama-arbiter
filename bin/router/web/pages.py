@@ -46,6 +46,7 @@ def is_a_view(rel):
 # /router/<name> by its whole name, or by the word before a slash. Each
 # method takes the rest of the path. Anything else is a file of the page.
 ROUTER_PAGES = {"events": "_events", "live": "_live", "stats": "_stats",
+                "turns": "_turns",
                 "bench-runs": "_bench_runs", "reset-rates": "_reset_rates",
                 "release": "_hold", "hold/": "_hold", "drain/": "_service",
                 "resume/": "_service", "config/": "_config"}
@@ -80,6 +81,18 @@ class RouterPages:
         except ValueError as err:
             return self._error(400, str(err))
         return self._send(200, json.dumps(summary).encode())
+
+    def _turns(self, rest):
+        """Every kept turn of each model, for the stats view's dots
+        (store/turn_points.py). No range: the whole kept log."""
+        if self.server.stats is None:
+            return self._error(404, "the event log is off, so there are no turns")
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+        try:
+            turns = self.server.stats.turns(query.get("range", [None])[0])
+        except ValueError as err:
+            return self._error(400, str(err))
+        return self._send(200, json.dumps(turns, separators=(",", ":")).encode())
 
     def _bench_runs(self, rest):
         """The bench runs of card holds, for the bench view (store/benches.py)."""

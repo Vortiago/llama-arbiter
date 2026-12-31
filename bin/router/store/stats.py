@@ -19,16 +19,11 @@ reads only what was appended.
 import bisect, json, re, statistics, threading, time
 from pathlib import Path
 from ..kinds import start_of
+from .turn_points import columns, read_rate, write_rate
 
 # range -> (bucket seconds, buckets)
 RANGES = {"hour": (60, 60), "day": (1800, 48), "week": (10800, 56), "month": (86400, 30)}
 KEEP = 31 * 86400              # the longest range, and a day for the bucket edge
-
-# A turn too short to measure says more about overhead than about speed.
-# Qwen4 on 9-10 Dec 2026: reads under 256 tokens ran at about 70 tok/s, reads
-# of 256 or more at 255-300 tok/s.
-MIN_READ = 256
-MIN_GEN = 16
 
 # A sample row is long (machine gauges, cache totals). Its head holds what is
 # needed: take that, parse nothing else. Older rows have no model and no up.
@@ -89,7 +84,7 @@ class ModelStats:
         # Each list in time order. The files are read in date order and each
         # is written about in time order, so a row goes at the end but for
         # the few that two threads wrote out of order (add).
-        # (ts, read, cached, out, tg, pre_ms, client, started)
+        # (ts, read, cached, out, tg, pre_ms, client, started, ctx, waited)
         self.requests = {m: [] for m in self.models}
         self.samples = {m: [] for m in self.models}   # (ts, seconds)
         self.swaps = []                                # (ts, {field: value})
@@ -147,7 +142,8 @@ class ModelStats:
                 add(self._of(row.get("model"), self.requests), (
                     row["ts"], row.get("read_prompt_n") or 0, row.get("read_cache_n") or 0,
                     row.get("gen_n") or 0, row.get("tg"), row.get("pre_ms"),
-                    row.get("client") or "other", start_of(row.get("started")) or "other"))
+                    row.get("client") or "other", start_of(row.get("started")) or "other",
+                    row.get("ctx"), row.get("waited")))
 
     def _of(self, model, rows):
         """The list a row of `model` goes in. A model no longer served is
@@ -160,6 +156,20 @@ class ModelStats:
         with self.lock:
             self._read(now)
             return usual_swap(self.swaps, now)
+
+    # ------------------------------------------------------------ turns
+    def turns(self, range_name=None, now=None):
+        """Every kept turn of each model as columns (turn_points.py). A
+        range cuts the start to its length back from now."""
+        if range_name is not None and range_name not in RANGES:
+            raise ValueError(f"no range {range_name!r}: one of {', '.join(RANGES)}")
+        now = time.time() if now is None else now
+        step, count = RANGES.get(range_name, (KEEP, 1))
+        start = now - step * count
+        with self.lock:
+            self._read(now)
+            models = [columns(m, self.requests[m], start) for m in self.models]
+        return {"start": start, "now": now, "models": models}
 
     # ------------------------------------------------------------ summary
     def summary(self, range_name, now=None):
@@ -188,7 +198,7 @@ class ModelStats:
         pre = [[] for _ in range(count)]
         clients, starts = {}, {}
         rows = self.requests[model]
-        for ts, read, cached, out, tg, pre_ms, client, started in rows[bisect.bisect_left(rows, (start,)):]:
+        for ts, read, cached, out, tg, pre_ms, client, started, _, _ in rows[bisect.bisect_left(rows, (start,)):]:
             i = index(ts)
             if i >= count:
                 break
@@ -196,10 +206,10 @@ class ModelStats:
             b["tokens_read"][i] += read
             b["tokens_cached"][i] += cached
             b["tokens_out"][i] += out
-            if out >= MIN_GEN and tg:
-                gen[i].append(tg)
-            if read >= MIN_READ and pre_ms:
-                pre[i].append(read / pre_ms * 1000)
+            if (rate := write_rate(out, tg)) is not None:
+                gen[i].append(rate)
+            if (rate := read_rate(read, pre_ms)) is not None:
+                pre[i].append(rate)
             clients[client] = clients.get(client, 0) + 1
             starts[started] = starts.get(started, 0) + 1
         samples = self.samples[model]
