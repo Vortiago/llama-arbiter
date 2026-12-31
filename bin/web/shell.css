@@ -76,7 +76,7 @@
   .mark { display: inline-block; flex: none; width: 16px; height: 5px; margin-inline-end: 8px; vertical-align: .2em; background: var(--colour, var(--ink)); clip-path: polygon(5px 0, 100% 0, calc(100% - 5px) 100%, 0 100%); }
   .marked { position: relative; border-color: color-mix(in oklab, var(--colour) 40%, var(--line)); }
   .cut.marked::before { content: ""; position: absolute; inset: -1px; border: 2px solid var(--colour); border-radius: inherit; corner-shape: inherit; pointer-events: none;
-    mask: linear-gradient(#000 0 0) top right / 64px 40px no-repeat, linear-gradient(#000 0 0) bottom left / 64px 40px no-repeat; }
+    mask: linear-gradient(var(--ink) 0 0) top right / 64px 40px no-repeat, linear-gradient(var(--ink) 0 0) bottom left / 64px 40px no-repeat; }
   .marked::after { content: ""; position: absolute; inset-inline: 0; inset-block-start: -1px; height: 2px; pointer-events: none; opacity: 0;
     background: linear-gradient(90deg, transparent, var(--colour), transparent) no-repeat; background-size: 30% 100%; }
   .cut.marked::after { inset-inline-end: 22px; }
