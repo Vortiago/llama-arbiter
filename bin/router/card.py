@@ -44,8 +44,12 @@ class ClientGone(Exception):
 # How often a waiting request looks whether its client is still there.
 ALIVE_EVERY = 1.0
 
-# Tries to load the old model again after a failed swap.
+# Tries to load the old model again after a failed swap. The second try
+# only follows a quick failure, as a script that ends at once: a try that took
+# longer, as a start that hangs to its limit, would fail as slowly again while
+# every waiter waits.
 SWAP_BACK_TRIES = 2
+SWAP_BACK_RETRY_WITHIN = 60.0
 
 
 class Card:
@@ -229,11 +233,14 @@ class Card:
         except Exception as e:   # noqa: BLE001 - any failure goes to the waiters
             error = f"loading {new} failed: {e}"
             for _ in range(SWAP_BACK_TRIES):
+                began = time.monotonic()
                 try:
                     self.swap(new, old)
                     break
                 except Exception as e2:   # noqa: BLE001
                     error += f"; loading {old} again failed too: {e2}"
+                if time.monotonic() - began > SWAP_BACK_RETRY_WITHIN:
+                    break
         finally:
             self.cv.acquire()
         ended = time.monotonic()
