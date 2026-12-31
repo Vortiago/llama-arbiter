@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Backend with `arbiter serve` in place of llama-server. One slot.
 # A row launches it with SERVER_ARBITER, MODEL (the first shard), DRAFT (the
-# file of the draft block, or none), DRAFT_HEAD, DRAFT_N_MAX, CTX, UBATCH, EFFORT
-# and the sampling.
+# file of the draft block, or none), DRAFT_HEAD, DRAFT_N_MAX, CTX, UBATCH, EFFORT,
+# NEED_GIB and the sampling.
 set -euo pipefail
 source "$(dirname "$0")/common.sh"
 
@@ -10,6 +10,12 @@ source "$(dirname "$0")/common.sh"
 # arbiter opens the card only where ARBITER_VK_ALLOW is set. The row decides
 # that, not this script.
 [[ -n ${ARBITER_VK_ALLOW:-} ]] || die "the row has no ARBITER_VK_ALLOW=1, so arbiter would refuse the card"
+# NEED_GIB is the memory the model needs to start. With too little free, stop
+# here with a clear message, not later out of memory. Unset: no check.
+if [[ -n ${NEED_GIB:-} ]]; then
+  free=$(awk '/^MemAvailable:/ {print int($2 / 1048576)}' "${MEMINFO:-/proc/meminfo}")
+  (( free >= NEED_GIB )) || die "the model needs $NEED_GIB GiB of memory, and $free GiB are available"
+fi
 
 slots=$(slot_dir)
 mkdir -p "$slots"

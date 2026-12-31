@@ -100,6 +100,17 @@ class ABackendBelongsToAModel(TableCase):
                 self.assertIsInstance(said, str)
                 self.assertIn(repr(name), said)
 
+    def test_the_name_that_asks_for_any_model_is_refused(self):
+        """A request for current runs on the model on the card. A model of
+        that name would take those requests."""
+        for name in ("current", "Current"):
+            with self.subTest(name=name):
+                said = self.read([row("a0", "alpha"), row("b0", name)],
+                                 DEFAULT_MODEL="alpha")
+                self.assertIsInstance(said, str)
+                self.assertIn(repr(name), said)
+                self.assertIn("any model", said)
+
     def test_two_model_names_that_differ_only_by_case_are_refused(self):
         """On a disk that ignores case the two folders are one."""
         said = self.read([row("a0", "alpha"), row("b0", "Beta"),

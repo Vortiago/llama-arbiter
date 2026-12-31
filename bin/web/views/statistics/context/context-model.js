@@ -1,50 +1,51 @@
 // @ts-check
-// Write speed of every turn in the range by its context, on a log scale. No DOM.
+// Write speed of every turn in the range by its context, on a linear axis. No DOM.
 import { count, median, rate } from "../../../lib/units.js";
-import { colourOf, dotPath, linePath, p99, scaleOf } from "../chart/chart-model.js";
+import { colourOf, dotPath, linePath, p99, scaleOf, tickText } from "../chart/chart-model.js";
 
 /** @typedef {import("../chart/time-model.js").Series} Series */
 /** @typedef {ReturnType<typeof contextOf>} Context */
 
-const BUCKETS = 10, LINE_TURNS = 5, K = 1024, LOW = 0.5, HIGH = 511;
-const TICKS = [1, 4, 16, 64, 256];
+const LINE_TURNS = 5, K = 1024;
 
-/** From 0 to 1 across, for a context in k tokens: a bucket for each doubling.
- * @param {number} k */
-export const logX = (k) => (Math.log2(Math.max(LOW, Math.min(HIGH, k))) + 1) / BUCKETS;
+/** The largest power of two in k at or under `v`, and 1k at the least. @param {number} v */
+const twoUnder = (v) => Math.max(1, 2 ** Math.floor(Math.log2(v)));
 
-/** Up to half a k either way, so that turns of one context do not hide each other.
- * @param {number} k the turn's place among its model's turns */
-export const jitter = (k) => (((k * 2654435761) % 1000) - 500) / 1000;
+/** @param {number} k */
+const kText = (k) => (k ? `${tickText(k)}k` : "0");
+
+/** The axis up to `max` k: 4 to 8 ticks, and 16 to 31 buckets from 16k up. Both are a power of two in k.
+ * @param {number} max */
+export function axisOf(max) {
+  const step = twoUnder(max / 4), top = Math.max(1, Math.ceil(max / step)) * step;
+  return { top, width: twoUnder(top / 16), ticks: Array.from({ length: top / step + 1 }, (_, i) => i * step) };
+}
 
 /** @param {Series[]} series */
 export function contextOf(series) {
-  const turns = series.map((s) => {
-    /** @type {[number, number][]} */ const points = [];
-    /** @type {number[][]} */ const buckets = Array.from({ length: BUCKETS }, () => []);
-    s.write.forEach((v, i) => {
-      const ctx = s.ctx[i];
-      if (v == null || v <= 0 || ctx == null) return;
-      points.push([logX(Math.max(LOW, ctx / K + jitter(s.k[i]))), v]);
-      buckets[Math.min(BUCKETS - 1, Math.floor(logX(ctx / K) * BUCKETS))].push(v);
-    });
-    return { s, points, buckets };
-  });
-  const { top, ticks } = scaleOf(p99(turns.flatMap((t) => t.points.map((p) => p[1]))) || 100);
-  const models = turns.map(({ s, points, buckets }) => {
+  const shown = series.map((s) => s.write.flatMap((v, i) => {
+    const ctx = s.ctx[i];
+    return v == null || v <= 0 || ctx == null ? [] : [{ k: ctx / K, v }];
+  }));
+  const axis = axisOf(shown.flat().reduce((m, t) => Math.max(m, t.k), 0)), n = axis.top / axis.width;
+  const { top, ticks } = scaleOf(p99(shown.flat().map((t) => t.v)) || 100);
+  const models = series.map((s, i) => {
+    /** @type {number[][]} */ const buckets = Array.from({ length: n }, () => []);
+    shown[i].forEach(({ k, v }) => buckets[Math.min(n - 1, Math.floor(k / axis.width))].push(v));
     const meds = buckets.map(median), ns = buckets.map((b) => b.length);
-    return { name: s.name, colour: colourOf(s.index), dots: dotPath(points, top), meds, ns, n: points.length,
-      line: linePath(meds.map((m, j) => (m != null && ns[j] >= LINE_TURNS ? [(j + 0.5) / BUCKETS, m] : null)), top) };
+    return { name: s.name, colour: colourOf(s.index), meds, ns, n: shown[i].length,
+      dots: dotPath(shown[i].map(({ k, v }) => /** @type {[number, number]} */ ([k / axis.top, v])), top),
+      line: linePath(meds.map((m, j) => (m != null && ns[j] >= LINE_TURNS ? [(j + 0.5) / n, m] : null)), top) };
   });
-  return { top, ticks, models,
-    columns: Array.from({ length: BUCKETS }, (_, j) => /** @type {[number, number]} */ ([j / BUCKETS, (j + 1) / BUCKETS])),
-    xticks: TICKS.map((k) => ({ x: logX(k), label: `${k}k` })) };
+  return { top, ticks, models, width: axis.width,
+    columns: Array.from({ length: n }, (_, j) => /** @type {[number, number]} */ ([j / n, (j + 1) / n])),
+    xticks: axis.ticks.map((k) => ({ x: k / axis.top, label: kText(k) })) };
 }
 
 /** @param {Context} context @param {number} j */
-export function tipOf({ models, top }, j) {
-  const live = models.filter((m) => m.n), x = (j + 0.5) / BUCKETS;
-  return { label: `${j ? `${2 ** (j - 1)}k–${2 ** j}k` : "under 1k"} context`,
+export function tipOf({ models, top, width, columns }, j) {
+  const live = models.filter((m) => m.n), x = (j + 0.5) / columns.length;
+  return { label: `${kText(j * width)}–${kText((j + 1) * width)} context`,
     rows: live.map(({ name, colour, meds, ns }) =>
       ({ name, colour, value: ns[j] ? `median ${rate(meds[j])} · ${count(ns[j])} turns` : "–" })),
     marks: live.flatMap(({ colour, meds, ns }) => {

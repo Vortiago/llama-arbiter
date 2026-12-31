@@ -5,6 +5,9 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from .store.files import DEFAULT_MARK, STORE_SUFFIXES, store_for
 
+# The name a client asks for to take whatever model is on the card.
+ANY_MODEL = "current"
+
 # Every backend reads and answers its own turns. Keys of an older table,
 # as `pref`, `prefill`, `generate` and `node`, are ignored.
 DEFAULT_BACKENDS = [
@@ -153,6 +156,10 @@ def check_model_name(model, whence):
                          f"the name of a file in the store. A model name is "
                          f"not {DEFAULT_MARK} and does not end in "
                          f"{', '.join(STORE_SUFFIXES)}")
+    if model.lower() == ANY_MODEL:
+        raise SystemExit(f"[router] {whence} has model {model!r}. A request "
+                         f"for {ANY_MODEL} asks for any model: it runs on the "
+                         f"model on the card. No model has that name")
 
 
 def check_case(models, whence):
