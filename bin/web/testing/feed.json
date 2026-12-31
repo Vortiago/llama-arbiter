@@ -31,7 +31,6 @@
       "hold_seconds": 1800.0,
       "running": 0,
       "card_time": 900.0,
-      "idle": 60.0,
       "next": null,
       "usual_swap": {"b": 68.0},
       "closes_in": null,

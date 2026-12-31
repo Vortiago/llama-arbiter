@@ -72,7 +72,7 @@ function routerFacts(now, caches) {
   const disk = caches.models[0]?.disk;
   return [
     ["Default model", models.find((m) => m.default)?.name ?? "–"],
-    ...(card ? /** @type {[string, string][]} */ ([["Card time", secs(card.card_time)], ["Card idle", secs(card.idle)], ["Hold", secs(card.hold_seconds)]]) : []),
+    ...(card ? /** @type {[string, string][]} */ ([["Card time", secs(card.card_time)], ["Hold", secs(card.hold_seconds)]]) : []),
     ...(disk ? /** @type {[string, string][]} */ ([["Copies", gib(disk.copies.budget, 0) + each], ["Openings", gib(disk.openings.budget, 0) + each]]) : []),
   ];
 }

@@ -122,7 +122,7 @@ class FakeRouter:
     def __init__(self, port, live_port, events):
         self.events, self.draining, self.drain_code, self.silent = events, set(), 200, 0
         self.on_drain = lambda: None      # what happens while the router drains
-        self.card = RouterCard(["alpha", "beta"], "alpha", self.swap, idle=0)
+        self.card = RouterCard(["alpha", "beta"], "alpha", self.swap)
         self.swap_ends = threading.Event()
         self.swap_ends.set()
         self.rows = [{"name": "a", "model": "alpha", "url": f"http://127.0.0.1:{live_port}"},

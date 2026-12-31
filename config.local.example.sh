@@ -161,10 +161,9 @@
 # Two models on one card (README.md, "Two models on one card"). The models
 # always take turns: start-all.sh starts the rows of the model in
 # RUN/card-loaded (else DEFAULT_MODEL), and the router swaps when a request
-# for the other model waits and the card is idle.
+# for the other model waits and the loaded model has nothing running.
 # export SWAP_CMD=$ROOT/bin/swap-model.sh   # run as SWAP_CMD OLD NEW
 # export CARD_TIME=900         # s each model keeps the card while others wait
-# export CARD_IDLE=60          # s idle before a model hands the card over early
 # export SWAP_UP_TIMEOUT=600   # s a swap waits, after SWAP_CMD, for the router
 #                              # to see the new backends up. SWAP_CMD itself
 #                              # waits up to 2400 s for each backend's start.
