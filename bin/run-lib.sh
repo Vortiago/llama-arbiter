@@ -32,12 +32,13 @@ ours() {
 }
 
 # Who holds a port, from the kernel rather than a file. macOS has no ss: lsof
-# lists the listener.
+# lists the listener. Nothing for a free port, and status 0: under set -e a
+# failed lookup ended the swap before it started the next model.
 pid_on_port() {
   if command -v ss >/dev/null; then
-    ss -ltnp 2>/dev/null | grep ":$1 " | grep -o 'pid=[0-9]*' | cut -d= -f2 | head -1
+    ss -ltnp 2>/dev/null | grep ":$1 " | grep -o 'pid=[0-9]*' | cut -d= -f2 | head -1 || :
   else
-    lsof -nP -iTCP:"$1" -sTCP:LISTEN -t 2>/dev/null | head -1
+    lsof -nP -iTCP:"$1" -sTCP:LISTEN -t 2>/dev/null | head -1 || :
   fi
 }
 
@@ -190,16 +191,18 @@ stop_server() {
   # The pid file and the port start_backend recorded: the file goes stale
   # when a launch dies or anyone starts a backend by hand, and a server still
   # on the port then keeps the card (11 Dec 2026). Ask the kernel too.
-  [[ -f $file ]] && pids+=("$(cat "$file")")
-  [[ -f $RUN/$name.port ]] && port=$(cat "$RUN/$name.port") &&
-    pids+=("$(pid_on_port "$port")")
+  pids+=("$(cat "$file" 2>/dev/null || :)")
+  port=$(cat "$RUN/$name.port" 2>/dev/null || :)
+  [[ -z $port ]] || pids+=("$(pid_on_port "$port")")
   for pid in $(printf '%s\n' "${pids[@]}" | grep -E '^[0-9]+$' | sort -u); do
     if kill -0 "$pid" 2>/dev/null && ours "$pid"; then
       echo "stopping $name ($pid)"
-      kill "$pid" 2>/dev/null
+      # || : here and below: a process that ends between the check and the
+      # kill is stopped, not a failure.
+      kill "$pid" 2>/dev/null || :
       for _ in $(seq $((patience * 5))); do kill -0 "$pid" 2>/dev/null || break; sleep 0.2; done
       if kill -0 "$pid" 2>/dev/null && ours "$pid"; then
-        kill -9 "$pid" 2>/dev/null
+        kill -9 "$pid" 2>/dev/null || :
         # The socket closes after the memory is released: a start now
         # finds the port still held.
         for _ in $(seq 150); do kill -0 "$pid" 2>/dev/null || break; sleep 0.2; done
