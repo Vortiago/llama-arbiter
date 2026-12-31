@@ -1,5 +1,6 @@
 // @ts-check
 // The bench runs of card holds (bin/router/store/benches.py), for the view. No DOM.
+import { inModelOrder } from "../../lib/model-order.js";
 
 /** One bench of a config, with gen-bench's step numbers (tools/gen-bench.py): gen-bench at
  * a temperature, real-bench (the model's own sampling, so no temperature), or depth-bench at
@@ -33,6 +34,9 @@ export function vramOf(configs) {
   const used = configs.flatMap((c) => (c.vram_mib == null ? [] : [c.vram_mib]));
   return used.length ? [Math.min(...used), Math.max(...used)] : null;
 }
+
+/** @param {Config[]} configs @returns {string[]} each model once, by name */
+export const modelsOfRun = (configs) => inModelOrder([...new Set(configs.map((c) => c.model))], (m) => m);
 
 /** The run the page opens on: the newest with bench numbers, else the newest.
  * @param {Run[]} runs @returns {Set<string>} */

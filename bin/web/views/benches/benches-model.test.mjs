@@ -1,7 +1,7 @@
 // @ts-check
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { benchKey, benchesOf, comparedOf, firstPicked, outcomeOf, promptNames, stepShares, vramOf } from "./benches-model.js";
+import { benchKey, benchesOf, comparedOf, firstPicked, modelsOfRun, outcomeOf, promptNames, stepShares, vramOf } from "./benches-model.js";
 
 /** @param {Partial<import("./benches-model.js").Config>} more @returns {import("./benches-model.js").Config} */
 const config = (more) => ({ name: "c", model: "m", build: "b", result: "survived", why: null,
@@ -65,4 +65,9 @@ test("a step is the model's step, the draft and the rest, on one scale", () => {
 test("the prompts are every one benched, in the order first seen", () => {
   const benches = [at({ prompts: [["code", 1], ["edit", 2]] }), at({ prompts: [["code", 1], ["json", 3]] })];
   assert.deepEqual(promptNames(benches), ["code", "edit", "json"]);
+});
+
+test("the models a run benched, each once, by name", () => {
+  const configs = ["qwen", "Bonsai", "qwen", "nano"].map((model) => config({ model }));
+  assert.deepEqual(modelsOfRun(configs), ["Bonsai", "nano", "qwen"]);
 });

@@ -7,7 +7,7 @@ import { renderRegion } from "../../lib/render.js";
 import { num, time } from "../../lib/format.js";
 import { count, share, span } from "../../lib/units.js";
 import { createSegmented } from "../../components/segmented/segmented.js";
-import { benchKey, benchesOf, comparedOf, firstPicked, outcomeOf, promptNames, stepShares, vramOf } from "./benches-model.js";
+import { benchKey, benchesOf, comparedOf, firstPicked, modelsOfRun, outcomeOf, promptNames, stepShares, vramOf } from "./benches-model.js";
 
 /** @typedef {import("./benches-model.js").Run} Run */
 /** @typedef {import("./benches-model.js").Compared} Compared */
@@ -58,7 +58,7 @@ function buildRun(run, ticked, onTick, signal) {
   pick(row, "id").textContent = run.id;
   pick(row, "started").textContent = when(run.started);
   pick(row, "took").textContent = span(run.ended - run.started);
-  pick(row, "model").textContent = each(run.configs.map((c) => c.model)) || NONE;
+  pick(row, "model").textContent = modelsOfRun(run.configs).join(", ") || NONE;
   pick(row, "build").textContent = each(run.configs.map((c) => c.build)) || NONE;
   pick(row, "configs").textContent = count(run.configs.length);
   pick(row, "vram").textContent = mibs(vramOf(run.configs));
