@@ -5,9 +5,6 @@ import { big, count, median, rate, share, span } from "../../lib/units.js";
 /** @typedef {import("../../lib/stats.js").Stats} Stats */
 /** @typedef {import("../../lib/stats.js").ModelStats} ModelStats */
 /** @typedef {import("../../lib/stats.js").Spread} Spread */
-/** @typedef {"card" | "turns" | "written"} Measure */
-
-const HEIGHT = 48, TALLEST = 46, SHORTEST = 1.5;
 
 /** @param {Stats} stats */
 export function summaryOf({ models, swaps }) {
@@ -18,36 +15,16 @@ export function summaryOf({ models, swaps }) {
     prompt: cached + sum("tokens_read"), swaps: swaps.length };
 }
 
-/** One model over the range: a value for each bucket, and the range's total.
- * @param {ModelStats} model @param {Measure} measure @param {Stats} stats */
-export function laneOf({ buckets, totals }, measure, { step, start, end }) {
-  if (measure === "card") {
-    const values = buckets.card_s.map((s) => (100 * s) / step);
-    const percent = (/** @type {number} */ v) => `${Math.round(v)}%`;
-    return { values, total: percent((100 * totals.card_s) / (end - start)), at: values.map(percent) };
-  }
-  if (measure === "turns") {
-    return { values: buckets.requests, total: count(totals.requests), at: buckets.requests.map(count) };
-  }
-  return { values: buckets.tokens_out, total: big(totals.tokens_out), at: buckets.tokens_out.map(big) };
-}
-
 /** What a model's card says of the range. @param {ModelStats} model @param {Stats} stats */
 export function cardOf(model, stats) {
   const t = model.totals, prompt = t.tokens_cached + t.tokens_read;
   const clients = Object.entries(t.clients).sort((a, b) => b[1] - a[1]);
   return { turns: count(t.requests), written: big(t.tokens_out),
-    share: laneOf(model, "card", stats).total, time: span(t.card_s), read: big(t.tokens_read),
+    share: `${Math.round((100 * t.card_s) / (stats.end - stats.start))}%`,
+    time: span(t.card_s), read: big(t.tokens_read),
     cached: [big(t.tokens_cached), ...(prompt ? [share(t.tokens_cached, prompt)] : [])].join(", "),
     clients: clients.map(([name, n]) => `${name} ${count(n)}`).join(", ") || "–" };
 }
-
-/** The top of every lane. @param {number[][]} lanes @param {Measure} measure */
-export const scaleOf = (lanes, measure) => (measure === "card" ? 100 : Math.max(1, ...lanes.flat()));
-
-/** A bar for each bucket, one unit wide. @param {number[]} values @param {number} top */
-export const bars = (values, top) => values.map((v, i) => (v
-  ? `M${i + 0.1} ${HEIGHT}V${(HEIGHT - Math.max(SHORTEST, (TALLEST * v) / top)).toFixed(1)}h.8V${HEIGHT}Z` : "")).join("");
 
 /** Where a speed lies on a line from 0 to `top`, in percent of it.
  * @param {Spread} spread @param {number} top */

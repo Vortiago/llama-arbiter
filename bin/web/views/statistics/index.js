@@ -8,7 +8,6 @@ import { createSegmented } from "../../components/segmented/segmented.js";
 import { summaryLine, summaryOf } from "./stats-model.js";
 import { createCards } from "./cards.js";
 import { drawSwaps } from "./swaps.js";
-import { createTimeline } from "./timeline.js";
 
 /** @type {[string, string][]} */
 const RANGES = [["hour", "Hour"], ["day", "Day"], ["week", "Week"], ["month", "Month"]];
@@ -21,7 +20,7 @@ export default {
   async mount(container, _data, { every, signal }) {
     await loadParts(import.meta.url, "./statistics.html", "./style.css", signal);
     const root = /** @type {HTMLElement} */ (tpl("tpl-stats").firstElementChild);
-    const drawTimeline = await createTimeline(root, signal), drawCards = createCards(pick(root, "models"), signal);
+    const drawCards = createCards(pick(root, "models"), signal);
     const error = pick(root, "error");
     let range = "week";
 
@@ -33,7 +32,6 @@ export default {
         error.hidden = true;
         pick(root, "turns").textContent = `${count(summaryOf(stats).turns)} turns`;
         pick(root, "summary").textContent = summaryLine(stats);
-        drawTimeline(stats);
         drawCards(stats);
         drawSwaps(root, stats);
       } catch (err) {
