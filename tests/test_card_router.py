@@ -335,6 +335,18 @@ class CardWiring(TwoModels):
         self.assertEqual(said.exception.code, 503)
         self.assertIn("no backend is up for model alpha", said.exception.read().decode())
 
+    def test_a_poll_before_the_release_keeps_the_old_backend_out(self):
+        """The old backend still answers until the swap command releases it.
+        A poll in that time must not put it back in service; the swap that
+        brings its model back does."""
+        alpha = self.models.pools["alpha"]
+        card = self.card()
+        card.swap("alpha", "beta")
+        alpha.watch.poll(alpha.backends[0])   # the backend answers 200 here
+        self.assertFalse(alpha.backends[0]["up"])
+        card.swap("beta", "alpha")
+        self.assertTrue(alpha.backends[0]["up"])
+
     def test_a_swap_fails_when_the_new_model_does_not_come_up(self):
         self.b0.down = True
         beta = self.models.pools["beta"]

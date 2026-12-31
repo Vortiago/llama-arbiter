@@ -69,6 +69,7 @@ def card_for(models, env, events, stats=None):
         park_everything(Models.of(models.pools[old]), models.pools[old].tuning)
         parked = time.monotonic() - began
         models.pools[old].off_card()
+        models.pools[new].on_card()
         done = subprocess.run([command, old, new])
         if done.returncode != 0:
             raise RuntimeError(f"{command} {old} {new} exited with {done.returncode}")

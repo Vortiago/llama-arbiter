@@ -86,14 +86,20 @@ class Watch:
             self._poll_once(be)
 
     def off_card(self, be):
-        """The backend's model leaves the card: out of service at once. A
-        released backend keeps its port and answers 503, and two misses
-        before down kept it in service one poll more. A poll puts it back
-        once it answers."""
+        """The backend's model leaves the card: out of service at once, and
+        no poll puts it back until on_card. It still answers until the swap
+        releases or stops it, and a released one answers 503 with two misses
+        before down."""
         with self.polling:
+            be["off_card"] = True
             if be["up"]:
                 self._note_down(be, "off the card")
             self._put_in_service(be, False)
+
+    def on_card(self, be):
+        """The backend's model comes on the card: polls may put it back."""
+        with self.polling:
+            be.pop("off_card", None)
 
     def _poll_once(self, be):
         answered = self._ask(be)
@@ -101,7 +107,7 @@ class Watch:
         # crash says why, and the poll where it went down is the only one
         # that sees the line.
         self._read_cache(be)
-        up = self._still_up(be, answered)
+        up = self._still_up(be, answered) and not be.get("off_card")
         if up and not be["up"]:
             self._note_up(be)
         elif be["up"] and not up:

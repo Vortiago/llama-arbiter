@@ -167,6 +167,12 @@ class Pool:
         for be in self.backends:
             self.watch.off_card(be)
 
+    def on_card(self):
+        """This model comes on the card: polls may put its backends back in
+        service. See Watch.on_card."""
+        for be in self.backends:
+            self.watch.on_card(be)
+
     def wait_up(self, timeout):
         """Wait until every backend of this pool is up. False when the
         timeout comes first. A backend that is down is polled first: a swap
