@@ -13,6 +13,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "bin"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from unittest import mock
+
+import router.card
 from router.card import Card, ClientGone, SwapFailed
 from test_end_to_end import wait_for
 
@@ -212,6 +215,54 @@ class Scheduler(unittest.TestCase):
         swap_row = [r for r in self.events.rows if r["event"] == "swap"][-1]
         self.assertFalse(swap_row["ok"])
         self.assertIn("beta did not start", swap_row["error"])
+
+    def test_a_failed_swap_back_is_tried_once_more(self):
+        """The swap back failed once, at a dead backend's free port, and
+        the router served no model."""
+        calls = []
+
+        def swap(old, new):
+            calls.append((old, new))
+            if new == "beta" or calls.count(("beta", "alpha")) == 1:
+                raise RuntimeError(f"{new} did not start")
+
+        self.card.swap = swap
+        t, out = self.work("beta")
+        t.join(5)
+        self.assertEqual(calls, [("alpha", "beta"), ("beta", "alpha"), ("beta", "alpha")])
+        self.assertIn("beta did not start", out["result"][0])
+        self.assertEqual(self.card.loaded, "alpha")
+
+    def test_a_swap_back_that_keeps_failing_is_given_up(self):
+        calls = []
+
+        def swap(old, new):
+            calls.append((old, new))
+            raise RuntimeError(f"{new} did not start")
+
+        self.card.swap = swap
+        t, out = self.work("beta")
+        t.join(5)
+        self.assertEqual(calls, [("alpha", "beta"), ("beta", "alpha"), ("beta", "alpha")])
+        self.assertIn("alpha did not start", out["result"][0])
+
+    def test_a_slow_failed_swap_back_is_not_tried_again(self):
+        """A swap back that took its time, as a start that hangs to its
+        limit does, fails the same way again: a second try doubles the wait
+        of every waiter."""
+        calls = []
+
+        def swap(old, new):
+            calls.append((old, new))
+            if new == "alpha":
+                time.sleep(0.2)
+            raise RuntimeError(f"{new} did not start")
+
+        self.card.swap = swap
+        with mock.patch.object(router.card, "SWAP_BACK_RETRY_WITHIN", 0.1):
+            t, out = self.work("beta")
+            t.join(5)
+        self.assertEqual(calls, [("alpha", "beta"), ("beta", "alpha")])
 
     def test_a_retry_keeps_its_place_in_the_queue(self):
         """A client that gives up and sends the same conversation again
