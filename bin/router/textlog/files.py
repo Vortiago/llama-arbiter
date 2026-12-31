@@ -22,18 +22,23 @@ def day_files(directory):
 
 
 def pack(path):
-    """Pack one day's file with gzip, and delete it."""
+    """Pack one day's file with gzip, and delete it. The pack is built in a
+    .part file, so a pack that stops half way leaves the old one whole."""
     target = path.with_name(path.name + ".gz")
-    if target.exists():
-        # The day came again, as after a clock change. gzip reads two
-        # members one after the other.
-        with path.open("rb") as src, gzip.open(target, "ab") as dst:
-            shutil.copyfileobj(src, dst, 1 << 20)
-    else:
-        part = path.with_name(path.name + ".gz.part")
-        with path.open("rb") as src, gzip.open(part, "wb") as dst:
-            shutil.copyfileobj(src, dst, 1 << 20)
+    part = path.with_name(path.name + ".gz.part")
+    try:
+        with part.open("wb") as raw:
+            if target.exists():
+                # The day came again, as after a clock change. gzip reads
+                # two members one after the other.
+                with target.open("rb") as before:
+                    shutil.copyfileobj(before, raw, 1 << 20)
+            with path.open("rb") as src, gzip.open(raw, "wb") as dst:
+                shutil.copyfileobj(src, dst, 1 << 20)
         part.replace(target)
+    except BaseException:
+        part.unlink(missing_ok=True)
+        raise
     path.unlink()
 
 
@@ -54,7 +59,12 @@ class DayFiles:
         path = self.directory / name_of(day)
         for old in day_files(self.directory):
             if old.suffix == ".jsonl" and old != path:
-                pack(old)
+                try:
+                    pack(old)
+                except OSError as err:
+                    # Today is written all the same. The next day tries again.
+                    print(f"[router] text log: could not pack {old.name}: {err}",
+                          flush=True)
         handle = path.open("ab")
         if handle.tell() and not self._ends_whole(path):
             handle.write(b"\n")            # a line that broke off before

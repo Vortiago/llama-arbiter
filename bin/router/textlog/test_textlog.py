@@ -116,6 +116,16 @@ class NeverInTheWay(TextLogCase):
         self.assertEqual(self.said.getvalue().count("queue is full"),
                          log.dropped)
 
+    def test_a_turn_that_began_yesterday_is_written_in_todays_file(self):
+        """A turn that began before midnight and ended after one that began
+        after it once opened yesterday's file again, and packed today's."""
+        log = TextLog(self.dir)
+        log.keep(record("today"))
+        log.keep(record("began yesterday", at=time.time() - 86400))
+        self.assertTrue(log.flush(10))
+        self.assertEqual([p.suffix for p in self.dir.iterdir()], [".jsonl"])
+        self.assertIn("began yesterday", next(self.dir.iterdir()).read_text())
+
     def test_a_write_error_gives_one_line_and_the_log_goes_on(self):
         log = TextLog(self.dir)
         full = OSError(28, "No space left on device")

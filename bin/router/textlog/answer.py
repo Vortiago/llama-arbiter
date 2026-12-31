@@ -101,7 +101,7 @@ class Answer:
             cut = None
         return {"content": "".join(self.content),
                 "reasoning": "".join(self.reasoning),
-                "tool_calls": [self.calls[i] for i in sorted(self.calls)],
+                "tool_calls": [self.calls[i] for i in sorted(self.calls, key=str)],
                 "finish": self.finish, "cut": cut}
 
 

@@ -256,9 +256,13 @@ class Runner:
                                   tool_errors=errors, **client.facts,
                                   **(reply.facts or {}))
                 if heard:
-                    pool.texts.keep(heard.record(
-                        at=start, conv=conv, model=pool.model,
-                        build=record["build"], effort=effort, left=left))
+                    try:
+                        pool.texts.keep(heard.record(
+                            at=start, conv=conv, model=pool.model,
+                            build=record["build"], effort=effort, left=left))
+                    except Exception as err:   # the text log never fails a turn
+                        print(f"[router] text log: left out a turn: {err}",
+                              flush=True)
                 # Only POST reaches a turn: the handler refuses every other method
                 # on an inference path.
                 print(f"[router] POST {ask.path} on {be['name']}"

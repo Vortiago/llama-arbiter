@@ -9,10 +9,16 @@ from .lines import PARTS
 
 def lines_of(path):
     """The json lines of one day file. A line that does not parse is
-    passed over."""
+    passed over. A damaged pack is read up to the damage."""
     opener = gzip.open if path.suffix == ".gz" else open
     with opener(path, "rb") as f:
-        for raw in f:
+        while True:
+            try:
+                raw = f.readline()
+            except (EOFError, OSError):
+                return
+            if not raw:
+                return
             try:
                 line = json.loads(raw)
             except ValueError:

@@ -29,6 +29,7 @@ class TextLog:
         self.queue = queue.Queue(maxsize=maxsize)
         self.files = DayFiles(directory, limit) if self.on else None
         self.lines = Lines()
+        self.newest = 0.0                  # the latest turn start written
         self.dropped = 0
         if self.on:
             threading.Thread(target=self._run, name="text-log",
@@ -95,7 +96,10 @@ class TextLog:
                 self.queue.task_done()
 
     def _write(self, record):
-        day = time.strftime("%Y%m%d", time.localtime(record["time"]))
+        # The day never moves back: a turn that began before midnight and
+        # ends after a later one must not open yesterday's file again.
+        self.newest = max(self.newest, record["time"])
+        day = time.strftime("%Y%m%d", time.localtime(self.newest))
         if day != self.files.day:
             self.files.open(day)
             self.lines = Lines()

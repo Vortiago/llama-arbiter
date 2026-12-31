@@ -89,6 +89,17 @@ class AnOpenAIStream(unittest.TestCase):
         self.assertEqual(reader.answer(left=True)["cut"], "client_left")
 
 
+class OddIndexes(unittest.TestCase):
+
+    def test_tool_calls_with_mixed_indexes_do_not_raise(self):
+        reader = reader_for(OPENAI)
+        reader.feed(oai_frames(
+            delta(tool_calls=[{"index": 0, "id": "a", "function": {"name": "x"}}]),
+            delta(tool_calls=[{"index": None, "id": "b", "function": {"name": "y"}}]),
+            delta(finish="tool_calls")))
+        self.assertEqual(len(reader.answer()["tool_calls"]), 2)
+
+
 class AnOpenAIWholeReply(unittest.TestCase):
 
     def test_gives_the_whole_answer(self):
