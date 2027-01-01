@@ -27,9 +27,11 @@ class TheAnthropicEffortSetsTheTemplate(unittest.TestCase):
 
     def test_a_map_to_default_sends_no_level(self):
         """For a template whose highest level is its default, with no name."""
-        body, sent, effort = self.effort({"output_config": {"effort": "high"}},
-                                         (("high", "default"),))
-        self.assertIs(sent, body)
+        _, sent, effort = self.effort(
+            {"output_config": {"effort": "high", "format": "x"}},
+            (("high", "default"),))
+        self.assertEqual(sent["output_config"], {"format": "x"})
+        self.assertNotIn("reasoning_effort", sent.get("chat_template_kwargs") or {})
         self.assertIsNone(effort)
 
     def test_no_effort_leaves_the_body_as_it_came(self):

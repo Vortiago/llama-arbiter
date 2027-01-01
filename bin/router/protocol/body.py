@@ -313,6 +313,11 @@ def anthropic_effort(fields, template, effort_map):
     mapped = mapped_level(asked, effort_map)
     level = in_effect(mapped or asked)
     if level is None:
+        if mapped:                         # a map to the default: send no level
+            rest = {k: v for k, v in output.items() if k != "effort"}
+            fields = {k: v for k, v in fields.items() if k != "output_config"}
+            if rest:
+                fields["output_config"] = rest
         return fields, None, asked_if_mapped(asked, mapped)
     template["reasoning_effort"] = level
     fields = dict(fields, chat_template_kwargs=template)
