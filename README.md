@@ -129,26 +129,25 @@ The router honours the effort field of the API it serves. On
 `CLAUDE_CODE_EFFORT_LEVEL` or `/effort`. With no setting, Claude Code sends
 `high`. On the openai routes it is the top-level `reasoning_effort`.
 
-The router writes the level into the model template's `reasoning_effort`:
+The router writes the level into the model template's `reasoning_effort`
+as the client asked it, every level from `none` to `max`. On the openai
+routes `none` turns thinking off. arbiter-engine maps each level to a level
+of its model itself, and `/arbiter/state` says how.
 
-| level asked | template |
-|---|---|
-| `low` | `low` |
-| `medium` | `medium` |
-| `high`, `xhigh`, `max`, or no level | its default, the highest level |
-| `none` (openai routes) | thinking off |
-
-A template that refuses a level answers every turn that asks for it with
-HTTP 400. A model's `effort_map` in the table gives such a template another
-level, as `level=level` pairs, comma separated:
-`{"models": {"alpha": {"effort_map": "medium=high"}}, ...}`. The
-router writes the level the map gives as it stands, and leaves a level the
-map does not name to the table above. Each pair applies once, to the level
-the client asked: with `medium=high,high=xhigh`, `medium` becomes `high`
-and `high` becomes `xhigh`. On `/v1/messages` the mapped level replaces
-`output_config.effort` too, because the server copies that field over the
-template's level. A request with no effort stays with no effort. A value
-the router cannot read stops it at start.
+A llama.cpp template refuses a level it does not know, and answers every
+turn that asks for it with HTTP 400. A model's `effort_map` in the table
+gives such a template another level, as `level=level` pairs, comma
+separated: `{"models": {"alpha": {"effort_map": "medium=high"}}, ...}`.
+`default` is no level: the template's own default. A Qwen template knows
+`low` and `medium`, and its default is its highest level, so its row takes
+`high=default,xhigh=default,max=default`. The router writes the level the
+map gives as it stands, and sends a level the map does not name as it came.
+Each pair applies once, to the level the client asked: with
+`medium=high,high=xhigh`, `medium` becomes `high` and `high` becomes
+`xhigh`. On `/v1/messages` the mapped level replaces `output_config.effort`
+too, because the server copies that field over the template's level. A
+request with no effort stays with no effort. A value the router cannot read
+stops it at start.
 
 A `reasoning_effort` that the client sets in `chat_template_kwargs` wins on
 `/v1/messages`, and the map does not change it. The template writes the
@@ -157,6 +156,11 @@ no opening and no copy. The request event records the effort in effect as
 `reasoning_effort`, and the level the client asked for as `asked_effort`
 when the map changed it. `tools/effort-report.py` compares sessions by
 both.
+
+The dashboard's **Settings** view has an **Effort** table for each model
+whose engine says its levels (see `/arbiter/state` above). It shows the levels
+with the default marked, and the level that each client level ends as: first
+the model's `effort_map`, when it has one, then the engine's own map.
 
 A client that wants a hard cap on its thinking sends the API's own
 `thinking: {"type": "enabled", "budget_tokens": N}`, which the router
@@ -281,8 +285,21 @@ rather than at the turn that first needs it.
 
 `NODE` in a launch binds the backend to its NUMA nodes. When the backend
 comes up, the router reads the nodes from the cpus its process may run on
-(`RUN/<name>.pid`). The settings page shows them. A backend that runs on
+(`RUN/<name>.pid`). The machine gauges use them. A backend that runs on
 another machine has none.
+
+Each poll also asks every backend for `GET /arbiter/state`. arbiter-engine
+answers it in every card state. llama-server and an older arbiter do not, and
+work as before. The answer gives:
+
+- the state of the engine: `ready`, `working`, `failed`, or the card's
+  `releasing`, `released` or `taking`.
+- the build, the last failure and the settings of the last take. The router
+  keeps the settings while the engine does not answer.
+- the model's effort levels, its default, and what each level a client asks
+  for becomes.
+
+An engine that says it failed gives the reason that the dashboard shows.
 
 At startup the router prints which table it loaded, and where it read it from.
 
@@ -459,7 +476,9 @@ one table, one pool per model, the default model's files in `RUN/slots`.
   and a swap back.
 - `/v1/models` gives each model `status.value`: `loaded` or `unloaded`.
 - The dashboard's **Now** view shows the model on the card, the requests that
-  wait for another one, and how far a swap is. **Reserve** there is `POST
+  wait for another one, and how far a swap is. A model off the card is
+  **In RAM**, **Unloading** or **Loading** as its engine says, and **Off**
+  only when no engine of it answers. **Reserve** there is `POST
   /router/hold/<model>`. The **Stats** view shows each model over time, from
   the event log (`GET /router/stats?range=hour|day|week|month`). The
   **Benches** view shows the test runs of card holds, which bench a test server
@@ -469,6 +488,9 @@ one table, one pool per model, the default model's files in `RUN/slots`.
   rows, each counted as `tools/gen-bench.py` counts a step.
 - `GET /router/live` streams the status in parts, each as a named event when
   it changes: `now`, `turns`, `machine`, `history`, `caches`, `settings`.
+  In `now`, each backend has `state`, the engine's state word or null, and
+  each model has `effort`. In `settings`, a backend whose engine answers has
+  its settings under `engine`, and no settings from its log.
   `?parts=now,turns` asks for those alone. `/router/events` streams the whole
   status in one event.
 - The event log has a `swap` event per swap. A `sample` event names its

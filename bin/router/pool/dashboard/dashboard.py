@@ -94,12 +94,13 @@ class Dashboard:
         pool = self.pool
         now = time.time()
         mounts = pool.watch.read_mounts(now)
+        # An engine that answers its state says its settings itself.
         # Before the lock: read_settings stats a backend's log, and reads it
         # when it has changed. This runs on every /router/json and once a
         # second for each open dashboard, and the condition below is the one
         # every turn's claim, acquire and release waits on.
-        configs = {be["name"]: pool.watch.read_settings(be)
-                   for be in pool.backends}
+        configs = {be["name"]: {} if be.get("engine_settings")
+                   else pool.watch.read_settings(be) for be in pool.backends}
         with pool.cv:
             openings = pool.openings.shelf.report()
             choices = pool.holds.choices
@@ -132,8 +133,9 @@ class Dashboard:
                     slots_detail=[dict(s, turn=self.pool.ledger.turn_in(be)
                                        if s["id"] == ONE_SLOT else None)
                                   for s in detail],
-                    nodes=be.get("nodes"),
                     engine=engine(be),
+                    state=be.get("state"),
+                    engine_settings=be.get("engine_settings"),
                     # The model's, so the settings page shows them per row.
                     park_min_tokens=self.pool.tuning.park_min_tokens,
                     park_min_new_tokens=self.pool.tuning.park_min_new_tokens,

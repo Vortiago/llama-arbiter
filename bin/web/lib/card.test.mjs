@@ -38,6 +38,19 @@ test("each place has its mode", () => {
   assert.deepEqual(modes({ held: "a", hold_until: 10 }), ["hold", "idle", "idle"]);
 });
 
+test("a model off the card says what its engine does, and off only when nothing answers", () => {
+  const away = (/** @type {string | null} */ state) => {
+    const n = now();
+    n.backends[1] = { ...n.backends[1], state };
+    return cardOf(n, 0).models[1];
+  };
+  assert.deepEqual([away("released").word, away("released").mode], ["In RAM", "idle"]);
+  assert.deepEqual([away("releasing").word, away("releasing").mode], ["Unloading", "swap"]);
+  assert.deepEqual([away("taking").word, away("taking").mode], ["Loading", "swap"]);
+  assert.deepEqual([away(null).word, away(null).mode], ["Off", "idle"]);
+  assert.equal(away("released").place, "off");
+});
+
 test("the model that has or gets the card", () => {
   assert.equal(cardOf(now(), 0).model, "a");
   assert.equal(cardOf(now({ card: card({ swap_to: "b", swap_since: 0 }) }), 0).model, "b");

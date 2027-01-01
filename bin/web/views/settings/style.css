@@ -5,6 +5,8 @@
   .models thead th { color: var(--ink); font-size: 15px; vertical-align: bottom; }
   .models tbody th { width: 14%; color: var(--dim); }
   .odd { color: var(--gate); font-weight: 600; }
+  .level + .level { margin-inline-start: 10px; }
+  .level.default { color: var(--gate); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
   .client { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px 16px; }
   .backend { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 20px; padding: 10px 0; border-block-start: 1px solid var(--line); }
   .backends h2 { padding-block-end: 10px; }

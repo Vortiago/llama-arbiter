@@ -273,25 +273,25 @@ def wants_stream(fields):
     return isinstance(fields, dict) and bool(fields.get("stream"))
 
 
-# The levels the template knows besides its default, its highest level.
-TEMPLATE_EFFORTS = ("low", "medium")
+# The level effort_map gives for no level: the template's default.
+DEFAULT_EFFORT = "default"
 
 
 def with_template_effort(fields, dialect, effort_map=()):
     """The fields with the API's effort field set as the template's
     reasoning_effort, the effort in effect, and the level the client asked
     for when effort_map changed it, else None. The fields are the ones it
-    was given when nothing has to be set. The effort in effect is
-    "low", "medium", a level effort_map gives, None for the template's
+    was given when nothing has to be set. The effort in effect is the
+    level asked, the level effort_map gives, None for the template's
     default, or "none" where a client turned thinking off.
 
     On /v1/messages the field is output_config.effort. The router writes
     it into chat_template_kwargs, where prompt_cuts reads it. The server
     copies output_config.effort over that, and refuses a level the template
     does not know, so a level effort_map names replaces the field as well,
-    written as it stands. Each pair applies once, to the level asked.
-    Otherwise low and medium map to themselves, and every higher level to
-    the default, which needs no setting. A reasoning_effort the
+    written as it stands. Each pair applies once, to the level asked, and
+    "default" is no level. Every other level goes on as it was asked: the
+    engine maps it to a level of its model. A reasoning_effort the
     client set in chat_template_kwargs wins, unmapped. The template writes
     the effort into the first system line, so this runs before anything
     reads the prompt: prompt_cuts keys every cut on chat_template_kwargs.
@@ -311,9 +311,14 @@ def anthropic_effort(fields, template, effort_map):
     output = fields.get("output_config")
     asked = output.get("effort") if isinstance(output, dict) else None
     mapped = mapped_level(asked, effort_map)
-    level = mapped or in_effect(asked)
+    level = in_effect(mapped or asked)
     if level is None:
-        return fields, None, None
+        if mapped:                         # a map to the default: send no level
+            rest = {k: v for k, v in output.items() if k != "effort"}
+            fields = {k: v for k, v in fields.items() if k != "output_config"}
+            if rest:
+                fields["output_config"] = rest
+        return fields, None, asked_if_mapped(asked, mapped)
     template["reasoning_effort"] = level
     fields = dict(fields, chat_template_kwargs=template)
     if mapped:
@@ -335,7 +340,7 @@ def openai_effort(fields, template, effort_map):
     del fields["reasoning_effort"]
     template.pop("reasoning_effort", None)
     mapped = mapped_level(asked, effort_map)
-    level = mapped or ("none" if asked == "none" else in_effect(asked))
+    level = in_effect(mapped or asked)
     if level == "none":
         template["enable_thinking"] = False
     elif level:
@@ -361,9 +366,9 @@ def asked_if_mapped(asked, mapped):
 
 
 def in_effect(level):
-    """The template's effort a requested level comes to: low or medium, or
-    None for the default."""
-    return level if level in TEMPLATE_EFFORTS else None
+    """The effort a level comes to: the level itself, or None for no level
+    or the default."""
+    return level if isinstance(level, str) and level and level != DEFAULT_EFFORT else None
 
 
 def tool_errors(messages):

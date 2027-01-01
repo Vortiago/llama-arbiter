@@ -11,6 +11,7 @@ import { gib, secs } from "../../lib/units.js";
 import { control } from "../../lib/control.js";
 import { paintMark } from "../../lib/model-mark.js";
 import { backendRow, backendsInOrder, settingsTable } from "./settings-model.js";
+import { effortTable } from "./effort-model.js";
 
 /** @typedef {import("../../lib/status.js").Backend} Backend */
 /** @typedef {import("../../lib/status.js").Said} Said */
@@ -18,13 +19,12 @@ import { backendRow, backendsInOrder, settingsTable } from "./settings-model.js"
 /** @param {string} id */
 const clone = (id) => /** @type {HTMLElement} */ (tpl(id).firstElementChild);
 
-/** @param {HTMLElement} root @param {Said["now"]} now @param {Said["settings"]} settings */
-function drawTable(root, now, settings) {
-  const backends = backendsInOrder(modelsOf(now));
-  const rows = settingsTable(backends.map(({ be }) => be), settings);
-  renderRegion(pick(root, "names"), () => {
+/** One column head for each model given.
+ * @param {HTMLElement} host @param {{ name: string, mark: import("../../lib/model-mark.js").Mark | null }[]} models */
+function drawNames(host, models) {
+  renderRegion(host, () => {
     const all = new DocumentFragment();
-    all.append(clone("tpl-settings-corner"), ...backends.map(({ m }) => {
+    all.append(clone("tpl-settings-corner"), ...models.map((m) => {
       const head = clone("tpl-settings-model");
       pick(head, "name").textContent = m.name;
       paintMark(pick(head, "mark"), m.mark);
@@ -32,7 +32,14 @@ function drawTable(root, now, settings) {
       return head;
     }));
     return all;
-  }, { sig: JSON.stringify(backends.map(({ m }) => [m.name, m.mark?.colour])) });
+  }, { sig: JSON.stringify(models.map((m) => [m.name, m.mark?.colour])) });
+}
+
+/** @param {HTMLElement} root @param {Said["now"]} now @param {Said["settings"]} settings */
+function drawTable(root, now, settings) {
+  const backends = backendsInOrder(modelsOf(now));
+  const rows = settingsTable(backends.map(({ be }) => be), settings);
+  drawNames(pick(root, "names"), backends.map(({ m }) => m));
   renderRegion(pick(root, "rows"), () => {
     const all = new DocumentFragment();
     for (const { name, cells } of rows) {
@@ -48,6 +55,42 @@ function drawTable(root, now, settings) {
     }
     return all;
   }, { sig: JSON.stringify(rows) });
+}
+
+/** @param {HTMLElement} root @param {Said["now"]} now */
+function drawEffort(root, now) {
+  const table = effortTable(now.models);
+  pick(root, "effort").hidden = !table;
+  if (!table) return;
+  drawNames(pick(root, "effortNames"), table.models);
+  renderRegion(pick(root, "effortRows"), () => {
+    const all = new DocumentFragment();
+    const levels = clone("tpl-settings-row");
+    /** @type {Element} */ (levels.firstElementChild).textContent = "Levels";
+    levels.append(...table.levels.map((each) => {
+      const cell = clone("tpl-settings-cell");
+      cell.append(...each.map(({ level, isDefault }) => {
+        const word = clone("tpl-settings-level");
+        word.textContent = level;
+        word.classList.toggle("default", isDefault);
+        if (isDefault) word.title = "default";
+        return word;
+      }));
+      return cell;
+    }));
+    all.append(levels);
+    for (const { asked, cells } of table.rows) {
+      const row = clone("tpl-settings-row");
+      /** @type {Element} */ (row.firstElementChild).textContent = asked;
+      row.append(...cells.map((says) => {
+        const cell = clone("tpl-settings-cell");
+        cell.textContent = says;
+        return cell;
+      }));
+      all.append(row);
+    }
+    return all;
+  }, { sig: JSON.stringify([table.levels, table.rows]) });
 }
 
 /** @param {HTMLElement} host @param {[string, string][]} facts @param {string} [klass] */
@@ -117,6 +160,7 @@ export default {
     const base = location.origin;
     drawFacts(pick(root, "endpoints"), [["OpenAI", `${base}/v1`], ["Anthropic", `${base}/v1/messages`], ["Typed questions", `${base}/v1/systemone`]], "mono");
     listen(["now", "settings"], ({ now, settings }) => drawTable(root, now, settings), signal);
+    listen(["now"], ({ now }) => drawEffort(root, now), signal);
     listen(["now", "caches"], ({ now, caches }) => drawFacts(pick(root, "router"), routerFacts(now, caches)), signal);
     wireBackends(pick(root, "backends"), signal);
     mount(container, root);

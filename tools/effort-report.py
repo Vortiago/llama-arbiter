@@ -2,7 +2,7 @@
 """Compare sessions by reasoning effort, read from the router's event log.
 
 The effort is the one in effect for a turn, as the request event records
-it: low, medium, none, a level effort_map gives, or the template's default.
+it: the level the client asked, a level effort_map gives, or the default.
 A turn the map changed is apart from one that asked for its level. For
 each effort this prints the sessions, conversations and turns, the thinking and answer
 tokens of a turn, the generate and wall time, the tool calls and tool

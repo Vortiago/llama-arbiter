@@ -6,28 +6,33 @@ import router
 
 class TheAnthropicEffortSetsTheTemplate(unittest.TestCase):
     """On /v1/messages the API's output_config.effort sets the template's
-    reasoning_effort. The template knows low and medium, and its default
-    is its highest level, so every higher level means no setting."""
+    reasoning_effort. Every level goes on as the client asked: the engine
+    maps it to a level of its model."""
 
     PATH = "/v1/messages"
+    LEVELS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
 
-    def effort(self, fields):
-        sent, effort, _ = router.with_template_effort(fields, router.dialect_of(self.PATH))
+    def effort(self, fields, effort_map=()):
+        sent, effort, _ = router.with_template_effort(fields, router.dialect_of(self.PATH),
+                                                      effort_map)
         return fields, sent, effort
 
-    def test_low_and_medium_reach_the_template(self):
-        for level in ("low", "medium"):
+    def test_every_level_reaches_the_template_as_asked(self):
+        for level in self.LEVELS:
             _, sent, effort = self.effort({"output_config": {"effort": level}})
             self.assertEqual(sent["chat_template_kwargs"],
-                             {"reasoning_effort": level})
+                             {"reasoning_effort": level}, level)
+            self.assertEqual(sent["output_config"], {"effort": level}, level)
             self.assertEqual(effort, level)
 
-    def test_a_higher_level_is_the_templates_default(self):
-        for level in ("high", "xhigh", "max"):
-            body, sent, effort = self.effort(
-                {"output_config": {"effort": level}})
-            self.assertIs(sent, body, level)
-            self.assertIsNone(effort, level)
+    def test_a_map_to_default_sends_no_level(self):
+        """For a template whose highest level is its default, with no name."""
+        _, sent, effort = self.effort(
+            {"output_config": {"effort": "high", "format": "x"}},
+            (("high", "default"),))
+        self.assertEqual(sent["output_config"], {"format": "x"})
+        self.assertNotIn("reasoning_effort", sent.get("chat_template_kwargs") or {})
+        self.assertIsNone(effort)
 
     def test_no_effort_leaves_the_body_as_it_came(self):
         body, sent, effort = self.effort({"messages": []})
@@ -61,16 +66,26 @@ class TheOpenaiEffortAgreesWithTheServer(unittest.TestCase):
                          {"reasoning_effort": "low"})
         self.assertEqual(effort, "low")
 
-    def test_a_higher_level_wins_over_the_template_setting(self):
-        """The server takes the top-level field, and the template reads
-        high as its default."""
-        fields, effort = self.effort(
+    def test_every_level_wins_over_the_template_setting(self):
+        """The server takes the top-level field. The engine maps each level
+        to a level of its model."""
+        for level in ("minimal", "medium", "high", "xhigh", "max"):
+            fields, effort = self.effort(
+                {"reasoning_effort": level,
+                 "chat_template_kwargs": {"reasoning_effort": "low"}})
+            self.assertNotIn("reasoning_effort", fields)
+            self.assertEqual(fields["chat_template_kwargs"],
+                             {"reasoning_effort": level}, level)
+            self.assertEqual(effort, level)
+
+    def test_a_map_to_default_sends_no_level(self):
+        sent, effort, asked = router.with_template_effort(
             {"reasoning_effort": "high",
-             "chat_template_kwargs": {"reasoning_effort": "low"}})
-        self.assertNotIn("reasoning_effort", fields)
-        self.assertNotIn("reasoning_effort",
-                         fields.get("chat_template_kwargs") or {})
-        self.assertIsNone(effort)
+             "chat_template_kwargs": {"reasoning_effort": "low"}},
+            router.dialect_of(self.PATH), (("high", "default"),))
+        self.assertNotIn("reasoning_effort", sent)
+        self.assertNotIn("reasoning_effort", sent.get("chat_template_kwargs") or {})
+        self.assertEqual((effort, asked), (None, "high"))
 
     def test_none_turns_the_thinking_off(self):
         fields, effort = self.effort({"reasoning_effort": "none"})

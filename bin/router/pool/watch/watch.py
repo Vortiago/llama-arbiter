@@ -2,6 +2,7 @@
 service, and what the polls add up to."""
 
 import threading, time
+from ...backend.engine_state import state_of
 from ...backend.poll import accepted_positions, counters, slot_state, stats
 from ...sizing import VISION
 from ...store.backendlog import CacheWatch, read_config, read_vision
@@ -20,8 +21,8 @@ class Watch:
     `history`, `machine`, `rates`, read_mounts and read_settings.
 
     A poll writes the backend's own record: `up`, `slots`, `n_ctx`, `model`,
-    `misses`, `seen`, `stats`, `counters`, `cache`, `config`, `nodes` and why
-    it is down. It touches no conversation's record. A backend that came back has
+    `misses`, `seen`, `stats`, `counters`, `cache`, `config`, `nodes`, the
+    engine's `state` and `engine_settings`, and why it is down. It touches no conversation's record. A backend that came back has
     an empty slot, and Slots.forget_slots deals with that.
 
     `polling` allows one poll at a time. For the rest there is no lock here:
@@ -102,6 +103,7 @@ class Watch:
             be.pop("off_card", None)
 
     def _poll_once(self, be):
+        self._read_state(be)
         answered = self._ask(be)
         # The log is read even while the backend is down: that is where a
         # crash says why, and the poll where it went down is the only one
@@ -133,6 +135,16 @@ class Watch:
             return True
         except Exception:
             return False
+
+    def _read_state(self, be):
+        """The engine's state now, or None when it did not answer. The
+        settings of its last take stay while it does not."""
+        try:
+            be["state"], settings = state_of(self.pool.link.engine_state(be))
+        except Exception:
+            be["state"], settings = None, None
+        if settings is not None:
+            be["engine_settings"] = settings
 
     @staticmethod
     def _still_up(be, answered):
@@ -266,8 +278,11 @@ class Watch:
     @staticmethod
     def _why_down(be):
         """Why a backend is out: the model it serves when that is not this
-        pool's, or else the last error its log showed."""
-        return be.get("wrong_model") or (be.get("cache") or {}).get("last_error")
+        pool's, the engine's last failure when it says it failed, or else the
+        last error its log showed."""
+        failure = (be.get("engine_settings") or {}).get("last_failure") or {}
+        said = failure.get("text") if be.get("state") == "failed" else None
+        return be.get("wrong_model") or said or (be.get("cache") or {}).get("last_error")
 
     def _note_down(self, be, reason=None):
         """Remember why a backend went down, from the last error its log

@@ -49,19 +49,24 @@
            "limit": null, "whole": 200, "pp_rate": 20.0, "tg_rate": null, "turn": 2}
         ],
         "cache": {"rereads": 0, "checkpoints": 1, "mapped_mib": 10.0, "lazy_mib": 0.0, "last_error": null},
-        "draining": false, "down_reason": null, "nodes": [0],
-        "engine": "llama.cpp", "park_min_tokens": 1024, "park_min_new_tokens": 0, "busy": 0, "active": 0
+        "draining": false, "down_reason": null,
+        "engine": "llama.cpp", "state": null, "park_min_tokens": 1024, "park_min_new_tokens": 0, "busy": 0,
+        "active": 0
       },
       {
         "name": "gpu_b", "url": "http://127.0.0.1:2", "model": "b", "slots": 1, "n_ctx": 0,
         "up": false, "served": 0, "stats": {}, "slots_detail": [], "cache": {},
-        "draining": false, "down_reason": null, "nodes": [0],
-        "engine": "llama.cpp", "park_min_tokens": 1024, "park_min_new_tokens": 0, "busy": 0, "active": 0
+        "draining": false, "down_reason": null,
+        "engine": "arbiter-engine", "state": "released", "park_min_tokens": 1024, "park_min_new_tokens": 0,
+        "busy": 0, "active": 0
       }
     ],
     "models": [
-      {"name": "a", "default": true, "colour": "magenta", "backends": ["gpu_a"], "up": true},
-      {"name": "b", "default": false, "colour": "green", "backends": ["gpu_b"], "up": false}
+      {"name": "a", "default": true, "colour": "magenta", "backends": ["gpu_a"], "up": true, "effort": null},
+      {"name": "b", "default": false, "colour": "green", "backends": ["gpu_b"], "up": false,
+       "effort": {"levels": ["low", "high", "max"], "default": "high",
+                  "ends": [["none", "low"], ["minimal", "low"], ["low", "low"], ["medium", "high"],
+                           ["high", "high"], ["xhigh", "max"], ["max", "max"]]}}
     ]
   },
   "turns": {
@@ -155,6 +160,21 @@
   "settings": {
     "gpu_a": {"build": "1 (abc)", "system_info": "n_threads = 8 (n_threads_batch = 8) / 8", "n_ctx": 1000,
               "n_batch": 512, "n_ubatch": 512, "n_slots": 1},
-    "gpu_b": {"build": "1 (abc)", "n_ctx": 1000, "n_batch": 512, "n_ubatch": 512, "n_slots": 1}
+    "gpu_b": {
+      "engine": {
+        "build": {"version": "1.0.0", "commit": "abc"},
+        "last_failure": {"text": "out of card memory", "time": 40.0},
+        "model": "b", "context": 1000, "backend": "cuda (card)",
+        "memory": {"card_bytes": 4294967296, "ram_bytes": 1073741824, "computer_ram_bytes": 68719476736},
+        "saved": {"conversations": 1, "older_states": 0, "app_starts": 1},
+        "model_file": {"bytes": 8589934592, "files": 1, "types": []},
+        "options": [["--ctx", "1000"], ["--threads", "8"]],
+        "layers": 20, "prompt_part": 512, "parts_at_once": 2, "halves_from": null, "workers_per_node": [4, 4],
+        "experts_on_card": {"count": 100, "bytes": 2147483648}, "expert_bytes_per_node": [1073741824, 1073741824],
+        "effort": {"levels": ["low", "high", "max"], "default": "high",
+                   "from": {"none": "low", "minimal": "low", "low": "low", "medium": "high", "high": "high",
+                            "xhigh": "max", "max": "max"}}
+      }
+    }
   }
 }

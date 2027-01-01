@@ -9,6 +9,15 @@
       </table>
     </div>
   </section>
+  <section class="cut stack" data-slot="effort" hidden>
+    <h2>Effort</h2>
+    <div class="scroll">
+      <table class="models">
+        <thead><tr data-slot="effortNames"></tr></thead>
+        <tbody data-slot="effortRows"></tbody>
+      </table>
+    </div>
+  </section>
   <div class="two">
     <section class="cut stack">
       <h2>Router</h2>
@@ -32,6 +41,7 @@
 <template id="tpl-settings-model"><th scope="col"><div class="wrap"><i class="mark" data-slot="mark" hidden></i><span data-slot="name"></span></div><span class="amber" data-slot="address"></span></th></template>
 <template id="tpl-settings-row"><tr><th scope="row"></th></tr></template>
 <template id="tpl-settings-cell"><td></td></template>
+<template id="tpl-settings-level"><span class="level"></span></template>
 <template id="tpl-settings-fact"><tr><th scope="row" data-slot="name"></th><td class="end wrap" data-slot="says"></td></tr></template>
 
 <template id="tpl-settings-backend">

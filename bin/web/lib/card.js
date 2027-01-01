@@ -5,6 +5,7 @@
  * question about the card is answered here. Pure.
  */
 import { modelsOf } from "./status.js";
+import { awayOf } from "./away.js";
 
 /** @typedef {import("./status.js").Now} Now */
 /** @typedef {import("./status.js").Mode} Mode */
@@ -26,10 +27,12 @@ const MODES = { on: "hold", loading: "swap", held: "hold", off: "idle" };
 
 const clamp = (/** @type {number} */ x) => Math.min(1, Math.max(0, x));
 
-/** A model on the card with no backend up is down. `on` is the word for a model on the card.
+/** A model on the card with no backend up is down. Off the card it says what its engine does, and
+ * it is off only when no engine answers. `on` is the word for a model on the card.
  * @param {import("./status.js").Model} m @param {Place} place @param {string} on
  * @returns {{ word: string, mode: Mode }} */
 const looksOf = (m, place, on) => place === "on" && !m.backends.some((be) => be.up) ? { word: "Down", mode: "down" }
+  : place === "off" ? awayOf(m.backends) ?? { word: WORDS.off, mode: MODES.off }
   : { word: place === "on" ? on : WORDS[place], mode: MODES[place] };
 
 /** @param {Now} now @param {number} at the router's clock, in unix seconds @returns {Reading} */

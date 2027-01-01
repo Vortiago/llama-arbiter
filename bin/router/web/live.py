@@ -22,13 +22,22 @@ def _files_of(row):
     return kept
 
 
+def _settings_of(row):
+    """What one backend runs with: from its log, and the engine's own
+    settings under `engine` when it says them."""
+    config = dict(row.get("config") or {})
+    if row.get("engine_settings"):
+        config["engine"] = row["engine_settings"]
+    return config
+
+
 def parts_of(status):
     """The status as {part: its fields}. A field no part names is in `now`, so
     a new one reaches the dashboard."""
     models = status["models"]
     backends = status.get("backends") or []
     now = _without(status, *TURNS, *FILES, "machine", "history", "models", "backends")
-    now["backends"] = [_without(be, "config") for be in backends]
+    now["backends"] = [_without(be, "config", "engine_settings") for be in backends]
     now["models"] = [_without(m, *FILES) for m in models]
     caches = {"models": [dict(_files_of(m), name=m["name"]) for m in models]}
     mounts = {m["name"]: (m.get("disk") or {}).get("mounts") or [] for m in models}
@@ -37,4 +46,4 @@ def parts_of(status):
             "machine": dict(status.get("machine") or {}, mounts=mounts),
             "history": status.get("history") or {},
             "caches": caches,
-            "settings": {be["name"]: be.get("config") or {} for be in backends}}
+            "settings": {be["name"]: _settings_of(be) for be in backends}}

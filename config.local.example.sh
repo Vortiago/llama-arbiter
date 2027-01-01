@@ -168,10 +168,14 @@
 #                              # to see the new backends up. SWAP_CMD itself
 #                              # waits up to 2400 s for each backend's start.
 #
-# Each model's template knows its own effort levels, and refuses the others.
-# effort_map names the level the template gets for each level a client asks
-# for. A template that knows xhigh, high and low takes this one:
+# The router sends each effort level as the client asked it. arbiter-engine
+# maps it itself. A llama.cpp template knows its own levels, and refuses the
+# others. effort_map names the level the template gets for each level a
+# client asks for, and "default" is no level. A template that knows xhigh,
+# high and low takes this one:
 #   {"models": {"alpha": {"effort_map": "medium=high,max=xhigh"}}, ...}
+# A Qwen template knows low and medium, and its default is its highest:
+#   {"models": {"qwen": {"effort_map": "high=default,xhigh=default,max=default"}}, ...}
 #
 # The words of a row, for three kinds of model. The paths, the context sizes
 # and N_CPU_MOE are examples.
