@@ -120,7 +120,7 @@ class Models:
         want = said if said in self.pools else None
         place = self.card.admit(want, wait=False, key=ask.naming[0])
         if place is None:
-            with client.wait.timed(self.card.swap_seconds):
+            with client.wait.timed(self.card.swap_seconds, "card"):
                 # The wait can be a whole card time and a swap, and a client
                 # drops a quiet stream. turn.run's own open is then a no-op.
                 if wants_stream(ask.fields):
@@ -157,7 +157,8 @@ class Models:
             merged[key].sort(key=lambda row: row.get("at") or 0, reverse=True)
         for key in MERGED_COUNTS:
             merged[key] = sum(part.get(key) or 0 for part in parts.values())
-        merged["flow"] = {which: [row for part in parts.values()
+        merged["flow"] = {which: [dict(row, model=model)
+                                  for model, part in parts.items()
                                   for row in part["flow"][which]]
                           for which in ("live", "log")}
         history = dict(merged["history"])

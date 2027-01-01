@@ -28,17 +28,20 @@ class Waiting:
         self.turns = {}
         self.waiters = {}         # ticket -> the waiting request
 
-    def begin(self, conv, tokens, images=0, image_tokens_=0, kind=None):
-        """Count a turn as waiting until end. Returns the turn's record, with
-        its number."""
+    def begin(self, conv, tokens, images=0, image_tokens_=0, kind=None, **about):
+        """Count a turn as waiting until end, and put it on the flow board.
+        Returns the turn's record, with its number. `about` is what Turn
+        keeps of the request: its asked model, effort and client."""
         with self.pool.cv:
-            turn = Turn(next(NUMBERS), conv, kind, waiting=self)
+            turn = Turn(next(NUMBERS), conv, kind, waiting=self, **about)
+            self.pool.dashboard.flow.note(turn, "queued")
             self.waiters[turn.number] = {
                 "conv": conv, "tokens": tokens,
                 "images": images, "image_tokens": image_tokens_,
                 "reason": None,        # note_reason sets it during the wait
                 "asks": False,         # Readers.acquire sets it: see _passes
                 "card": False,         # True while it waits for the card again
+                "asked": turn.asked,
                 "since": time.time()}
             return turn
 
@@ -59,6 +62,7 @@ class Waiting:
         waiter = self.waiters.get(ticket) if ticket is not None else None
         if waiter is not None:
             waiter["reason"] = self._reason(ticket, waiter)
+            self.pool.dashboard.flow.note_why(ticket, waiter["reason"])
 
     def claim(self, turn, alive=None):
         """Hold the turn's conversation until its release. See Turn.claim."""
@@ -75,7 +79,6 @@ class Waiting:
             if conv:
                 self.turns[conv] = turn
             turn.held = True
-            pool.dashboard.flow.note(turn, "queued")
         if began is not None:
             print(f"[router] {short_key(conv)} waited "
                   f"{time.time() - began:.0f}s for the turn ahead of it",
@@ -85,13 +88,13 @@ class Waiting:
     def release(self, turn):
         """End the turn's row on the flow board, and let the next turn of its
         conversation start. A turn that never held its conversation has
-        nothing to give back. See Turn.release."""
+        nothing else to give back. See Turn.release."""
         pool, conv = self.pool, turn.conv
         with pool.cv:
+            pool.dashboard.flow.note(turn, "done")
             if not turn.held:
                 return
             turn.held = False
-            pool.dashboard.flow.note(turn, "done")
             if conv:
                 del self.turns[conv]
                 pool.conversations.settle(conv)
@@ -128,6 +131,7 @@ class Waiting:
         rows = []
         for ticket, w in self.waiters.items():
             rows.append({"conv": short_key(w["conv"]), "turn": ticket,
+                         "asked": w.get("asked"),
                          "since": w["since"],
                          "waited": round(now - w["since"], 1),
                          "tokens": w["tokens"],

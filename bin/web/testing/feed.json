@@ -3,16 +3,18 @@
     "slots_hold": [],
     "flow": {
       "live": [
-        {"conv": "y/2", "turn": 2, "stage": "prefill", "kind": null, "backend": "gpu_a", "slot": 1,
+        {"conv": "y/2", "turn": 2, "stage": "prefill", "kind": null, "asked": "current", "effort": "high", "client": "opencode", "backend": "gpu_a", "slot": 1, "why": null, "model": "a",
          "since": 60.0, "changed": 61.0, "started": "recall"}
       ],
       "log": [
-        {"conv": "y/2", "turn": 2, "stage": "prefill", "kind": null, "backend": "gpu_a", "slot": 1, "at": 61.0},
-        {"conv": "y/2", "turn": 2, "stage": "queued", "kind": null, "backend": null, "slot": null, "at": 60.0},
-        {"conv": "x/1", "turn": 1, "stage": "done", "kind": null, "backend": "gpu_a", "slot": 0, "at": 50.0,
+        {"conv": "y/2", "turn": 2, "stage": "prefill", "kind": null, "asked": "current", "effort": "high", "client": "opencode", "backend": "gpu_a", "slot": 1, "why": null, "model": "a", "at": 61.0},
+        {"conv": "y/2", "turn": 2, "stage": "queued", "kind": null, "asked": "current", "effort": "high", "client": "opencode", "backend": null, "slot": null, "why": null, "model": "a", "at": 60.0},
+        {"conv": "x/1", "turn": 1, "stage": "done", "kind": null, "asked": "a", "effort": "high", "client": "opencode", "backend": "gpu_a", "slot": 0, "why": null, "model": "a", "at": 50.0,
          "since": null, "changed": null},
-        {"conv": "x/1", "turn": 1, "stage": "prefill", "kind": null, "backend": "gpu_a", "slot": 0, "at": 41.0},
-        {"conv": "x/1", "turn": 1, "stage": "queued", "kind": null, "backend": null, "slot": null, "at": 40.0}
+        {"conv": "x/1", "turn": 1, "stage": "prefill", "kind": null, "asked": "a", "effort": "high", "client": "opencode", "backend": "gpu_a", "slot": 0, "why": null, "model": "a", "at": 41.0},
+        {"conv": "x/1", "turn": 1, "stage": "queued", "kind": null, "asked": "a", "effort": "high", "client": "opencode",
+         "backend": null, "slot": null, "why": "prefill", "model": "a", "at": 40.2},
+        {"conv": "x/1", "turn": 1, "stage": "queued", "kind": null, "asked": "a", "effort": "high", "client": "opencode", "backend": null, "slot": null, "why": null, "model": "a", "at": 40.0}
       ]
     },
     "rates_since": null,
@@ -35,7 +37,8 @@
       "usual_swap": {"b": 68.0},
       "closes_in": null,
       "waiting": {"a": 0, "b": 0},
-      "oldest_wait": {"a": 0, "b": 0}
+      "oldest_wait": {"a": 0, "b": 0},
+      "swaps": [{"from": "b", "to": "a", "since": 20.0, "until": 35.0, "ok": true}]
     },
     "backends": [
       {
@@ -74,19 +77,23 @@
       {"conv": "x/1", "turn": 1, "backend": "gpu_a", "path": "/v1/chat/completions", "took": 9.0,
        "waited": 2.0, "started": "slot", "tokens": 130, "read": 100, "reused": 100, "images": 0,
        "image_tokens": 0, "at": 50.0, "ctx": 1000,
-       "pre_ms": 333.0, "gen_ms": 1090.0, "gen_n": 30, "tg": 27.5, "slot": 0, "model": "a"},
+       "pre_ms": 333.0, "gen_ms": 1090.0, "gen_n": 30, "tg": 27.5, "slot": 0, "model": "a",
+       "asked": "a", "reasoning_effort": "high", "client": "opencode", "arrived": 39.0, "spans": [["card", 39.2, 39.8]]},
       {"conv": "r/3", "turn": null, "backend": "gpu_b", "path": "/v1/chat/completions", "took": 9.0,
        "waited": 2.0, "started": "recall", "tokens": 130, "read": 100, "reused": 100, "images": 0,
        "image_tokens": 0, "at": 30.0, "ctx": 1000,
-       "pre_ms": 333.0, "gen_ms": 1090.0, "gen_n": 30, "tg": 27.5, "slot": 0, "model": "b"},
+       "pre_ms": 333.0, "gen_ms": 1090.0, "gen_n": 30, "tg": 27.5, "slot": 0, "model": "b",
+       "asked": "current", "reasoning_effort": "high", "client": "opencode", "arrived": 20.0, "spans": []},
       {"conv": "o/4", "turn": null, "backend": "gpu_b", "path": "/v1/chat/completions", "took": 9.0,
        "waited": 2.0, "started": "opening", "tokens": 130, "read": 100, "reused": 100, "images": 0,
        "image_tokens": 0, "at": 20.0, "ctx": 1000,
-       "pre_ms": 333.0, "gen_ms": 1090.0, "gen_n": 30, "tg": 27.5, "slot": 0, "model": "b"},
+       "pre_ms": 333.0, "gen_ms": 1090.0, "gen_n": 30, "tg": 27.5, "slot": 0, "model": "b",
+       "asked": "b", "reasoning_effort": "high", "client": "opencode", "arrived": 10.0, "spans": []},
       {"conv": "c/5", "turn": null, "backend": "gpu_b", "path": "/v1/chat/completions", "took": 9.0,
        "waited": 2.0, "started": "cold", "tokens": 130, "read": 100, "reused": 100, "images": 0,
        "image_tokens": 0, "at": 10.0, "ctx": 1000,
-       "pre_ms": 333.0, "gen_ms": 1090.0, "gen_n": 30, "tg": 27.5, "slot": 0, "model": "b"}
+       "pre_ms": 333.0, "gen_ms": 1090.0, "gen_n": 30, "tg": 27.5, "slot": 0, "model": "b",
+       "asked": "b", "reasoning_effort": "high", "client": "opencode", "arrived": 0.0, "spans": []}
     ],
     "recent_files": [
       {"did": "recall", "name": "y", "turn": 2, "at": 61.0, "backend": "gpu_a", "slot": 1, "bytes": 5,

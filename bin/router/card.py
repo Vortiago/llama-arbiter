@@ -40,6 +40,7 @@ stop its backends and start the new model's.
 import bisect
 import threading
 import time
+from collections import deque
 
 from .store.events import EventLog
 
@@ -51,6 +52,9 @@ class SwapFailed(Exception):
 class ClientGone(Exception):
     """The client left while its request waited for its model."""
 
+
+# The ended swaps the status gives, so the dashboard can tell a swap in a wait.
+LAST_SWAPS = 8
 
 # How often a waiting request looks whether its client is still there.
 ALIVE_EVERY = 1.0
@@ -88,6 +92,7 @@ class Card:
         self.swap_began = None                        # when that swap began
         self.swap_since = None                        # the same, in unix time
         self.swapped = 0.0                            # seconds every ended swap took
+        self.swaps = deque(maxlen=LAST_SWAPS)         # the last ones that ended, oldest first
         self.failed = {}                              # model -> (when, message)
         self.held = None                              # the model a hold keeps
         self.hold_count = 0                           # holds so far, to time each out
@@ -313,6 +318,8 @@ class Card:
             self.cv.acquire()
         ended = time.monotonic()
         took = ended - started
+        self.swaps.append({"from": old, "to": new, "since": self.swap_since,
+                           "until": time.time(), "ok": error is None})
         self.swap_to = self.swap_began = self.swap_since = None
         self.swapped += took
         self.card_time_began = ended
@@ -369,6 +376,7 @@ class Card:
                     # Times, not counts of seconds: a count changes on every
                     # read, and the streams send what changed.
                     "swap_since": self.swap_since, "hold_since": self.hold_since,
+                    "swaps": list(self.swaps),
                     "hold_until": self.hold_until, "hold_seconds": self.hold_seconds,
                     "running": self.running, "card_time": self.card_time,
                     "next": self._next(), "usual_swap": dict(self.usual_swap),

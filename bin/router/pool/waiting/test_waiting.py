@@ -171,14 +171,16 @@ class OneTurnAtATime(unittest.TestCase):
         self.assertEqual(waiting_on, ["prefill", "turn"])
 
     def test_the_turn_ahead_keeps_its_place_on_the_flow_board(self):
-        """A turn that waits for the turn ahead has no row yet."""
+        """A turn that waits for the turn ahead is queued behind it, and says
+        why."""
         first = self.pool.waiting.begin("abc", 500)
         first.claim()
         self.pool.dashboard.note_stage(first, "generate", "cpu", 0)
         self.claim("abc")
         time.sleep(0.3)
         live = self.pool.dashboard.flow.report()["live"]
-        self.assertEqual([row["stage"] for row in live], ["generate"])
+        self.assertEqual([(row["stage"], row["why"]) for row in live],
+                         [("generate", None), ("queued", "turn")])
 
 
 class ReadingIsAllowedToTakeAsLongAsTheRequest(unittest.TestCase):
