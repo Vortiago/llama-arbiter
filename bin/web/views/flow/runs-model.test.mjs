@@ -1,7 +1,7 @@
 // @ts-check
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { runsOf as runsWith } from "./runs-model.js";
+import { aboutLane, runsOf as runsWith, swapsOf, waitsOf } from "./runs-model.js";
 import { turnsOf } from "../../lib/turns.js";
 import { on, request, row, said } from "./fixtures.mjs";
 
@@ -53,4 +53,39 @@ test("a run has its own turn's request, whatever the time of either", () => {
   const { lanes } = runsOf({ log: [row("done", 50), row("prefill", 12)], requests }, 90);
   const run = lanes[0].runs.find((r) => r.key === "1");
   assert.equal(run?.request?.gen_n, 31);
+});
+
+test("a run has its turn's model, asked model, effort and client", () => {
+  const requests = [request({ turn: 1, model: "b", asked: "current", reasoning_effort: "max", client: "opencode" })];
+  const { lanes } = runsOf({ log: [row("done", 50), row("prefill", 12)], requests }, 90);
+  const { asked, model, effort, client } = lanes[0].runs[0];
+  assert.deepEqual({ asked, model, effort, client }, { asked: "current", model: "b", effort: "max", client: "opencode" });
+});
+
+test("a live turn has the model and effort its flow rows say", () => {
+  const live = on().map((r) => ({ ...r, asked: "a", model: "a", effort: "low" }));
+  const { lanes } = runsOf({ live, log: [{ ...row("prefill", 12), model: "a", effort: "low" }] }, 90);
+  assert.deepEqual([lanes[0].runs[0].model, lanes[0].runs[0].effort], ["a", "low"]);
+});
+
+test("a lane says its last run, and which runs changed model or effort", () => {
+  const at = { arrived: undefined, asked: undefined };
+  const requests = [request({ ...at, turn: 30, model: "a", reasoning_effort: "high" }), request({ ...at, turn: 31, model: "a", reasoning_effort: "high" }),
+    request({ ...at, turn: 32, model: "b", reasoning_effort: "high" }), request({ ...at, turn: 33, model: "b", reasoning_effort: "max" })];
+  const log = [30, 31, 32, 33].flatMap((t) => [row("done", t * 10 + 5, "x/1", t), row("prefill", t * 10, "x/1", t)]);
+  const { last, changes } = aboutLane(runsOf({ log, requests }, 400).lanes[0]);
+  assert.deepEqual([last.key, [...changes]], ["33", ["32", "33"]]);
+});
+
+test("a run sums its waits by why", () => {
+  const log = [row("done", 50), row("prefill", 30), { ...row("queued", 20), why: "prefill" }, { ...row("queued", 10), why: "turn" },
+    { ...row("queued", 5), why: "prefill" }];
+  const { lanes } = runsOf({ log }, 90);
+  assert.deepEqual(waitsOf(lanes[0].runs[0]), [["prefill", 15], ["turn", 10]]);
+});
+
+test("the card's swaps are the ended ones and the one that runs", () => {
+  const swaps = [{ from: "a", to: "b", since: 5, until: 9, ok: true }];
+  assert.deepEqual(swapsOf(/** @type {any} */ ({ swaps, swap_since: 20 }), 30), [{ from: 5, to: 9 }, { from: 20, to: 30 }]);
+  assert.deepEqual(swapsOf(undefined, 30), []);
 });

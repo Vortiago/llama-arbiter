@@ -15,7 +15,17 @@ test("a turn that ended: its request, its wait, its slot and its copy", () => {
   assert.deepEqual([t?.request?.gen_n, t?.waited, t?.started, t?.since, t?.saved, t?.work],
     [30, 2, "slot", 41, 5, null]);
   assert.deepEqual(t?.places, [{ backend: "gpu_a", slot: 0 }]);
-  assert.deepEqual(t?.steps.map((s) => s.stage), ["queued", "prefill", "done"]);
+  assert.deepEqual(t?.steps.map((s) => [s.stage, s.why]), [["queued", null], ["queued", "prefill"], ["prefill", null], ["done", null]]);
+});
+
+test("a turn says the model it asked for, the one it ran on, its effort and its client", () => {
+  const t = byId(feed()).get(1);
+  assert.deepEqual([t?.asked, t?.model, t?.effort, t?.client], ["a", "a", "high", "opencode"]);
+});
+
+test("a turn that runs says them from its flow rows, before its request row is written", () => {
+  const t = byId(feed()).get(2);
+  assert.deepEqual([t?.asked, t?.model, t?.effort, t?.client], ["current", "a", "high", "opencode"]);
 });
 
 test("a turn that reads: its slot's numbers, its wait, and how it started", () => {

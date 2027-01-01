@@ -78,6 +78,10 @@
      the corner of a card. On its card: the bevelled corners, and a thin edge. While
      it is on the card a light runs along the top edge; while it loads, the corners pulse. */
   .mark { display: inline-block; flex: none; width: 16px; height: 5px; margin-inline-end: 8px; vertical-align: .2em; background: var(--colour, var(--ink)); clip-path: polygon(5px 0, 100% 0, calc(100% - 5px) 100%, 0 100%); }
+  /* A turn's model (lib/model-chip.js): the tick in the colour it ran on, the name it asked for, its effort. */
+  .chip { display: inline-flex; align-items: baseline; gap: 0 6px; min-width: 0; max-width: 100%; white-space: nowrap; }
+  .chip > span { overflow: hidden; text-overflow: ellipsis; }
+  .chip .mark { margin-inline-end: 2px; }
   .marked { position: relative; border-color: color-mix(in oklab, var(--colour) 40%, var(--line)); }
   .cut.marked::before { content: ""; position: absolute; inset: -1px; border: 2px solid var(--colour); border-radius: inherit; corner-shape: inherit; pointer-events: none;
     mask: linear-gradient(var(--ink) 0 0) top right / 64px 40px no-repeat, linear-gradient(var(--ink) 0 0) bottom left / 64px 40px no-repeat; }
