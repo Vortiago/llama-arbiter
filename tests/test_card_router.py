@@ -357,6 +357,71 @@ class CardWiring(TwoModels):
             self.card().swap("alpha", "beta")
 
 
+class ARequestWithNoSlotGoesBackToTheQueue(TwoModels):
+    """Alpha has one slot. When its card time is over and beta waits, only
+    the request on the slot finishes before the swap. The ones that wait for
+    the slot go back to the card's queue, and run when alpha comes back, in
+    the order they came."""
+
+    def setUp(self):
+        super().setUp()
+        self.done = []                            # names, as the replies end
+        self.answered_at_swap = []
+        card = self.models.card
+        recorded = card.swap
+
+        def swap(old, new):
+            self.answered_at_swap.append(len(self.a0.answers))
+            recorded(old, new)
+
+        card.swap = swap
+        card.card_time = 0.5
+
+    def send(self, name, model):
+        """Ask on a thread, as conversation `name`."""
+        def run():
+            request = urllib.request.Request(
+                self.url + "/v1/chat/completions", data=json.dumps(chat(model)).encode(),
+                headers={"Content-Type": "application/json",
+                         "X-Claude-Code-Session-Id": name}, method="POST")
+            with urllib.request.urlopen(request, timeout=60) as reply:
+                reply.read()
+            self.done.append(name)
+
+        thread = threading.Thread(target=run, daemon=True)
+        thread.start()
+        return thread
+
+    def slot_waits(self):
+        """Why each alpha turn with no slot waits, oldest first."""
+        alpha = self.models.pools["alpha"]
+        with alpha.cv:
+            return [row["waiting_on"] for row in alpha.waiting.report(time.time())]
+
+    def test_only_the_request_on_the_slot_finishes_before_the_swap(self):
+        alpha, card = self.models.pools["alpha"], self.models.card
+        self.a0.hold()
+        threads = [self.send("a1", "alpha")]
+        self.assertTrue(wait_for(lambda: alpha.ledger.busy(alpha.backends[0]) == 1))
+        for name in ("a2", "a3"):
+            threads.append(self.send(name, "alpha"))
+            self.assertTrue(wait_for(lambda: len(self.slot_waits()) == len(threads) - 1))
+        threads.append(self.send("b1", "beta"))
+        self.assertTrue(wait_for(lambda: self.slot_waits() == ["card", "card"]),
+                        "the turns with no slot went back to the card's queue")
+        self.assertEqual(card.running, 1, "only a1 runs")
+        threads.append(self.send("a4", "alpha"))
+        self.assertTrue(wait_for(lambda: card.status()["waiting"]["alpha"] == 1))
+        self.a0.release()
+        for thread in threads:
+            thread.join(60)
+        self.assertEqual(self.swaps, [("alpha", "beta"), ("beta", "alpha")])
+        self.assertEqual(self.answered_at_swap[0], 1, "only a1 ran before the swap")
+        self.assertEqual([name for name in self.done if name != "b1"],
+                         ["a1", "a2", "a3", "a4"])
+        self.assertEqual(card.running, 0)
+
+
 class AStreamThatDidNotWaitSaysNothingOfIt(unittest.TestCase):
     """A stream's headers go out before its wait ends, so an SSE comment
     says what it waited for. One that did not wait has nothing to say."""

@@ -436,6 +436,95 @@ class NoGrace(unittest.TestCase):
         card.leave()
 
 
+class ASlotWaitIsNoTurnOnTheCard(Scheduler):
+    """admit lets a request in to look for a slot. It counts as running only
+    once it has one (seat). Until then it is queued for its model. Once the
+    card closes to that model, it goes back to the card's queue with its
+    first arrival."""
+    card_time = 0.3
+
+    def closed(self):
+        """Wait until the loaded model's card time is over."""
+        return wait_for(lambda: self.card.status()["closes_in"] == 0)
+
+    def test_a_request_with_no_slot_does_not_keep_the_card(self):
+        first = self.card.admit("alpha")
+        self.assertTrue(first.seat())
+        second = self.card.admit("alpha")      # waits for the slot first has
+        other, out = self.work("beta")
+        self.assertTrue(self.closed())
+        self.assertFalse(second.seat(), "the card is closed to alpha")
+        self.assertEqual(self.swaps, [])
+        first.leave()
+        other.join(5)
+        self.assertEqual(out["result"], (None, "beta"))
+        self.assertEqual(self.swaps, [("alpha", "beta")])
+        self.assertTrue(second.wait(), "back in the queue, it swaps alpha in")
+        self.assertTrue(second.seat())
+        self.assertEqual(self.swaps, [("alpha", "beta"), ("beta", "alpha")])
+        second.leave()
+        self.assertEqual(self.card.running, 0)
+
+    def test_a_request_with_no_slot_is_queued_during_the_card_time(self):
+        """Nothing runs, but alpha still has a request to serve: the card
+        waits for the end of the card time, not for the next request."""
+        self.card.card_time = 1.0
+        queued = self.card.admit("alpha")
+        other, out = self.work("beta")
+        self.assertTrue(wait_for(lambda: self.card.status()["waiting"]["beta"] == 1))
+        time.sleep(0.3)
+        self.assertEqual(self.swaps, [], "alpha has a request queued")
+        other.join(5)
+        self.assertEqual(out["result"], (None, "beta"))
+        queued.leave()
+
+    def test_a_request_back_in_the_queue_keeps_its_arrival(self):
+        self.card = Card(["alpha", "beta", "gamma"], loaded="alpha", swap=self.swap,
+                         card_time=self.card_time, events=self.events)
+        first = self.card.admit("alpha")
+        self.assertTrue(first.seat())
+        second = self.card.admit("alpha")
+        self.work("beta")
+        self.assertTrue(wait_for(lambda: self.card.status()["waiting"]["beta"] == 1))
+        self.work("gamma")
+        self.assertTrue(wait_for(lambda: self.card.status()["waiting"]["gamma"] == 1))
+        self.assertTrue(self.closed())
+
+        def back():
+            self.assertTrue(second.wait())
+            self.assertTrue(second.seat())
+            second.leave()
+
+        again = threading.Thread(target=back, daemon=True)
+        again.start()
+        first.leave()
+        again.join(5)
+        self.assertTrue(wait_for(lambda: len(self.swaps) == 3))
+        self.assertEqual(self.swaps, [("alpha", "beta"), ("beta", "alpha"),
+                                      ("alpha", "gamma")],
+                         "alpha came before gamma")
+
+    def test_a_request_let_in_is_not_counted_as_waiting_for_the_card(self):
+        """The dashboard lists it with the turns that wait for a slot."""
+        place = self.card.admit("alpha")
+        self.assertEqual(self.card.status()["waiting"], {"alpha": 0, "beta": 0})
+        place.leave()
+
+    def test_a_request_back_in_the_queue_leaves_when_its_client_does(self):
+        first = self.card.admit("alpha")
+        self.assertTrue(first.seat())
+        second = self.card.admit("alpha", key="c1")
+        other, _ = self.work("beta")
+        self.assertTrue(self.closed())
+        first.leave()
+        other.join(5)
+        self.assertFalse(second.wait(alive=lambda: False))
+        second.leave()
+        self.assertIn("c1", self.card.left, "a retry keeps its place")
+        s = self.card.status()
+        self.assertEqual((s["running"], s["next"]), (0, None))
+
+
 class UsualSwap(Scheduler):
     """The usual swap time of each model: read at start, then again after
     each swap, from what `usual` returns. Never on each status()."""
