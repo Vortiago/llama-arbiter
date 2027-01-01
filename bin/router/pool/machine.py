@@ -4,6 +4,7 @@ import math, subprocess, time
 from pathlib import Path
 from collections import deque
 from ..identity import short_key
+from ..settings import Tuning
 from .disks import Disks
 from .slot_seconds import charge, empty
 
@@ -299,9 +300,9 @@ class Flow:
     is keyed by its turn's number, and shows the turn's conversation. Held
     under Pool.cv."""
 
-    def __init__(self, flow_log=150):
+    def __init__(self, most=Tuning.turns_most):
         self.live = {}                        # number -> current stage and where
-        self.log = deque(maxlen=flow_log)     # newest first, for the animation
+        self.log = deque(maxlen=most)         # newest first (Dashboard._keep)
 
     def note(self, turn, stage, backend=None, slot=None):
         """Move a turn to its next stage. `turn` is its record. Held under the

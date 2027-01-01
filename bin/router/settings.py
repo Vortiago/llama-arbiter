@@ -105,10 +105,18 @@ class Tuning:
     gpu_poll: float = 10.0            # seconds between nvidia-smi runs. Each
                                       # costs 50 to 100 ms, so it runs as a
                                       # child.
-    recent_requests: int = 20         # requests the dashboard lists
-    recent_files: int = 24            # slot files the dashboard lists. A turn
-                                      # boundary can write three in one push.
-    flow_log: int = 150               # stage transitions the flow view replays
+    turns_keep: float = 2400.0        # seconds of turns the dashboard keeps:
+                                      # the Turns card's window. A turn goes
+                                      # whole, once it ended this long before
+                                      # the newest step.
+    turns_most: int = 5000            # rows each list below keeps at most
+    recent_requests: int = 20         # requests the dashboard keeps, of any
+                                      # age
+    recent_files: int = 24            # slot files the dashboard keeps, of any
+                                      # age. A turn boundary can write three in
+                                      # one push.
+    flow_log: int = 150               # stage transitions the dashboard keeps,
+                                      # of any age
     capture_keep: int = 24            # bodies kept per conversation
     colour: str | None = None         # the model's colour (router/colours.py).
                                       # None: its name picks one.

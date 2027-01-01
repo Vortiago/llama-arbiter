@@ -84,14 +84,14 @@ class RecentFiles(unittest.TestCase):
 
 
 class RecentRequests(unittest.TestCase):
-    def test_the_newest_comes_first_and_the_list_is_bounded(self):
+    def test_the_newest_comes_first(self):
+        """How many stay is test_turns_kept.py's."""
         pool = make_pool([{"name": "cpu", "url": "http://cpu"}], watch=False)
         be = pool.backends[0]
-        for i in range(SANDBOX.tuning.recent_requests + 5):
+        for i in range(5):
             pool.dashboard.note_request(f"conv{i:04d}xx", be, "/v1/messages", 12.34, 1.0, "cold", 100)
         rows = pool.status()["recent_requests"]
-        self.assertEqual(len(rows), SANDBOX.tuning.recent_requests)
-        self.assertEqual(rows[0]["conv"], f"conv{SANDBOX.tuning.recent_requests + 4:04d}"[:8])
+        self.assertEqual(rows[0]["conv"], "conv0004")
         self.assertEqual(rows[0]["started"], "cold")
         self.assertEqual(rows[0]["took"], 12.3)
 

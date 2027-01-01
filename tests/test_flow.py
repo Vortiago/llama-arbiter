@@ -215,9 +215,9 @@ class TwoTurnsOfOneConversation(unittest.TestCase):
 
     def test_the_log_is_bounded(self):
         flow = router.Flow()
-        for i in range(SANDBOX.tuning.flow_log + 40):
+        for i in range(SANDBOX.tuning.turns_most + 40):
             flow.note(router.Turn(i, f"conv-{i}"), "queued")
-        self.assertEqual(len(flow.report()["log"]), SANDBOX.tuning.flow_log)
+        self.assertEqual(len(flow.report()["log"]), SANDBOX.tuning.turns_most)
 
 
 if __name__ == "__main__":
