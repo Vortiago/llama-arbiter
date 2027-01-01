@@ -20,13 +20,13 @@ test("the levels rise, and the default is marked", () => {
 
 test("one row for each level a client asks for, with what it ends as", () => {
   const rows = effortTable([b])?.rows.map((r) => [r.asked, ...r.cells]);
-  assert.deepEqual(rows, [["none", "low"], ["minimal", "high"], ["low", "low"], ["medium", "high"], ["high", "high"],
-    ["xhigh", "high"], ["max", "high"]]);
+  assert.deepEqual(rows, [["none", "low"], ["minimal", "low"], ["low", "low"], ["medium", "high"], ["high", "high"],
+    ["xhigh", "max"], ["max", "max"]]);
 });
 
 test("a refused level, and one that a model does not name", () => {
   const c = { ...b, name: "c", effort: { levels: ["low"], default: "low", ends: [["low", "low"], ["turbo", null]] } };
   const rows = effortTable([b, c])?.rows.map((r) => [r.asked, ...r.cells]);
   assert.deepEqual(rows?.find((r) => r[0] === "turbo"), ["turbo", "–", "refused"]);
-  assert.deepEqual(rows?.find((r) => r[0] === "max"), ["max", "high", "–"]);
+  assert.deepEqual(rows?.find((r) => r[0] === "max"), ["max", "max", "–"]);
 });

@@ -39,11 +39,11 @@ class WhatEachClientLevelBecomes(unittest.TestCase):
         got = effort_ends(EFFORT, ())
         self.assertEqual([asked for asked, _ in got["ends"]], list(EFFORT["from"]))
 
-    def test_without_a_map_the_router_sends_low_medium_and_none_alone(self):
-        """A higher level reaches the engine as no level: its default."""
-        self.assertEqual(self.ends(), {"none": "low", "minimal": "high", "low": "low",
-                                       "medium": "high", "high": "high",
-                                       "xhigh": "high", "max": "high"})
+    def test_without_a_map_each_level_is_the_engines_alone(self):
+        self.assertEqual(self.ends(), EFFORT["from"])
+
+    def test_a_map_to_default_is_the_engines_default(self):
+        self.assertEqual(self.ends((("max", "default"),))["max"], "high")
 
     def test_the_routers_map_comes_first(self):
         ends = self.ends((("medium", "high"), ("xhigh", "max"), ("max", "max")))

@@ -65,8 +65,8 @@
       {"name": "a", "default": true, "colour": "magenta", "backends": ["gpu_a"], "up": true, "effort": null},
       {"name": "b", "default": false, "colour": "green", "backends": ["gpu_b"], "up": false,
        "effort": {"levels": ["low", "high", "max"], "default": "high",
-                  "ends": [["none", "low"], ["minimal", "high"], ["low", "low"], ["medium", "high"],
-                           ["high", "high"], ["xhigh", "high"], ["max", "high"]]}}
+                  "ends": [["none", "low"], ["minimal", "low"], ["low", "low"], ["medium", "high"],
+                           ["high", "high"], ["xhigh", "max"], ["max", "max"]]}}
     ]
   },
   "turns": {

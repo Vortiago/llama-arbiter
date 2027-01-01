@@ -129,26 +129,25 @@ The router honours the effort field of the API it serves. On
 `CLAUDE_CODE_EFFORT_LEVEL` or `/effort`. With no setting, Claude Code sends
 `high`. On the openai routes it is the top-level `reasoning_effort`.
 
-The router writes the level into the model template's `reasoning_effort`:
+The router writes the level into the model template's `reasoning_effort`
+as the client asked it, every level from `none` to `max`. On the openai
+routes `none` turns thinking off. arbiter-engine maps each level to a level
+of its model itself, and `/arbiter/state` says how.
 
-| level asked | template |
-|---|---|
-| `low` | `low` |
-| `medium` | `medium` |
-| `high`, `xhigh`, `max`, or no level | its default, the highest level |
-| `none` (openai routes) | thinking off |
-
-A template that refuses a level answers every turn that asks for it with
-HTTP 400. A model's `effort_map` in the table gives such a template another
-level, as `level=level` pairs, comma separated:
-`{"models": {"alpha": {"effort_map": "medium=high"}}, ...}`. The
-router writes the level the map gives as it stands, and leaves a level the
-map does not name to the table above. Each pair applies once, to the level
-the client asked: with `medium=high,high=xhigh`, `medium` becomes `high`
-and `high` becomes `xhigh`. On `/v1/messages` the mapped level replaces
-`output_config.effort` too, because the server copies that field over the
-template's level. A request with no effort stays with no effort. A value
-the router cannot read stops it at start.
+A llama.cpp template refuses a level it does not know, and answers every
+turn that asks for it with HTTP 400. A model's `effort_map` in the table
+gives such a template another level, as `level=level` pairs, comma
+separated: `{"models": {"alpha": {"effort_map": "medium=high"}}, ...}`.
+`default` is no level: the template's own default. A Qwen template knows
+`low` and `medium`, and its default is its highest level, so its row takes
+`high=default,xhigh=default,max=default`. The router writes the level the
+map gives as it stands, and sends a level the map does not name as it came.
+Each pair applies once, to the level the client asked: with
+`medium=high,high=xhigh`, `medium` becomes `high` and `high` becomes
+`xhigh`. On `/v1/messages` the mapped level replaces `output_config.effort`
+too, because the server copies that field over the template's level. A
+request with no effort stays with no effort. A value the router cannot read
+stops it at start.
 
 A `reasoning_effort` that the client sets in `chat_template_kwargs` wins on
 `/v1/messages`, and the map does not change it. The template writes the
@@ -161,7 +160,7 @@ both.
 The dashboard's **Settings** view has an **Effort** table for each model
 whose engine says its levels (see `/arbiter/state` above). It shows the levels
 with the default marked, and the level that each client level ends as: first
-the router's step above, with the model's `effort_map`, then the engine's own.
+the model's `effort_map`, when it has one, then the engine's own map.
 
 A client that wants a hard cap on its thinking sends the API's own
 `thinking: {"type": "enabled", "budget_tokens": N}`, which the router
