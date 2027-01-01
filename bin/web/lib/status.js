@@ -160,7 +160,7 @@ export function stateOf(now, card) {
  *             mark: import("./model-mark.js").Mark | null }} Waiting */
 
 /** @type {Record<string, string>} */
-const WHY = { turn: "previous turn", big: "too large", prefill: "slot busy", down: "backend down" };
+const WHY = { card: "card busy", turn: "previous turn", big: "too large", prefill: "slot busy", down: "backend down" };
 
 /** The turns with no slot yet, then the models, by name, with turns that wait for the card.
  * @param {Now} now @param {import("./card.js").Reading} card @returns {Waiting[]} */

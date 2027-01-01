@@ -38,6 +38,7 @@ class Waiting:
                 "images": images, "image_tokens": image_tokens_,
                 "reason": None,        # note_reason sets it during the wait
                 "asks": False,         # Readers.acquire sets it: see _passes
+                "card": False,         # True while it waits for the card again
                 "since": time.time()}
             return turn
 
@@ -98,13 +99,16 @@ class Waiting:
 
     def _reason(self, ticket, w):
         """Why one waiter is waiting, or None when there is no such waiter:
-        `turn`, the turn ahead of it holds its conversation. `prefill`, a
+        `card`, the card is closed to its model and it is back in the card's
+        queue. `turn`, the turn ahead of it holds its conversation. `prefill`, a
         backend in service holds it, and its slot is busy. `down`, every
         backend that holds it is down or draining. `big`, no backend holds
         it. Held under the lock."""
         pool = self.pool
         if w is None:
             return None
+        if w.get("card"):
+            return "card"
         held = self.turns.get(w["conv"]) if w["conv"] else None
         if held is not None and held.number != ticket:
             return "turn"

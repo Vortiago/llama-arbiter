@@ -79,9 +79,10 @@ class Pool:
         else:
             self.watch.first_poll.set()
 
-    def turn(self, ask, client):
-        """Run one turn of one conversation. See pool/turn/run.py."""
-        return Runner(self).run(ask, client)
+    def turn(self, ask, client, place=None):
+        """Run one turn of one conversation. `place` is its place on the
+        card, or None. See pool/turn/run.py."""
+        return Runner(self).run(ask, client, place)
 
     def adopt(self, names=None, remove=None):
         """Take over what the last run left in the slot directory."""
