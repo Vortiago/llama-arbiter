@@ -29,7 +29,7 @@ class TurnsKept(unittest.TestCase):
         self.clock = Clock(1000.0)
         self.addCleanup(self.clock.stop)
 
-    def turn(self, number, took=10.0):
+    def turn(self, number, took=10.0, park=True):
         """One turn of its own conversation, from now until `took` later."""
         note, turn = self.pool.dashboard, router.Turn(number, f"conv-{number}")
         note.note_stage(turn, "queued")
@@ -38,7 +38,8 @@ class TurnsKept(unittest.TestCase):
         self.clock.at += took
         note.note_request(turn.conv, self.be, "/v1/messages", took, 0.0, "cold", 10, turn=number)
         note.note_stage(turn, "done")
-        note.note_file(kinds.PARK, turn.conv, self.be, 0, 5, number)
+        if park:
+            note.note_file(kinds.PARK, turn.conv, self.be, 0, 5, number)
         self.clock.at += 1.0
         return turn
 
@@ -54,6 +55,14 @@ class TurnsKept(unittest.TestCase):
             self.turn(number)
         self.assertEqual(self.rows(1), [["done", "prefill", "queued"], ["request"],
                                         [kinds.PARK, kinds.RECALL]])
+
+    def test_a_turn_longer_than_the_window_keeps_its_first_file_move(self):
+        """Its recall is older than the window and it saved nothing at its end:
+        its end in the other lists keeps the recall."""
+        self.turn(1, took=KEEP + 100.0, park=False)
+        for number in range(2, 12):
+            self.turn(number, took=1.0)
+        self.assertEqual(self.rows(1), [["done", "prefill", "queued"], ["request"], [kinds.RECALL]])
 
     def test_a_turn_that_ended_before_the_window_goes(self):
         self.turn(1)

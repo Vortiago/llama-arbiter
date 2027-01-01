@@ -8,7 +8,7 @@ from ...kinds import MOVES
 from ...store.files import shelf_of
 from ..machine import Flow
 from ..slots import ONE_SLOT
-from .kept import kept
+from .kept import kept, stay
 
 
 def disk_summary(conversations, openings, opening_bytes, tuning):
@@ -135,9 +135,10 @@ class Dashboard:
         live = set(flow.live)
         end = now if live or not flow.log else flow.log[0]["at"]
         since = end - tuning.turns_keep
-        flow.log = deque(kept(flow.log, since, live, tuning.flow_log), maxlen=tuning.turns_most)
-        self.files = deque(kept(self.files, since, live, tuning.recent_files), maxlen=tuning.turns_most)
-        self.requests = deque(kept(self.requests, since, live, tuning.recent_requests),
+        turns = stay((flow.log, self.files, self.requests), since, live)
+        flow.log = deque(kept(flow.log, since, turns, tuning.flow_log), maxlen=tuning.turns_most)
+        self.files = deque(kept(self.files, since, turns, tuning.recent_files), maxlen=tuning.turns_most)
+        self.requests = deque(kept(self.requests, since, turns, tuning.recent_requests),
                               maxlen=tuning.turns_most)
 
     def _backend_row(self, be, config):

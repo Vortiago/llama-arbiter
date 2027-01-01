@@ -3,16 +3,17 @@ and its file moves go together, when the turn is out of the Turns card's
 window."""
 
 
-def kept(rows, since, live, last):
+def stay(lists, since, live):
+    """The turns whose rows stay: each turn in `live`, and each turn whose
+    newest row in any of `lists` is at `since` or later."""
+    return live | {row["turn"] for rows in lists for row in rows
+                   if row.get("turn") is not None and row["at"] >= since}
+
+
+def kept(rows, since, turns, last):
     """The rows of `rows`, newest first, that stay: the newest `last`, each
-    row of a turn in `live`, and each row of a turn whose newest row is at
-    `since` or later. A row that names no turn is a turn of its own."""
-    newest = {}
-    for i, row in enumerate(rows):
-        newest.setdefault(_turn(row, i), row["at"])
+    row of a turn in `turns`, and each row that names no turn and is at
+    `since` or later."""
     return [row for i, row in enumerate(rows)
-            if i < last or row.get("turn") in live or newest[_turn(row, i)] >= since]
-
-
-def _turn(row, i):
-    return ("turn", row["turn"]) if row.get("turn") is not None else ("row", i)
+            if i < last or (row["turn"] in turns if row.get("turn") is not None
+                            else row["at"] >= since)]
