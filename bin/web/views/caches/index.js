@@ -17,14 +17,16 @@ import { disksOf, startsOf } from "./caches-model.js";
 
 const MOST_FADED = 68;            // percent, for the oldest copy
 
-/** @param {CacheFile} f */
-const describe = (f) => [f.conv, gib(f.bytes), time((f.used ?? 0) * 1000,
+/** @param {CacheFile} f @param {string} model */
+const describe = (f, model) => [f.conv, model, gib(f.bytes), time((f.used ?? 0) * 1000,
   { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })].join(", ");
 
 /** @param {string} id */
 const clone = (id) => /** @type {HTMLElement} */ (tpl(id).firstElementChild);
 
-/** @param {Shelf} shelf @param {WeakMap<Element, CacheFile>} files */
+/** @typedef {{ file: CacheFile, model: string }} Copy */
+
+/** @param {Shelf} shelf @param {WeakMap<Element, Copy>} files */
 function buildCopies({ name, mark, copies, copyBudget }, files) {
   const row = clone("tpl-caches-copies"), strip = pick(row, "strip");
   pick(row, "name").textContent = name;
@@ -35,9 +37,9 @@ function buildCopies({ name, mark, copies, copyBudget }, files) {
     const block = /** @type {HTMLButtonElement} */ (clone("tpl-caches-copy"));
     block.style.setProperty("--size", `${(100 * file.bytes) / copyBudget.budget}%`);
     block.style.setProperty("--faded", `${Math.round(MOST_FADED * (1 - (i + 1) / copies.length))}%`);
-    block.ariaLabel = describe(file);
+    block.ariaLabel = describe(file, name);
     block.tabIndex = i === copies.length - 1 ? 0 : -1;
-    files.set(block, file);
+    files.set(block, { file, model: name });
     return block;
   });
   strip.append(...blocks);
@@ -98,10 +100,10 @@ export default {
     await loadParts(import.meta.url, "./caches.html", "./style.css", signal);
     const root = /** @type {HTMLElement} */ (tpl("tpl-caches").firstElementChild);
     const picked = pick(root, "picked");
-    /** @type {WeakMap<Element, CacheFile>} */ const files = new WeakMap();
+    /** @type {WeakMap<Element, Copy>} */ const files = new WeakMap();
     wirePicks(pick(root, "copies"), (block) => {
-      const file = files.get(block);
-      if (file) picked.textContent = describe(file);
+      const copy = files.get(block);
+      if (copy) picked.textContent = describe(copy.file, copy.model);
     }, signal);
 
     listen(["now", "caches"], ({ now, caches }) => {

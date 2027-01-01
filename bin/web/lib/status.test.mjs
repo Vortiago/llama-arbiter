@@ -150,3 +150,9 @@ test("an engine that says its settings gives the context of its last take", () =
   const be = (/** @type {any} */ over) => ({ name: "gpu_b", n_ctx: 0, ...over });
   assert.equal(ctxOf([be({})], { gpu_b: { engine: { context: 262144 } } }), 262144);
 });
+
+test("a waiting turn names the model it asked for, in the colour of its pool's model", () => {
+  const [row] = waitingOf(now({ waiting_detail: [{ conv: "c", turn: 4, since: 1, waited: 3, tokens: 9,
+    waiting_on: "card", asked: "current", model: "b" }] }));
+  assert.deepEqual([row.chip?.label, row.chip?.ran, row.chip?.mark?.name], ["current", "b", "green"]);
+});

@@ -44,7 +44,7 @@ export async function createModelPicker(signal) {
     select.value = picked ? chosen || models[0].name : card.model;
     paint();
   }, signal);
-  return { el, value: () => select.value,
+  return { el, value: () => select.value, models: () => models,
     /** @param {boolean} off */
     disable(off) { select.disabled = off; } };
 }

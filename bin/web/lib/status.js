@@ -5,6 +5,7 @@
  */
 import { inModelOrder } from "./model-order.js";
 import { markFor } from "./model-mark.js";
+import { chipOf } from "./model-chip.js";
 
 /** `turn` is the router's number for the turn in the slot, or null.
  * @typedef {{ id: number, busy: boolean, phase: "idle" | "reading" | "generating", turn?: number | null,
@@ -166,19 +167,19 @@ export function stateOf(now, card) {
     reason: mode === "down" ? own?.backends.find((be) => be.down_reason)?.down_reason ?? null : null };
 }
 
-/** `mark` is the model's, and null for a turn.
+/** `mark` is the model's, and null for a turn. `chip` is a turn's model (lib/model-chip.js), null for a model.
  * @typedef {{ key: string, what: string, count: number, waited: number, tokens: number | null, why: string,
- *             mark: import("./model-mark.js").Mark | null }} Waiting */
+ *             mark: import("./model-mark.js").Mark | null, chip: import("./model-chip.js").Chip | null }} Waiting */
 
 /** Why a turn waits, in the router's words. @type {Record<string, string>} */
 export const WHY = { card: "card busy", turn: "previous turn", big: "too large", prefill: "slot busy", down: "backend down" };
 
 /** The turns with no slot yet, then the models, by name, with turns that wait for the card.
  * @param {Now} now @param {import("./card.js").Reading} card @returns {Waiting[]} */
-export function waitingOf({ waiting_detail = [] }, card) {
+export function waitingOf({ waiting_detail = [], models: marked }, card) {
   const turns = waiting_detail.map((w) => ({ key: `turn ${w.turn}`, what: w.conv, count: 1,
-    waited: w.waited, tokens: w.tokens, why: WHY[w.waiting_on] ?? w.waiting_on, mark: null }));
+    waited: w.waited, tokens: w.tokens, why: WHY[w.waiting_on] ?? w.waiting_on, mark: null, chip: chipOf(w, marked) }));
   const models = card.models.filter((m) => m.waiting).map((m) => ({ key: m.name, what: m.name,
-    count: m.waiting, waited: m.waited, tokens: null, why: m.why ?? "", mark: m.mark }));
+    count: m.waiting, waited: m.waited, tokens: null, why: m.why ?? "", mark: m.mark, chip: null }));
   return [...turns, ...models];
 }
