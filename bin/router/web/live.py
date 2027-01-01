@@ -1,8 +1,8 @@
 """The router's status in parts, for the dashboard's live stream.
 
-A status of four models is about 70 KB, and nine tenths of it is cache files
-and history. A part goes out only when it changes, so a turn that writes sends
-the few KB about that turn."""
+A part goes out only when it changes. `now` changes each second that a slot
+moves, so it is kept small. `turns` holds the turns of the Turns card's window,
+and goes out when a turn moves."""
 
 TURNS = ("recent_requests", "recent_files", "cache_choices", "turns_keep")
 FILES = ("disk", "openings")
