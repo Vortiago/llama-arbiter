@@ -36,9 +36,9 @@ function addPlace(places, { backend, slot }) {
 }
 
 /** Every turn the feed names, newest first.
- * @param {{ now: Said["now"], turns?: Said["turns"] }} said @returns {Turn[]} */
+ * @param {{ now: Said["now"], turns?: Partial<Said["turns"]> }} said @returns {Turn[]} */
 export function turnsOf({ now, turns = {} }) {
-  const live = now.flow?.live ?? [], log = now.flow?.log ?? [], work = workOf(now);
+  const live = now.flow?.live ?? [], log = turns.flow_log ?? [], work = workOf(now);
   const requests = turns.recent_requests ?? [], files = turns.recent_files ?? [];
   const ids = new Set([...live, ...log, ...work, ...requests, ...files].flatMap((p) => (p.turn == null ? [] : [p.turn])));
   return [...ids].sort((a, b) => b - a).map((id) => {
@@ -69,7 +69,7 @@ export function turnsOf({ now, turns = {} }) {
 }
 
 /** The turns that ended, the last to end first. A turn's request row is written when it ends.
- * @param {{ now: Said["now"], turns?: Said["turns"] }} said @returns {(Turn & { request: Request })[]} */
+ * @param {{ now: Said["now"], turns?: Partial<Said["turns"]> }} said @returns {(Turn & { request: Request })[]} */
 export const endedOf = (said) => turnsOf(said)
   .flatMap((t) => (t.request ? [{ ...t, request: t.request }] : []))
   .sort((a, b) => b.request.at - a.request.at);

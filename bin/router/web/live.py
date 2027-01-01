@@ -4,7 +4,7 @@ A status of four models is about 70 KB, and nine tenths of it is cache files
 and history. A part goes out only when it changes, so a turn that writes sends
 the few KB about that turn."""
 
-TURNS = ("recent_requests", "recent_files", "cache_choices")
+TURNS = ("recent_requests", "recent_files", "cache_choices", "turns_keep")
 FILES = ("disk", "openings")
 NAMES = ("now", "turns", "machine", "history", "caches", "settings")
 
@@ -38,11 +38,17 @@ def parts_of(status):
     backends = status.get("backends") or []
     now = _without(status, *TURNS, *FILES, "machine", "history", "models", "backends")
     now["backends"] = [_without(be, "config", "engine_settings") for be in backends]
+    flow = status.get("flow") or {}
+    if flow:
+        now["flow"] = {"live": flow.get("live") or []}
     now["models"] = [_without(m, *FILES) for m in models]
     caches = {"models": [dict(_files_of(m), name=m["name"]) for m in models]}
     mounts = {m["name"]: (m.get("disk") or {}).get("mounts") or [] for m in models}
+    turns = {k: status[k] for k in TURNS if k in status}
+    if flow:
+        turns["flow_log"] = flow.get("log") or []
     return {"now": now,
-            "turns": {k: status[k] for k in TURNS if k in status},
+            "turns": turns,
             "machine": dict(status.get("machine") or {}, mounts=mounts),
             "history": status.get("history") or {},
             "caches": caches,

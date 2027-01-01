@@ -106,7 +106,7 @@ class Sample(unittest.TestCase):
         """The dashboard joins a turn's rows by its number."""
         sent = self.sent_with_turns(json.loads(SAMPLE.read_text()))
         now, turns = sent["now"], sent["turns"]
-        rows = (now["flow"]["live"] + now["flow"]["log"] + now["backends"][0]["slots_detail"]
+        rows = (now["flow"]["live"] + turns["flow_log"] + now["backends"][0]["slots_detail"]
                 + turns["recent_requests"] + turns["recent_files"])
         self.assertTrue(all("turn" in r for r in rows))
         self.assertEqual(len({r["turn"] for r in rows if r["turn"] is not None}), 2)

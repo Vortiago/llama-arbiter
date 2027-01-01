@@ -49,7 +49,7 @@ test("a turn reads and writes in one slot, so it is in one place", () => {
   const said = feed();
   const live = { ...said.now.flow.live[0], stage: "generate" };
   said.now.flow.live = [live];
-  said.now.flow.log.unshift({ ...said.now.flow.log[0], stage: "generate", at: 70 });
+  said.turns.flow_log.unshift({ ...said.turns.flow_log[0], stage: "generate", at: 70 });
   const t = byId(said).get(2);
   assert.equal(t?.stage, "generate");
   assert.deepEqual(t?.places, [{ backend: "gpu_a", slot: 1 }]);
@@ -64,7 +64,7 @@ test("a finished turn is in the place its request names", () => {
 test("a turn that waits has no slot yet", () => {
   const said = feed();
   said.now.flow.live = [{ ...said.now.flow.live[0], stage: "queued", backend: null, slot: null }];
-  said.now.flow.log = said.now.flow.log.slice(1);
+  said.turns.flow_log = said.turns.flow_log.slice(1);
   said.now.backends[0].slots_detail[1].turn = null;
   const t = byId(said).get(2);
   assert.deepEqual([t?.stage, t?.since, t?.waited, t?.work, t?.places], ["waiting", null, null, null, []]);
@@ -86,14 +86,14 @@ test("a busy slot that names no turn is no turn", () => {
 
 test("a turn that names no conversation is a turn, by its number", () => {
   const said = feed();
-  for (const r of [...said.now.flow.live, ...said.now.flow.log]) if (r.turn === 2) r.conv = null;
+  for (const r of [...said.now.flow.live, ...said.turns.flow_log]) if (r.turn === 2) r.conv = null;
   const t = byId(said).get(2);
   assert.deepEqual([t?.conv, t?.stage, t?.work?.read], ["", "prefill", 40]);
 });
 
 test("a turn whose steps the log has let go keeps the slot its request names", () => {
   const said = feed();
-  said.now.flow.log = said.now.flow.log.filter((/** @type {any} */ r) => r.turn !== 1);
+  said.turns.flow_log = said.turns.flow_log.filter((/** @type {any} */ r) => r.turn !== 1);
   assert.deepEqual(byId(said).get(1)?.places, [{ backend: "gpu_a", slot: 0 }]);
 });
 

@@ -14,7 +14,7 @@ export const slot = (over = {}) => ({ ...sample.now.backends[0].slots_detail[0],
 export const backend = (over = {}) => ({ ...sample.now.backends[0], slots_detail: [slot()], ...over });
 export const card = (over = {}) => ({ ...sample.now.card, ...over });
 export const row = (/** @type {string} */ stage, /** @type {number} */ at, conv = "x/1", turn = numberOf(conv)) =>
-  ({ ...sample.now.flow.log[0], conv, turn, stage, at, backend: stage === "queued" ? null : "gpu_a", slot: stage === "queued" ? null : 0 });
+  ({ ...sample.turns.flow_log[0], conv, turn, stage, at, backend: stage === "queued" ? null : "gpu_a", slot: stage === "queued" ? null : 0 });
 export const file = (/** @type {string} */ did, /** @type {number} */ at, over = {}) =>
   ({ ...sample.turns.recent_files.find((/** @type {any} */ f) => f.slot === 0), did, at, ...over });
 export const reads = slot({ busy: true, phase: "reading", cached: 100, done: 40, prompt: 60, whole: 200, pp_rate: 20 });
@@ -27,8 +27,8 @@ export const said = ({ slots = [slot()], live = [], log = [], files = [], reques
   const named = slots.map((/** @type {any} */ s) =>
     ({ ...s, turn: s.turn ?? live.find((/** @type {any} */ r) => r.backend === "gpu_a" && r.slot === s.id)?.turn ?? null }));
   return { ...parts, link: true, clock: 0,
-    now: { ...base, backends: [backend({ slots_detail: named }), base.backends[1]], card: card(), flow: { live, log }, ...now },
-    turns: { ...turns, recent_requests: requests, recent_files: files } };
+    now: { ...base, backends: [backend({ slots_detail: named }), base.backends[1]], card: card(), flow: { live }, ...now },
+    turns: { ...turns, flow_log: log, recent_requests: requests, recent_files: files } };
 };
 export const on = (conv = "x/1", turn = numberOf(conv), started = "slot") =>
   [{ conv, turn, stage: "prefill", kind: null, backend: "gpu_a", slot: 0, started }];

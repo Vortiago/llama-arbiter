@@ -49,7 +49,7 @@ import { chipOf } from "./model-chip.js";
  *             effort?: Effort | null }} SentModel */
 /** As the page keeps it: with the mark of its colour (lib/model-mark.js).
  * @typedef {SentModel & { mark: import("./model-mark.js").Mark | null }} ModelEntry */
-/** @typedef {{ backends: Backend[], card?: Card, flow?: { live: FlowRow[], log: FlowEvent[] }, waiting?: number,
+/** @typedef {{ backends: Backend[], card?: Card, flow?: { live: FlowRow[] }, waiting?: number,
  *              waiting_detail?: Waiter[] }} NowFields */
 /** @typedef {NowFields & { models: SentModel[] }} SentNow */
 /** The models are by name, each with its mark. @typedef {NowFields & { models: ModelEntry[] }} Now */
@@ -87,9 +87,12 @@ import { chipOf } from "./model-chip.js";
 /** From the backend's log, and `engine` from the engine itself.
  * @typedef {{ build?: string, system_info?: string, n_ctx?: number, n_batch?: number,
  *              n_ubatch?: number, n_slots?: number, engine?: EngineSettings }} Config */
+/** The turns of the last `turns_keep` seconds, each whole. `flow_log` is their steps, newest first.
+ * @typedef {{ recent_requests?: Request[], recent_files?: FileMove[], flow_log?: FlowEvent[],
+ *             turns_keep: number }} Turns */
 /** `link` and `clock` are the page's own: whether the stream is open, and a
  * redraw for the clock alone. Listeners read the time from `routerNow()` (lib/feed.js).
- * @typedef {{ link: boolean, clock: number, now: Now, turns: { recent_requests?: Request[], recent_files?: FileMove[] }, machine: Machine,
+ * @typedef {{ link: boolean, clock: number, now: Now, turns: Turns, machine: Machine,
  *             history: History, caches: Caches, settings: Record<string, Config> }} Said */
 
 /** @typedef {{ name: string, backends: Backend[], ctx: number | null, mark: import("./model-mark.js").Mark | null }} Model */

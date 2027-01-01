@@ -62,6 +62,16 @@ class Parts(unittest.TestCase):
         parts_of(said)
         self.assertEqual(said, status())
 
+    def test_the_flow_log_is_with_the_turns(self):
+        """The log holds the steps of the Turns card's window. In `now` it went
+        out again each second that a slot moved."""
+        said = status(flow={"live": [{"turn": 2}], "log": [{"turn": 1, "at": 5}]}, turns_keep=60.0)
+        parts = parts_of(said)
+        self.assertEqual(parts["now"]["flow"], {"live": [{"turn": 2}]})
+        self.assertEqual(parts["turns"]["flow_log"], [{"turn": 1, "at": 5}])
+        self.assertEqual(parts["turns"]["turns_keep"], 60.0)
+        self.assertNotIn("turns_keep", parts["now"])
+
     def test_the_models_files_are_not_in_now(self):
         parts = parts_of(status())
         self.assertNotIn("disk", parts["now"])
