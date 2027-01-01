@@ -426,17 +426,24 @@ one table, one pool per model, the default model's files in `RUN/slots`.
   when no row serves the model it names, the model is `DEFAULT_MODEL`.
 - `start-all.sh` starts only the rows of that model. `stop-all.sh` stops
   every backend.
-- A request for the loaded model runs at once. A request whose `model` names
-  another served model waits in that model's queue. Any other name goes to
-  the loaded model: it does not cause a swap.
+- A request for the loaded model goes on at once to wait for a slot. A
+  request whose `model` names another served model waits in that model's
+  queue. Any other name goes to the loaded model: it does not cause a swap.
+- A request counts as running only once it has a slot. A request of the
+  loaded model that waits for a slot is queued.
 - When no request runs and another model has requests waiting, the router
   swaps. The model whose oldest request waited longest goes first.
 - Each model keeps the card for a card time of `CARD_TIME` seconds (default
-  900), counted from when it came on. When its card time is over and another
-  model has requests waiting, it takes no new requests, and the router swaps
-  as soon as its running requests finish. During its card time it hands the
+  900), counted from when it came on. During its card time it hands the
   card over as soon as it has nothing running or queued, also between two
   turns of one task: several sessions each get progress.
+- When its card time is over and another model has requests waiting, the
+  card is closed to it:
+  - Its requests on a slot finish. Then the router swaps.
+  - Its requests with no slot take none. They go back to the card's queue
+    with their first arrival time. They wait in arrival order with the
+    other models' requests.
+  - The dashboard shows each of them as a turn that waits for the card.
 - A request waits for its model with no deadline, as it does for a slot.
   When its client leaves, it leaves the queue.
 - `POST /router/hold/<model>?seconds=N` takes the card for one model at
