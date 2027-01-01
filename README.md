@@ -429,6 +429,7 @@ one table, one pool per model, the default model's files in `RUN/slots`.
 - A request for the loaded model goes on at once to wait for a slot. A
   request whose `model` names another served model waits in that model's
   queue. Any other name goes to the loaded model: it does not cause a swap.
+  It counts as running from the start, so it never goes back to the queue.
 - A request counts as running only once it has a slot. A request of the
   loaded model that waits for a slot is queued.
 - When no request runs and another model has requests waiting, the router

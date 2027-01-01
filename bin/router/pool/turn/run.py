@@ -89,6 +89,15 @@ class Runner:
         # `tokens` carries reply_tokens of room the client never sent.
         prompt_tokens = max(0, tokens - pool.tuning.reply_tokens)
         largest = pool.readers.largest()
+        # The model can leave the card after the card let this turn in. Its
+        # backends are then out of service, and the turn waits for the card.
+        while not largest and place is not None and not place.open():
+            with client.wait.timed(place.swap_seconds):
+                back = place.wait(client.alive)
+            if not back:
+                client.settle()
+                return client.fail(503, "the client left while waiting for its model's turn")
+            largest = pool.readers.largest()
         if largest and tokens > largest:
             return client.fail(413, f"needs about {tokens} tokens. "
                                     f"The largest backend holds {largest}.")

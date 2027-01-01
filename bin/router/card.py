@@ -8,6 +8,9 @@ goes on. A request for another model waits:
   The request then looks for a slot in its model's pool. It counts as
   running only once it has a slot (Place.seat). Until then it is queued
   for its model.
+- A request that names no served model runs on the loaded model. It
+  counts as running from the moment it is let in: it never goes back to
+  the queue, so it never causes a swap.
 - The swap runs as soon as the loaded model has no request running or
   queued (user, 31 Dec 2026): several sessions each getting progress beats
   one session finishing while the others wait.
@@ -148,7 +151,8 @@ class Card:
             place = self._admit(want, alive, wait, key)
             if place is None:
                 return None
-            self._seat(place)          # in the same hold of the lock as admit
+            if not place.seated:
+                self._seat(place)      # in the same hold of the lock as admit
             return place.model
 
     def _admit(self, want, alive, wait, key):
@@ -172,7 +176,12 @@ class Card:
         if model is None:
             return None
         bisect.insort(self.inside[model], arrived)
-        return Place(self, model, arrived, key)
+        place = Place(self, model, arrived, key)
+        if want is None:
+            # It runs on whatever model is loaded. Back in the queue it would
+            # wait for this one by name, and swap it in again.
+            self._seat(place)
+        return place
 
     def leave(self):
         """The end of work that enter() let in."""
@@ -386,11 +395,13 @@ class Place:
         self.gone = False
 
     def open(self):
-        """True while the card is open to this model."""
+        """True while the card is open to this model, and always once the
+        request runs."""
         card = self.card
         with card.cv:
-            return (card.swap_to is None and card.loaded == self.model
-                    and card._open(card._deadline(), time.monotonic()))
+            return self.seated or (
+                card.swap_to is None and card.loaded == self.model
+                and card._open(card._deadline(), time.monotonic()))
 
     def seat(self):
         """The request takes a slot: it runs from now on. False, and no
@@ -398,6 +409,8 @@ class Place:
         lock held, right before the take: the card then cannot swap between
         the two."""
         with self.card.cv:
+            if self.seated:
+                return True
             if not self.open():
                 return False
             self.card._seat(self)

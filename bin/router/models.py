@@ -118,7 +118,7 @@ class Models:
             return self.select_for(ask).turn(ask, client)
         said = asked_model(ask)
         want = said if said in self.pools else None
-        place = self.card.admit(want, wait=False)
+        place = self.card.admit(want, wait=False, key=ask.naming[0])
         if place is None:
             with client.wait.timed(self.card.swap_seconds):
                 # The wait can be a whole card time and a swap, and a client
