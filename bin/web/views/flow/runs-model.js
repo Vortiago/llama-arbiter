@@ -12,7 +12,7 @@ import { partsOf } from "./run-parts.js";
  *             asked: string | null, model: string | null, effort: string | null, client: string | null }} Run */
 /** A conversation's runs, oldest first. @typedef {{ conv: string, runs: Run[] }} Lane */
 
-const LONGEST = 40 * 60, SHORTEST = 60, LANES = 8;       // seconds, seconds, conversations
+const SHORTEST = 60;            // seconds
 
 /** @param {Turn} turn @param {number} at @param {Swap[]} swaps @returns {Run[]} */
 function runOf(turn, at, swaps) {
@@ -29,15 +29,14 @@ export function swapsOf(card, at) {
   return card?.swap_since != null ? [...ended, { from: card.swap_since, to: at }] : ended;
 }
 
-/** @param {Turn[]} turns @param {number} at the router's clock @param {Swap[]} [swaps] the card's
- * @returns {{ from: number, to: number, lanes: Lane[] }} */
-export function runsOf(turns, at, swaps = []) {
+/** A lane for each conversation with a run in the window: the `keep` seconds up to the last run's end.
+ * @param {Turn[]} turns @param {number} at the router's clock @param {Swap[]} swaps the card's
+ * @param {number} keep seconds, the router's turns_keep @returns {{ from: number, to: number, lanes: Lane[] }} */
+export function runsOf(turns, at, swaps, keep) {
   const all = turns.flatMap((t) => runOf(t, at, swaps)).sort((a, b) => a.from - b.from);
   const to = Math.max(0, ...all.map((r) => r.to));
-  const recent = all.filter((r) => r.to > to - LONGEST);
-  const latest = [...new Set(recent.map((r) => r.conv).reverse())].slice(0, LANES);
-  const seen = recent.filter((r) => latest.includes(r.conv));
-  const from = Math.min(to - SHORTEST, Math.max(to - LONGEST, Math.min(...seen.map((r) => r.from))));
+  const seen = all.filter((r) => r.to > to - keep);
+  const from = Math.min(to - SHORTEST, Math.max(to - keep, Math.min(...seen.map((r) => r.from))));
   const lanes = [...new Set(seen.map((r) => r.conv))].map((conv) => ({ conv, runs: seen.filter((r) => r.conv === conv) }));
   return { from, to, lanes };
 }

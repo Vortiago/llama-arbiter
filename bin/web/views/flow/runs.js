@@ -48,7 +48,7 @@ export function wireRuns(root, signal) {
     if (!last) return;
     const now = routerNow();
     models = last.now.models;
-    const { from, to, lanes: rows } = runsOf(turnsOf(last), now, swapsOf(last.now.card, now));
+    const { from, to, lanes: rows } = runsOf(turnsOf(last), now, swapsOf(last.now.card, now), last.turns.turns_keep);
     const at = (/** @type {number} */ when) => (100 * (when - from)) / (to - from);
     none.hidden = Boolean(rows.length);
     axis.hidden = !rows.length;

@@ -5,16 +5,6 @@
       "live": [
         {"conv": "y/2", "turn": 2, "stage": "prefill", "kind": null, "asked": "current", "effort": "high", "client": "opencode", "backend": "gpu_a", "slot": 1, "why": null, "model": "a",
          "since": 60.0, "changed": 61.0, "started": "recall"}
-      ],
-      "log": [
-        {"conv": "y/2", "turn": 2, "stage": "prefill", "kind": null, "asked": "current", "effort": "high", "client": "opencode", "backend": "gpu_a", "slot": 1, "why": null, "model": "a", "at": 61.0},
-        {"conv": "y/2", "turn": 2, "stage": "queued", "kind": null, "asked": "current", "effort": "high", "client": "opencode", "backend": null, "slot": null, "why": null, "model": "a", "at": 60.0},
-        {"conv": "x/1", "turn": 1, "stage": "done", "kind": null, "asked": "a", "effort": "high", "client": "opencode", "backend": "gpu_a", "slot": 0, "why": null, "model": "a", "at": 50.0,
-         "since": null, "changed": null},
-        {"conv": "x/1", "turn": 1, "stage": "prefill", "kind": null, "asked": "a", "effort": "high", "client": "opencode", "backend": "gpu_a", "slot": 0, "why": null, "model": "a", "at": 41.0},
-        {"conv": "x/1", "turn": 1, "stage": "queued", "kind": null, "asked": "a", "effort": "high", "client": "opencode",
-         "backend": null, "slot": null, "why": "prefill", "model": "a", "at": 40.2},
-        {"conv": "x/1", "turn": 1, "stage": "queued", "kind": null, "asked": "a", "effort": "high", "client": "opencode", "backend": null, "slot": null, "why": null, "model": "a", "at": 40.0}
       ]
     },
     "rates_since": null,
@@ -107,6 +97,17 @@
     ],
     "cache_choices": [
       {"cuts": 1, "stored": 100, "shared": null, "copied": null, "held": 100, "conv": "x/1", "model": "a"}
+    ],
+    "turns_keep": 2400.0,
+    "flow_log": [
+      {"conv": "y/2", "turn": 2, "stage": "prefill", "kind": null, "asked": "current", "effort": "high", "client": "opencode", "backend": "gpu_a", "slot": 1, "why": null, "model": "a", "at": 61.0},
+      {"conv": "y/2", "turn": 2, "stage": "queued", "kind": null, "asked": "current", "effort": "high", "client": "opencode", "backend": null, "slot": null, "why": null, "model": "a", "at": 60.0},
+      {"conv": "x/1", "turn": 1, "stage": "done", "kind": null, "asked": "a", "effort": "high", "client": "opencode", "backend": "gpu_a", "slot": 0, "why": null, "model": "a", "at": 50.0,
+       "since": null, "changed": null},
+      {"conv": "x/1", "turn": 1, "stage": "prefill", "kind": null, "asked": "a", "effort": "high", "client": "opencode", "backend": "gpu_a", "slot": 0, "why": null, "model": "a", "at": 41.0},
+      {"conv": "x/1", "turn": 1, "stage": "queued", "kind": null, "asked": "a", "effort": "high", "client": "opencode",
+       "backend": null, "slot": null, "why": "prefill", "model": "a", "at": 40.2},
+      {"conv": "x/1", "turn": 1, "stage": "queued", "kind": null, "asked": "a", "effort": "high", "client": "opencode", "backend": null, "slot": null, "why": null, "model": "a", "at": 40.0}
     ]
   },
   "machine": {

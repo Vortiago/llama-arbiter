@@ -8,6 +8,7 @@ from ...kinds import MOVES
 from ...store.files import shelf_of
 from ..machine import Flow
 from ..slots import ONE_SLOT
+from .kept import kept, stay
 
 
 def disk_summary(conversations, openings, opening_bytes, tuning):
@@ -31,18 +32,19 @@ def disk_summary(conversations, openings, opening_bytes, tuning):
 
 
 class Dashboard:
-    """Remember the last few files and requests, and report the whole Pool.
+    """Remember the turns of the last while, and report the whole Pool.
 
     The parts of the Pool call note_file, note_stage and note_request. The
     dashboard's page reads status. There is no lock here: see Pool."""
 
     def __init__(self, pool):
         self.pool = pool
-        self.flow = Flow(pool.tuning.flow_log)
-        # The last few slot files written or read.
-        self.files = deque(maxlen=pool.tuning.recent_files)
-        # The last few requests, with what each one started from.
-        self.requests = deque(maxlen=pool.tuning.recent_requests)
+        most = pool.tuning.turns_most
+        self.flow = Flow(most)
+        # The slot files written or read.
+        self.files = deque(maxlen=most)
+        # The requests that ended, with what each one started from.
+        self.requests = deque(maxlen=most)
 
     def note_file(self, did, name, be, slot, size=0, turn=None):
         """Record one slot file written or read, and the number of the turn
@@ -102,6 +104,7 @@ class Dashboard:
         configs = {be["name"]: {} if be.get("engine_settings")
                    else pool.watch.read_settings(be) for be in pool.backends}
         with pool.cv:
+            self._keep(now)
             openings = pool.openings.shelf.report()
             choices = pool.holds.choices
             return {"backends": [self._backend_row(be, configs[be["name"]])
@@ -119,9 +122,24 @@ class Dashboard:
                     "saved_prompts": len(pool.openings.shelf.files),
                     "recent_files": list(self.files),
                     "recent_requests": list(self.requests),
+                    "turns_keep": pool.tuning.turns_keep,
                     "history": pool.watch.history.snapshot(),
                     "openings": openings,
                     "disk": self._disk(openings, mounts)}
+
+    def _keep(self, now):
+        """Drop each turn that is out of the Turns card's window, with all
+        its rows. The window ends at the newest step, or now while a turn
+        runs. Held under the lock."""
+        tuning, flow = self.pool.tuning, self.flow
+        live = set(flow.live)
+        end = now if live or not flow.log else flow.log[0]["at"]
+        since = end - tuning.turns_keep
+        turns = stay((flow.log, self.files, self.requests), since, live)
+        flow.log = deque(kept(flow.log, since, turns, tuning.flow_log), maxlen=tuning.turns_most)
+        self.files = deque(kept(self.files, since, turns, tuning.recent_files), maxlen=tuning.turns_most)
+        self.requests = deque(kept(self.requests, since, turns, tuning.recent_requests),
+                              maxlen=tuning.turns_most)
 
     def _backend_row(self, be, config):
         """One backend, as the dashboard lists it. Held under the lock."""

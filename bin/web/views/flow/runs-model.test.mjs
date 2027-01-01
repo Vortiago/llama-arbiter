@@ -6,8 +6,11 @@ import { turnsOf } from "../../lib/turns.js";
 import { on, request, row, said } from "./fixtures.mjs";
 
 const parts = (/** @type {any} */ run) => run.parts.map((/** @type {any} */ p) => [p.stage, p.from, p.to]);
-/** @param {any} feed @param {number} at */
-const runsOf = (feed, at) => runsWith(turnsOf(said(feed)), at);
+/** @param {any} feed @param {number} at @param {number} [keep] seconds of the window, else the sample's */
+const runsOf = (feed, at, keep) => {
+  const s = said(feed);
+  return runsWith(turnsOf(s), at, [], keep ?? s.turns.turns_keep);
+};
 
 test("a turn is what it waited, read and wrote", () => {
   const { lanes } = runsOf({ log: [row("done", 50), row("generate", 20), row("prefill", 12), row("queued", 10)] }, 90);
@@ -42,10 +45,16 @@ test("the logs of several models come one after the other, not by time", () => {
   assert.deepEqual(lanes.map((l) => l.conv), ["x/1", "y/2"]);
 });
 
-test("only the latest conversations fit", () => {
-  const log = Array.from({ length: 12 }, (_, i) => [row("done", 10 * i + 5, `c${i}`), row("prefill", 10 * i, `c${i}`)]).flat();
+test("each conversation with a run in the window has a lane", () => {
+  const log = Array.from({ length: 20 }, (_, i) => [row("done", 10 * i + 5, `c${i}`), row("prefill", 10 * i, `c${i}`)]).flat();
   const { lanes } = runsOf({ log }, 200);
-  assert.deepEqual([lanes.length, lanes[0].conv, lanes[7].conv], [8, "c4", "c11"]);
+  assert.deepEqual([lanes.length, lanes[0].conv, lanes[19].conv], [20, "c0", "c19"]);
+});
+
+test("the window is as long as the router keeps turns", () => {
+  const log = [row("done", 500, "y/2"), row("prefill", 350, "y/2"), row("done", 390), row("prefill", 300)];
+  const { lanes, from } = runsOf({ log }, 500, 100);
+  assert.deepEqual([lanes.map((l) => l.conv), from], [["y/2"], 400]);
 });
 
 test("a run has its own turn's request, whatever the time of either", () => {
