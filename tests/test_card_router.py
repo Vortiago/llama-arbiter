@@ -16,6 +16,7 @@ import unittest
 from dataclasses import replace
 import urllib.error
 import urllib.request
+from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "bin"))
@@ -367,6 +368,7 @@ class ARequestWithNoSlotGoesBackToTheQueue(TwoModels):
     def setUp(self):
         super().setUp()
         self.done = []                            # names, as the replies end
+        self.codes = {}                           # name -> the reply's status
         self.answered_at_swap = []
         card = self.models.card
         recorded = card.swap
@@ -385,8 +387,12 @@ class ARequestWithNoSlotGoesBackToTheQueue(TwoModels):
                 self.url + "/v1/chat/completions", data=json.dumps(chat(model)).encode(),
                 headers={"Content-Type": "application/json",
                          "X-Claude-Code-Session-Id": name}, method="POST")
-            with urllib.request.urlopen(request, timeout=60) as reply:
-                reply.read()
+            try:
+                with urllib.request.urlopen(request, timeout=60) as reply:
+                    reply.read()
+                    self.codes[name] = reply.status
+            except urllib.error.HTTPError as err:
+                self.codes[name] = err.code
             self.done.append(name)
 
         thread = threading.Thread(target=run, daemon=True)
@@ -430,6 +436,98 @@ class ARequestWithNoSlotGoesBackToTheQueue(TwoModels):
             row = requests[short_key(name)]
             self.assertGreaterEqual(row["swap_ms"], 400, name)
             self.assertEqual(row["wait_ms"], row["queue_ms"] + row["swap_ms"], name)
+
+
+    def test_a_model_that_leaves_the_card_before_the_slot_wait_is_waited_for(self):
+        """The card can close and swap while a turn it let in still reads
+        its body. The swap takes the model's backends out of service. The
+        turn then waits for its model, as in the slot wait: no backend is up
+        only because the model is off the card."""
+        card, alpha = self.models.card, self.models.pools["alpha"]
+        recorded = card.swap
+
+        def swap(old, new):
+            recorded(old, new)
+            self.models.pools[old].off_card()
+            self.models.pools[new].on_card()
+            self.assertTrue(self.models.pools[new].wait_up(10))
+
+        card.swap = swap
+        card.card_time_began = time.monotonic() - 10 * card.card_time
+        reading, read_on = threading.Event(), threading.Event()
+        real = router.pool.turn.run.request_cost
+
+        def request_cost(*args, **kwargs):
+            if not reading.is_set():              # a1's turn only
+                reading.set()
+                read_on.wait(10)
+            return real(*args, **kwargs)
+
+        with mock.patch("router.pool.turn.run.request_cost", request_cost):
+            first = self.send("a1", "alpha")
+            self.assertTrue(reading.wait(10))
+            other = self.send("b1", "beta")
+            other.join(30)
+            self.assertEqual(self.codes.get("b1"), 200)
+            self.assertFalse(alpha.backends[0]["up"], "alpha left the card")
+            read_on.set()
+            first.join(30)
+        self.assertEqual(self.codes.get("a1"), 200)
+        self.assertEqual(self.swaps, [("alpha", "beta"), ("beta", "alpha")])
+
+    def test_a_turn_let_in_at_once_keeps_its_place_when_its_client_leaves(self):
+        """A retry within a card time keeps the first try's place in the
+        queue. That holds for a turn the card let in at once, too."""
+        card, alpha = self.models.card, self.models.pools["alpha"]
+        self.a0.hold()
+        first = self.send("a1", "alpha")
+        self.assertTrue(wait_for(lambda: alpha.ledger.busy(alpha.backends[0]) == 1))
+        port = int(self.url.rsplit(":", 1)[1])
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        conn.request("POST", "/v1/chat/completions", json.dumps(chat("alpha")),
+                     {"content-type": "application/json",
+                      "X-Claude-Code-Session-Id": "a2"})
+        self.assertTrue(wait_for(lambda: self.slot_waits() == ["prefill"]))
+        other = self.send("b1", "beta")
+        self.assertTrue(wait_for(lambda: self.slot_waits() == ["card"]))
+        conn.close()
+        self.assertTrue(wait_for(lambda: "a2" in card.left),
+                        "the turn lost its place in the queue")
+        self.a0.release()
+        first.join(30)
+        other.join(30)
+
+
+class ARequestThatNamesNoModelCausesNoSwap(TwoModels):
+    """A name no pool serves goes to the loaded model and never causes a
+    swap. It runs on the model that was loaded when it came."""
+
+    def test_it_never_goes_back_to_the_queue(self):
+        card, alpha = self.models.card, self.models.pools["alpha"]
+        card.card_time = 0.3
+        card.card_time_began = time.monotonic() - 10
+        self.a0.hold()
+        codes = {}
+
+        def ask(name, model):
+            codes[name] = self.ask(model)
+
+        first = threading.Thread(target=ask, args=("a1", "alpha"), daemon=True)
+        first.start()
+        self.assertTrue(wait_for(lambda: alpha.ledger.busy(alpha.backends[0]) == 1))
+        unnamed = threading.Thread(target=ask, args=("x", "a-client-name"), daemon=True)
+        unnamed.start()
+        self.assertTrue(wait_for(lambda: len(alpha.waiting.waiters) == 1))
+        other = threading.Thread(target=ask, args=("b1", "beta"), daemon=True)
+        other.start()
+        self.assertTrue(wait_for(lambda: card.status()["waiting"]["beta"] == 1))
+        time.sleep(1.5)                           # a slot wait sees a closed card
+        self.a0.release()
+        for thread in (first, unnamed, other):
+            thread.join(30)
+        self.assertEqual(codes, {"a1": 200, "x": 200, "b1": 200})
+        self.assertEqual(self.swaps, [("alpha", "beta")],
+                         "the unnamed request swapped alpha back in")
 
 
 class AStreamThatDidNotWaitSaysNothingOfIt(unittest.TestCase):

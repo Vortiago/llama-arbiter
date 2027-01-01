@@ -508,6 +508,22 @@ class ASlotWaitIsNoTurnOnTheCard(Scheduler):
                                       ("alpha", "gamma")],
                          "alpha came before gamma")
 
+    def test_a_request_that_names_no_model_runs_from_the_start(self):
+        """It goes to the loaded model and never causes a swap: not even
+        once the card is closed to that model."""
+        place = self.card.admit(None)
+        self.assertEqual((place.model, self.card.running), ("alpha", 1))
+        other, out = self.work("beta")
+        self.assertTrue(self.closed())
+        self.assertTrue(place.open(), "it would go back to alpha's queue")
+        self.assertTrue(place.seat())
+        self.assertEqual(self.swaps, [])
+        place.leave()
+        other.join(5)
+        self.assertEqual(out["result"], (None, "beta"))
+        self.assertEqual(self.swaps, [("alpha", "beta")])
+        self.assertEqual(self.card.running, 0)
+
     def test_a_request_let_in_is_not_counted_as_waiting_for_the_card(self):
         """The dashboard lists it with the turns that wait for a slot."""
         place = self.card.admit("alpha")
