@@ -49,6 +49,12 @@ class Link:
         """The text /metrics answers, not json: the caller parses it."""
         return self._get(be["url"] + "/metrics", timeout, raw=True)
 
+    def engine_state(self, be, timeout=None):
+        """What arbiter-engine's /arbiter/state answers in every card state:
+        the state, the build, the last failure and the settings. None from
+        llama-server, which has no such route."""
+        return self._get(be["url"] + "/arbiter/state", timeout)
+
     # -- the slot files. Not watched: a copy outlives the turn that asked
     # for it, and one abandoned half written is worse than one nobody reads.
 

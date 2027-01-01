@@ -258,6 +258,9 @@ class ReportingLink:
     def slots(self, be, timeout=None):
         return []
 
+    def engine_state(self, be, timeout=None):
+        return None
+
 
 class ABackendOfAnotherModelIsOutOfService(unittest.TestCase):
     """The name a backend reports is the check on the table. A backend that

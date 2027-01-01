@@ -3,6 +3,7 @@ goes to."""
 
 import time
 from functools import cached_property
+from .backend.engine_state import effort_ends
 from .card import ClientGone
 from .protocol.body import wants_stream
 from .pool.pool import Pool
@@ -174,8 +175,15 @@ class Models:
                  "colour": self.colours[name],
                  "backends": [row["name"] for row in part["backends"]],
                  "up": any(row["up"] for row in part["backends"]),
+                 "effort": self._effort(name, part["backends"]),
                  "disk": part["disk"], "openings": part["openings"]}
                 for name, part in parts.items()]
+
+    def _effort(self, name, rows):
+        """The model's effort levels, as its first engine that says them."""
+        said = next((row["engine_settings"]["effort"] for row in rows
+                     if (row.get("engine_settings") or {}).get("effort")), None)
+        return effort_ends(said, self.pools[name].tuning.effort_map)
 
     def adopt(self):
         """Take over what the last run left in each model's store."""

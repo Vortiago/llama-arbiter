@@ -89,6 +89,15 @@ class Sample(unittest.TestCase):
         sample = json.loads(SAMPLE.read_text())
         self.assertEqual(differences(self.sent(), sample), [])
 
+    def test_an_engine_that_says_its_state_has_the_shape_of_the_sample(self):
+        sample = json.loads(SAMPLE.read_text())
+        models = self.models()
+        be = models.pools["b"].backends[0]
+        be.update(state="released", engine_settings=sample["settings"]["gpu_b"]["engine"])
+        sent = parts_of(models.status())
+        self.assertEqual(differences(sent, sample), [])
+        self.assertEqual(sent["now"]["models"][1]["effort"], sample["now"]["models"][1]["effort"])
+
     def test_the_rows_of_a_turn_have_the_shape_of_the_samples(self):
         sample = json.loads(SAMPLE.read_text())
         self.assertEqual(differences(self.sent_with_turns(sample), sample), [])

@@ -60,7 +60,7 @@ class TheUpTransitionNamesTheBuild(unittest.TestCase):
         up = [r for r in self.rows() if r["event"] == "up"][0]
         self.assertEqual(up["nodes"], [0])
         row = next(r for r in pool.status()["backends"] if r["name"] == "cpu")
-        self.assertEqual(row["nodes"], [0])
+        self.assertNotIn("nodes", row)
 
     def test_a_backend_with_no_pid_file_has_no_nodes(self):
         pool = make_pool([backend("cpu")], store=self.store,

@@ -162,6 +162,9 @@ class FakeLink:
         self._note("metrics", be)
         return ""
 
+    def engine_state(self, be, timeout=None):
+        return None
+
 
 def with_link(pool, link):
     """Give this pool the link and hand the pool back, so a call that used to
