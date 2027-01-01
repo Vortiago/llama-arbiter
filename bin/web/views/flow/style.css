@@ -42,19 +42,35 @@
   .copies i[data-hot="moving"] { height: 44px; }
 
   .keys { display: flex; flex-wrap: wrap; gap: 4px 18px; }
-  .keys span::before { content: ""; display: inline-block; width: 12px; height: 12px; margin-inline-end: 7px; vertical-align: -1px; background: var(--prompt); }
-  .keys .write::before { background: var(--reply); }
-  .keys .wait::before { background: none; border: 2px solid var(--dim); }
+  .keys span::before { content: ""; display: inline-block; width: 12px; height: 12px; margin-inline-end: 7px; vertical-align: -1px; }
   .runsHead { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 22px; }
-  .picked { flex: 1; min-width: 0; min-height: 23px; }
+  .picked { order: 1; flex-basis: 100%; min-width: 0; min-height: 46px; }
   .axis { font-size: 13px; }
   .runs { position: relative; height: 44px; background: var(--well); overflow: clip; }
-  .runs button { position: absolute; inset-block-start: 0; inset-inline-start: var(--from); width: var(--long); min-width: 3px; height: 44px; padding: 8px 0; border: 0; background: none; display: flex; gap: 1px; }
+  .who { display: grid; min-width: 0; line-height: 1.3; }
+  .who > .small { display: flex; gap: 0 10px; min-width: 0; white-space: nowrap; overflow: hidden; }
+  .runs button { position: absolute; inset-block-start: 0; inset-inline-start: var(--from); width: var(--long); min-width: 3px; height: 44px; padding: 6px 0 10px; border: 0; background: none; display: flex; gap: 1px; }
+  /* The model it ran on, under the run; a tick where the model or effort changed. */
+  .runs button::after { content: ""; position: absolute; inset-inline: 0; inset-block-end: 3px; height: 4px; background: var(--colour, transparent); }
+  .runs button[data-changed]::before { content: ""; position: absolute; inset-block: 0; inset-inline-start: -3px; width: 2px; background: var(--ink); }
   .runs button[aria-current="true"] { background: color-mix(in oklch, var(--gate), transparent 65%); }
   .runs button:focus-visible { outline-offset: -2px; }
-  .runs i { flex: var(--size) 1 0; min-width: 0; background: var(--prompt); }
-  .runs i[data-stage="write"] { min-width: 2px; background: var(--reply); }
-  .runs i[data-stage="wait"] { background: none; border: 2px solid var(--dim); }
+  .runs i { flex: var(--size) 1 0; min-width: 0; }
+  .runs i[data-stage="write"] { min-width: 2px; }
+
+  /* Each part's look, the same in the keys. A wait's edge is drawn inside it, so a short one stays short. */
+  .runs i, .keys span { --faded: color-mix(in oklch, var(--prompt), var(--well) 50%); --fill: var(--prompt); --edge: transparent; --hatch: none; }
+  :is(.runs i[data-stage="write"], .keys [data-key="write"]) { --fill: var(--reply); }
+  :is(.runs i[data-stage="wait"], .keys span:not([data-key="read"], [data-key="write"])) { --fill: transparent; --edge: var(--dim); }
+  :is(.runs i[data-why="turn"], .keys [data-key="turn"]) { --hatch: radial-gradient(var(--dim) 1px, transparent 1.5px) 0 0 / 5px 5px; }
+  :is(.runs i:is([data-why="down"], [data-why="big"]), .keys :is([data-key="down"], [data-key="big"])) { --edge: var(--fault); }
+  :is(.runs i[data-why="card"], .keys [data-key="card"]) { --hatch: repeating-linear-gradient(135deg, var(--dim) 0 2px, transparent 2px 6px); }
+  :is(.runs i[data-why="swap"], .keys [data-key="swap"]) { --edge: var(--gate); --hatch: repeating-linear-gradient(135deg, var(--gate) 0 3px, transparent 3px 6px); }
+  :is(.runs i:is([data-why="save"], [data-why="copy"]), .keys :is([data-key="save"], [data-key="copy"])) { --edge: var(--faded); --hatch: repeating-linear-gradient(90deg, var(--faded) 0 3px, transparent 3px 6px); }
+  :is(.runs i[data-why="recall"], .keys [data-key="recall"]) { --edge: var(--faded); --fill: var(--faded); }
+  :is(.runs i[data-why="opening"], .keys [data-key="opening"]) { --edge: var(--faded); --hatch: repeating-linear-gradient(0deg, var(--faded) 0 3px, transparent 3px 6px); }
+  :is(.runs i[data-why="gap"], .keys [data-key="gap"]) { --edge: transparent; --hatch: repeating-linear-gradient(90deg, var(--fault) 0 4px, transparent 4px 7px) top / 100% 2px no-repeat, repeating-linear-gradient(90deg, var(--fault) 0 4px, transparent 4px 7px) bottom / 100% 2px no-repeat, repeating-linear-gradient(135deg, color-mix(in oklch, var(--fault), transparent 70%) 0 2px, transparent 2px 5px); }
+  .runs i, .keys span::before { background: var(--hatch), var(--fill); box-shadow: inset 0 0 0 2px var(--edge); }
 
   @container page (width <= 1140px) {
     .field { grid-template-columns: minmax(0, 1fr) minmax(0, 320px) minmax(0, 1fr); gap: 14px 18px; }
@@ -64,6 +80,6 @@
     .shelf { grid-template-columns: minmax(0, 1fr); }
     .steps { flex-basis: 100%; gap: 8px; }
     .title { flex-direction: column; align-items: start; }
-    .picked { order: 1; flex-basis: 100%; min-height: 46px; }
+    .picked { min-height: 69px; }
   }
 }

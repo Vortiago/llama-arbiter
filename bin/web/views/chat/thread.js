@@ -1,7 +1,8 @@
 // @ts-check
 // The chat's messages, kept in this browser alone.
 
-/** @typedef {import("./completion.js").Message & { stats?: string }} Line */
+/** `model`: the one it asked for, on a reply. Older replies name it in `stats`.
+ * @typedef {import("./completion.js").Message & { stats?: string, model?: string }} Line */
 
 const KEY = "arbiter-chat";
 

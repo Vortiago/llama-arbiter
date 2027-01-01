@@ -8,6 +8,7 @@ import { share } from "../../lib/units.js";
 import { createCardWait } from "../../components/card-wait/card-wait.js";
 import { createModelPicker } from "../../components/model-picker/model-picker.js";
 import { createSegmented } from "../../components/segmented/segmented.js";
+import { chipOf, fillChip } from "../../lib/model-chip.js";
 import { bodyOf, readReply } from "./question.js";
 
 /** @typedef {import("./question.js").Kind} Kind */
@@ -97,6 +98,7 @@ export default {
         answer.dataset.kind = kind;
         drawOdds(odds, said);
         cost.textContent = said.cost;
+        fillChip(pick(root, "chip"), chipOf({ asked: model, model }, picker.models()));
         cost.classList.toggle("bad", said.weak);
         word.textContent = "";
         answer.hidden = false;

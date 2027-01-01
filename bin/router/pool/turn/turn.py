@@ -8,13 +8,19 @@ class Turn:
     its conversation from claim to release, and gives it back once. `conv` is
     None for a turn with no conversation, and `kind` is None for an ordinary
     turn. A record with no `waiting` claims nothing: a test of the dashboard
-    makes one. There is no lock here: see Pool."""
+    makes one. `asked` is the model it asked for (model_fields.asked_name),
+    `effort` its reasoning effort and `client` the client program, each None
+    when unknown. There is no lock here: see Pool."""
 
-    def __init__(self, number, conv=None, kind=None, waiting=None):
+    def __init__(self, number, conv=None, kind=None, waiting=None, *,
+                 asked=None, effort=None, client=None):
         self.number = number
         self.conv = conv
         self.kind = kind
         self.waiting = waiting
+        self.asked = asked
+        self.effort = effort
+        self.client = client
         self.held = False          # True from claim to release
 
     def claim(self, alive=None):

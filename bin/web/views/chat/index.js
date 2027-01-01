@@ -6,6 +6,7 @@ import { reconcileList } from "../../lib/render.js";
 import { count, rate } from "../../lib/units.js";
 import { createCardWait } from "../../components/card-wait/card-wait.js";
 import { createModelPicker } from "../../components/model-picker/model-picker.js";
+import { chipOf, fillChip } from "../../lib/model-chip.js";
 import { complete } from "./completion.js";
 import { keepThread, readThread } from "./thread.js";
 
@@ -17,8 +18,8 @@ const TAIL = 3, NEAR_END = 120;
 /** Marks that have not become text yet. */
 const tail = () => Array.from({ length: TAIL }, () => MARKS[Math.floor(Math.random() * MARKS.length)]).join("");
 
-/** @param {string} model @param {import("./completion.js").Reply} reply */
-const statsOf = (model, reply) => [model, ...(reply.rate == null ? [] : [`${rate(reply.rate)} tok/s`]),
+/** @param {import("./completion.js").Reply} reply */
+const statsOf = (reply) => [...(reply.rate == null ? [] : [`${rate(reply.rate)} tok/s`]),
   ...(reply.written == null ? [] : [`${count(reply.written)} written`])].join(", ");
 
 export default {
@@ -57,6 +58,7 @@ export default {
         if (text.textContent !== line.content) text.textContent = line.content;
         pick(row, "tail").textContent = coming != null && line === lines[lines.length - 1] ? tail() : "";
         pick(row, "stats").textContent = line.stats ?? "";
+        fillChip(pick(row, "chip"), line.model ? chipOf({ asked: line.model, model: line.model }, picker.models()) : null);
       };
       reconcileList(messages, lines, (line) => `${lines.indexOf(line)} ${line.role}`, (line) => {
         const row = /** @type {HTMLElement} */ (tpl("tpl-chat-message").firstElementChild);
@@ -98,7 +100,7 @@ export default {
             frame ||= requestAnimationFrame(() => { frame = 0; draw(); });
           } });
         coming = reply.text;
-        stats = statsOf(model, reply);
+        stats = statsOf(reply);
       } catch (err) {
         if (!life.signal.aborted && !signal.aborted) {
           error.textContent = String(/** @type {Error} */ (err).message);
@@ -107,7 +109,7 @@ export default {
       }
       cancelAnimationFrame(frame);
       if (coming) {
-        thread = [...thread, { role: "assistant", content: coming, stats: stats ?? model }];
+        thread = [...thread, { role: "assistant", content: coming, stats, model }];
       } else {
         thread = before;                 // nothing came: the message goes back to its box
         draft.value ||= text;

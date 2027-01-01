@@ -44,7 +44,7 @@ from ...transport import Gone
 from ..slots import ONE_SLOT
 from .ask import Ask
 from .capture import capture
-from .model_fields import model_fields
+from .model_fields import asked_name, model_fields
 from .timings import read_timings, timing_fields
 
 
@@ -92,7 +92,7 @@ class Runner:
         # The model can leave the card after the card let this turn in. Its
         # backends are then out of service, and the turn waits for the card.
         while not largest and place is not None and not place.open():
-            with client.wait.timed(place.swap_seconds):
+            with client.wait.timed(place.swap_seconds, "card"):
                 back = place.wait(client.alive)
             if not back:
                 client.settle()
@@ -134,8 +134,11 @@ class Runner:
         if asked is not None and wants_stream(fields):
             client.open(ask.dialect.opening(fields))
 
+        named = (ask.plan or asked or {}).get("model")
         turn = pool.waiting.begin(conv, tokens, images, image_charge,
-                                  kind="typed" if ask.plan else None)
+                                  kind="typed" if ask.plan else None,
+                                  asked=asked_name(pool.model, named),
+                                  effort=effort, client=client.kind)
         try:
             waited_on = None
             # A turn back in the card's queue can wait for a swap.
@@ -179,22 +182,27 @@ class Runner:
             try:
                 warm = bool(conv) and pool.slots.holds_slot(conv)
                 pool.dashboard.note_stage(turn, "prefill", be["name"], slot)
-                if not pool.copies.parks.wait_for_copy(conv, client.alive):
-                    raise Gone("while its copy was written")
-                pool.copies.parks.ensure_parked(be, conv)
+                step = client.wait.step
+                with step("copy"):
+                    if not pool.copies.parks.wait_for_copy(conv, client.alive):
+                        raise Gone("while its copy was written")
+                with step("save"):
+                    pool.copies.parks.ensure_parked(be, conv)
                 pool.slots.take_slot(be, conv)
                 if pool.copies.forget_stale_park(conv, cuts):
                     pool.events.write("start_over", conv=short, reason="stale_copy",
                                       client=client.kind, path=ask.path)
                 started_recall = time.time()
-                recalled = pool.copies.recall(conv, be)
+                with step("recall"):
+                    recalled = pool.copies.recall(conv, be)
                 recall_s = time.time() - started_recall
-                loaded = (not recalled
-                          and pool.openings.warm_prefix(
-                              conv, cuts, messages, system, tools, be, slot,
-                              ask.dialect, alive=client.alive,
-                              template=(asked or {}).get("chat_template_kwargs"),
-                              turn=turn.number))
+                with step("opening"):
+                    loaded = (not recalled
+                              and pool.openings.warm_prefix(
+                                  conv, cuts, messages, system, tools, be, slot,
+                                  ask.dialect, alive=client.alive,
+                                  template=(asked or {}).get("chat_template_kwargs"),
+                                  turn=turn.number))
                 pool.dashboard.note_start(
                     turn, how_started(warm, recalled, loaded))
                 if one_call:
@@ -251,14 +259,16 @@ class Runner:
                     waited_on=waited_on,
                     reasoning_effort=effort,
                     asked_effort=asked_effort,
-                    **model_fields(pool.model,
-                                   (ask.plan or asked or {}).get("model")))
+                    asked=turn.asked,
+                    **model_fields(pool.model, named))
                 read = {"read_prompt_n": timing.get("prompt_n"),
                         "read_cache_n": timing.get("cache_n")}
                 pool.dashboard.note_request(
                     conv, be, ask.path, took, waited, started, prompt_tokens,
                     turn=turn.number, images=images,
-                    image_tokens_=image_charge, **read, **record)
+                    image_tokens_=image_charge, client=client.kind,
+                    arrived=round(client.wait.arrived, 3),
+                    spans=client.wait.spans, **read, **record)
                 if reply.usage is not None:
                     pool.events.write("usage", backend=be["name"], conv=short,
                                       path=ask.path,

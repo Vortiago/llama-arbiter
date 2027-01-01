@@ -21,7 +21,7 @@
     <p class="dim" data-slot="noFinished">None</p>
     <div class="scroll" data-slot="finished" hidden>
       <table>
-        <thead><tr><th scope="col">Time</th><th scope="col">Conversation</th><th scope="col">Start</th><th scope="col" class="end">Cached</th><th scope="col" class="end">Read</th><th scope="col" class="end">Written</th><th scope="col" class="end">Waited</th><th scope="col" class="end">Took</th></tr></thead>
+        <thead><tr><th scope="col">Time</th><th scope="col">Conversation</th><th scope="col">Model</th><th scope="col">Start</th><th scope="col" class="end">Cached</th><th scope="col" class="end">Read</th><th scope="col" class="end">Written</th><th scope="col" class="end">Waited</th><th scope="col" class="end">Took</th></tr></thead>
         <tbody data-slot="finishedRows"></tbody>
       </table>
     </div>
@@ -49,7 +49,7 @@
 <template id="tpl-now-turn">
 <div class="turn">
   <div class="stack">
-    <div class="ends"><span>Prompt <span class="mono dim" data-slot="conv"></span></span><span class="num" data-slot="total"></span></div>
+    <div class="ends"><span>Prompt <span class="mono dim" data-slot="conv"></span> <span class="chip small" data-slot="chip" hidden></span></span><span class="num" data-slot="total"></span></div>
     <div class="bands" aria-hidden="true"><i class="cached"></i><i class="read"></i></div>
     <div class="facts dim small"><span class="key cached" data-slot="cached"></span><span class="key read" data-slot="read"></span><span data-slot="left"></span><span data-slot="readRate"></span><span data-slot="timeLeft"></span></div>
   </div>
@@ -71,5 +71,5 @@
 </template>
 
 <template id="tpl-now-finished">
-<tr><td data-slot="at"></td><th scope="row" class="mono" data-slot="conv"></th><td data-slot="started"></td><td class="end" data-slot="cached"></td><td class="end" data-slot="read"></td><td class="end" data-slot="written"></td><td class="end" data-slot="waited"></td><td class="end" data-slot="took"></td></tr>
+<tr><td data-slot="at"></td><th scope="row" class="mono" data-slot="conv"></th><td><span class="chip" data-slot="chip" hidden></span></td><td data-slot="started"></td><td class="end" data-slot="cached"></td><td class="end" data-slot="read"></td><td class="end" data-slot="written"></td><td class="end" data-slot="waited"></td><td class="end" data-slot="took"></td></tr>
 </template>

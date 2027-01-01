@@ -288,6 +288,10 @@ class Machine:
                 "disks": self.disks.report()}
 
 
+# What a live row has that a step of the log does not.
+LIVE_ONLY = ("changed", "since", "started")
+
+
 class Flow:
     """Every turn in flight and the stages it walks, for the flow dashboard.
     Each request's own thread notes its transitions. The log outlives the
@@ -308,7 +312,7 @@ class Flow:
             if row is None:
                 return
             self.log.appendleft(dict(row, stage="done", at=now,
-                                     since=None, changed=None))
+                                     since=None, changed=None, why=None))
             del self.live[turn.number]
             return
         if (row and row["stage"] == stage and row["backend"] == backend
@@ -316,11 +320,23 @@ class Flow:
             return
         entry = {"conv": short_key(turn.conv) if turn.conv else None,
                  "turn": turn.number, "stage": stage, "kind": turn.kind,
-                 "backend": backend, "slot": slot}
+                 "asked": turn.asked, "effort": turn.effort,
+                 "client": turn.client, "backend": backend, "slot": slot,
+                 "why": None}
         self.live[turn.number] = dict(
             entry, changed=now, since=row["since"] if row else now,
             started=row["started"] if row else None)
         self.log.appendleft(dict(entry, at=now))
+
+    def note_why(self, number, why):
+        """Say why turn number `number` waits now (Waiting._reason). A change
+        is a step of its own in the log. Held under the lock."""
+        row = self.live.get(number)
+        if row is None or row["why"] == why:
+            return
+        row["why"] = why
+        self.log.appendleft(dict({k: v for k, v in row.items()
+                                  if k not in LIVE_ONLY}, at=time.time()))
 
     def note_start(self, turn, started):
         """Say how a live turn started (kinds.how_started). Held under the

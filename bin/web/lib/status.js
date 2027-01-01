@@ -5,6 +5,7 @@
  */
 import { inModelOrder } from "./model-order.js";
 import { markFor } from "./model-mark.js";
+import { chipOf } from "./model-chip.js";
 
 /** `turn` is the router's number for the turn in the slot, or null.
  * @typedef {{ id: number, busy: boolean, phase: "idle" | "reading" | "generating", turn?: number | null,
@@ -18,20 +19,26 @@ import { markFor } from "./model-mark.js";
  *              down_reason: string | null, engine?: string, state?: string | null, stats?: { accept?: number },
  *              slots_detail?: Slot[], park_min_tokens?: number, park_min_new_tokens?: number }} Backend */
 /** Times are unix seconds on the router's clock. `hold_seconds` is the default card hold
- * length. `usual_swap` is the median swap to each model, in seconds.
+ * length. `usual_swap` is the median swap to each model, in seconds. `swaps`: the last
+ * ones that ended, oldest first.
  * @typedef {{ models: string[], loaded: string, swap_to: string | null, held: string | null,
  *              swap_since: number | null, hold_since: number | null, hold_until: number | null,
  *              hold_seconds: number, usual_swap: Record<string, number>, running: number,
  *              card_time: number, next: string | null, closes_in: number | null,
- *              waiting: Record<string, number>, oldest_wait: Record<string, number> }} Card */
+ *              waiting: Record<string, number>, oldest_wait: Record<string, number>,
+              swaps?: { from: string, to: string, since: number, until: number, ok: boolean }[] }} Card */
 /** Each part of a turn names `turn`, the router's number for it. The number is
- * unique while the router runs, and counts from 1 again after a restart.
+ * unique while the router runs, and counts from 1 again after a restart. `asked` is the
+ * model it asked for: a served model's name, or "current". `model` is the one it runs on.
  * @typedef {{ conv: string, turn: number, since: number, waited: number, tokens: number,
- *              waiting_on: string }} Waiter */
+ *              waiting_on: string, asked?: string | null, model?: string }} Waiter */
 /** `started` is on a live row alone: how its turn started, null until its cache is in its slot.
- * `conv` is null for a turn that names no conversation.
+ * `conv` is null for a turn that names no conversation. `why` is why a queued turn waits
+ * (lib/status.js WHY), null before the router knows. `client` is the client program.
  * @typedef {{ conv: string | null, turn: number | null, stage: string, kind?: string | null,
- *              backend: string | null, slot: number | null, started?: string | null }} FlowRow */
+ *              backend: string | null, slot: number | null, started?: string | null,
+ *              asked?: string | null, model?: string, effort?: string | null, client?: string | null,
+ *              why?: string | null }} FlowRow */
 /** @typedef {FlowRow & { at: number }} FlowEvent */
 /** The engine's effort levels, rising, its default, and the level each client level ends as
  * after the router and the engine. A null level is refused.
@@ -46,9 +53,14 @@ import { markFor } from "./model-mark.js";
  *              waiting_detail?: Waiter[] }} NowFields */
 /** @typedef {NowFields & { models: SentModel[] }} SentNow */
 /** The models are by name, each with its mark. @typedef {NowFields & { models: ModelEntry[] }} Now */
-/** @typedef {{ conv: string, turn: number | null, at: number, started: string, took: number, waited: number,
+/** `arrived`: when the request came. `spans`: the named parts before its read, [why, from, to].
+ * `pre_ms` and `gen_ms`: what the engine says its read and its write took.
+ * @typedef {{ conv: string, turn: number | null, at: number, started: string, took: number, waited: number,
  *              read: number | null, reused: number | null, gen_n?: number, tg?: number,
- *              backend: string, slot?: number, model?: string }} Request */
+ *              pre_ms?: number, gen_ms?: number, waited_on?: string | null,
+ *              backend: string, slot?: number, model?: string, asked?: string | null,
+ *              reasoning_effort?: string | null, client?: string | null,
+ *              arrived?: number, spans?: [string, number, number][] }} Request */
 /** @typedef {{ did: string, name: string, turn: number | null, at: number, backend: string, slot: number,
  *              bytes: number }} FileMove */
 /** @typedef {{ done: (number | null)[], cur: number | null }} Series */
@@ -155,19 +167,19 @@ export function stateOf(now, card) {
     reason: mode === "down" ? own?.backends.find((be) => be.down_reason)?.down_reason ?? null : null };
 }
 
-/** `mark` is the model's, and null for a turn.
+/** `mark` is the model's, and null for a turn. `chip` is a turn's model (lib/model-chip.js), null for a model.
  * @typedef {{ key: string, what: string, count: number, waited: number, tokens: number | null, why: string,
- *             mark: import("./model-mark.js").Mark | null }} Waiting */
+ *             mark: import("./model-mark.js").Mark | null, chip: import("./model-chip.js").Chip | null }} Waiting */
 
-/** @type {Record<string, string>} */
-const WHY = { card: "card busy", turn: "previous turn", big: "too large", prefill: "slot busy", down: "backend down" };
+/** Why a turn waits, in the router's words. @type {Record<string, string>} */
+export const WHY = { card: "card busy", turn: "previous turn", big: "too large", prefill: "slot busy", down: "backend down" };
 
 /** The turns with no slot yet, then the models, by name, with turns that wait for the card.
  * @param {Now} now @param {import("./card.js").Reading} card @returns {Waiting[]} */
-export function waitingOf({ waiting_detail = [] }, card) {
+export function waitingOf({ waiting_detail = [], models: marked }, card) {
   const turns = waiting_detail.map((w) => ({ key: `turn ${w.turn}`, what: w.conv, count: 1,
-    waited: w.waited, tokens: w.tokens, why: WHY[w.waiting_on] ?? w.waiting_on, mark: null }));
+    waited: w.waited, tokens: w.tokens, why: WHY[w.waiting_on] ?? w.waiting_on, mark: null, chip: chipOf(w, marked) }));
   const models = card.models.filter((m) => m.waiting).map((m) => ({ key: m.name, what: m.name,
-    count: m.waiting, waited: m.waited, tokens: null, why: m.why ?? "", mark: m.mark }));
+    count: m.waiting, waited: m.waited, tokens: null, why: m.why ?? "", mark: m.mark, chip: null }));
   return [...turns, ...models];
 }

@@ -2,7 +2,7 @@
 <div class="flow page">
   <div class="page" data-slot="stages"></div>
   <section class="cut stack">
-    <div class="runsHead"><h2>Turns</h2><output class="dim picked" data-slot="picked"></output><div class="keys small dim"><span class="wait">Wait</span><span class="read">Read</span><span class="write">Write</span></div></div>
+    <div class="runsHead"><h2>Turns</h2><output class="dim picked" data-slot="picked"></output><div class="keys small dim" data-slot="keys"></div></div>
     <p class="dim" data-slot="noRuns">None</p>
     <div class="stack" data-slot="lanes"></div>
     <div class="lane"><span></span><div class="ends dim axis" data-slot="axis"></div></div>
@@ -43,7 +43,7 @@
 <template id="tpl-flow-file"><i></i></template>
 
 <template id="tpl-flow-lane">
-<div class="lane"><span class="mono" data-slot="conv"></span><div class="runs" role="group" data-slot="runs"></div></div>
+<div class="lane"><div class="who"><span class="mono" data-slot="conv"></span><span class="small"><span class="chip" data-slot="chip" hidden></span><span class="dim" data-slot="client"></span></span></div><div class="runs" role="group" data-slot="runs"></div></div>
 </template>
 
 <template id="tpl-flow-run"><button type="button"></button></template>
@@ -51,3 +51,5 @@
 <template id="tpl-flow-part"><i></i></template>
 
 <template id="tpl-flow-label"><span></span></template>
+
+<template id="tpl-flow-key"><span></span></template>

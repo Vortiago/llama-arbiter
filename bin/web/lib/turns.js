@@ -13,12 +13,16 @@ import { workOf } from "./status.js";
 /** @typedef {import("./status.js").FlowEvent} FlowEvent */
 /** @typedef {"waiting" | "prefill" | "generate" | "done"} Stage */
 /** @typedef {{ backend: string, slot: number }} Place */
-/** @typedef {{ stage: string, at: number }} Step */
+/** `why` is why a queued turn waits, and absent in the log of an older router.
+ * @typedef {{ stage: string, at: number, why?: string | null }} Step */
 /** `since`: when it got its first slot. `waited`: how long before that. `started`:
  * what it extended instead of reading, or null until its cache is in its slot. `places`: the
  * slots it ran in, in order. `steps`: its flow log, oldest first. `work`: its busy
- * slot now. `files`: its file moves, newest first. `saved`: the bytes of its copy.
+ * slot now. `files`: its file moves, newest first. `saved`: the bytes of its copy. `asked`: the
+ * model it asked for, "current" for any. `model`: the one it runs on. `effort`, `client`: its
+ * reasoning effort and its client program. Each null when unknown.
  * @typedef {{ id: number, conv: string, kind: string | null, stage: Stage, since: number | null,
+ *             asked: string | null, model: string | null, effort: string | null, client: string | null,
  *             waited: number | null, started: string | null, places: Place[], steps: Step[],
  *             work: Work | null, request: Request | null, files: FileMove[], saved: number | null }} Turn */
 
@@ -50,12 +54,16 @@ export function turnsOf({ now, turns = {} }) {
     for (const e of events) addPlace(places, e);
     if (row) addPlace(places, row);
     if (request) addPlace(places, { backend: request.backend ?? null, slot: request.slot ?? null });
+    /** The first this turn's rows say of it. @param {"asked" | "model" | "effort" | "client"} key */
+    const said = (key) => row?.[key] ?? events.find((e) => e[key])?.[key] ?? null;
     return { id, conv: row?.conv ?? request?.conv ?? events[0]?.conv ?? "",
       kind: row?.kind ?? events.find((e) => e.kind)?.kind ?? null,
+      asked: request?.asked ?? said("asked"), model: request?.model ?? said("model") ?? slot?.model ?? null,
+      effort: request?.reasoning_effort ?? said("effort"), client: request?.client ?? said("client"),
       stage: row ? STAGES[row.stage] ?? "waiting" : "done",
       since, waited: request?.waited ?? (since != null && queued != null ? since - queued : null),
       started: request?.started ?? row?.started ?? null,
-      places, steps: events.map(({ stage, at }) => ({ stage, at })), work: slot, request, files: own,
+      places, steps: events.map(({ stage, at, ...rest }) => ("why" in rest ? { stage, at, why: rest.why } : { stage, at })), work: slot, request, files: own,
       saved: own.find((f) => f.did === "park")?.bytes ?? null };
   });
 }
