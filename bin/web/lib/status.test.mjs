@@ -139,3 +139,8 @@ test("a model off the card keeps the context its backends last ran with", () => 
   assert.equal(ctxOf([be({ n_ctx: 262144 })], { gpu_a: { n_ctx: 133120 } }), 262144);
   assert.equal(ctxOf([be({})], {}), null);
 });
+
+test("an engine that says its settings gives the context of its last take", () => {
+  const be = (/** @type {any} */ over) => ({ name: "gpu_b", n_ctx: 0, ...over });
+  assert.equal(ctxOf([be({})], { gpu_b: { engine: { context: 262144 } } }), 262144);
+});

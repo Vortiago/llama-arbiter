@@ -11,11 +11,12 @@ import { markFor } from "./model-mark.js";
  *              prompt: number, done: number, cached: number, decoded: number,
  *              whole: number | null, limit?: number | null,
  *              pp_rate: number | null, tg_rate: number | null }} Slot */
-/** `model` names the model as `models` does.
+/** `model` names the model as `models` does. `state` is what the engine says of itself
+ * (ready, working, failed, releasing, released, taking), null when it did not answer.
  * @typedef {{ name: string, url: string, model: string, slots: number, n_ctx: number | null,
  *              busy: number, up: boolean, served: number, active: number, draining: boolean,
- *              down_reason: string | null, nodes?: number[] | null, engine?: string, stats?: { accept?: number }, slots_detail?: Slot[],
- *              park_min_tokens?: number, park_min_new_tokens?: number }} Backend */
+ *              down_reason: string | null, engine?: string, state?: string | null, stats?: { accept?: number },
+ *              slots_detail?: Slot[], park_min_tokens?: number, park_min_new_tokens?: number }} Backend */
 /** Times are unix seconds on the router's clock. `hold_seconds` is the default card hold
  * length. `usual_swap` is the median swap to each model, in seconds.
  * @typedef {{ models: string[], loaded: string, swap_to: string | null, held: string | null,
@@ -32,8 +33,13 @@ import { markFor } from "./model-mark.js";
  * @typedef {{ conv: string | null, turn: number | null, stage: string, kind?: string | null,
  *              backend: string | null, slot: number | null, started?: string | null }} FlowRow */
 /** @typedef {FlowRow & { at: number }} FlowEvent */
+/** The engine's effort levels, rising, its default, and the level each client level ends as
+ * after the router and the engine. A null level is refused.
+ * @typedef {{ levels: string[], default: string | null, ends: [string, string | null][] }} Effort */
 /** `backends` names the model's backends. `colour` is the router's name for it, null past the eighth model.
- * @typedef {{ name: string, default: boolean, colour: string | null, backends: string[], up: boolean }} SentModel */
+ * `effort` is null when no engine of the model says its levels.
+ * @typedef {{ name: string, default: boolean, colour: string | null, backends: string[], up: boolean,
+ *             effort?: Effort | null }} SentModel */
 /** As the page keeps it: with the mark of its colour (lib/model-mark.js).
  * @typedef {SentModel & { mark: import("./model-mark.js").Mark | null }} ModelEntry */
 /** @typedef {{ backends: Backend[], card?: Card, flow?: { live: FlowRow[], log: FlowEvent[] }, waiting?: number,
@@ -58,8 +64,17 @@ import { markFor } from "./model-mark.js";
 /** @typedef {{ count: number, bytes: number, budget: number }} Budget */
 /** @typedef {{ name: string, disk?: { copies: Budget, openings: Budget, files: CacheFile[] } }} Kept */
 /** @typedef {{ models: Kept[] }} Caches */
-/** @typedef {{ build?: string, system_info?: string, n_ctx?: number, n_batch?: number,
- *              n_ubatch?: number, n_slots?: number }} Config */
+/** What arbiter-engine says it runs with, from its last take. Bytes are bytes.
+ * @typedef {{ build?: { version: string, commit?: string }, last_failure?: { text: string, time: number },
+ *              model?: string, context?: number, backend?: string,
+ *              memory?: { card_bytes?: number, ram_bytes?: number, computer_ram_bytes?: number },
+ *              model_file?: { bytes?: number, files?: number }, options?: [string, string][],
+ *              layers?: number, prompt_part?: number, parts_at_once?: number, halves_from?: number | null,
+ *              workers_per_node?: number[], experts_on_card?: { count: number, bytes: number },
+ *              expert_bytes_per_node?: number[] }} EngineSettings */
+/** From the backend's log, and `engine` from the engine itself.
+ * @typedef {{ build?: string, system_info?: string, n_ctx?: number, n_batch?: number,
+ *              n_ubatch?: number, n_slots?: number, engine?: EngineSettings }} Config */
 /** `link` and `clock` are the page's own: whether the stream is open, and a
  * redraw for the clock alone. Listeners read the time from `routerNow()` (lib/feed.js).
  * @typedef {{ link: boolean, clock: number, now: Now, turns: { recent_requests?: Request[], recent_files?: FileMove[] }, machine: Machine,
@@ -85,7 +100,8 @@ export function modelsOf({ models, backends }) {
  * with stand in for it.
  * @param {Backend[]} backends @param {Record<string, Config>} [settings] @returns {number | null} */
 export function ctxOf(backends, settings = {}) {
-  return Math.max(0, ...backends.map((be) => be.n_ctx || settings[be.name]?.n_ctx || 0)) || null;
+  const last = (/** @type {Backend} */ be) => settings[be.name]?.engine?.context || settings[be.name]?.n_ctx || 0;
+  return Math.max(0, ...backends.map((be) => be.n_ctx || last(be))) || null;
 }
 
 /** What one busy slot does. `turn` is the router's number for the turn in it, or null.

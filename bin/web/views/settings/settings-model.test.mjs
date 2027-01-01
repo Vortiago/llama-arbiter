@@ -36,8 +36,9 @@ test("a backend off the card keeps the context it last ran with", () => {
 });
 
 test("a backend that never answered has dashes", () => {
-  const batch = settingsTable([backend()], {}).find((r) => r.name === "Batch");
-  assert.deepEqual(batch?.cells, [{ says: "–", odd: false }]);
+  const batch = settingsTable([backend(), backend({ name: "b" })], { gpu_a: config() }).find((r) => r.name === "Batch");
+  assert.deepEqual(batch?.cells, [{ says: "512", odd: false }, { says: "–", odd: false }]);
+  assert.deepEqual(settingsTable([backend()], {}).find((r) => r.name === "Slots")?.cells, [{ says: "2", odd: false }]);
 });
 
 test("threads", () => {
@@ -76,9 +77,48 @@ test("a backend's state, and what its button does", () => {
   assert.deepEqual(row({ up: false, draining: true }), ["Drained", "drain", "resume"]);
 });
 
-test("the nodes are the ones the backend's process runs on, and none is not known", () => {
-  const rows = settingsTable([backend({ nodes: [0, 1] }), backend({ name: "b", nodes: null })], {});
-  assert.deepEqual(rows.find((r) => r.name === "Nodes")?.cells.map((c) => c.says), ["0, 1", count(null)]);
+test("a backend away from the card says what its engine does", () => {
+  const off = /** @type {any} */ ({ place: "off", word: "Off", mode: "idle" });
+  const on = /** @type {any} */ ({ place: "on", word: "Down", mode: "down" });
+  const row = (/** @type {string | null} */ state, m = off) => {
+    const r = backendRow(backend({ up: false, state }), m);
+    return [r.state, r.mode];
+  };
+  assert.deepEqual(row("released"), ["In RAM", "idle"]);
+  assert.deepEqual(row("releasing"), ["Unloading", "swap"]);
+  assert.deepEqual(row("taking", /** @type {any} */ ({ place: "loading", word: "Loading", mode: "swap" })), ["Loading", "swap"]);
+  assert.deepEqual(row(null), ["Off", "idle"]);
+  assert.deepEqual(row("released", on), ["Down", "down"]);
+});
+
+const engineRows = () => {
+  const arbiter = backend({ name: "gpu_b", engine: "arbiter-engine" });
+  return settingsTable([backend(), arbiter], { gpu_a: config(), gpu_b: sample.settings.gpu_b });
+};
+const cellsOf = (/** @type {string} */ name) => engineRows().find((r) => r.name === name)?.cells.map((c) => c.says);
+
+test("an engine's own settings, and a dash where the other backend has none", () => {
+  assert.deepEqual(cellsOf("Build"), ["1", "1.0.0 abc"]);
+  assert.deepEqual(cellsOf("Batch"), ["512", count(null)]);
+  assert.deepEqual(cellsOf("Device"), [count(null), "cuda (card)"]);
+  assert.deepEqual(cellsOf("Model file"), [count(null), "8.0 GiB"]);
+  assert.deepEqual(cellsOf("Card memory"), [count(null), "4.0 GiB"]);
+  assert.deepEqual(cellsOf("RAM"), [count(null), "1.0 GiB"]);
+  assert.deepEqual(cellsOf("Experts on card"), [count(null), "100 · 2.0 GiB"]);
+  assert.deepEqual(cellsOf("Experts in RAM"), [count(null), "1.0 GiB, 1.0 GiB"]);
+  assert.deepEqual(cellsOf("Workers per node"), [count(null), "4, 4"]);
+  assert.deepEqual(cellsOf("Layers in RAM"), [count(null), "20"]);
+  assert.deepEqual(cellsOf("Prompt part"), [count(null), "512"]);
+  assert.deepEqual(cellsOf("Parts at once"), [count(null), "2"]);
+  assert.deepEqual(cellsOf("Halves from"), [count(null), "never"]);
+  assert.deepEqual(cellsOf("Options"), [count(null), "--ctx 1000 --threads 8"]);
+});
+
+test("no nodes row, and no row that no backend knows", () => {
+  const names = settingsTable([backend()], { gpu_a: config() }).map((r) => r.name);
+  assert.ok(!names.includes("Nodes"));
+  assert.ok(!names.includes("Device"));
+  assert.ok(names.includes("Batch"));
 });
 
 test("the backends by their model's name, then by their own", () => {
