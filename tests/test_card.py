@@ -444,8 +444,12 @@ class ASlotWaitIsNoTurnOnTheCard(Scheduler):
     card_time = 0.3
 
     def closed(self):
-        """Wait until the loaded model's card time is over."""
-        return wait_for(lambda: self.card.status()["closes_in"] == 0)
+        """Wait until the loaded model's card time is over. closes_in is
+        rounded to a tenth of a second."""
+        if not wait_for(lambda: self.card.status()["closes_in"] == 0):
+            return False
+        time.sleep(0.1)
+        return True
 
     def test_a_request_with_no_slot_does_not_keep_the_card(self):
         first = self.card.admit("alpha")

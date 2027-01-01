@@ -4,14 +4,22 @@ Only one model's backends run at a time: the card holds one model. Each
 model keeps its own pool (router/models.py). A request for the loaded model
 goes on. A request for another model waits:
 
+- The card lets a request in (admit) once its model is loaded and open.
+  The request then looks for a slot in its model's pool. It counts as
+  running only once it has a slot (Place.seat). Until then it is queued
+  for its model.
 - The swap runs as soon as the loaded model has no request running or
   queued (user, 31 Dec 2026): several sessions each getting progress beats
   one session finishing while the others wait.
 - Each model has a card time of `card_time` seconds from the moment it came
-  onto the card. Once its card time is over and another model waits, it
-  takes no new request, so its running ones end and the swap comes. A model
-  swapped in gets its whole card time, however long the others have
-  waited.
+  onto the card. Once its card time is over and another model waits, the
+  card is closed to it:
+  - Its requests on a slot finish. Then the swap comes.
+  - Its requests with no slot yet take none. They go back to the card's
+    queue with their first arrival (user, 1 Jan 2027), and wait there in
+    arrival order with the other models' requests.
+  A model swapped in gets its whole card time, however long the others
+  have waited.
 - The next model is the one whose request has waited longest.
 - One swap serves every waiting request of that model.
 - A request waits with no deadline, as it does for a slot, until its client
@@ -21,7 +29,7 @@ goes on. A request for another model waits:
   card time before it is tried again.
 - A card hold (a benchmark) goes first and closes the loaded model at once.
   Once in, it keeps the card for its model, open to that model's requests,
-  until release().
+  until release(). A hold needs no slot: it runs from the moment it is in.
 
 The swap itself is the caller's (__main__): park the old model's caches,
 stop its backends and start the new model's.
@@ -68,8 +76,11 @@ class Card:
         self.card_time_began = time.monotonic()       # when the loaded model came on
         self.events = events or EventLog(on=False)
         self.cv = threading.Condition()
-        self.running = 0
-        self.waiting = {m: [] for m in self.models}   # arrival times, oldest first
+        self.running = 0                              # requests on a slot, and a hold
+        # Arrival times, oldest first: the requests that wait for the card to
+        # let them in, and those let in that have no slot yet.
+        self.waiting = {m: [] for m in self.models}
+        self.inside = {m: [] for m in self.models}
         self.swap_to = None                           # the model a swap is loading
         self.swap_began = None                        # when that swap began
         self.swap_since = None                        # the same, in unix time
@@ -101,74 +112,118 @@ class Card:
         if self.held not in (None, self.loaded):
             return self.held
         now = time.monotonic()
-        heads = [(times[0], m) for m, times in self.waiting.items()
-                 if times and m != self.loaded and self._retry_at(m) <= now]
+        heads = [(self._oldest(m), m) for m in self.models
+                 if self._oldest(m) is not None and m != self.loaded
+                 and self._retry_at(m) <= now]
         return min(heads)[1] if heads else None
+
+    def _oldest(self, model):
+        """When the oldest request of `model` with no slot came, or None."""
+        return min([q[model][0] for q in (self.waiting, self.inside) if q[model]],
+                   default=None)
+
+    def _open(self, deadline, now):
+        """True while the loaded model takes new work: before its deadline,
+        or past it with a hold of its own."""
+        return self.held == self.loaded or deadline is None or now < deadline
 
     def _retry_at(self, model):
         """When a model whose swap failed may be tried again."""
         fail = self.failed.get(model)
         return fail[0] + self.card_time if fail else 0.0
 
+    def admit(self, want=None, alive=None, wait=True, key=None):
+        """Wait until `want` (None: any) is loaded and open. Returns the
+        request's Place in the queue of the model it runs on. Raises
+        SwapFailed when the swap this request waited for failed, and
+        ClientGone when alive() turns False while it waits. With wait=False,
+        None when it would wait or swap."""
+        with self.cv:
+            return self._admit(want, alive, wait, key)
+
     def enter(self, want=None, alive=None, wait=True, key=None):
-        """Wait until `want` (None: any) is loaded and open. Returns the model
-        to run on; call leave() after the turn. Raises SwapFailed when the
-        swap this request waited for failed, and ClientGone when alive()
-        turns False while it waits. With wait=False, None when it would
-        wait or swap."""
+        """admit, and run at once: for work that needs no slot, as a card
+        hold. Returns the model to run on; call leave() after."""
+        with self.cv:
+            place = self._admit(want, alive, wait, key)
+            if place is None:
+                return None
+            self._seat(place)          # in the same hold of the lock as admit
+            return place.model
+
+    def _admit(self, want, alive, wait, key):
+        """admit, called with the lock held once: a swap drops it."""
         if want is not None and want not in self.waiting:
             raise ValueError(f"no model {want!r}")
-        with self.cv:
-            queue = want or self.loaded
-            came = arrived = time.monotonic()
-            # A retry of a request whose client left within a card time keeps
-            # the first try's place. A swap that failed before it came is
-            # still no answer to it.
-            self.left = {k: v for k, v in self.left.items() if came - v[1] < self.card_time}
-            if key is not None and key in self.left:
-                arrived = self.left.pop(key)[0]
-            bisect.insort(self.waiting[queue], arrived)
-            try:
-                while True:
-                    if alive is not None and not alive():
-                        if key is not None:
-                            self.left[key] = (arrived, time.monotonic())
-                        raise ClientGone()
-                    fail = self.failed.get(want)
-                    if fail and came <= fail[0]:
-                        raise SwapFailed(fail[1])
-                    now = time.monotonic()
-                    deadline = self._deadline()
-                    open_ = (self.held == self.loaded or deadline is None
-                             or now < deadline)
-                    if self.swap_to is None and open_ and want in (None, self.loaded):
-                        self.running += 1
-                        return self.loaded
-                    if not wait:
-                        return None
-                    if (self.swap_to is None and self.running == 0 and want == self._next()
-                            and deadline is not None):
-                        self._swap_to(want)
-                        continue
-                    # A notify comes with every change but two: the clock
-                    # reaching the deadline, and the client leaving. A hold
-                    # keeps the card open past its deadline: a wait for that
-                    # deadline then returns at once, and the loop spins.
-                    waits = [w for w in (deadline - now if open_ and deadline
-                                         and deadline > now else None,
-                                         self._retry_at(want) - now
-                                         if self._retry_at(want) > now else None,
-                                         ALIVE_EVERY if alive is not None else None)
-                             if w is not None]
-                    self.cv.wait(min(waits) if waits else None)
-            finally:
-                self.waiting[queue].remove(arrived)
-                self.cv.notify_all()
+        queue = want or self.loaded
+        came = arrived = time.monotonic()
+        # A retry of a request whose client left within a card time keeps
+        # the first try's place. A swap that failed before it came is still
+        # no answer to it.
+        self.left = {k: v for k, v in self.left.items() if came - v[1] < self.card_time}
+        if key is not None and key in self.left:
+            arrived = self.left.pop(key)[0]
+        bisect.insort(self.waiting[queue], arrived)
+        try:
+            model = self._wait_for(want, arrived, came, alive, wait, key)
+        finally:
+            self.waiting[queue].remove(arrived)
+            self.cv.notify_all()
+        if model is None:
+            return None
+        bisect.insort(self.inside[model], arrived)
+        return Place(self, model, arrived, key)
 
     def leave(self):
+        """The end of work that enter() let in."""
         with self.cv:
             self.running -= 1
             self.cv.notify_all()
+
+    def _wait_for(self, want, arrived, came, alive, wait, key):
+        """Called with the lock held. Wait until `want` (None: any) is loaded
+        and open, and return that model. None with wait=False when it would
+        wait. `arrived` is the request's place in the queue, `came` when this
+        wait began."""
+        while True:
+            if alive is not None and not alive():
+                if key is not None:
+                    self.left[key] = (arrived, time.monotonic())
+                raise ClientGone()
+            fail = self.failed.get(want)
+            if fail and came <= fail[0]:
+                raise SwapFailed(fail[1])
+            now = time.monotonic()
+            deadline = self._deadline()
+            open_ = self._open(deadline, now)
+            if self.swap_to is None and open_ and want in (None, self.loaded):
+                return self.loaded
+            if not wait:
+                return None
+            # Open, the loaded model keeps the card while it has a request
+            # queued. Closed, only its requests on a slot keep it.
+            busy = self.running or (open_ and self._oldest(self.loaded) is not None)
+            if (self.swap_to is None and not busy and want == self._next()
+                    and deadline is not None):
+                self._swap_to(want)
+                continue
+            # A notify comes with every change but two: the clock reaching
+            # the deadline, and the client leaving. A hold keeps the card
+            # open past its deadline: a wait for that deadline then returns
+            # at once, and the loop spins.
+            waits = [w for w in (deadline - now if open_ and deadline
+                                 and deadline > now else None,
+                                 self._retry_at(want) - now
+                                 if self._retry_at(want) > now else None,
+                                 ALIVE_EVERY if alive is not None else None)
+                     if w is not None]
+            self.cv.wait(min(waits) if waits else None)
+
+    def _seat(self, place):
+        """Called with the lock held. The place's request has a slot now."""
+        self.inside[place.model].remove(place.arrived)
+        self.running += 1
+        place.seated = True
 
     def hold(self, model, seconds=None):
         """Take the card for `model` and keep it until release(), or until
@@ -224,10 +279,10 @@ class Card:
         return True
 
     def _swap_to(self, new):
-        """Called with the lock held; drops it while the swap runs."""
+        """Called with the lock held once; drops it while the swap runs."""
         old, started = self.loaded, time.monotonic()
-        waiters = len(self.waiting[new])
-        oldest = round(started - self.waiting[new][0], 1)
+        waiters = len(self.waiting[new]) + len(self.inside[new])
+        oldest = round(started - self._oldest(new), 1)
         self.swap_to = new
         self.swap_began, self.swap_since = started, time.time()
         self.cv.release()
@@ -313,3 +368,67 @@ class Card:
                     "waiting": {m: len(t) for m, t in self.waiting.items()},
                     "oldest_wait": {m: round(now - t[0], 1) if t else 0
                                     for m, t in self.waiting.items()}}
+
+
+class Place:
+    """A request's place in its model's queue, from the moment the card lets
+    it in until it has a slot. The pool calls open() while the request waits
+    for a slot, and seat() as it takes one. Once the card is closed to the
+    model, the request calls wait() and is back in the card's queue, with its
+    first arrival. leave() at the end, once."""
+
+    def __init__(self, card, model, arrived, key=None):
+        self.card = card
+        self.model = model
+        self.arrived = arrived
+        self.key = key
+        self.seated = False
+        self.gone = False
+
+    def open(self):
+        """True while the card is open to this model."""
+        card = self.card
+        with card.cv:
+            return (card.swap_to is None and card.loaded == self.model
+                    and card._open(card._deadline(), time.monotonic()))
+
+    def seat(self):
+        """The request takes a slot: it runs from now on. False, and no
+        slot, when the card is closed to its model. Call it with the pool's
+        lock held, right before the take: the card then cannot swap between
+        the two."""
+        with self.card.cv:
+            if not self.open():
+                return False
+            self.card._seat(self)
+            return True
+
+    def wait(self, alive=None):
+        """Wait in the card's queue until this model is loaded and open
+        again. False when alive() turned False first. Raises SwapFailed when
+        the swap it waited for failed."""
+        card = self.card
+        with card.cv:
+            try:
+                card._wait_for(self.model, self.arrived, time.monotonic(), alive,
+                               True, self.key)
+            except ClientGone:
+                return False
+            return True
+
+    def swap_seconds(self):
+        """The card's swap clock. See Card.swap_seconds."""
+        return self.card.swap_seconds()
+
+    def leave(self):
+        """The request has ended, on a slot or not. Twice is safe."""
+        card = self.card
+        with card.cv:
+            if self.gone:
+                return
+            self.gone = True
+            if self.seated:
+                card.running -= 1
+            else:
+                card.inside[self.model].remove(self.arrived)
+            card.cv.notify_all()

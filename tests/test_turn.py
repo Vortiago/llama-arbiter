@@ -353,14 +353,30 @@ class ATurnHoistsALateSystemMessage(unittest.TestCase):
 class ACardInUse:
     """A card another model holds, so each turn has to wait for it."""
 
-    def enter(self, want=None, alive=None, wait=True, key=None):
-        return want if wait else None
-
-    def leave(self):
-        pass
+    def admit(self, want=None, alive=None, wait=True, key=None):
+        return AnOpenPlace(want) if wait else None
 
     def swap_seconds(self):
         return 0.0
+
+
+class AnOpenPlace:
+    """A place on the card that stays open (router/card.py's Place)."""
+
+    def __init__(self, model):
+        self.model = model
+
+    def open(self):
+        return True
+
+    def seat(self):
+        return True
+
+    def swap_seconds(self):
+        return 0.0
+
+    def leave(self):
+        pass
 
 
 @contextmanager

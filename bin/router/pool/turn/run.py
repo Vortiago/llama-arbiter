@@ -48,6 +48,11 @@ from .model_fields import model_fields
 from .timings import read_timings, timing_fields
 
 
+def no_swaps():
+    """The swap clock of a router with no card."""
+    return 0.0
+
+
 class Runner:
     """Run one turn of one conversation, from the prompt to the reply."""
 
@@ -72,7 +77,9 @@ class Runner:
                        "questions": steps},
         })
 
-    def run(self, ask, client):
+    def run(self, ask, client, place=None):
+        """`place` is the turn's place on the card, or None with no card:
+        see Readers.acquire."""
         pool = self.pool
         # A typed plan asks every question against one slot, so size it by
         # its longest question, not by the first one the read pass carries.
@@ -122,16 +129,17 @@ class Runner:
                                   kind="typed" if ask.plan else None)
         try:
             waited_on = None
-            try:
-                got = (turn.claim(client.alive)
-                       and pool.readers.acquire(conv, tokens, client.alive,
-                                                turn.number))
-            finally:
-                # The reason acquire stopped waiting, kept before the waiter is
-                # dropped.
-                waited_on = pool.waiting.end(turn)
+            # A turn back in the card's queue can wait for a swap.
+            with client.wait.timed(place.swap_seconds if place else no_swaps):
+                try:
+                    got = (turn.claim(client.alive)
+                           and pool.readers.acquire(conv, tokens, client.alive,
+                                                    turn.number, place))
+                finally:
+                    # The reason acquire stopped waiting, kept before the
+                    # waiter is dropped.
+                    waited_on = pool.waiting.end(turn)
             waited = time.time() - start
-            client.wait.add(waited)
             if not got:
                 client.settle()
                 return client.fail(

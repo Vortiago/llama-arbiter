@@ -24,6 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import router
 import test_end_to_end
 from router.card import Card, ClientGone
+from router.identity import short_key
 from test_end_to_end import EndToEnd, wait_for
 from test_card import Recorder
 from test_turn import FakeClient
@@ -203,13 +204,13 @@ class CardInFrontOfTwoModels(TwoModels):
         does, and the card knows a retry by its conversation."""
         seen = {}
 
-        def enter(want=None, alive=None, wait=True, key=None):
+        def admit(want=None, alive=None, wait=True, key=None):
             if not wait:
                 return None
             seen.update(alive=alive, key=key)
             raise ClientGone()
 
-        self.models.card.enter = enter
+        self.models.card.admit = admit
         ask = router.Ask("/v1/chat/completions", json.dumps({"model": "beta"}).encode(), conv="c1")
         client = FakeClient(alive=False)
         self.models.turn(ask, client)
@@ -400,6 +401,7 @@ class ARequestWithNoSlotGoesBackToTheQueue(TwoModels):
 
     def test_only_the_request_on_the_slot_finishes_before_the_swap(self):
         alpha, card = self.models.pools["alpha"], self.models.card
+        self.swap_takes = 0.2
         self.a0.hold()
         threads = [self.send("a1", "alpha")]
         self.assertTrue(wait_for(lambda: alpha.ledger.busy(alpha.backends[0]) == 1))
@@ -419,7 +421,15 @@ class ARequestWithNoSlotGoesBackToTheQueue(TwoModels):
         self.assertEqual(self.answered_at_swap[0], 1, "only a1 ran before the swap")
         self.assertEqual([name for name in self.done if name != "b1"],
                          ["a1", "a2", "a3", "a4"])
-        self.assertEqual(card.running, 0)
+        # The reply goes out before the turn leaves the card.
+        self.assertTrue(wait_for(lambda: card.running == 0))
+        # a2 and a3 waited through both swaps in their slot wait.
+        requests = {row["conv"]: row for row in alpha.events.rows
+                    if row["event"] == "request"}
+        for name in ("a2", "a3"):
+            row = requests[short_key(name)]
+            self.assertGreaterEqual(row["swap_ms"], 400, name)
+            self.assertEqual(row["wait_ms"], row["queue_ms"] + row["swap_ms"], name)
 
 
 class AStreamThatDidNotWaitSaysNothingOfIt(unittest.TestCase):

@@ -111,21 +111,22 @@ class Models:
     def turn(self, ask, client):
         """Run one turn on the pool its body selects. With a card, wait for
         that model's turn on it, and run a request that names no served
-        model on the model loaded now. Raises SwapFailed (router/card.py)
+        model on the model loaded now. The turn counts as running on the
+        card only once it has a slot (router/card.py). Raises SwapFailed
         when the swap this turn waited for failed."""
         if self.card is None:
             return self.select_for(ask).turn(ask, client)
         said = asked_model(ask)
         want = said if said in self.pools else None
-        model = self.card.enter(want, wait=False)
-        if model is None:
+        place = self.card.admit(want, wait=False)
+        if place is None:
             with client.wait.timed(self.card.swap_seconds):
                 # The wait can be a whole card time and a swap, and a client
                 # drops a quiet stream. turn.run's own open is then a no-op.
                 if wants_stream(ask.fields):
                     client.open(ask.dialect.opening(ask.fields))
                 try:
-                    model = self.card.enter(want, alive=client.alive,
+                    place = self.card.admit(want, alive=client.alive,
                                             key=ask.naming[0])
                 except ClientGone:
                     client.settle()
@@ -134,9 +135,9 @@ class Models:
                     client.settle()
                     raise
         try:
-            return self.pools[model].turn(ask, client)
+            return self.pools[place.model].turn(ask, client, place)
         finally:
-            self.card.leave()
+            place.leave()
 
     def backends(self):
         """Every backend of every model, the default model's first."""

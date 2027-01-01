@@ -18,7 +18,7 @@ class Readers:
         return max([be["n_ctx"] for be in self.pool.backends
                     if be["up"] or be.get("draining")], default=0)
 
-    def acquire(self, conv, tokens, alive=None, ticket=None):
+    def acquire(self, conv, tokens, alive=None, ticket=None, place=None):
         """Take a slot for this turn. Answers the turn's ReaderLease, or None.
 
         A busy box is a queue, not a refusal, so the wait has no deadline. It
@@ -29,26 +29,44 @@ class Readers:
         `ticket` is this request's wait ticket: a request does not pass an
         older one (see _passes), and the reason it waited is snapshotted
         before each wait, while the queue still says it (see
-        Waiting.note_reason)."""
+        Waiting.note_reason).
+
+        `place` is the turn's place on the card (router/card.py), or None
+        with no card. The turn takes a slot only while the card is open to
+        its model. Once it is closed, the turn waits in the card's queue, and
+        keeps its ticket here."""
         pool = self.pool
         while True:
             with pool.cv:
                 waiter = pool.waiting.waiters.get(ticket)
                 if waiter:
                     waiter["asks"] = True
-                got = self._take_one([b for b in pool.backends
-                                      if not self._passes(b, ticket)],
-                                     conv, tokens, ticket)
-                if got:
-                    return got
-                # Nothing is up, or draining to come back after a restart.
-                # Waiting cannot help.
-                if not any(b["up"] or b.get("draining") for b in pool.backends):
-                    return None
-                if alive is not None and not alive():
-                    return None
+                if place is None or place.open():
+                    got = self._take_one([b for b in pool.backends
+                                          if not self._passes(b, ticket)],
+                                         conv, tokens, ticket, place)
+                    if got:
+                        return got
+                    # Nothing is up, or draining to come back after a
+                    # restart. Waiting cannot help.
+                    if not any(b["up"] or b.get("draining") for b in pool.backends):
+                        return None
+                    if alive is not None and not alive():
+                        return None
+                    pool.waiting.note_reason(ticket)
+                    pool.cv.wait(1.0)
+                    continue
+                if waiter:
+                    waiter["card"] = True
                 pool.waiting.note_reason(ticket)
-                pool.cv.wait(1.0)
+            try:
+                back = place.wait(alive)
+            finally:
+                with pool.cv:
+                    if waiter:
+                        waiter["card"] = False
+            if not back:
+                return None
 
     def _passes(self, be, ticket):
         """True when an older request waits that could take a slot on `be`
@@ -66,19 +84,21 @@ class Readers:
                 return True
         return False
 
-    def _take_one(self, choices, conv, tokens, ticket=None):
+    def _take_one(self, choices, conv, tokens, ticket=None, place=None):
         """Take the slot of the first of these backends whose slot is free,
         or None. The backend with the conversation's slot comes first: its
         cache is there, so it needs no recall. Then table order. One owed to
-        another turn is passed over. Held under the lock."""
+        another turn is passed over. With a `place` on the card, None when
+        the card is closed to its model. Held under the lock."""
         record = self.pool.conversations.get(conv)
         free = [b for b in choices if self.pool.ledger.usable(b, tokens)
                 and not self._owed(b, conv)]
-        for be in sorted(free, key=lambda b: not self.holds_here(record, b)):
-            got = self.pool.slots.take(be, conv, tokens, ticket)
-            if got:
-                return got
-        return None
+        if not free or (place is not None and not place.seat()):
+            return None
+        # usable() holds free(): under this hold of the lock the take gets
+        # the slot.
+        be = min(free, key=lambda b: not self.holds_here(record, b))
+        return self.pool.slots.take(be, conv, tokens, ticket)
 
     def _owed(self, be, conv):
         """True when another turn whose cache is in a slot on `be` waits to
