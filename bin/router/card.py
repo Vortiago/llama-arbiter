@@ -8,9 +8,11 @@ goes on. A request for another model waits:
   The request then looks for a slot in its model's pool. It counts as
   running only once it has a slot (Place.seat). Until then it is queued
   for its model.
-- A request that names no served model runs on the loaded model. It
-  counts as running from the moment it is let in: it never goes back to
-  the queue, so it never causes a swap.
+- A request that names no served model goes to the loaded model, and from
+  then on is a request of that model: it too runs only once it has a slot.
+  Counted as running from the moment it was let in, it waited for a slot
+  behind turns back in the card's queue, the card waited for it, and
+  nothing moved (2 Jan 2027).
 - The swap runs as soon as the loaded model has no request running or
   queued (user, 31 Dec 2026): several sessions each getting progress beats
   one session finishing while the others wait.
@@ -181,12 +183,7 @@ class Card:
         if model is None:
             return None
         bisect.insort(self.inside[model], arrived)
-        place = Place(self, model, arrived, key)
-        if want is None:
-            # It runs on whatever model is loaded. Back in the queue it would
-            # wait for this one by name, and swap it in again.
-            self._seat(place)
-        return place
+        return Place(self, model, arrived, key)
 
     def leave(self):
         """The end of work that enter() let in."""

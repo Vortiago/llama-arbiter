@@ -111,8 +111,8 @@ class Models:
     def turn(self, ask, client):
         """Run one turn on the pool its body selects. With a card, wait for
         that model's turn on it, and run a request that names no served
-        model on the model loaded now. The turn counts as running on the
-        card only once it has a slot (router/card.py). Raises SwapFailed
+        model on the model loaded now. Either counts as running on the card
+        only once it has a slot (router/card.py). Raises SwapFailed
         when the swap this turn waited for failed."""
         if self.card is None:
             return self.select_for(ask).turn(ask, client)
