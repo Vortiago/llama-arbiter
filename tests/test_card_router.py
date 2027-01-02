@@ -438,6 +438,32 @@ class ARequestWithNoSlotGoesBackToTheQueue(TwoModels):
             self.assertEqual(row["wait_ms"], row["queue_ms"] + row["swap_ms"], name)
 
 
+    def test_a_request_for_current_behind_a_turn_back_in_the_queue_moves(self):
+        """Seen live twice: a request for `current` waited for the slot behind
+        an older turn that went back to the card's queue. Counted as running
+        from the start, it kept the card, the card kept the older turn out,
+        and nothing moved."""
+        card = self.models.card
+        self.swap_takes = 0.2
+        self.a0.hold()
+        threads = [self.send("a1", "alpha")]
+        self.assertTrue(wait_for(lambda: self.models.pools["alpha"].ledger.busy(
+            self.models.pools["alpha"].backends[0]) == 1))
+        threads.append(self.send("a2", "alpha"))
+        self.assertTrue(wait_for(lambda: len(self.slot_waits()) == 1))
+        threads.append(self.send("c1", "current"))
+        self.assertTrue(wait_for(lambda: len(self.slot_waits()) == 2))
+        threads.append(self.send("b1", "beta"))
+        self.assertTrue(wait_for(lambda: self.slot_waits() == ["card", "card"]),
+                        "both turns with no slot went back to the card's queue")
+        self.assertEqual(card.running, 1, "only a1 runs")
+        self.a0.release()
+        for thread in threads:
+            thread.join(60)
+        self.assertEqual(sorted(self.done), ["a1", "a2", "b1", "c1"])
+        self.assertEqual(self.swaps, [("alpha", "beta"), ("beta", "alpha")])
+        self.assertEqual([name for name in self.done if name != "b1"], ["a1", "a2", "c1"])
+
     def test_a_model_that_leaves_the_card_before_the_slot_wait_is_waited_for(self):
         """The card can close and swap while a turn it let in still reads
         its body. The swap takes the model's backends out of service. The
@@ -498,11 +524,12 @@ class ARequestWithNoSlotGoesBackToTheQueue(TwoModels):
         other.join(30)
 
 
-class ARequestThatNamesNoModelCausesNoSwap(TwoModels):
-    """A name no pool serves goes to the loaded model and never causes a
-    swap. It runs on the model that was loaded when it came."""
+class ARequestThatNamesNoModelRunsOnTheLoadedModel(TwoModels):
+    """A name no pool serves goes to the model loaded when it came. From then
+    on it is a request of that model: with no slot when the card closes, it
+    goes back to the card's queue and runs when that model comes back."""
 
-    def test_it_never_goes_back_to_the_queue(self):
+    def test_it_waits_in_the_queue_of_the_model_it_was_let_in_on(self):
         card, alpha = self.models.card, self.models.pools["alpha"]
         card.card_time = 0.3
         card.card_time_began = time.monotonic() - 10
@@ -526,8 +553,8 @@ class ARequestThatNamesNoModelCausesNoSwap(TwoModels):
         for thread in (first, unnamed, other):
             thread.join(30)
         self.assertEqual(codes, {"a1": 200, "x": 200, "b1": 200})
-        self.assertEqual(self.swaps, [("alpha", "beta")],
-                         "the unnamed request swapped alpha back in")
+        self.assertEqual(self.swaps, [("alpha", "beta"), ("beta", "alpha")],
+                         "the unnamed request came back on alpha")
 
 
 class AStreamThatDidNotWaitSaysNothingOfIt(unittest.TestCase):

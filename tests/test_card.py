@@ -508,20 +508,31 @@ class ASlotWaitIsNoTurnOnTheCard(Scheduler):
                                       ("alpha", "gamma")],
                          "alpha came before gamma")
 
-    def test_a_request_that_names_no_model_runs_from_the_start(self):
-        """It goes to the loaded model and never causes a swap: not even
-        once the card is closed to that model."""
+    def test_a_request_that_names_no_model_runs_only_once_it_has_a_slot(self):
+        """It goes to the loaded model and waits for a slot like any other
+        request. Once the card is closed to that model it goes back to the
+        card's queue, and is no reason to keep the card. Counted as running
+        from the start, it waited for a slot behind turns that waited for
+        the card, the card waited for it, and nothing moved."""
         place = self.card.admit(None)
-        self.assertEqual((place.model, self.card.running), ("alpha", 1))
+        self.assertEqual((place.model, self.card.running), ("alpha", 0))
         other, out = self.work("beta")
         self.assertTrue(self.closed())
-        self.assertTrue(place.open(), "it would go back to alpha's queue")
-        self.assertTrue(place.seat())
-        self.assertEqual(self.swaps, [])
-        place.leave()
+        self.assertFalse(place.open(), "the card is closed to alpha")
+        got = {}
+
+        def back():
+            got["back"] = place.wait()
+            got["seat"] = place.seat()
+            place.leave()
+
+        again = threading.Thread(target=back, daemon=True)
+        again.start()
         other.join(5)
+        again.join(5)
         self.assertEqual(out["result"], (None, "beta"))
-        self.assertEqual(self.swaps, [("alpha", "beta")])
+        self.assertEqual(got, {"back": True, "seat": True})
+        self.assertEqual(self.swaps, [("alpha", "beta"), ("beta", "alpha")])
         self.assertEqual(self.card.running, 0)
 
     def test_a_request_let_in_is_not_counted_as_waiting_for_the_card(self):
